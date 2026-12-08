@@ -310,10 +310,10 @@ async function buildRankPayload(client, guild, user) {
     .setThumbnail(user.displayAvatarURL({ size: 256 }))
     .setDescription(`**Progress**\n${barEmoji} ${bar} \`${pct}%\`\n${xpEmoji} **${totalMessages}** / **${nextReq}**\nLevel: **${level}**`)
     .addFields(
-      { name: `${coinsEmoji} Coins`, value: `${coins}`, inline: true },
-      { name: `${xpEmoji} XP`, value: `${Number(data.xp || 0)}`, inline: true },
-      { name: `${statusEmoji} Status`, value: statusRoleId ? `<@&${statusRoleId}>` : '—', inline: true },
-      { name: `${voiceEmoji} Voice`, value: `${Math.floor(Number(data.voiceMs || 0) / 60000)}`, inline: true },
+      { name: `${coinsEmoji} Coins`, value: `${coins}`, inline: false },
+      { name: `${xpEmoji} XP`, value: `${Number(data.xp || 0)}`, inline: false },
+      { name: `${statusEmoji} Status`, value: statusRoleId ? `<@&${statusRoleId}>` : '-', inline: false },
+      { name: `${voiceEmoji} Voice`, value: `${Math.floor(Number(data.voiceMs || 0) / 60000)}`, inline: false },
     )
     .setTimestamp();
   return { embeds: [embed], allowedMentions: { parse: [] } };
@@ -346,4 +346,7 @@ module.exports = {
   setCoins,
   coinRewardForLevel,
   statusRoleForLevel,
+  getUserLevelData,
+  saveUserLevelData,
+  applyLevelRewards,
 };

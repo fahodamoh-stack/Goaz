@@ -3,22 +3,27 @@
 const { MessageFlags, PermissionFlagsBits, ChannelType } = require('discord.js');
 const { isAdmin } = require('../utils/permissions');
 const autoEmoji = require('./autoEmoji');
-const { addCoins, getCoins } = require('../systems/levels');
+const { addCoins, getCoins, getLevelSettings, requiredMessagesForLevel, levelFromMessages, getUserLevelData, saveUserLevelData, addCoins: _addCoins } = require('../systems/levels');
 const { config } = require('../utils/config');
 const { openShop } = require('../systems/shop');
 const { joinChannel } = require('../voice');
+const { db } = require('../database/store');
 
-function canManageCoins(member) {
+function canManageLevels(member) {
   if (!member) return false;
   if (isAdmin(member)) return true;
   const roleId = config.roles?.levelManager || '1561045275643215992';
   return member.roles?.cache?.has(roleId);
 }
 
+function canManageCoins(member) {
+  return canManageLevels(member);
+}
+
 async function handleSlash(interaction) {
   if (!interaction.isChatInputCommand()) return false;
 
-  const allowed = ['add', 'emoji', 'vc', 'shop'].includes(interaction.commandName);
+  const allowed = ['add', 'emoji', 'vc', 'shop', 'level'].includes(interaction.commandName);
   if (!allowed) return false;
 
   try {
@@ -69,6 +74,41 @@ async function handleSlash(interaction) {
       const newAmount = addCoins(interaction.guildId, user.id, delta);
       await interaction.reply({ content: `Done. ${user} coins: ${newAmount}`, flags: MessageFlags.Ephemeral });
       return true;
+    }
+
+    if (interaction.commandName === 'level') {
+      if (!canManageLevels(interaction.member)) {
+        await interaction.reply({ content: "You don't have permission!", flags: MessageFlags.Ephemeral });
+        return true;
+      }
+      const sub = interaction.options.getSubcommand();
+      if (sub === 'add') {
+        const user = interaction.options.getUser('user', true);
+        const amount = interaction.options.getInteger('amount', true);
+        const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+        if (!member) {
+          await interaction.reply({ content: 'Member not found!', flags: MessageFlags.Ephemeral });
+          return true;
+        }
+        const { key, data } = getUserLevelData(interaction.guildId, user.id);
+        const oldLevel = Number(data.level || 0);
+        const targetLevel = Math.max(0, oldLevel + amount);
+        // set messages to required threshold for target level (minimum)
+        const req = requiredMessagesForLevel(targetLevel);
+        if (Number(data.messages || 0) < req) data.messages = req;
+        data.level = targetLevel;
+        saveUserLevelData(key, data);
+
+        // Apply roles/rewards by reusing module internals through dynamic require of levels? simpler: call handle by simulating
+        try {
+          const levels = require('../systems/levels');
+          if (levels.applyLevelRewards) {
+            await levels.applyLevelRewards(member, oldLevel, targetLevel, data.messages);
+          }
+        } catch {}
+        await interaction.reply({ content: `Done. ${user} level is now ${targetLevel}.`, flags: MessageFlags.Ephemeral });
+        return true;
+      }
     }
 
     if (interaction.commandName === 'shop') {

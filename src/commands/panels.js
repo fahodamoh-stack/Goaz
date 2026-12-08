@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
 const { config } = require('../utils/config');
@@ -33,6 +33,7 @@ module.exports = [
   },
   {
     name: 'clr',
+    aliases: ['color'],
     description: 'Send the color reaction-role panel in this channel',
     usage: 'clr',
     admin: true,
@@ -43,6 +44,27 @@ module.exports = [
       const message = await sendRolePanel(ctx.client, ctx.channel);
       await movePanel(ctx, previousId, previousChannelId, message.id);
       return ctx.reply(`Color roles panel sent to <#${ctx.channel.id}> (\`${message.id}\`)`);
+    },
+  },
+  {
+    name: 'lvl',
+    aliases: ['lv2'],
+    description: 'Test level up (admin)',
+    usage: 'lvl',
+    admin: true,
+    run: async (ctx) => {
+      const { getUserLevelData, saveUserLevelData, requiredMessagesForLevel, levelFromMessages } = require('../systems/levels');
+      const member = ctx.member;
+      const { key, data } = getUserLevelData(ctx.guild.id, member.id);
+      const oldLevel = Number(data.level || 0);
+      const targetLevel = Math.max(1, oldLevel + 1);
+      const req = requiredMessagesForLevel(targetLevel);
+      if (Number(data.messages || 0) < req) data.messages = req;
+      data.level = targetLevel;
+      saveUserLevelData(key, data);
+      const levels = require('../systems/levels');
+      await levels.applyLevelRewards(member, oldLevel, targetLevel, data.messages);
+      return ctx.reply(`Level test sent. Level: ${targetLevel}`);
     },
   },
 ];

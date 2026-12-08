@@ -79,12 +79,25 @@ async function handleMessage(message, client) {
     if (!content) content = 'help';
   }
 
-  // "say" requires the prefix here; the voice bot handles prefixless say.
-  if (!usedMention && !backtickSay && !content.startsWith(p)) return false;
-
-  const raw = backtickSay
-    ? content.slice(1).trim()
-    : (content.startsWith(p) ? content.slice(p.length).trim() : content.trim());
+  // "say" requires the dot prefix (.say). Other commands can run without prefix.
+  const startsWithPrefix = content.startsWith(p);
+  let raw;
+  if (backtickSay) {
+    raw = content.slice(1).trim();
+  } else if (startsWithPrefix) {
+    raw = content.slice(p.length).trim();
+  } else if (usedMention) {
+    raw = content.trim();
+  } else {
+    // No-prefix mode: only accept if it matches a known command name/alias.
+    const first = content.trim().split(/\s+/)[0]?.toLowerCase();
+    if (!first) return false;
+    const maybe = registry.get(first);
+    if (!maybe) return false;
+    // Never run "say" without dot prefix.
+    if (maybe.name === 'say') return false;
+    raw = content.trim();
+  }
   if (!raw) return false;
 
   let name;

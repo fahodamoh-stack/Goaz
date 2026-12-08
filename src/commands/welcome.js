@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
 const { welcomeChannel } = require('../utils/settings');
@@ -8,6 +8,7 @@ const { sendGifWelcome } = require('../welcome/gifWelcome');
 module.exports = [
   {
     name: 'wlc',
+    aliases: ['wlc1'],
     description: 'Send a test welcome to the welcome channels',
     usage: 'wlc',
     admin: true,
@@ -23,9 +24,9 @@ module.exports = [
       const gifSent = await sendGifWelcome(ctx.member);
 
       const parts = [];
-      if (first) parts.push(`text/sticker → <#${first.id}>`);
-      if (gif) parts.push(`GIF ${gifSent ? 'sent' : 'failed'} → <#${gif.id}>`);
-      return ctx.reply(`Test welcome sent: ${parts.join(' • ')}`);
+      if (first) parts.push(`text/sticker -> <#${first.id}>`);
+      if (gif) parts.push(`GIF ${gifSent ? 'sent' : 'failed'} -> <#${gif.id}>`);
+      return ctx.reply(`Test welcome sent: ${parts.join(' | ')}`);
     },
   },
 ];

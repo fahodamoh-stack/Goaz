@@ -1,14 +1,14 @@
-'use strict';
+﻿'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
 const { resolveTarget, resolveRole } = require('../utils/resolve');
 
 module.exports = [
   {
-    name: 'رول',
-    aliases: ['role'],
+    name: 'role',
+    aliases: ['rol', 'r'],
     description: 'Add or remove a role from a member',
-    usage: 'رول @member @role',
+    usage: 'role @member @role',
     admin: true,
     botPerms: [PermissionFlagsBits.ManageRoles],
     run: async (ctx) => {
@@ -33,10 +33,10 @@ module.exports = [
     },
   },
   {
-    name: 'نك',
-    aliases: ['nick'],
+    name: 'nick',
+    aliases: ['nickname'],
     description: 'Change a member nickname (empty resets it)',
-    usage: 'نك @member [name]',
+    usage: 'nick @member [name]',
     admin: true,
     botPerms: [PermissionFlagsBits.ManageNicknames],
     run: async (ctx) => {

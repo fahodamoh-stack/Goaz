@@ -56,6 +56,17 @@ function buildCommands() {
       .setDescription('Open the shop')
       .addSubcommand((sub) => sub.setName('open').setDescription('Open shop panel'))
       .toJSON(),
+
+    // Level management (level manager role)
+    new SlashCommandBuilder()
+      .setName('level')
+      .setDescription('Manage member levels')
+      .addSubcommand((sub) => sub
+        .setName('add')
+        .setDescription('Add levels to a member')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
+        .addIntegerOption((o) => o.setName('amount').setDescription('Levels to add').setRequired(true).setMinValue(1).setMaxValue(100)))
+      .toJSON(),
   ];
 }
 
