@@ -1,0 +1,8 @@
+node_modules/
+.env
+data/*.json
+data/*.gif
+npm-debug.log*
+
+# temp audio
+test-audio.*

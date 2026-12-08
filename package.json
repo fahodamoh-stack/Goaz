@@ -1,0 +1,24 @@
+{
+  "name": "glory-discord-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Glory Discord bot - tickets, welcomes, reaction roles, logs, moderation and protection",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node tests/run-tests.js && node tests/integration-flows.js",
+    "check": "node tests/syntax-check.js",
+    "diagnose": "node scripts/diagnose.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@napi-rs/canvas": "^1.2.1",
+    "discord.js": "^14.28.1",
+    "dotenv": "^16.6.1",
+    "gif-encoder-2": "^1.0.3"
+  }
+}
