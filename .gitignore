@@ -1,8 +1,10 @@
-node_modules/
+﻿node_modules/
 .env
+.env.*
 data/*.json
 data/*.gif
 npm-debug.log*
-
-# temp audio
 test-audio.*
+.DS_Store
+Thumbs.db
+*.log
