@@ -32,21 +32,18 @@ async function barPalette(app, band) {
 }
 
 function layout(width, height) {
-  const textX = 300;
+  const left = 40;
   const right = width - 40;
-  const avatar = { cx: 150, cy: 195, d: 190 };
   return {
-    textX,
+    left,
     right,
-    avatar,
-    memberName: { x: avatar.cx, y: avatar.cy + avatar.d / 2 + 52, maxWidth: 280 },
-    serverIcon: { cx: width - 72, cy: 72, d: 88 },
-    level: { y: 150 },
-    bar: { x: textX, y: 178, w: right - textX, h: 14 },
-    divider1: 222,
-    rows: [268, 315, 362, 409],
-    divider2: 436,
-    statusRow: 482,
+    banner: { x: 24, y: 24, w: width - 48, h: 200, r: 24 },
+    avatar: { cx: 150, cy: 150, d: 150 },
+    serverIcon: { cx: width - 84, cy: 84, d: 76 },
+    rows: { name: 292, level: 352, tier: 408 },
+    progress: { x: left, y: 446, w: 340, h: 8 },
+    smallTextY: 486,
+    statsY: 522,
   };
 }
 
@@ -76,36 +73,47 @@ async function renderRankCard(app, member) {
   const ctx = canvas.getContext('2d');
   const fontOf = (size, text) => app.assets.font(size, text);
 
-  // Banner background (the wide artwork) darkened so the text stays readable.
-  const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
-  ctx.save();
+  // Card base, then the wide banner artwork (our image) in its own rounded frame.
   roundRectPath(ctx, 0, 0, width, height, 32);
+  ctx.fillStyle = background;
+  ctx.fill();
+
+  const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
+  const B = L.banner;
+  ctx.save();
+  roundRectPath(ctx, B.x, B.y, B.w, B.h, B.r);
   ctx.clip();
-  if (bg) drawCover(ctx, bg, width, height);
+  ctx.translate(B.x, B.y);
+  if (bg) drawCover(ctx, bg, B.w, B.h);
   else {
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#1e1f22';
+    ctx.fillRect(0, 0, B.w, B.h);
   }
-  ctx.fillStyle = 'rgba(10,10,12,0.74)';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = 'rgba(0,0,0,0.30)';
+  ctx.fillRect(0, 0, B.w, B.h);
   ctx.restore();
 
-  // Member avatar (far left) with colored ring, name underneath it.
+  // Tiny "GIF" tag in the banner's top-left corner.
+  ctx.font = fontOf(20, 'GIF');
+  const gifW = ctx.measureText('GIF').width + 22;
+  roundRectPath(ctx, B.x + 14, B.y + 14, gifW, 30, 8);
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('GIF', B.x + 14 + gifW / 2, B.y + 36);
+  ctx.textAlign = 'left';
+
+  // Member avatar inside the banner (left) with colored ring.
   const avatar = await loadAvatar(app, member, 256, member.displayName);
   ctx.beginPath();
-  ctx.arc(L.avatar.cx, L.avatar.cy, L.avatar.d / 2 + 8, 0, Math.PI * 2);
+  ctx.arc(L.avatar.cx, L.avatar.cy, L.avatar.d / 2 + 7, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   drawCircleImage(ctx, avatar, L.avatar.cx, L.avatar.cy, L.avatar.d);
 
-  const name = member.displayName || member.user?.username || 'Member';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.font = fontOf(34, name);
-  ctx.fillText(fitText(ctx, name, L.memberName.maxWidth), L.memberName.x, L.memberName.y);
-
-  // Server icon (top right corner) with colored ring; placeholder initial when there is none.
+  // Server icon inside the banner (top right) with colored ring; placeholder initial when there is none.
   const guildIcon = await loadGuildIcon(app, member.guild);
   const iconImg = guildIcon || placeholderAvatar(128, member.guild?.name || 'Server');
   ctx.beginPath();
@@ -114,20 +122,40 @@ async function renderRankCard(app, member) {
   ctx.fill();
   drawCircleImage(ctx, iconImg, L.serverIcon.cx, L.serverIcon.cy, L.serverIcon.d);
 
-  // Level / pct
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = fontOf(34, 'Level');
-  ctx.fillText(`Level ${prog.level}`, L.textX, L.level.y);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = color;
-  ctx.font = fontOf(34, '%');
-  ctx.fillText(`${prog.pct}%`, L.right, L.level.y);
+  const name = member.displayName || member.user?.username || 'Member';
+  const username = member.user?.username || name;
 
-  // Progress bar: track + fill by the real percentage
-  const { x, y, w, h } = L.bar;
+  const nf = (n) => Number(n).toLocaleString('en-US');
+
+  // Label left, value in a dark pill on the right.
+  const pill = (text, cy, valueColor = '#ffffff') => {
+    ctx.font = fontOf(28, text);
+    const tw = ctx.measureText(text).width;
+    const pw = tw + 40;
+    const px = L.right - pw;
+    roundRectPath(ctx, px, cy - 23, pw, 46, 12);
+    ctx.fillStyle = 'rgba(49,51,56,0.95)';
+    ctx.fill();
+    ctx.fillStyle = valueColor;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, px + pw / 2, cy + 10);
+    ctx.textAlign = 'left';
+  };
+  const pillRow = (yy, label, value, valueColor) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = fontOf(30, label);
+    ctx.fillText(label, L.left, yy);
+    pill(fitText(ctx, String(value), 300), yy - 10, valueColor);
+  };
+
+  pillRow(L.rows.name, 'Name', username);
+  pillRow(L.rows.level, 'Level', String(prog.level));
+  pillRow(L.rows.tier, 'Tier', tier.name, color);
+
+  // Thin progress line (left) with the percentage pill on the right.
+  const { x, y, w, h } = L.progress;
   roundRectPath(ctx, x, y, w, h, h / 2);
-  ctx.fillStyle = rgb(palette.track);
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
   ctx.fill();
   const fillW = Math.round((w * prog.pct) / 100);
   if (fillW > 0) {
@@ -139,30 +167,39 @@ async function renderRankCard(app, member) {
     ctx.fill();
     ctx.restore();
   }
+  pill(`${prog.pct}%`, y + h / 2, color);
 
-  const divider = (yy) => {
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(L.textX, yy, L.right - L.textX, 2);
-  };
-  const row = (yy, label, value, valueColor = '#ffffff') => {
-    ctx.textAlign = 'left';
+  // Small progress caption under the line.
+  ctx.fillStyle = '#b5bac1';
+  ctx.font = fontOf(22, 'to level');
+  const caption = prog.isMax
+    ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
+    : `${nf(prog.current)} / ${nf(prog.next)} to level ${prog.level + 1} · ${prog.pct}%`;
+  ctx.fillText(caption, L.left, L.smallTextY);
+
+  // Bottom stats strip: XP / Voice / Coins in three columns.
+  const stats = [
+    ['XP', nf(rec.xp)],
+    ['Voice', nf(app.levels.voiceMinutes(rec))],
+    ['Coins', nf(app.coins.balance(guildId, member.id))],
+  ];
+  ctx.font = fontOf(26, 'XP 0');
+  stats.forEach(([label, value], i) => {
+    const center = (width * (2 * i + 1)) / 6;
+    const labelW = ctx.measureText(`${label} `).width;
+    const valueW = ctx.measureText(value).width;
+    let tx = center - (labelW + valueW) / 2;
     ctx.fillStyle = '#b5bac1';
-    ctx.font = fontOf(30, label);
-    ctx.fillText(label, L.textX, yy);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = valueColor;
-    ctx.font = fontOf(30, String(value));
-    ctx.fillText(String(value), L.right, yy);
-  };
-  const nf = (n) => Number(n).toLocaleString('en-US');
-
-  divider(L.divider1);
-  row(L.rows[0], 'XP', nf(rec.xp));
-  row(L.rows[1], 'Messages', `${nf(prog.current)} / ${nf(prog.next)}`);
-  row(L.rows[2], 'Voice', nf(app.levels.voiceMinutes(rec)));
-  row(L.rows[3], 'Coins', nf(app.coins.balance(guildId, member.id)));
-  divider(L.divider2);
-  row(L.statusRow, 'Status', tier.name, color);
+    ctx.textAlign = 'left';
+    ctx.fillText(label, tx, L.statsY);
+    tx += labelW;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(value, tx, L.statsY);
+    if (i < stats.length - 1) {
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect((width * (i + 1)) / 3, L.statsY - 28, 2, 36);
+    }
+  });
 
   return {
     buffer: canvas.toBuffer('image/png'),
