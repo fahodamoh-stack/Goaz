@@ -4,6 +4,7 @@ const { ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require
 const { isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
 const autoEmoji = require('../systems/autoEmoji');
+const { listBadWords, addBadWords, removeBadWords, parseWordList } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 
 const EPH = MessageFlags.Ephemeral;
@@ -97,7 +98,24 @@ function definitions() {
         .addStringOption((o) => o.setName('image_url').setDescription('Or a new image/gif URL').setRequired(false)),
     );
 
-  return [vc, add, level, emoji, shop].map((b) => b.toJSON());
+  const badwords = new SlashCommandBuilder()
+    .setName('badwords')
+    .setDescription('Manage filtered bad words (messages containing them are deleted)')
+    .addSubcommand((s) =>
+      s
+        .setName('add')
+        .setDescription('Add a bad word or phrase')
+        .addStringOption((o) => o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('remove')
+        .setDescription('Stop filtering a word')
+        .addStringOption((o) => o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true)),
+    )
+    .addSubcommand((s) => s.setName('list').setDescription('List the filtered bad words'));
+
+  return [vc, add, level, emoji, shop, badwords].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -192,6 +210,29 @@ const handlers = {
     }
     const r = autoEmoji.add(app, word, 'emoji', parsed.value);
     return reply(i, r.added ? `Added ${parsed.value} for "${word}".` : 'Already exists.');
+  },
+
+  async badwords(app, i) {
+    if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub === 'list') {
+      const words = listBadWords(app);
+      return reply(i, words.length ? words.join(', ').slice(0, 1900) : 'No bad words set.');
+    }
+    const word = i.options.getString('word', true);
+    const words = parseWordList(word);
+    if (!words.length) return reply(i, 'Give me at least one word.');
+    if (sub === 'add') {
+      const r = addBadWords(app, words);
+      if (!r.added.length) return reply(i, 'Those words are already filtered.');
+      const dup = r.duplicates.length ? ` · Already filtered: ${r.duplicates.join(', ')}` : '';
+      return reply(i, `Added ${r.added.length} word(s): ${r.added.join(', ')}${dup}`.slice(0, 1900));
+    }
+    if (sub === 'remove') {
+      const removed = removeBadWords(app, words);
+      return reply(i, removed ? `Removed ${removed} word(s).` : 'None of those words are in the list.');
+    }
+    return null;
   },
 
   async shop(app, i) {

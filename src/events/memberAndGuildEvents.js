@@ -6,9 +6,9 @@ const { handleThreadCreate } = require('../systems/forum');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
 
-// Welcome + autorole on join (the join log is registered separately from logs/events).
+// Welcome + autorole on join (old order: the join log handler is registered
+// before this one, so the log lands first, then autorole, then the welcomes).
 async function onMemberAdd(app, member) {
-  if (member.user?.bot) return;
   await applyAutorole(app, member);
   try {
     await sendWelcome(app, member);
@@ -35,6 +35,7 @@ const reactionRemove = (app, reaction, user) => app.reactionRoles.onRemove(react
 
 // event name -> handler(app, ...args). Log events come from logs/events.js.
 const entries = [
+  [Events.GuildMemberAdd, logHandlers.guildMemberAdd],
   [Events.GuildMemberAdd, onMemberAdd],
   [Events.VoiceStateUpdate, onVoiceState],
   [Events.ThreadCreate, onThreadCreate],
@@ -43,7 +44,6 @@ const entries = [
   [Events.MessageReactionRemove, reactionRemove],
   [Events.MessageDelete, logHandlers.messageDelete],
   [Events.MessageUpdate, logHandlers.messageUpdate],
-  [Events.GuildMemberAdd, logHandlers.guildMemberAdd],
   [Events.GuildMemberRemove, logHandlers.guildMemberRemove],
   [Events.GuildMemberUpdate, logHandlers.guildMemberUpdate],
   [Events.GuildRoleCreate, logHandlers.roleCreate],

@@ -1,71 +1,80 @@
 'use strict';
 
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { EmbedBuilder } = require('discord.js');
 const { quick, success } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
+const { resolveEmojiText } = require('../utils/emoji');
 
-const HELP_PAGE_SIZE = 10;
+// Working entries that are not registry commands (handled in messageCreate / levels).
+const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
 
-function helpPages(app, registry) {
+function helpDescription(app, registry) {
   const prefix = app.settings.prefix;
   const byCat = new Map();
   for (const c of registry.list) {
     if (!byCat.has(c.category)) byCat.set(c.category, []);
     byCat.get(c.category).push(c);
   }
-  const pages = [];
+  const lines = [`Prefix: \`${prefix}\` · Use \`${prefix}help <command>\` for details`, ''];
   for (const [category, cmds] of byCat) {
-    for (let i = 0; i < cmds.length; i += HELP_PAGE_SIZE) {
-      pages.push({
-        title: `${category} commands`,
-        fields: cmds.slice(i, i + HELP_PAGE_SIZE).map((c) => ({
-          name: `${prefix}${c.name}`.slice(0, 256),
-          value: `${c.description}\n\`${prefix}${c.usage || c.name}\`${c.aliases?.length ? `\nAliases: ${c.aliases.join(', ')}` : ''}`.slice(0, 1024),
-        })),
-      });
-    }
+    const names = cmds.map((c) => `\`${prefix}${c.name}\``);
+    for (const extra of EXTRA_HELP[category] || []) names.push(`\`${extra}\``);
+    lines.push(`**${category}**`, names.join(', '), '');
   }
-  return pages;
+  for (const [category, extras] of Object.entries(EXTRA_HELP)) {
+    if (!byCat.has(category)) lines.push(`**${category}**`, extras.map((x) => `\`${x}\``).join(', '), '');
+  }
+  return lines.join('\n').trim();
 }
 
-function helpPayload(app, registry, page, requesterId) {
-  const pages = helpPages(app, registry);
-  const p = ((page % pages.length) + pages.length) % pages.length;
+function helpPages(app, registry) {
+  return [{ title: 'Commands', description: helpDescription(app, registry) }];
+}
+
+async function helpPayload(app, registry) {
+  const sparkle = await resolveEmojiText(app.client, app.config.emojis?.sparkleHearts, app.client.guilds.cache.first());
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
-    .setTitle(pages[p].title)
-    .addFields(pages[p].fields.slice(0, 25))
-    .setFooter({ text: `Page ${p + 1}/${pages.length}` });
-  const payload = { embeds: [embed], allowedMentions: { parse: [] } };
-  if (pages.length > 1) {
-    payload.components = [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`help:prev:${p}:${requesterId}`).setLabel('Previous').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`help:next:${p}:${requesterId}`).setLabel('Next').setStyle(ButtonStyle.Secondary),
-      ),
-    ];
-  }
-  return payload;
+    .setTitle(sparkle ? `${sparkle} Commands` : 'Commands')
+    .setDescription(helpDescription(app, registry));
+  return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 
+// Kept for buttons on older help messages: they now simply refresh the single embed.
 async function handleHelpInteraction(app, interaction) {
-  const [, dir, page, requesterId] = interaction.customId.split(':');
-  if (interaction.user.id !== requesterId) {
+  const parts = interaction.customId.split(':');
+  const requesterId = parts[3];
+  if (requesterId && interaction.user.id !== requesterId) {
     await interaction.reply({ content: 'This menu belongs to someone else.', flags: 64 });
     return true;
   }
-  const next = Number(page) + (dir === 'next' ? 1 : -1);
-  await interaction.update(helpPayload(app, app.registry, next, requesterId));
+  await interaction.update(await helpPayload(app, app.registry));
   return true;
 }
 
 const help = {
   name: 'help',
   category: 'General',
-  description: 'Show the command list.',
-  usage: 'help',
-  async run({ app, message, registry }) {
-    const sent = await message.channel.send(helpPayload(app, registry, 0, message.author.id));
+  description: 'Show the command list, or details for one command: help <command>.',
+  usage: 'help [command]',
+  async run({ app, message, args, registry }) {
+    const query = (args[0] || '').replace(/^\./, '').toLowerCase();
+    if (query) {
+      const c = registry.get(query);
+      if (!c) return quick(message, 'Unknown command!');
+      const prefix = app.settings.prefix;
+      const embed = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle(`${prefix}${c.name}`)
+        .setDescription(c.description || '');
+      embed.addFields({ name: 'Usage', value: `\`${prefix}${c.usage || c.name}\``, inline: false });
+      if (c.category) embed.addFields({ name: 'Category', value: String(c.category), inline: true });
+      if (c.aliases?.length) embed.addFields({ name: 'Aliases', value: c.aliases.join(', '), inline: true });
+      const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+      if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
+      return success(app, message);
+    }
+    const sent = await message.channel.send(await helpPayload(app, registry));
     if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
     await success(app, message);
   },

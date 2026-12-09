@@ -2,7 +2,6 @@
 
 const { AttachmentBuilder, EmbedBuilder } = require('discord.js');
 const { createCanvas, drawCover, drawCircleImage, loadAvatar, renderGif, hexToRgb, fitText } = require('../utils/draw');
-const { renderRankCard } = require('./rankCard');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 
@@ -22,38 +21,66 @@ class LevelUp {
     }
   }
 
-  // Animated level-up GIF: circular avatar with white ring (left), name + "Level up" + "Level N";
-  // everything bobs together with a sin wave.
-  async renderGif(member, level) {
+  // Animated level-up GIF, composite layout: the bouncing artwork on top
+  // (avatar + Level up), then an info panel drawn below it (Level up /
+  // Your Level Now / Level / Rewards / Status) so the GIF sits above the text.
+  async renderGif(member, level, result = null) {
     const cfg = this.app.config.levelUp;
     const bg = await this.app.assets.loadImage(this.app.config.assets.levelUpBackground);
     const avatar = await loadAvatar(this.app, member, 256, member.displayName);
     const name = member.displayName || member.user?.username || 'Member';
     const assets = this.app.assets;
-    // Canvas follows the background's real size (the old layout); config size is only a fallback.
+    const guild = member.guild;
+    const tier = this.app.levels.math.statusTier(level);
+
+    const roleLine = (roleId) => {
+      const role = roleId ? guild?.roles?.cache?.get(roleId) : null;
+      return {
+        text: `@${role?.name || roleId}`,
+        color: role?.color ? `#${role.color.toString(16).padStart(6, '0')}` : tier.color,
+      };
+    };
+    const lines = [];
+    const r = result?.rewards || {};
+    if (r.levelRole) lines.push({ text: `Level Role: ${roleLine(r.levelRole).text}`, color: roleLine(r.levelRole).color });
+    if (r.bonus) {
+      const x = roleLine(this.app.settings.role('levelPermanent'));
+      lines.push({ text: `Bonus: ${x.text}`, color: x.color });
+    }
+    if (r.max) {
+      const x = roleLine(this.app.settings.role('max'));
+      lines.push({ text: `MAX: ${x.text}`, color: x.color });
+    }
+    const coins = result ? Number(result.coins || 0) : this.app.levels.math.rewardCoins(level);
+    if (coins > 0) lines.push({ text: `Coins: +${coins}`, color: '#ffffff', coin: true });
+
+    // Canvas follows the background's real size for the art; the info panel goes below it.
     const width = bg ? bg.width : cfg.width;
-    const height = bg ? bg.height : cfg.height;
-    const size = Math.min(width, height) * 0.34;
+    const artH = bg ? bg.height : cfg.height;
+    const panelH = 290 + Math.max(1, lines.length) * 38;
+    const height = artH + panelH;
+    const size = Math.min(width, artH) * 0.34;
     const cx = width * 0.22;
-    const baseCy = height * 0.56;
+    const baseCy = artH * 0.56;
     const shown = name.length > 18 ? `${name.slice(0, 17)}…` : name;
     return renderGif(
       { width, height, frames: cfg.frames, delay: cfg.delayMs, quality: cfg.quality },
       (ctx, i) => {
         ctx.clearRect(0, 0, width, height);
-        if (bg) ctx.drawImage(bg, 0, 0, width, height);
+
+        // --- animated artwork (top) ---
+        if (bg) ctx.drawImage(bg, 0, 0, width, artH);
         else {
-          const g = ctx.createLinearGradient(0, 0, width, height);
+          const g = ctx.createLinearGradient(0, 0, width, artH);
           g.addColorStop(0, '#1e1f22');
           g.addColorStop(1, '#5865f2');
           ctx.fillStyle = g;
-          ctx.fillRect(0, 0, width, height);
+          ctx.fillRect(0, 0, width, artH);
         }
         const bounce = Math.round(Math.sin((i / cfg.frames) * Math.PI * 2) * cfg.waveAmplitude);
         const cy = baseCy + bounce;
         const r = size / 2;
 
-        // Avatar on the left, bouncing.
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -70,7 +97,6 @@ class LevelUp {
         ctx.stroke();
         ctx.restore();
 
-        // Text on the far left, bouncing together with the avatar.
         ctx.save();
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
@@ -84,9 +110,83 @@ class LevelUp {
         ctx.strokeText(`Level ${level}`, 40, 112 + bounce);
         ctx.fillText(`Level ${level}`, 40, 112 + bounce);
         ctx.font = assets.font(24, shown);
-        ctx.strokeText(shown, 40, height - 40 + bounce);
-        ctx.fillText(shown, 40, height - 40 + bounce);
+        ctx.strokeText(shown, 40, artH - 40 + bounce);
+        ctx.fillText(shown, 40, artH - 40 + bounce);
         ctx.restore();
+
+        // --- info panel (below the artwork, static across frames) ---
+        const top = artH;
+        ctx.fillStyle = '#232428';
+        ctx.fillRect(0, top, width, panelH);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(0, top, width, 2);
+
+        const pad = 36;
+        let y = top + 48;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = assets.font(34, 'Level up');
+        ctx.fillText('Level up', pad, y);
+        y += 42;
+
+        ctx.font = assets.font(26, 'Your Level Now:');
+        const labelW = ctx.measureText('Your Level Now: ').width;
+        ctx.fillStyle = '#b5bac1';
+        ctx.fillText('Your Level Now: ', pad, y);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(fitText(ctx, `@${name}`, width - pad * 2 - labelW), pad + labelW, y);
+        y += 40;
+
+        ctx.font = assets.font(26, 'Level:');
+        const levelLabelW = ctx.measureText('Level: ').width;
+        ctx.fillStyle = '#b5bac1';
+        ctx.fillText('Level: ', pad, y);
+        ctx.fillStyle = tier.color;
+        ctx.font = assets.font(30, String(level));
+        ctx.fillText(String(level), pad + levelLabelW, y);
+        y += 52;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = assets.font(28, 'Rewards');
+        ctx.fillText('Rewards', pad, y);
+        y += 38;
+
+        if (!lines.length) {
+          ctx.fillStyle = '#b5bac1';
+          ctx.font = assets.font(24, '—');
+          ctx.fillText('—', pad, y);
+          y += 38;
+        }
+        for (const line of lines) {
+          let tx = pad;
+          if (line.coin) {
+            ctx.beginPath();
+            ctx.arc(pad + 10, y - 9, 10, 0, Math.PI * 2);
+            ctx.fillStyle = '#f7c948';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#b8860b';
+            ctx.stroke();
+            tx = pad + 30;
+          }
+          ctx.fillStyle = line.color;
+          ctx.font = assets.font(26, line.text);
+          ctx.fillText(fitText(ctx, line.text, width - tx - pad), tx, y);
+          y += 38;
+        }
+        y += 14;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = assets.font(28, 'Status');
+        ctx.fillText('Status', pad, y);
+        y += 38;
+        ctx.beginPath();
+        ctx.arc(pad + 9, y - 9, 9, 0, Math.PI * 2);
+        ctx.fillStyle = tier.color;
+        ctx.fill();
+        ctx.font = assets.font(26, tier.name);
+        ctx.fillText(tier.name, pad + 28, y);
       },
     );
   }
@@ -119,48 +219,43 @@ class LevelUp {
       );
   }
 
+  // One announcement per level-up: a single embed whose image is the composite
+  // animated GIF (artwork on top, info panel below), mentioning only the member.
   async announce({ guild, member, level, prev, result }) {
     const gifChannel = await this.getChannel('levelUpGif');
-    if (gifChannel) {
-      try {
-        const gif = await this.renderGif(member, level);
-        const embed = new EmbedBuilder()
-          .setTitle('Level up')
-          .setDescription(`Level ${level}\n<@${member.id}>`)
-          .setImage('attachment://levelup.gif')
-          .setColor(0x2b2d31);
-        await gifChannel.send({
-          content: `<@${member.id}>`,
-          embeds: [embed],
-          files: [new AttachmentBuilder(gif, { name: 'levelup.gif' })],
-          allowedMentions: { users: [member.id] },
-        });
-        if (prev < this.app.config.levelSystem.permanentRoleLevel && level >= this.app.config.levelSystem.permanentRoleLevel) {
-          await gifChannel.send({ content: 'Add *photo*', allowedMentions: { parse: [] } });
-        }
-      } catch (err) {
-        warn('levelup', 'could not send level-up gif announcement', err);
-      }
-    }
     const embedChannel = await this.getChannel('levelUpEmbed');
-    // Fallback: if the configured embed room no longer exists, announce in the GIF room instead of losing it.
-    const embedTarget = embedChannel || gifChannel;
-    if (embedTarget) {
-      try {
-        const embed = await this.buildEmbedAnnouncement({ guild, member, level, result });
-        // One separate embed per person, mentioning only that member, with the sketch-style banner on top.
-        const payload = { content: `<@${member.id}>`, embeds: [embed], allowedMentions: { users: [member.id] } };
-        try {
-          const banner = await renderRankCard(this.app, member);
-          embed.setImage('attachment://rank-card.png');
-          payload.files = [new AttachmentBuilder(banner.buffer, { name: 'rank-card.png' })];
-        } catch (err) {
-          warn('levelup', 'level banner render failed, sending fields only', err);
-        }
-        await embedTarget.send(payload);
-      } catch (err) {
-        warn('levelup', 'could not send level-up embed announcement', err);
-      }
+    const target = gifChannel || embedChannel;
+    if (!target) return;
+
+    const tier = this.app.levels.math.statusTier(level);
+    const tierColor = hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0);
+    let payload;
+    try {
+      const gif = await this.renderGif(member, level, result);
+      const embed = new EmbedBuilder().setColor(tierColor).setImage('attachment://levelup.gif');
+      payload = {
+        content: `<@${member.id}>`,
+        embeds: [embed],
+        files: [new AttachmentBuilder(gif, { name: 'levelup.gif' })],
+        allowedMentions: { users: [member.id] },
+      };
+    } catch (err) {
+      // Fallback: fields-only embed (title + three fields) if the GIF render fails.
+      warn('levelup', 'level-up gif render failed, sending fields only', err);
+      const embed = await this.buildEmbedAnnouncement({ guild, member, level, result });
+      embed.setTitle('Level up').setDescription(`Level ${level}\n<@${member.id}>`);
+      payload = { content: `<@${member.id}>`, embeds: [embed], allowedMentions: { users: [member.id] } };
+    }
+
+    try {
+      await target.send(payload);
+    } catch (err) {
+      warn('levelup', 'could not send level-up announcement', err);
+      return;
+    }
+
+    if (prev < this.app.config.levelSystem.permanentRoleLevel && level >= this.app.config.levelSystem.permanentRoleLevel) {
+      await target.send({ content: 'Add *photo*', allowedMentions: { parse: [] } }).catch(() => {});
     }
   }
 }

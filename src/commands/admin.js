@@ -8,6 +8,7 @@ const { sendWelcome } = require('../welcome/welcome');
 const { LOG_KEYS } = require('../utils/settings');
 const { fail } = require('./helpers');
 const { resolveRole } = require('./roleCommands');
+const { buildRulesPayload } = require('../systems/rules');
 
 const cat = 'Admin';
 const channelFromToken = (guild, token) => {
@@ -193,6 +194,35 @@ const welcome = {
   },
 };
 
+const rules = {
+  name: 'rules',
+  aliases: ['قوانين'],
+  category: cat,
+  description: 'Send the server rules embeds in this channel (replaces the previous rules message).',
+  usage: 'rules',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message }) {
+    try {
+      const oldId = app.store.getPath('messages.rules');
+      const oldChannelId = app.store.getPath('messages.rulesChannel');
+      if (oldId && oldChannelId) {
+        try {
+          const ch = app.client.channels.cache.get(oldChannelId) || (await app.client.channels.fetch(oldChannelId));
+          const old = await ch.messages.fetch(oldId);
+          await old.delete();
+        } catch (_) { /* previous rules message already gone */ }
+      }
+      const sent = await message.channel.send(buildRulesPayload(app, message.guild));
+      app.store.setPath('messages.rules', sent.id);
+      app.store.setPath('messages.rulesChannel', message.channel.id);
+    } catch (err) {
+      return fail(message, err, 'Rules');
+    }
+    await success(app, message);
+  },
+};
+
 const logs = {
   name: 'logs',
   category: cat,
@@ -217,4 +247,4 @@ const logs = {
   },
 };
 
-module.exports = [reopen, tct, clr, lvl, wlc, joinvc, leavevc, setprefix, autorole, welcome, logs];
+module.exports = [reopen, tct, clr, lvl, wlc, joinvc, leavevc, setprefix, autorole, welcome, logs, rules];

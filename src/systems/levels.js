@@ -112,6 +112,18 @@ class Levels {
     return result;
   }
 
+  // Forum posters carry the booster role and earn double XP (text and voice).
+  xpMultiplier(guild, memberOrId) {
+    try {
+      const roleId = this.app.config.forum?.boosterRoleId || this.app.config.roles?.boosterReward;
+      if (!roleId || !guild) return 1;
+      const member = memberOrId?.roles ? memberOrId : guild.members?.cache?.get?.(memberOrId);
+      return member?.roles?.cache?.has?.(roleId) ? 2 : 1;
+    } catch (_) {
+      return 1;
+    }
+  }
+
   // Text XP: +1 message and +textXpPerMessage XP, at most once per cooldown per user.
   async handleText(message, now = Date.now()) {
     const ls = this.ls;
@@ -120,7 +132,7 @@ class Levels {
     if (now - rec.lastTextXpAt < ls.textCooldownSeconds * 1000) return null;
     rec.lastTextXpAt = now;
     rec.messages += 1;
-    rec.xp += ls.textXpPerMessage;
+    rec.xp += ls.textXpPerMessage * this.xpMultiplier(message.guild, message.member);
     this.save(message.guild.id, message.author.id, rec);
     if (this.math.levelFromMessages(rec.messages) !== rec.level) {
       return this.applyLevelRewards(message.guild, message.member);
@@ -157,7 +169,8 @@ class Levels {
     rec.voiceMs += ms;
     if (this.ls.voiceXpEnabled) {
       const minutes = Math.floor(rec.voiceMs / 60000) - Math.floor(before / 60000);
-      rec.xp += minutes * (this.ls.voiceXpPerMinute || 0);
+      const guildObj = this.app.client.guilds.cache.get(guildId);
+      rec.xp += minutes * (this.ls.voiceXpPerMinute || 0) * this.xpMultiplier(guildObj, userId);
     }
     this.save(guildId, userId, rec);
     return ms;

@@ -58,15 +58,19 @@ const handlers = {
   },
 
   async guildMemberAdd(app, member) {
-    return sendLog(app, ROUTES.guildMemberAdd, {
-      embeds: [
-        logEmbed('Member Joined', [
-          { name: 'Member', value: `<@${member.id}> (${member.id})` },
-          { name: 'Account created', value: member.user?.createdTimestamp ? `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>` : 'Unknown' },
-          { name: 'Time', value: `<t:${unix()}:F>` },
-        ], 0x57f287),
-      ],
-    });
+    const embed = logEmbed('Member Joined', [
+      { name: 'Member', value: `${member.user} (\`${member.id}\`)` },
+      { name: 'Member ID', value: member.id },
+      { name: 'Joined At', value: `<t:${unix()}:F>` },
+      { name: 'Account Created', value: member.user?.createdTimestamp ? `<t:${Math.floor(member.user.createdTimestamp / 1000)}:f>` : 'Unknown' },
+      { name: 'Member Count', value: String(member.guild?.memberCount ?? 'Unknown'), inline: true },
+      { name: 'Time', value: `<t:${unix()}:F>` },
+    ], 0x2ecc71);
+    try {
+      const url = member.user?.displayAvatarURL?.({ size: 128, forceStatic: false });
+      if (url) embed.setThumbnail(url);
+    } catch (_) { /* avatar thumbnail is best-effort */ }
+    return sendLog(app, ROUTES.guildMemberAdd, { embeds: [embed] });
   },
 
   async guildMemberRemove(app, member) {

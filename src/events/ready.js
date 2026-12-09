@@ -4,6 +4,7 @@ const { ActivityType, Events } = require('discord.js');
 const { loadApplicationEmojis } = require('../utils/emoji');
 const { registerSlash } = require('../slash');
 const { restoreTempBans } = require('../moderation/moderation');
+const { catchUpForumThanks } = require('../systems/forum');
 const { warn } = require('../utils/errors');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
@@ -44,6 +45,7 @@ async function execute(app) {
     if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
     app.tickets.restoreExpiryTimers();
     app.levels.seedVoice(client);
+    await catchUpForumThanks(app);
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
   }

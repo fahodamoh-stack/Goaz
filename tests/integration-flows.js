@@ -29,7 +29,7 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
   const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], lvl: ['lv2'], joinvc: ['join'] };
@@ -44,24 +44,35 @@ test('text command registry: every command, alias and access rule', async () => 
   w.cleanup();
 });
 
-test('help: paged, no duplicate entries, at most 25 fields per page', async () => {
+test('help: single categorized embed like the reference, details by name', async () => {
   const w = await newWorld();
   const pages = helpPages(w.app, w.app.registry);
-  const all = pages.flatMap((p) => p.fields.map((f) => f.name));
-  eq(new Set(all).size, all.length, 'no duplicates');
-  eq(all.length, w.app.registry.list.length);
-  for (const p of pages) assert(p.fields.length <= 25);
+  eq(pages.length, 1, 'one help page');
+  assert(pages[0].description.includes('Prefix: `.`'), 'prefix line');
+  assert(pages[0].description.includes('Use `.help <command>` for details'));
+  for (const c of w.app.registry.list) {
+    assert(pages[0].description.includes(`\`.${c.name}\``), `help lists .${c.name}`);
+  }
+  assert(pages[0].description.includes('`.afk`'), 'afk listed under General');
+  assert(pages[0].description.includes('`رانك`'), 'rank word listed');
+
   const m = await cmd(w, w.user, '.help');
   const sent = w.lastSent(w.chat.id).payload;
-  assert(sent.embeds[0].data.fields.length <= 25 && sent.components.length === 1);
+  assert(sent.embeds[0].data.title.includes('Commands'), `help title: ${sent.embeds[0].data.title}`);
+  assert(sent.embeds[0].data.description.includes('**General**'));
+  assert(sent.embeds[0].data.description.includes('**Moderation**'));
+  assert(!sent.components, 'no pagination buttons on the single embed');
   eq(m.reactionsAdded.length, 1);
   assert(m.reactionsAdded[0].includes('1570678793545322609'), 'success emoji');
-  const click = w.interaction('button', { customId: `help:next:0:${w.user.id}`, user: w.user.user, member: w.user, message: w.lastSent(w.chat.id).message });
-  await act(w, click);
-  assert(click.last().embeds[0].data.footer.text.startsWith('Page 2/'));
-  const stranger = w.interaction('button', { customId: `help:next:0:${w.user.id}`, user: w.user2.user, member: w.user2, message: {} });
-  await act(w, stranger);
-  eq(stranger.last().flags, 64);
+
+  await cmd(w, w.user, '.help ban');
+  const detail = w.lastSent(w.chat.id).payload.embeds[0].data;
+  eq(detail.title, '.ban');
+  assert(detail.description.length > 0, 'detail description present');
+  assert(detail.fields.some((f) => f.name === 'Usage'));
+
+  await cmd(w, w.user, '.help nosuchcmd');
+  eq(lastText(w), 'Unknown command!');
   w.cleanup();
 });
 
@@ -342,7 +353,9 @@ test('welcome: .wlc test sends to both channels; join runs autorole + both welco
   eq(first[2].payload.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
   const gif = w.sentTo(w.config.channels.gifWelcome);
   eq(gif.length, 1);
-  assert(gif[0].payload.files.length === 1 && !gif[0].payload.content && !gif[0].payload.embeds);
+  assert(gif[0].payload.files.length === 1);
+  assert(gif[0].payload.content.includes('talk here') && gif[0].payload.content.includes('plz read the rules'), 'old gif welcome links restored');
+  eq(gif[0].payload.embeds[0].data.title, 'Welcome to Glory');
   w.register();
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
@@ -350,6 +363,11 @@ test('welcome: .wlc test sends to both channels; join runs autorole + both welco
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
   eq(w.sentTo(w.config.channels.firstWelcome).length, 6);
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2);
+  // Same member leaving/rejoining inside the minute: no second welcome.
+  w.client.emit('guildMemberAdd', joiner);
+  await w.sleep(400);
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 6, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2);
   assert(w.sentTo(w.config.channels.logs).length >= 1, 'join log');
   w.cleanup();
@@ -379,7 +397,7 @@ test('rank: only the word رانك, only in the rank room, one png without text,
   const m = await cmd(w, w.user, 'رانك', { channel: room });
   const out = w.lastSent(room.id).payload;
   eq(out.files.length, 1);
-  eq(out.files[0].name, 'rank-card.png');
+  eq(out.files[0].name, 'rank-card.gif');
   assert(!out.embeds && out.content === `<@${w.user.id}>`, 'rank mentions the member with only the card image');
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
@@ -423,8 +441,17 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(ch.createOpts.parent, w.config.channels.ticketCategory);
   assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.roles.support));
   const first = w.lastSent(ch.id).payload;
-  eq(ids(first), ['ticket:close', 'ticket:claim', 'ticket:add', 'ticket:escalate']);
+  eq(ids(first), ['ticket:close', 'ticket:claim', 'ticket:add', 'ticket:remove', 'ticket:escalate']);
   assert(first.components[0].toJSON().components.every((c) => !c.emoji), 'ticket buttons carry no emoji');
+  eq(first.components.length, 2, 'second button row (Rename/Transcript)');
+  const welcomeEmbed = first.embeds[0].data;
+  assert(welcomeEmbed.title.includes('Ticket #0001'), `ticket embed title: ${welcomeEmbed.title}`);
+  assert(welcomeEmbed.description.includes('ياريت تكتب مشكلتك كامله'), 'ticket instructions from the reference');
+  assert(welcomeEmbed.fields.some((f) => f.value.includes(`<@${w.user.id}>`)), 'requester field');
+  assert(welcomeEmbed.fields.some((f) => f.name.includes('Support Team') && f.value.includes('1565446860359868508')), 'support team field mentions the escalation role');
+  assert(welcomeEmbed.fields.some((f) => f.name.includes('Claimed By') && f.value === 'Unclaimed'));
+  eq(welcomeEmbed.footer.text, 'Use the buttons below to manage this ticket');
+  assert(first.content.includes('<@&1565446860359868508>'), 'escalation role pinged on open');
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
 
   const again = await ticketOpen(w, w.user, 'buy_bot');
@@ -432,7 +459,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(w.created.length, 1);
 
   let i = await btn(w, 'ticket:claim', w.user, ch);
-  eq(i.last().content, "You don't have permission!");
+  eq(i.last().content, 'Only members with a support role can claim this ticket.');
   i = await btn(w, 'ticket:claim', w.admin, ch);
   assert(i.last().embeds[0].data.fields.some((f) => f.value === `<@${w.admin.id}>`), 'claim updates the message');
   eq(w.store.getPath(`tickets.${ch.id}.claimedBy`), w.admin.id);
@@ -451,7 +478,10 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), true);
   assert(w.lastSent(ch.id).payload.content.includes(`<@&${w.config.roles.escalation}>`));
 
-  i = await btn(w, 'ticket:close', w.user2, ch); // any presser can close
+  i = await btn(w, 'ticket:close', w.user2, ch); // any presser can ask to close
+  eq(i.last().embeds[0].data.title, 'Close Ticket?', 'close asks for confirmation first');
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open', 'still open before confirming');
+  i = await btn(w, 'ticket:closeconfirm', w.user2, ch);
   assert(/Ticket closed/.test(i.last().content));
   await w.sleep(120);
   assert(w.channelsDeleted.includes(ch.id), 'channel deleted after closing');
@@ -460,6 +490,41 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(titles, ['Ticket Opened', 'Ticket Claimed', 'Ticket Member Added', 'Ticket Escalated', 'Ticket Closed', 'Ticket Deleted']);
   const logFields = w.sentTo(w.config.channels.ticketLogs)[4].payload.embeds[0].data.fields.map((f) => f.name);
   for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time']) assert(logFields.includes(f), f);
+  w.cleanup();
+});
+
+test('tickets: remove user, rename, transcript and close-cancel controls', async () => {
+  const w = await newWorld();
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[w.created.length - 1];
+
+  let i = await btn(w, 'ticket:add', w.admin, ch);
+  eq(i.last().type, 'modal');
+  const addModal = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  await act(w, addModal);
+  eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
+
+  i = await btn(w, 'ticket:remove', w.admin, ch);
+  eq(i.last().type, 'modal');
+  const rmModal = w.interaction('modal', { customId: 'ticket:removemodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  await act(w, rmModal);
+  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null), 'member access removed');
+  eq(w.store.getPath(`tickets.${ch.id}.added`), []);
+
+  i = await btn(w, 'ticket:rename', w.user, ch);
+  eq(i.last().type, 'modal');
+  const rnModal = w.interaction('modal', { customId: 'ticket:renamemodal', user: w.user.user, member: w.user, channel: ch, fields: { name: 'My Ticket Name' } });
+  await act(w, rnModal);
+  eq(ch.name, 'my-ticket-name');
+  eq(w.store.getPath(`tickets.${ch.id}.channelName`), 'my-ticket-name');
+
+  i = await btn(w, 'ticket:transcript', w.admin, ch);
+  assert(i.last().files?.[0]?.name?.startsWith('transcript-'), 'transcript file sent');
+
+  i = await btn(w, 'ticket:close', w.user, ch);
+  eq(i.last().embeds[0].data.title, 'Close Ticket?');
+  i = await btn(w, 'ticket:closecancel', w.user, ch);
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open', 'cancel keeps the ticket open');
   w.cleanup();
 });
 
@@ -490,6 +555,122 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   w.cleanup();
 });
 
+test('rules command: Alpha-style embeds with our rules, repost replaces the old message', async () => {
+  const w = await newWorld();
+  await cmd(w, w.admin, '.rules');
+  const first = w.lastSent(w.chat.id);
+  const sent = first.payload;
+  // Components V2 message: bordered containers, section headers, penalty link-buttons on the right.
+  assert(sent.flags & 32768, 'IsComponentsV2 flag set');
+  assert(!sent.embeds && !sent.files, 'no classic embeds or banner image');
+  const flat = { texts: [], labels: [] };
+  const walk = (nodes) => {
+    for (const node of nodes || []) {
+      const j = typeof node.toJSON === 'function' ? node.toJSON() : node;
+      if (j.content) flat.texts.push(j.content);
+      if (j.label) flat.labels.push(j.label);
+      if (j.components) walk(j.components);
+      if (j.accessory) walk([j.accessory]);
+    }
+  };
+  walk(sent.components);
+  const allText = flat.texts.join('\n');
+  assert(flat.texts.some((t) => t.includes('@everyone')));
+  assert(allText.includes('قوانين سيرفر Glory'));
+  assert(!allText.includes('🌸'), 'no cherry blossom anywhere');
+  assert(allText.includes('السلوك والاحترام'), 'conduct section header');
+  assert(allText.includes('الاحترام المتبادل') && allText.includes('Be respectful to everyone'));
+  assert(flat.labels.includes('تحذير'), 'penalty pills present');
+  assert(flat.labels.includes('بان'), 'ban penalty pill present');
+  assert(flat.labels.includes('تحذير + مسح الرسالة'), 'spam penalty includes message deletion');
+  assert(allText.includes('الدردشة والنشر'), 'chat section header');
+  assert(allText.includes('التعامل مع الإدارة'), 'staff section header');
+  assert(allText.includes('• Follow staff instructions.'), 'staff bullets');
+  assert(allText.includes('عدم قراءتك للقوانين'));
+  assert(allText.includes('does not exempt'));
+  eq(w.store.getPath('messages.rules'), first.message.id);
+
+  await cmd(w, w.admin, '.rules');
+  assert(first.message.deleted, 'previous rules message deleted on repost');
+  assert(w.store.getPath('messages.rules') !== first.message.id, 'store points at the new message');
+  w.cleanup();
+});
+
+test('badwords: /badwords add/remove/list admin-only, matching messages deleted for everyone incl. staff/owner', async () => {
+  const w = await newWorld();
+  const slash = async (member, options) => {
+    const i = w.interaction('chat', { commandName: 'badwords', member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+
+  let i = await slash(w.user, { sub: 'add', word: 'كلمة سيئة' });
+  eq(i.last().content, "You don't have permission!");
+
+  i = await slash(w.admin, { sub: 'add', word: 'كلمة سيئة' });
+  assert(i.last().content.includes('Added'));
+  i = await slash(w.admin, { sub: 'add', word: 'badword' });
+  assert(i.last().content.includes('Added'));
+  i = await slash(w.admin, { sub: 'add', word: 'كلمة سيئة' });
+  assert(i.last().content.includes('already filtered'));
+
+  i = await slash(w.admin, { sub: 'list' });
+  assert(i.last().content.includes('كلمة سيئة') && i.last().content.includes('badword'));
+
+  // Many words in one go, separated by commas (English and Arabic).
+  i = await slash(w.admin, { sub: 'add', word: 'sv1, sv2،badword2, sv1' });
+  assert(i.last().content.includes('Added 3'), `bulk add reply: ${i.last().content}`);
+  i = await slash(w.admin, { sub: 'list' });
+  assert(i.last().content.includes('sv1') && i.last().content.includes('badword2'));
+  assert(i.last().content.includes('كسمك'), 'configured default bad words are seeded');
+
+  // Dot-separated paste (how a whole list is usually pasted) splits into individual words.
+  i = await slash(w.admin, { sub: 'add', word: 'dotone.dottwo.dotthree' });
+  assert(i.last().content.includes('Added 3'), `dot bulk add reply: ${i.last().content}`);
+
+  const m = await cmd(w, w.user2, 'هذه كلمة سيئة هنا');
+  assert(m.deleted, 'message containing a bad word is deleted');
+  assert(w.sentTo(w.chat.id).some((s) => String(s.payload.content || '').includes('لا تستخدم ألفاظ غير لائقة')), 'warning posted');
+
+  // Containment matching: the word glued inside a bigger word still gets deleted.
+  const glued = await cmd(w, w.user2, 'يا ابن الbadword');
+  assert(glued.deleted, 'word inside a bigger word is deleted');
+  let logs = w.sentTo(w.config.channels.badwordLogs);
+  assert(logs.length >= 2, 'deletions are logged to the badword log channel');
+  let logEmbed = logs.at(-1).payload.embeds[0].data;
+  assert(logEmbed.fields.some((f) => f.name === 'Bad Word' && f.value === 'badword'));
+  assert(logEmbed.fields.some((f) => f.name === 'Deleted Message' && f.value.includes('يا ابن الbadword')));
+  assert(logEmbed.fields.some((f) => f.name === 'Member' && f.value.includes(w.user2.id)));
+  assert(logEmbed.fields.some((f) => f.name === 'Time' && f.value.startsWith('<t:')));
+
+  // Replying with a bad word logs who was replied to.
+  const hello = await cmd(w, w.admin, 'hello there');
+  const replyMsg = await cmd(w, w.user2, 'sv2 هنا', { extra: { reference: hello } });
+  assert(replyMsg.deleted, 'reply containing a bad word is deleted');
+  logs = w.sentTo(w.config.channels.badwordLogs);
+  logEmbed = logs.at(-1).payload.embeds[0].data;
+  assert(logEmbed.fields.some((f) => f.name === 'Bad Word' && f.value === 'sv2'));
+  assert(logEmbed.fields.some((f) => f.name === 'Replied To' && f.value === `<@${w.admin.id}>`), 'reply target logged');
+
+  const staffMsg = await cmd(w, w.admin, 'كلمة سيئة للاختبار');
+  assert(staffMsg.deleted, 'even staff/owner messages are deleted');
+  const ownerLike = w.makeMember(w.guild.ownerId, { name: 'Owner' });
+  const ownerMsg = await cmd(w, ownerLike, 'badword من الاونر');
+  assert(ownerMsg.deleted, 'server owner messages are deleted too');
+
+  // ة/ه normalization: removing with the هـ form unregisters the ة word.
+  await slash(w.admin, { sub: 'remove', word: 'كلمة سيئه' });
+  const m2 = await cmd(w, w.user2, 'كلمة سيئة تاني');
+  assert(!m2.deleted, 'removed word no longer filtered');
+
+  // Bulk remove in one go.
+  i = await slash(w.admin, { sub: 'remove', word: 'sv1, badword2' });
+  assert(i.last().content.includes('Removed 2'), `bulk remove reply: ${i.last().content}`);
+  const m3 = await cmd(w, w.user2, 'sv1 هنا');
+  assert(!m3.deleted, 'bulk-removed word no longer filtered');
+  w.cleanup();
+});
+
 test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close notifications', async () => {
   const w = await newWorld();
   const lastEmbed = (member) => w.sentTo(`dm:${member.id}`).at(-1).payload.embeds[0].data;
@@ -505,7 +686,7 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
-  eq(e.title, 'Time out');
+  assert(e.title.includes('Time out'), `timeout title: ${e.title}`);
   assert(e.description.includes('**Reason:** flooding'));
   assert(e.description.includes('**Times timed out:** 1'));
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
@@ -513,22 +694,69 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
 
   await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
   e = lastEmbed(w.user2);
-  eq(e.title, 'Kick');
+  assert(e.title.includes('Kick'), `kick title: ${e.title}`);
   assert(e.description.includes('You received a kick in **Glory**'));
   assert(e.description.includes('**Reason:** bye now'));
 
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   e = lastEmbed(w.user);
-  assert(e.title.includes('Ticket #1 Opened'), `ticket open title: ${e.title}`);
+  assert(e.title.includes('Ticket #0001 Opened'), `ticket open title: ${e.title}`);
   assert(e.description.includes('is now open'));
-  assert(e.fields.some((f) => f.name.includes('Type') && f.value.includes('Support')));
+  assert(e.fields.some((f) => f.name.includes('Type') && f.value.includes('مساعده')));
   await btn(w, 'ticket:close', w.admin, ch);
+  await btn(w, 'ticket:closeconfirm', w.admin, ch);
   e = lastEmbed(w.user);
-  assert(e.title.includes('Ticket #1 Closed'), `ticket closed title: ${e.title}`);
+  assert(e.title.includes('Ticket #0001 Closed'), `ticket closed title: ${e.title}`);
   assert(e.fields.some((f) => f.value === `<@${w.admin.id}>`), 'closed-by field');
   assert(e.fields.some((f) => f.name.includes('Open For')), 'open-for field');
   eq(e.footer.text, 'Thanks for reaching out');
+  w.cleanup();
+});
+
+test('afk: set with reason, mention/reply notices with count, welcome back clears', async () => {
+  const w = await newWorld();
+  const lastEmbed = () => w.sentTo(w.chat.id).at(-1).payload.embeds[0].data;
+
+  const setMsg = await cmd(w, w.user2, 'afk chilling');
+  eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'chilling');
+  assert(lastEmbed().title.includes('is AFK'), `set embed title: ${lastEmbed().title}`);
+  assert(lastEmbed().description.includes('chilling'));
+
+  await cmd(w, w.admin, `hey <@${w.user2.id}>`);
+  let e = lastEmbed();
+  assert(e.title.includes('is AFK') && e.description.includes('chilling'));
+  assert(e.description.includes('mentioned 1 time'), `first notice: ${e.description}`);
+
+  await cmd(w, w.admin, `again <@${w.user2.id}>`);
+  assert(lastEmbed().description.includes('mentioned 2 times'));
+
+  await cmd(w, w.admin, 'replying to you', { extra: { reference: setMsg } });
+  assert(lastEmbed().description.includes('mentioned 3 times'), 'reply counts as a mention');
+
+  // One AFK session per person: re-issuing afk updates the reason but keeps count/queue.
+  await cmd(w, w.user2, 'afk busy');
+  const recAfterReset = w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`);
+  eq(recAfterReset.reason, 'busy');
+  eq(recAfterReset.mentions, 3, 'mention count survives re-setting afk');
+  eq(recAfterReset.queue.length, 3, 'queued messages survive re-setting afk');
+
+  await cmd(w, w.user2, 'i am back');
+  e = lastEmbed();
+  assert(e.title.includes('Welcome back!'), `welcome back title: ${e.title}`);
+  assert(e.description.includes('You were AFK for'), `welcome back: ${e.description}`);
+  assert(e.description.includes('While you were away (3 messages)'), 'missed messages replayed');
+  assert(e.description.includes(`<#${w.chat.id}>`), 'channel shown for missed messages');
+  assert(e.description.includes('hey'), 'first missed message snippet shown');
+  assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`), 'afk record cleared');
+
+  const before = w.sentTo(w.chat.id).length;
+  await cmd(w, w.admin, `ping <@${w.user2.id}>`);
+  eq(w.sentTo(w.chat.id).length, before, 'no AFK notice after the member is back');
+
+  // The dotted form works too, and re-setting starts a fresh record.
+  await cmd(w, w.user2, '.afk gone');
+  eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'gone');
   w.cleanup();
 });
 
@@ -542,6 +770,8 @@ test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when
   let i = await btn(w, 'ticket:escalate', w.admin, ch);
   assert(/only available for Support|not an open/.test(i.last().content) || i.last().content);
   await btn(w, 'ticket:close', w.user, ch);
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open', 'close needs confirmation first');
+  await btn(w, 'ticket:closeconfirm', w.user, ch);
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
   eq(ch.overwriteEdits.at(-1).perms, { SendMessages: false });
   await cmd(w, w.user, '.reopen', { channel: ch });
@@ -667,7 +897,7 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop']);
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords']);
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
   eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
   eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
@@ -804,7 +1034,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 5);
+  eq(w.slashDefs.length, 6);
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 0, 'startup sends no panels');

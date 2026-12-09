@@ -1,41 +1,114 @@
 'use strict';
 
 const { AttachmentBuilder, EmbedBuilder } = require('discord.js');
-const { drawCover, drawCircleImage, loadAvatar, renderGif } = require('../utils/draw');
+const { loadAvatar, renderGif } = require('../utils/draw');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 
-// Animated welcome GIF: wlc.png background, 512px avatar drawn at avatarSize bouncing vertically.
+// Old welcome GIF, restored as-is: the background and text stay fixed, only the
+// member avatar bounces vertically (with a soft static shadow under it).
 async function renderWelcomeGif(app, member, overrides = {}) {
   const cfg = { ...app.config.welcome, ...overrides };
-  const bg = await app.assets.loadImage(app.config.assets.welcomeBackground);
-  const avatar = await loadAvatar(app, member, cfg.avatarFetchSize, member.displayName);
-  const { width, height } = cfg;
-  return renderGif({ width, height, frames: cfg.frames, delay: cfg.delayMs, quality: cfg.quality }, (ctx, i) => {
-    if (bg) drawCover(ctx, bg, width, height);
-    else {
-      const g = ctx.createLinearGradient(0, 0, width, height);
-      g.addColorStop(0, '#1e1f22');
-      g.addColorStop(1, '#5865f2');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, width, height);
-    }
-    const dy = Math.sin((i / cfg.frames) * Math.PI * 2) * cfg.bounceAmplitude;
+  const bg = await app.assets.loadImage(app.config.assets.welcomeBackground) || await app.assets.loadImage('wlc.png');
+  if (!bg) throw new Error('welcome background unavailable');
+  const avatar = await loadAvatar(app, member, cfg.avatarFetchSize || 512, member.displayName);
+  const width = bg.width;
+  const height = bg.height;
+  const fontOf = (size, text, weight = '') => app.assets.font(size, text, weight);
+
+  const frames = Math.max(2, Number(cfg.frames) || 24);
+  const amplitude = Number(cfg.bounceAmplitude) || 16;
+  const size = Number(cfg.avatarSize) || 200;
+  const cx = Number(cfg.centerX) || Math.round(width * 0.74);
+  const cy = Number(cfg.centerY) || Math.round(height * 0.48);
+  const radius = size / 2;
+  const delay = Number(cfg.delayMs ?? cfg.frameDelayMs) || 70;
+  const displayName = member.displayName || member.user.username;
+
+  const fitTitleSize = (ctx, text, maxWidth, startSize) => {
+    let fitted = startSize;
+    do {
+      ctx.font = fontOf(fitted, text, 'bold');
+      if (ctx.measureText(text).width <= maxWidth) break;
+      fitted -= 2;
+    } while (fitted > 18);
+    return fitted;
+  };
+
+  return renderGif({ width, height, frames, delay, quality: cfg.quality || 10 }, (ctx, i) => {
+    const phase = (i / frames) * Math.PI * 2;
+    const offset = Math.round(amplitude * Math.sin(phase));
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(bg, 0, 0, width, height);
+
+    // Soft static shadow under the avatar makes the bounce readable.
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = '#000000';
     ctx.beginPath();
-    ctx.arc(cfg.centerX, cfg.centerY + dy, cfg.avatarSize / 2 + 5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
+    ctx.ellipse(cx, cy + radius + 12, radius * 0.66, 10, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawCircleImage(ctx, avatar, cfg.centerX, cfg.centerY + dy, cfg.avatarSize);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+
+    const titleY = Math.round(height * 0.44);
+
+    // Main title (fitted to the space left of the avatar).
+    const text = cfg.text || 'Welcome to Glory';
+    const maxTextWidth = Math.max(220, cx - radius - 76);
+    const titleSize = fitTitleSize(ctx, text, maxTextWidth, 56);
+    ctx.save();
+    ctx.font = fontOf(titleSize, text, 'bold');
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeText(text, 48, titleY);
     ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(0,0,0,0.6)';
-    ctx.shadowBlur = 8;
-    ctx.font = `44px "Awkward", sans-serif`;
-    ctx.fillText(cfg.text, cfg.centerX, height - 62);
-    ctx.font = `28px "ZainRounded", "Awkward", sans-serif`;
-    ctx.fillText(cfg.subtitle, cfg.centerX, height - 22);
-    ctx.shadowBlur = 0;
+    ctx.fillText(text, 48, titleY);
+    ctx.restore();
+
+    // Member name: Arabic font automatically when the name contains Arabic letters.
+    const isArabicName = /[\u0600-\u06FF]/.test(displayName);
+    ctx.save();
+    ctx.font = fontOf(27, displayName);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = isArabicName ? 'right' : 'left';
+    const nameX = isArabicName ? maxTextWidth + 48 : 50;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.strokeText(displayName, nameX, titleY + 46);
+    ctx.fillStyle = '#f2e8d5';
+    ctx.fillText(displayName, nameX, titleY + 46);
+    ctx.restore();
+
+    // Small label above the title.
+    const label = cfg.subtitle || 'Glory';
+    ctx.save();
+    ctx.font = fontOf(20, label);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fillText(label, 50, titleY - 44);
+    ctx.restore();
+
+    // Avatar (the only animated element) with a white ring.
+    const y = cy + offset;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, y, radius, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(avatar, cx - radius, y - radius, size, size);
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, y, radius + 2, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.restore();
   });
 }
 
@@ -49,9 +122,20 @@ async function fetchChannel(app, id) {
   }
 }
 
-// Sends both welcome flows: firstWelcome (mention+sticker, text, embed with gif) and gifWelcome (gif only).
+// Old flows, restored:
+// firstWelcome: mention+sticker, welcome text, then the GIF embed (title "Welcome to Glory").
+// gifWelcome: embed with the GIF plus "talk here / plz read the rules" links.
 async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
   if (!force && !app.settings.welcomeEnabled) return { skipped: true };
+  // Anti rejoin-spam: the same member is welcomed at most once per cooldown window
+  // (default 1 minute; config welcome.cooldownSeconds). The .wlc test command forces.
+  if (!force) {
+    const cooldownMs = (Number(app.config.welcome?.cooldownSeconds) || 60) * 1000;
+    const key = `welcomeCooldowns.${member.guild.id}.${member.id}`;
+    const last = Number(app.store.getPath(key, 0)) || 0;
+    if (last && Date.now() - last < cooldownMs) return { skipped: true, cooldown: true };
+    app.store.setPath(key, Date.now());
+  }
   const guild = member.guild;
   const first = await fetchChannel(app, app.settings.welcomeChannel('firstWelcome'));
   const second = await fetchChannel(app, app.settings.welcomeChannel('gifWelcome'));
@@ -70,36 +154,48 @@ async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
       await first.send({ content: mention, stickers: [app.config.sticker.welcome], allowedMentions: allowed });
     } catch (err) {
       warn('welcome', 'welcome sticker message failed; continuing', err);
-      try {
-        await first.send({ content: mention, allowedMentions: allowed });
-      } catch (err2) {
-        warn('welcome', 'welcome mention failed', err2);
-      }
     }
     try {
       const emoji = await resolveEmojiText(app.client, app.config.emojis.welcome, guild);
-      await first.send({ content: `Welcome to Glory ${mention} ${emoji}`.trim(), allowedMentions: allowed });
-      const payload = { allowedMentions: allowed };
-      const embed = new EmbedBuilder().setColor(0x2b2d31);
-      if (gifBuffer) {
-        embed.setImage('attachment://welcome.gif');
-        payload.files = [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })];
-      } else {
-        embed.setDescription(`Welcome to Glory ${mention}`);
-      }
-      payload.embeds = [embed];
-      await first.send(payload);
-      result.first = true;
+      await first.send({ content: `Welcome to Glory ${mention} ${emoji}`, allowedMentions: allowed });
     } catch (err) {
-      warn('welcome', 'firstWelcome messages failed', err);
+      warn('welcome', 'first welcome text failed', err);
+    }
+    if (gifBuffer) {
+      try {
+        const embed = new EmbedBuilder()
+          .setTitle('Welcome to Glory')
+          .setImage('attachment://welcome.gif')
+          .setColor(0x2b2d31);
+        await first.send({
+          embeds: [embed],
+          files: [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })],
+          allowedMentions: { parse: [] },
+        });
+        result.first = true;
+      } catch (err) {
+        warn('welcome', 'first welcome gif failed', err);
+      }
     }
   }
-  if (second && gifBuffer) {
+
+  if (second) {
     try {
-      await second.send({ files: [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })], allowedMentions: { parse: [] } });
+      const buffer = gifBuffer || (await renderWelcomeGif(app, member, gifOverrides));
+      const embed = new EmbedBuilder()
+        .setTitle('Welcome to Glory')
+        .setImage('attachment://welcome.gif')
+        .setColor(0x2b2d31);
+      const talkId = app.settings.welcomeChannel('firstWelcome') || '1560996836808855593';
+      await second.send({
+        content: `Welcome ${mention}\ntalk here <#${talkId}>\nplz read the rules <#1539365749418762311>`,
+        embeds: [embed],
+        files: [new AttachmentBuilder(buffer, { name: 'welcome.gif' })],
+        allowedMentions: allowed,
+      });
       result.gif = true;
     } catch (err) {
-      warn('welcome', 'gifWelcome message failed', err);
+      warn('welcome', 'gif welcome message failed', err);
     }
   }
   return result;

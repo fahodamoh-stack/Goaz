@@ -19,12 +19,12 @@ const { Cooldowns } = require('../src/utils/cooldown');
 const emojiUtil = require('../src/utils/emoji');
 const { handleRelay } = require('../src/systems/relay');
 const autoEmoji = require('../src/systems/autoEmoji');
-const { renderWelcomeGif } = require('../src/welcome/welcome');
+const { renderWelcomeGif, sendWelcome } = require('../src/welcome/welcome');
 const { barPalette, renderRankCard, buildRankMessage } = require('../src/systems/rankCard');
 const { ROUTES } = require('../src/logs/events');
 const { logModeration } = require('../src/moderation/moderation');
 const { ROUTE_KEYS } = require('../src/logs/logger');
-const { handleThreadCreate } = require('../src/systems/forum');
+const { handleThreadCreate, catchUpForumThanks } = require('../src/systems/forum');
 
 const config = loadConfig(ROOT);
 const math = makeMath(config.levelSystem);
@@ -277,7 +277,7 @@ test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async 
   w.cleanup();
 });
 
-test('level-up announcement: gif embed + Add *photo* at 10, three-field embed in order', async () => {
+test('level-up announcement: one composite gif embed (artwork + info panel) + Add *photo* at 10', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
@@ -285,24 +285,16 @@ test('level-up announcement: gif embed + Add *photo* at 10, three-field embed in
   rec.messages = levels.math.requiredMessages(10);
   await levels.applyLevelRewards(w.guild, w.user);
   const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
-  eq(gifMsgs.length, 3, 'gif + Add *photo* + info embed all land in the level room');
+  eq(gifMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
   const first = gifMsgs[0].payload;
-  eq(first.embeds[0].data.title, 'Level up');
-  eq(first.embeds[0].data.description, `Level 10\n<@${w.user.id}>`);
   eq(first.files[0].name, 'levelup.gif');
   eq(first.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
   eq(countGifFrames(first.files[0].attachment), w.config.levelUp.frames);
-  assert(first.content.includes(`<@${w.user.id}>`));
+  assert(first.content.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
   eq(gifMsgs[1].payload.content, 'Add *photo*');
-  eq(gifMsgs[2].payload.content, `<@${w.user.id}>`, 'info embed mentions only the leveling member');
-  eq(gifMsgs[2].payload.files[0].name, 'rank-card.png', 'info embed carries the sketch-style banner');
-  const e = gifMsgs[2].payload.embeds[0].data;
-  eq(e.image.url, 'attachment://rank-card.png');
-  eq(e.fields.map((f) => f.name), ['Level up', 'Rewards', 'Status']);
-  eq(e.fields[0].value, `Your Level Now: <@${w.user.id}>\nLevel: **10**`);
-  assert(e.fields[1].value.includes('Level Role:') && e.fields[1].value.includes('Bonus:') && e.fields[1].value.includes('Coins: +'));
-  assert(!e.fields[1].value.includes('MAX'));
-  assert(e.fields[2].value.includes('<@&1579916337663451216>'), 'level 10 -> Yellow status display');
+  const e = first.embeds[0].data;
+  eq(e.image.url, 'attachment://levelup.gif', 'the single announcement embed carries the composite animated gif on top');
+  assert(!e.title && !e.description && !e.fields, 'info lives inside the gif panel, not as embed fields');
   w.cleanup();
 });
 
@@ -315,9 +307,9 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   rec.messages = levels.math.requiredMessages(1);
   await levels.applyLevelRewards(w.guild, w.user);
   const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
-  assert(gifMsgs.some((m) => m.payload.embeds?.[0]?.data?.title === 'Level up'), 'gif announcement sent');
-  const embedMsg = gifMsgs.find((m) => m.payload.embeds?.[0]?.data?.fields?.[0]?.name === 'Level up');
-  assert(embedMsg, 'three-field embed announcement fell back to the gif room');
+  assert(gifMsgs.some((m) => m.payload.files?.[0]?.name === 'levelup.gif'), 'gif announcement sent');
+  const embedMsg = gifMsgs.find((m) => m.payload.files?.[0]?.name === 'levelup.gif');
+  assert(embedMsg, 'composite announcement fell back to the gif room');
   eq(embedMsg.payload.content, `<@${w.user.id}>`, 'fallback embed mentions only the member');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
@@ -345,10 +337,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   rec.messages = 140;
   w.app.coins.add(w.guild.id, w.user.id, 77);
   const card = await renderRankCard(w.app, w.user);
-  eq(detectImageType(card.buffer), 'png');
+  eq(detectImageType(card.buffer), 'gif');
   eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
   const msg = await buildRankMessage(w.app, w.user);
-  eq(msg.files[0].name, 'rank-card.png');
+  eq(msg.files[0].name, 'rank-card.gif');
   assert(!msg.embeds, 'image only, no embed/fields');
   eq(msg.content, `<@${w.user.id}>`, 'the rank message mentions the member');
   eq(msg.allowedMentions.users, [w.user.id]);
@@ -368,8 +360,84 @@ test('welcome: real animated GIF (24 frames, 70ms, infinite loop)', async () => 
   assert(gif.includes(Buffer.from('NETSCAPE2.0')), 'loop extension present');
   const idx = gif.indexOf(Buffer.from([0x21, 0xf9, 0x04]));
   eq(gif.readUInt16LE(idx + 4), 7, 'delay 70ms = 7 centiseconds');
-  eq(gif.readUInt16LE(6), 1090);
-  eq(gif.readUInt16LE(8), 396);
+  const bg = await w.app.assets.loadImage('wlc.png');
+  eq(gif.readUInt16LE(6), bg.width, 'canvas follows the background natural width (old layout)');
+  eq(gif.readUInt16LE(8), bg.height, 'canvas follows the background natural height');
+  w.cleanup();
+});
+
+test('welcome cooldown: same member welcomed once per minute, force (.wlc) bypasses', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const first = await sendWelcome(w.app, w.user);
+  assert(!first.skipped && first.first && first.gif, 'first welcome sends the embeds');
+  const second = await sendWelcome(w.app, w.user);
+  eq(second.skipped, true);
+  eq(second.cooldown, true, 'immediate rejoin is not welcomed again');
+  const forced = await sendWelcome(w.app, w.user, { force: true });
+  assert(!forced.skipped && forced.first, 'force bypasses the cooldown');
+  w.cleanup();
+});
+
+test('forum thanks: once per thread, owner from starter message, catch-up for offline posts', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const sent = [];
+  const thread = { id: 't1', parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  eq(await handleThreadCreate(w.app, thread), true);
+  eq(await handleThreadCreate(w.app, thread), false, 'second thanks for the same thread is suppressed');
+  eq(sent.length, 1);
+
+  // Owner resolved from the starter message when ownerId is missing.
+  const noOwner = {
+    id: 't9', parentId: w.config.channels.forumThanks, guild: w.guild, createdTimestamp: Date.now(),
+    fetchStarterMessage: async () => ({ author: { id: w.user2.id } }),
+    send: async (p) => sent.push(p),
+  };
+  eq(await handleThreadCreate(w.app, noOwner), true);
+  assert(sent.at(-1).content.includes(w.user2.id), 'thanks mentions the starter author');
+
+  // Catch-up on startup: recent unthanked posts get thanked, old ones do not, and it is idempotent.
+  const recent = { id: 't2', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now() - 3600e3, send: async (p) => sent.push(p) };
+  const old = { id: 't3', parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, createdTimestamp: Date.now() - 48 * 3600e3, send: async (p) => sent.push(p) };
+  w.ch('forumThanks').threads = { fetchActive: async () => ({ threads: new Map([['t2', recent], ['t3', old]]) }) };
+  eq(await catchUpForumThanks(w.app), 1, 'only the recent unthanked post gets thanks');
+  eq(await catchUpForumThanks(w.app), 0, 'catch-up does not repeat');
+  w.cleanup();
+});
+
+test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x2 XP in one embed', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const sent = [];
+  const thread = { id: 'tb1', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  eq(await handleThreadCreate(w.app, thread), true);
+  assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted to the poster');
+  const desc = sent[0].embeds[0].data.description;
+  assert(desc.startsWith('شكراً على البوست يا ملك'), 'thanks line first');
+  assert(desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented with a mention');
+  assert(desc.includes('بقيت تلفل أسرع'), 'x2 XP explained');
+  const fields = sent[0].embeds[0].data.fields;
+  eq(fields.map((f) => f.name), ['Level up', 'Rewards', 'Status']);
+  assert(fields[0].value.includes('**10**'), 'level raised to 10 shown');
+  assert(fields[1].value.includes('Coins: +5000'), '5000 coins reward line');
+  eq(w.app.levels.user(w.guild.id, w.user2.id).level, 10, 'stored level raised to 10');
+  eq(w.app.coins.balance(w.guild.id, w.user2.id), 6000, '5000 post coins + 1000 level rewards');
+
+  const thread2 = { ...thread, id: 'tb2' };
+  eq(await handleThreadCreate(w.app, thread2), true);
+  assert(sent[1].embeds[0].data.description.includes('اتفضل'), 'role line still shown for existing holders');
+  eq(w.app.coins.balance(w.guild.id, w.user2.id), 11000, 'another 5000 for the second post');
+  w.cleanup();
+});
+
+test('forum booster role doubles text XP', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  w.user.roles.cache.set(w.config.forum.boosterRoleId, { id: w.config.forum.boosterRoleId });
+  const m = w.say(w.user, w.chat, 'x');
+  await levels.handleText(m, 1_000_000);
+  eq(levels.user(w.guild.id, w.user.id).xp, 6, 'text XP doubled for booster role holders');
   w.cleanup();
 });
 
@@ -517,8 +585,9 @@ test('forum thanks embed for threads under the forum channel only', async () => 
   const sent = [];
   const thread = { parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, send: async (p) => sent.push(p) };
   eq(await handleThreadCreate(w.app, thread), true);
-  eq(sent[0].embeds[0].data.color, 0x2b2d31);
-  assert(sent[0].embeds[0].data.description.startsWith(`شكراً على البوست يا ملك <@${w.user.id}> <:`));
+  eq(sent[0].embeds[0].data.color, 0xffc817, 'embed border uses the Yellow tier color at level 10');
+  assert(sent[0].embeds[0].data.description.startsWith('شكراً على البوست يا ملك <:'));
+  assert(sent[0].embeds[0].data.description.includes(`<@${w.user.id}>`));
   assert(sent[0].content.includes(w.user.id));
   eq(await handleThreadCreate(w.app, { ...thread, parentId: '1' }), false);
   w.cleanup();

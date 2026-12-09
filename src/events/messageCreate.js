@@ -5,19 +5,27 @@ const { handleRelay } = require('../systems/relay');
 const { handleCommand } = require('../commands');
 const { buildRankMessage } = require('../systems/rankCard');
 const autoEmoji = require('../systems/autoEmoji');
+const { handleAfkSet, checkWelcomeBack, notifyAfkMentions } = require('../systems/afk');
+const { handleBadWordMessage } = require('../systems/badwords');
 const { warn } = require('../utils/errors');
 
 const RANK_WORD = 'رانك';
 
-// Order: relay -> rank -> commands -> text XP -> auto emoji.
+// Order: badwords -> relay -> afk set -> welcome back -> afk mentions -> rank -> commands -> text XP -> auto emoji.
 async function execute(app, message) {
   if (!message.guild || message.author?.bot || message.webhookId || message.system) return;
+
+  if (await handleBadWordMessage(app, message)) return; // filtered words: delete before anything relays/uses it
 
   const relay = await handleRelay(app, message);
   if (relay.inRelay) {
     // Relay room: no commands and no XP here (the reposted copy is the bot's anyway).
     return;
   }
+
+  if (await handleAfkSet(app, message)) return; // "afk <reason>" marks the author AFK
+  await checkWelcomeBack(app, message); // first message back clears AFK with a welcome embed
+  await notifyAfkMentions(app, message); // mentions/replies to AFK members get the AFK embed
 
   if ((message.content || '').trim() === RANK_WORD) {
     if (message.channelId !== app.settings.channel('rankRoom')) return; // ignored silently outside the rank room

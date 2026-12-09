@@ -2,20 +2,103 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
+const { hexToRgb } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 
-// Thanks the owner of every new post in the forum channel.
-async function handleThreadCreate(app, thread) {
-  if (!thread || thread.parentId !== app.settings.channel('forumThanks')) return false;
+const CATCH_UP_WINDOW_MS = 24 * 3600 * 1000;
+
+async function resolveOwnerId(thread) {
+  if (thread.ownerId) return thread.ownerId;
+  if (thread.member?.id) return thread.member.id;
   try {
-    let ownerId = thread.ownerId;
-    if (!ownerId && typeof thread.fetchOwner === 'function') ownerId = (await thread.fetchOwner())?.id;
+    if (typeof thread.fetchOwner === 'function') {
+      const owner = await thread.fetchOwner();
+      if (owner?.id) return owner.id;
+    }
+  } catch (_) { /* fall through */ }
+  try {
+    if (typeof thread.fetchStarterMessage === 'function') {
+      const starter = await thread.fetchStarterMessage();
+      if (starter?.author?.id) return starter.author.id;
+    }
+  } catch (_) { /* fall through */ }
+  return null;
+}
+
+// Grants the configured booster role to the post owner.
+// Returns 'granted' (newly added), 'already', 'failed', or 'none' (no member/role).
+async function grantBoosterRole(app, guild, member, ownerId) {
+  const roleId = app.config.forum?.boosterRoleId || app.config.roles?.boosterReward;
+  if (!roleId || !member) return 'none';
+  if (member.roles.cache.has(roleId)) return 'already';
+  try {
+    await member.roles.add(roleId, 'Forum post thanks');
+    console.log(`[forum] granted booster role ${roleId} to ${ownerId}`);
+    return 'granted';
+  } catch (err) {
+    warn('forum', `could not grant booster role ${roleId} to ${ownerId}`, err);
+    return 'failed';
+  }
+}
+
+// Thanks the owner of every new post in the forum channel (once per thread):
+// mentions them, hands them the booster role ("اتفضل @رول"), explains the ×2 XP
+// boost, pays 5000 coins for the post and raises them to level 10 — all spelled
+// out in one embed styled like the level-up announcement.
+async function handleThreadCreate(app, thread) {
+  if (!thread || String(thread.parentId) !== String(app.settings.channel('forumThanks'))) return false;
+  if (thread.id && app.store.getPath(`forumThanked.${thread.id}`)) return false;
+  try {
+    const ownerId = await resolveOwnerId(thread);
     if (!ownerId) return false;
-    const emoji = await resolveEmojiText(app.client, app.config.emojis.forumPostThanks, thread.guild);
+    const guild = thread.guild;
+    const boosterRoleId = app.config.forum?.boosterRoleId || app.config.roles?.boosterReward;
+    const member = guild?.members?.cache?.get(ownerId) || (await guild?.members.fetch(ownerId).catch(() => null));
+    const roleState = await grantBoosterRole(app, guild, member, ownerId);
+
+    // Post reward: 5000 coins every post, and raise the poster to at least level 10.
+    app.coins.add(guild.id, ownerId, 5000);
+    const rec = app.levels.user(guild.id, ownerId);
+    const beforeLevel = app.levels.math.levelFromMessages(rec.messages || 0);
+    let finalLevel = beforeLevel;
+    let raisedTo10 = false;
+    let levelResult = null;
+    if (beforeLevel < 10) {
+      rec.messages = Math.max(rec.messages || 0, app.levels.math.requiredMessages(10));
+      app.levels.save(guild.id, ownerId, rec);
+      if (member) levelResult = await app.levels.applyLevelRewards(guild, member);
+      finalLevel = levelResult?.level ?? app.levels.math.levelFromMessages(rec.messages);
+      raisedTo10 = finalLevel >= 10;
+    }
+
+    let emoji = await resolveEmojiText(app.client, app.config.emojis.forumPostThanks, thread.guild);
+    if (!emoji) emoji = await resolveEmojiText(app.client, app.config.emojis.sparkleHearts, thread.guild);
+    const coinsEmoji = await resolveEmojiText(app.client, app.config.emojis.coins, thread.guild);
+    const statusEmoji = await resolveEmojiText(app.client, app.config.emojis.statusIcon, thread.guild);
+    const tier = app.levels.math.statusTier(finalLevel);
+
+    const lines = [`شكراً على البوست يا ملك${emoji ? ` ${emoji}` : ''} <@${ownerId}>`];
+    if (roleState === 'granted' || roleState === 'already') {
+      lines.push(`اتفضل <@&${boosterRoleId}>`);
+      lines.push('بقيت تلفل أسرع! الـ XP بتاعك بقى ×2');
+    }
+
+    const rewardLines = [`Coins: +5000 ${coinsEmoji}`.trim()];
+    if (raisedTo10) rewardLines.push('Reached Level 10');
+    if (levelResult?.rewards?.levelRole) rewardLines.push(`Level Role: <@&${levelResult.rewards.levelRole}>`);
+    if (levelResult?.rewards?.bonus) rewardLines.push(`Bonus: <@&${app.settings.role('levelPermanent')}>`);
+
     const embed = new EmbedBuilder()
-      .setColor(app.config.forum.color)
-      .setDescription(`شكراً على البوست يا ملك <@${ownerId}> ${emoji}`.trim());
+      .setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
+      .setDescription(lines.join('\n'))
+      .addFields(
+        { name: 'Level up', value: `Your Level Now: <@${ownerId}>\nLevel: **${finalLevel}**`, inline: false },
+        { name: 'Rewards', value: rewardLines.join('\n'), inline: false },
+        { name: 'Status', value: `${statusEmoji} <@&${tier.roleId}>`.trim(), inline: false },
+      );
     await thread.send({ content: `<@${ownerId}>`, embeds: [embed], allowedMentions: { users: [ownerId] } });
+    if (thread.id) app.store.setPath(`forumThanked.${thread.id}`, Date.now());
+    console.log(`[forum] thanks sent to ${ownerId} in thread ${thread.id}`);
     return true;
   } catch (err) {
     warn('forum', 'could not send forum thanks', err);
@@ -23,4 +106,28 @@ async function handleThreadCreate(app, thread) {
   }
 }
 
-module.exports = { handleThreadCreate };
+// On startup, thank owners of posts created while the bot was offline (last 24h),
+// skipping anything already thanked so restarts never repeat a message.
+async function catchUpForumThanks(app) {
+  try {
+    const forumId = app.settings.channel('forumThanks');
+    if (!forumId) return 0;
+    const forum = app.client.channels.cache.get(forumId) || (await app.client.channels.fetch(forumId).catch(() => null));
+    if (!forum || typeof forum.threads?.fetchActive !== 'function') return 0;
+    const { threads } = await forum.threads.fetchActive();
+    const cutoff = Date.now() - CATCH_UP_WINDOW_MS;
+    let sent = 0;
+    for (const thread of threads.values()) {
+      if (!thread.createdTimestamp || thread.createdTimestamp < cutoff) continue;
+      if (app.store.getPath(`forumThanked.${thread.id}`)) continue;
+      if (await handleThreadCreate(app, thread)) sent += 1;
+    }
+    if (sent) console.log(`[forum] sent ${sent} belated thanks message(s) for posts made while offline`);
+    return sent;
+  } catch (err) {
+    warn('forum', 'catch-up thanks failed', err);
+    return 0;
+  }
+}
+
+module.exports = { handleThreadCreate, catchUpForumThanks };
