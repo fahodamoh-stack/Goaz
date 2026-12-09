@@ -1,17 +1,44 @@
 'use strict';
 
-const path = require('node:path');
+const fs = require('fs');
+const path = require('path');
 
-const root = path.resolve(__dirname, '..', '..');
-const config = require(path.join(root, 'config.json'));
+const SNOWFLAKE = /^\d{15,25}$/;
 
-function resolveAsset(relativePath) {
-  if (!relativePath) return null;
-  return path.isAbsolute(relativePath) ? relativePath : path.join(root, relativePath);
+function loadConfig(rootDir) {
+  const file = path.join(rootDir, 'config.json');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function isIdSet(value) {
-  return value && value !== '0' && /^\d{15,25}$/.test(String(value));
+function* walkIds(config) {
+  for (const [k, v] of Object.entries(config.channels || {})) yield [`channels.${k}`, v];
+  for (const [k, v] of Object.entries(config.roles || {})) yield [`roles.${k}`, v];
+  for (const [k, v] of Object.entries(config.emojis || {})) yield [`emojis.${k}`, v];
+  for (const [k, v] of Object.entries(config.sticker || {})) yield [`sticker.${k}`, v];
+  yield ['commandSuccessEmoji', config.commandSuccessEmoji];
+  yield ['buyBotId', config.buyBotId];
+  for (const [k, v] of Object.entries(config.ticketOptions || {})) yield [`ticketOptions.${k}.emoji`, v.emoji];
+  for (const [r, e] of Object.entries(config.reactionRoles || {})) {
+    yield [`reactionRoles.role.${r}`, r];
+    yield [`reactionRoles.emoji.${r}`, e];
+  }
+  for (const r of Object.keys(config.shop?.items || {})) yield [`shop.items.${r}`, r];
+  for (const [lv, r] of Object.entries(config.levelSystem?.levelRoles || {})) yield [`levelSystem.levelRoles.${lv}`, r];
+  for (const t of config.levelSystem?.statusTiers || []) yield [`levelSystem.statusTiers.${t.name}`, t.roleId];
+  for (const r of config.permissions?.roleManagerRoles || []) yield ['permissions.roleManagerRoles', r];
+  for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) yield [`permissions.${k}`, config.permissions?.[k]];
 }
 
-module.exports = { config, root, resolveAsset, isIdSet };
+// Returns a list of problems (empty = valid).
+function validateConfig(config) {
+  const problems = [];
+  for (const [label, id] of walkIds(config)) {
+    if (!SNOWFLAKE.test(String(id))) problems.push(`${label}: "${id}" is not a valid snowflake`);
+  }
+  if (config.guildId !== '0' && !SNOWFLAKE.test(String(config.guildId))) problems.push('guildId must be "0" or a snowflake');
+  if (typeof config.prefix !== 'string' || !config.prefix) problems.push('prefix is missing');
+  if (!config.levelSystem?.milestones?.length) problems.push('levelSystem.milestones is missing');
+  return problems;
+}
+
+module.exports = { loadConfig, validateConfig, SNOWFLAKE };

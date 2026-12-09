@@ -1,173 +1,49 @@
-﻿# Glory Discord Bot
+# Glory Bot
 
-بوت Discord كامل لسيرفر Glory مبني بـ **Node.js + discord.js v14**. جميع الأنظمة حقيقية وتعمل، والبيانات تُحفظ في ملف JSON داخل `data/` فلا تضيع بعد إعادة التشغيل.
+Single-server Discord bot (Node.js, discord.js v14, CommonJS): moderation, role tools, welcome GIFs,
+message relay, forum thanks, message-based levels with rank card, coins and shop, tickets, color reaction roles,
+24/7 voice presence and routed logs.
 
-## 1) التثبيت والتشغيل
-
-المتطلبات: **Node.js 18.17+** (يُفضّل 20 LTS).
+## Install & run
 
 ```bash
+cd glory-bot
 npm install
-copy .env.example .env      # على Windows
-# أو: cp .env.example .env  # على Linux
-# ضع التوكن داخل .env: DISCORD_TOKEN=your_bot_token
+cp .env.example .env      # then put your bot token in DISCORD_TOKEN (never commit it)
 npm start
 ```
 
-- لا يوجد أي توكن داخل الكود أو `config.json`. التوكن في `.env` فقط.
-- جميع الـ IDs موجودة في `config.json` (قنوات، رتب، ستكر، إيموجيات، إعدادات).
-- الصور والخطوط داخل `assets/`:
-  - `tic.png` — صورة لوحة التيكتات (تُرسل كما هي).
-  - `wlc.png` — خلفية ترحيب GIF.
-  - `Awkward.ttf` — خط النص الإنجليزي.
-  - `alfont_com_Zain-Rounded-mob.ttf` — الخط العربي عند الحاجة.
-- النسخ الأصلية للملفات ما زالت في جذر المشروع، والبوت يقرأ من `assets/`.
+Requirements: Node >= 18.17. The token is read only from `.env`; its shape (3 dot-separated parts, length >= 50)
+is validated before login and it is never printed.
 
-### إعدادات مهمة في `config.json`
-- `guildId` و`applicationId`: ضع معرف السيرفر والتطبيق إن أردت تسجيل أوامر السلاش فوراً داخل السيرفر. إذا تركتهما `"0"` فالبوت يكتشف السيرفر تلقائياً ويسجّل الأوامر فيه عند أول تشغيل.
-- `prefix`: البريفكس الافتراضي `.` ويمكن تغييره بالأمر `.setprefix`.
+## Scripts
 
-### في بوابة Discord Developer
-فعّل:
-- **Server Members Intent**
-- **Message Content Intent**
+| Script | What it does |
+| --- | --- |
+| `npm start` | Starts the bot (`node index.js`) |
+| `npm run check` | `node --check` on every JavaScript file + `config.json` validation |
+| `npm test` | Unit tests (`tests/run-tests.js`) then integration flows (`tests/integration-flows.js`) |
+| `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test |
 
-وامنح البوت صلاحيات (يفضّل Administrator للتجربة، أو بشكل محدد):
-View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis, View Audit Log (لمعرفة من قام بالطرد/الحظر), Manage Channels, Manage Roles, Manage Messages, Ban Members, Kick Members, Moderate Members.
+## Layout
 
-### الاستضافة
-- شغّل `npm start` مع Node.js 20.
-- يجب أن يكون مجلد `data/` على قرص دائم (Persistent Storage) حتى تبقى التيكتات والتحذيرات والإعدادات بعد إعادة تشغيل الاستضافة.
-- البوت يعيد الاتصال تلقائياً عند انقطاع Gateway، ويتعامل مع أخطاء الاتصال والـ process errors.
+- `index.js` – client, startup, graceful shutdown (flushes voice sessions and the database)
+- `config.json` – every ID and tunable. Overridable from the database (`settings.*`)
+- `src/database` – JSON `Store` (`data/milan-db.json`): `getPath/setPath`, `collection`, 250 ms debounce, atomic tmp+rename, `flush`
+- `src/commands` – prefix / no-prefix / mention-prefix text commands
+- `src/slash` – `/vc /add /level /emoji /shop` (registered in the discovered server only)
+- `src/systems` – levels, rank card, level-up GIF, coins, shop, relay, forum thanks, auto emoji
+- `src/tickets`, `src/reactionRoles`, `src/welcome`, `src/voice`, `src/logs`, `src/moderation`, `src/events`, `src/utils`
+- `scripts` – `check.js`, `diagnose.js`
+- `tests` – harness, in-memory Discord world (`tests/helpers`), unit and integration suites
 
-## 2) الأنظمة
+## Assets (`assets/`)
 
-### التيكتات
-- لوحة التيكتات: تُرسل `tic.png` كما هي + قائمة اختيار فقط فيها `Support` و`Buy Bot`، مع إيموجيات `1575883561393848462` و`1570690002839539742` بجانبهما، وبدون خيارات قديمة.
-- Support: روم باسم العضو، منشن للعضو ولرتبة الدعم، رسالة `Wait for support...` مع أزرار `Close / Claim / Add / Escalation`.
-- Buy Bot: منشن للعضو ولرتبة الشراء، نفس الرسالة مع أزرار `Close / Claim` فقط.
-- منع أكثر من تيكت مفتوح بنفس النوع للعضو نفسه.
-- `Claim`: staff فقط، ولا يستطيع أحد استلام تيكت مستلم إلا بإذن إدارة.
-- `Add`: مودال لإدخال User ID أو Username، ثم يضاف العضو للروم.
-- `Escalation`: للـ Support فقط، يمنشن الإدارة العليا.
-- `Close`: يمنع العضو من الكتابة؛ حذف الروم النهائي (`Delete`) للإدارة فقط.
-- `.reopen`: للأدمن فقط لإعادة فتح تيكت مغلق في نفس الروم، مع تسجيل `Ticket • Reopened`.
-- أزرار `Close / Claim / Add / Escalation` و`Delete` بدون إيموجيات.
-- كل العمليات تُسجّل في Ticket Logs ببيانات التيكت كاملة.
+Put these files in `assets/`; the bot verifies their real type by magic bytes (the extension is not trusted)
+and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `Awkward.ttf`, `bar.1.png`..`bar.4.png`,
+`lv1.gif`, `shp.gif`, `tic.png`, `wlc.png`. Run `npm run diagnose` to see which are available.
 
-### الترحيب
-1. ترحيب مستقل: منشن العضو + الستيكر `749054660769218631` + النص `ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴍɪʟᴀɴ`.
-2. GIF حقيقي متحرك (24 إطار، حلقة لا نهائية): `wlc.png` خلفية ثابتة، أفاتار العضو على اليمين بحركة Bounce سلسة، والنص `Welcome to Glory` بخط `Awkward.ttf`، والخط العربي يُستخدم تلقائياً عند وجود نص عربي. رسالة الـ GIF تمنشن العضو وتقول `talk here #1560996836808855593` و `plz read the rules #1539365749418762311`.
+## Notes
 
-### Reaction Roles
-الرسالة (كل رول في سطر لوحده، منشن للرول والـ إيموجي جنبه — بدون عنوان/نص):
-```
-❖│<@&role>˚₊⊹ <emoji>
-❖│<@&role>˚₊⊹ <emoji>
-❖│<@&role>˚₊⊹ <emoji>
-❖│<@&role>˚₊⊹ <emoji>
-❖│<@&role>˚₊⊹ <emoji>
-```
-خمسة رولات ألوان بالـ IDs الجديدة فقط (لا توجد IDs قديمة في هذا النظام):
-
-| الرول | الإيموجي |
-|---|---|
-| `1563110033372356754` | `1570689989384347689` |
-| `1563118956426960979` | `1570689977195433994` |
-| `1563110031870795860` | `1570689981142274169` |
-| `1563110027781472266` | `1570689991066132560` |
-| `1563119991644098664` | `1570692858208460860` |
-
-البوت يضيف الإيموجيات الخمسة تلقائياً للرسالة المحفوظة، ويحفظ Message ID في `data/Glory-db.json` فلا تنشأ رسالة جديدة عند كل restart. اختيار لون يزيل اللون القديم أولاً، ولا تُلمَس أي رولات أخرى غير هذه الخمسة. الرسالة تمنشن الرولات الخمسة فعلياً (`allowedMentions.roles`) مع الإيموجي المقابل لكل سطر.
-
-الإيموجيات مرفوعة كـ **Application Emojis** على البوت؛ يحملها تلقائياً عند كل تشغيل ويحلّها بالاسم الصحيح قبل إضافة الرياكشن أو بناء قائمة التيكت (بدون مشكلة `undefined:ID`). أمر `npm run diagnose` يفحص الآن إيموجيات التطبيق والسيرفر معاً.
-
-### اللوجات — خمس قنوات منفصلة (لا تُرسَل كل الأحداث في قناة واحدة)
-| القناة | الأحداث | التفاصيل |
-|---|---|---|
-| `1560996893499334697` | Member Joined / Member Left فقط | الاسم + ID + وقت الدخول/الخروج + صورة العضو عند الدخول |
-| `1560996901287891036` | Ban, Unban, Softban, Kick, Timeout, Timeout Removed, Warn, Unwarn, Clear Warnings, Clear Messages, Lock/Unlock, Slowmode, Hide/Show, Nickname, Role Add/Remove، وكل أوامر الإدارة | الإداري + ID، العضو + ID، الأمر، السبب، المدة، القناة، الوقت |
-| `1560996906686091284` | Message Deleted / Message Edited فقط | الكاتب + ID، المحتوى قبل/بعد، القناة، الوقت، المرفقات |
-| `1560996912256131132` | Channel/Category Created-Deleted-Updated, Role Created-Deleted-Updated, Permission Changes, Server Settings Updated, Emoji Created-Deleted, Webhook Created-Deleted | محاولة تحديد الإداري من Audit Logs؛ لا تُنسَب العملية لأحد إن لم يتأكد البوت |
-| `1560996917754859633` | Ticket Created / Claimed / User Added / Escalated / Closed / Reopened / Deleted | بيانات التيكت كاملة: النوع، الحالة، المالك، المستلم، الإسكاليشن، المستخدمون المضافون، أوقات الإنشاء/الإغلاق/إعادة الفتح |
-
-- الحدث يُكتب مرة واحدة فقط: أوامر البوت تُسجّل مباشرة، وحدث الـ Gateway المقابل يُتجاهل عبر ذاكرة منع التكرار.
-- أوامر الإدارة التي تُنفّذ من واجهة Discord تُحدَّد بواسطة Audit Logs مع مراعاة الصلاحيات وتوفر البيانات.
-- Webhook Created/Deleted تُراقَب من Audit Logs كل 60 ثانية لأن discord.js لا يوفّر حدثي create/delete للـ webhooks.
-- يمكن تغيير القنوات بالأمر `.logs main|moderation|deleted|edited|server|tickets #channel`.
-
-### الأوامر
-الأوامر العامة: `.help`، `.A` (Cooldown 10 ثوانٍ).
-
-أوامر الإدارة:
-`.ban`، `.unban`، `.كيك`، `.تايم`، `.انتايم`، `.وارن`، `.ورنات`، `.انوارن`، `.وارن كلو`، `.سوفت`، `.مسح`، `.ق`، `.ف`، `.سلو`، `.اخفي`، `.اظهر`، `.say`، `.embed`، `.رول`، `.نك`، `.reopen`.
-
-أوامر اللوحات (للأدمن):
-`.tct` يرسل لوحة التيكت في القناة الحالية، `.clr` يرسل لوحة Color Roles في القناة الحالية. كل أمر يحفظ الـ Message ID والقناة في `data/Glory-db.json` ويحذف اللوحة القديمة تلقائياً حتى ما تتكررش اللوحات بعد النقل.
-
-`.wlc` يرسل ترحيب تجريبي حقيقي لقناتي الولكم (الستيكر + النص + الـ GIF) باستخدام أدمن الأمر كعضو اختبار، ويرد برسالة توضح القنوات اللي اتبعت لها.
-
-أوامر الإعداد (لرتبة الإدارة المحددة فقط):
-`.setprefix`، `.autorole`، `.welcome`، `.logs`.
-
-أوامر السلاش:
-`/add emo word:... emoji:...`، `/remove emo`، `/reset emo`، `/listemo`.
-
-أي أمر يستهدف عضواً يدعم المنشن أو الرد على رسالة العضو، مثال:
-```
-.تايم          (رد على رسالة العضو => 10 دقائق)
-.تايم 30 دقيقة (رد على رسالة العضو => 30 دقيقة)
-.بان السبب     (رد على رسالة العضو => حظر بالسبب)
-```
-
-### رياكشن نجاح الأوامر
-عند تنفيذ أي أمر بنجاح يضيف البوت الإيموجي `1570678793545322609` **كرياكشن على رسالة الأمر الأصلية** مرة واحدة فقط، ثم يترك الرسالة ظاهرة **5 ثواني** (`commandDeleteMs` في `config.json`) قبل حذفها، عشان علامة الصح تتحقق فعلياً. الأوامر غير الصحيحة أو المرفوضة بالصلاحيات لا تحصل على الرياكشن ويتم حذف رسالتها فوراً. فشل إضافة الرياكشن (صلاحيات/إيموجي غير متاح) يُسجَّل ولا يوقف الأمر. الإيموجي قابل للضبط في `config.json` تحت `commandSuccessEmoji`.
-
-رسائل النظام: `Done!`، `You don't have permission!`، `Member not found!`، `Invalid command usage!`، `Unknown command!`.
-رسائل البوت ورسائل الأوامر تُحذف تلقائياً بعد ثوانٍ، والـ Cooldowns تمنع السبام.
-
-### الحماية
-- صلاحيات حقيقية: فحص Discord Permissions + رتبة الإدارة + Hierarchy قبل كل إجراء.
-
-## 3) التشخيص والاختبار
-
-```bash
-npm run diagnose  # فحص حي: القنوات، الصلاحيات، الرتب، الإيموجيات، الستيكر
-npm run check     # فحص صحة كل ملفات JavaScript
-npm test          # 10 اختبارات وحدة + 4 اختبارات تكامل بمحاكاة Discord
-```
-
-> `.env` هو المصدر الحاسم دائماً: البوت يقرأه مع `override: true`، لذلك لا يؤثر متغير قديم في بيئة Windows/PowerShell على التوكن.
-
-> **إيموجيات Reaction Roles:** يجب أن تكون الإيموجيات الأربعة متاحة للبوت (مضافة داخل سيرفر Glory أو البوت عضو في السيرفر الذي يملكها مع صلاحية Use External Emojis). إذا ظهر `UNAVAILABLE` في `npm run diagnose`، أضف الإيموجيات للسيرفر وحدّث الـ IDs في `config.json` ثم أعد التشغيل. حتى مع تعذّر إضافة الرياكشنات من البوت، منطق الرولات يعمل إذا تفاعل العضو يدوياً.
-> الستيكر `Wave` متاح عالمياً ويعمل بالإرسال حتى لو لم يظهر عبر `guild.stickers.fetch`.
-
-
-اختبارات الوحدة تغطي: الـ IDs والأصول، خيارات لوحة التيكت، أزرار التيكت، نص Reaction Roles، تحليل المدد، الروابط، الـ Cooldowns، حفظ JSON بعد إعادة الفتح، الإيموجي التلقائي، وتوليد GIF حقيقي (24 إطار / 70ms / loop=0).
-
-اختبارات التكامل تغطي: فتح Support وBuy Bot، Claim/Add/Escalation/Close/Delete، منع غير الإداري من الحذف، صلاحيات الأوامر وCooldown الأفاتار.
-
-> ملاحظة صادقة: الاختبارات المذكورة أعلاه تعمل بدون توكن. لا يمكن اختبار الأحداث الحية (دخول عضو، منشن حقيقي، إرسال رسائل Discord فعلي) إلا بعد تشغيل البوت بتوكنك داخل السيرفر؛ الكود يتعامل مع هذه الأحداث فعلياً ولا يحتوي على ردود وهمية.
-
-## 4) هيكل المشروع
-
-```
-index.js                  نقطة الدخول، الـ intents، إعادة الاتصال، معالجة الأخطاء
-config.json               كل الإعدادات والـ IDs
-.env.example              نموذج التوكن
-src/
-  commands/               أوامر البريفكس + منظّم الأوامر
-  events/                 أحداث Discord (رسائل، أعضاء، لوجات، تفاعلات، Gateway)
-  tickets/                لوحة التيكت وإدارة التيكتات
-  welcome/                الترحيب النصي ومولّد GIF
-  reactionRoles/          لوحة الرولات ومنطق الاختيار الواحد
-  logs/                   كتابة كل اللوجات
-  moderation/             منع السبام، منع الروابط، التحذيرات
-  utils/                  إعدادات، صلاحيات، Cooldowns، تحليل الأهداف، أدوات مساعدة
-  database/               تخزين JSON ذري مع حفظ مؤجل وآمن
-  slash/                  تسجيل أوامر السلاش والإيموجي التلقائي
-assets/                   الصور والخطوط
-data/                     تُبتكر تلقائياً: Glory-db.json (كل البيانات المحفوظة)
-tests/                    الاختبارات
-```
-
+- Panels (tickets, color roles) are only sent by `.tct` / `.clr`. Startup only updates a saved panel and never sends a new one.
+- Voice XP is enabled; its rate is `levelSystem.voiceXpPerMinute` in `config.json` (default 1, to be confirmed).

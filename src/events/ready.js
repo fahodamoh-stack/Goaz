@@ -1,49 +1,64 @@
 'use strict';
 
-const { ActivityType } = require('discord.js');
-const { config, isIdSet } = require('../utils/config');
-const { ensureTicketPanel } = require('../tickets/panel');
-const { ensureRolePanel } = require('../reactionRoles/roles');
-const { registerSlashCommands } = require('../slash/register');
-const { loadApplicationEmojis } = require('../utils/emojis');
-const { autoJoin } = require('../voice');
-const logger = require('../utils/logger');
+const { ActivityType, Events } = require('discord.js');
+const { loadApplicationEmojis } = require('../utils/emoji');
+const { registerSlash } = require('../slash');
+const { restoreTempBans } = require('../moderation/moderation');
+const { warn } = require('../utils/errors');
 
-module.exports = {
-  name: 'clientReady',
-  once: true,
-  execute: async (client) => {
-    logger.ok(`Logged in as ${client.user.tag}`);
-    const detectedGuild = client.guilds.cache.first()?.id;
-    client.guildId = isIdSet(config.guildId) ? config.guildId : (detectedGuild || null);
+// Discovers the single guild: config.guildId when set, otherwise the first guild.
+function discoverGuild(app) {
+  const { client, settings } = app;
+  const guild = (settings.guildId && client.guilds.cache.get(settings.guildId)) || client.guilds.cache.first();
+  if (guild) app._guildId = guild.id;
+  return guild || null;
+}
 
+// ready order: presence -> application emojis -> ticket panel -> color panel -> slash -> voice.
+async function execute(app) {
+  if (app.readyDone) {
+    console.log('[ready] already initialised; skipping duplicate startup');
+    return false;
+  }
+  app.readyDone = true;
+  const { client, config } = app;
+  const guild = discoverGuild(app);
+
+  try {
+    client.user.setPresence({ activities: [{ name: config.activity, type: ActivityType.Watching }], status: 'online' });
+  } catch (err) {
+    warn('ready', 'could not set presence', err);
+  }
+  await loadApplicationEmojis(client);
+  await app.tickets.refreshPanel();
+  await app.reactionRoles.refreshPanel();
+  if (guild) await app.shop.refreshPanel(guild);
+
+  if (guild) {
     try {
-      client.user.setActivity('Glory | .help', { type: ActivityType.Watching });
+      await registerSlash(app, guild);
     } catch (err) {
-      logger.debug(`Activity update failed: ${err.message}`);
+      warn('ready', 'slash registration failed', err);
     }
+    const removed = app.tickets.cleanup(guild);
+    if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
+    app.tickets.restoreExpiryTimers();
+    app.levels.seedVoice(client);
+  } else {
+    console.warn('[ready] the bot is not in any server; slash commands were not registered');
+  }
+  restoreTempBans(app);
 
-    try {
-      const count = await loadApplicationEmojis(client);
-      if (count) logger.ok(`Loaded ${count} application emoji(s).`);
-    } catch (err) {
-      logger.error(`Application emoji setup failed: ${err.message}`);
-    }
+  app.voice.seedDefault();
+  const target = app.settings.voiceChannel;
+  if (target) await app.voice.join(target);
+  app.voice.startWatchdog();
 
-    try {
-      await ensureTicketPanel(client);
-    } catch (err) {
-      logger.error(`Ticket panel setup failed: ${err.message}`);
-    }
+  const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);
+  if (typeof flusher.unref === 'function') flusher.unref();
+  app.timers.push(flusher);
+  console.log(`[ready] logged in as ${client.user.tag}`);
+  return true;
+}
 
-    try {
-      await ensureRolePanel(client);
-    } catch (err) {
-      logger.error(`Reaction role panel setup failed: ${err.message}`);
-    }
-
-    await registerSlashCommands(client, client.guildId);
-
-    try { await autoJoin(client); } catch (err) { logger.error(`Voice auto-join failed: ${err.message}`); }
-  },
-};
+module.exports = { name: Events.ClientReady, once: true, execute, discoverGuild };

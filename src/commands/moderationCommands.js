@@ -1,0 +1,257 @@
+'use strict';
+
+const { EmbedBuilder } = require('discord.js');
+const { quick, adminReply, success } = require('../utils/reply');
+const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time');
+const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
+const mod = require('../moderation/moderation');
+const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
+
+const cat = 'Moderation';
+const reasonOf = (args, from) => args.slice(from).join(' ') || 'No reason provided';
+const audit = (message, reason) => `${message.author.id}: ${reason}`.slice(0, 500);
+
+const ban = {
+  name: 'ban',
+  category: cat,
+  description: 'Ban a member (mention / reply / ID / name).',
+  usage: 'ban <member> [reason]',
+  userPerm: 'BanMembers',
+  botPerms: ['BanMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const t = await needTarget(ctx);
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const reason = reasonOf(args, t.consumed);
+    // DM first: a banned user may no longer be reachable through the guild.
+    await sendModerationDm(ctx.app, { guild: message.guild, user: t.user, kind: 'ban', reason });
+    try {
+      await message.guild.members.ban(t.user, { reason: audit(message, reason) });
+    } catch (err) {
+      return fail(message, err, 'Ban');
+    }
+    await finish(ctx, { text: `Banned <@${t.id}> — ${reason}`, target: t, command: 'ban', reason });
+  },
+};
+
+const unban = {
+  name: 'unban',
+  category: cat,
+  description: 'Unban a user by ID, mention or name.',
+  usage: 'unban <id|name> [reason]',
+  userPerm: 'BanMembers',
+  botPerms: ['BanMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    let id = null;
+    let consumed = 1;
+    const first = args[0] || '';
+    const m = first.match(/^<@!?(\d+)>$/) || first.match(/^(\d{15,20})$/);
+    if (m) id = m[1];
+    else if (first) {
+      const bans = await message.guild.bans.fetch().catch(() => null);
+      const found = bans && [...bans.values()].find((b) => b.user.username.toLowerCase() === first.toLowerCase() || b.user.tag?.toLowerCase() === first.toLowerCase());
+      if (found) id = found.user.id;
+    }
+    if (!id) return quick(message, 'Give the banned user ID, mention or name.');
+    const reason = reasonOf(args, consumed);
+    try {
+      await message.guild.bans.remove(id, audit(message, reason));
+    } catch (err) {
+      return fail(message, err, 'Unban');
+    }
+    await sendModerationDm(ctx.app, { guild: message.guild, user: { id }, kind: 'unban', reason });
+    await finish(ctx, { text: `Unbanned <@${id}>`, target: { id, user: { id } }, command: 'unban', reason });
+  },
+};
+
+const kick = {
+  name: 'كيك',
+  category: cat,
+  description: 'Kick a member.',
+  usage: 'كيك <member> [reason]',
+  userPerm: 'KickMembers',
+  botPerms: ['KickMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const t = await needTarget(ctx, { requireMember: true });
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const reason = reasonOf(args, t.consumed);
+    // DM first: a kicked user leaves the guild immediately.
+    await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'kick', reason });
+    try {
+      await t.member.kick(audit(message, reason));
+    } catch (err) {
+      return fail(message, err, 'Kick');
+    }
+    await finish(ctx, { text: `Kicked <@${t.id}> — ${reason}`, target: t, command: 'كيك', reason });
+  },
+};
+
+const timeout = {
+  name: 'تايم',
+  category: cat,
+  description: 'Timeout a member (default 10 minutes). Units: s/sec/ثانية, m/min/دقيقة, h/ساعة, d/يوم.',
+  usage: 'تايم <member> [10m] [reason]',
+  userPerm: 'ModerateMembers',
+  botPerms: ['ModerateMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const t = await needTarget(ctx, { requireMember: true });
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const rest = args.slice(t.consumed);
+    const { ms: given, consumed } = takeDuration(rest);
+    const ms = given || 10 * 60 * 1000;
+    if (ms > MAX_TIMEOUT_MS) return quick(message, 'The maximum timeout is 28 days.');
+    const reason = reasonOf(rest, consumed);
+    try {
+      await t.member.timeout(ms, audit(message, reason));
+    } catch (err) {
+      return fail(message, err, 'Timeout');
+    }
+    recordTimeout(ctx.app, message.guild.id, t.id);
+    await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'timeout', reason, durationMs: ms });
+    await finish(ctx, { text: `Timed out <@${t.id}> for ${formatDuration(ms)} — ${reason}`, target: t, command: 'تايم', reason, extra: `Duration: ${formatDuration(ms)}` });
+  },
+};
+
+const untimeout = {
+  name: 'انتايم',
+  category: cat,
+  description: 'Remove a member timeout.',
+  usage: 'انتايم <member>',
+  userPerm: 'ModerateMembers',
+  botPerms: ['ModerateMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const t = await needTarget(ctx, { requireMember: true });
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const reason = reasonOf(args, t.consumed);
+    try {
+      await t.member.timeout(null, audit(message, reason));
+    } catch (err) {
+      return fail(message, err, 'Untimeout');
+    }
+    await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'untimeout', reason });
+    await finish(ctx, { text: `Removed the timeout from <@${t.id}>`, target: t, command: 'انتايم', reason });
+  },
+};
+
+const warnCmd = {
+  name: 'وارن',
+  category: cat,
+  description: 'Warn a member.',
+  usage: 'وارن <member> [reason]',
+  userPerm: 'ModerateMembers',
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { app, message, args } = ctx;
+    const t = await needTarget(ctx, { requireMember: true });
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const reason = reasonOf(args, t.consumed);
+    const { total } = mod.addWarning(app, message.guild.id, t.id, message.author.id, reason);
+    await sendModerationDm(app, { guild: message.guild, member: t.member, kind: 'warn', reason, total });
+    await finish(ctx, { text: `Warned <@${t.id}> — ${reason} (total warnings: ${total})`, target: t, command: 'وارن', reason });
+  },
+};
+
+const warnings = {
+  name: 'ورنات',
+  category: cat,
+  description: "Show a member's warnings.",
+  usage: 'ورنات <member>',
+  userPerm: 'ModerateMembers',
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { app, message } = ctx;
+    const t = await needTarget(ctx);
+    if (!t) return;
+    const list = mod.warningsOf(app, message.guild.id, t.id);
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Warnings').setDescription(
+      list.length
+        ? list.slice(-20).map((w, i) => `**${i + 1}.** ${w.reason} — <@${w.moderatorId}> (<t:${Math.floor(w.at / 1000)}:R>)`).join('\n')
+        : `<@${t.id}> has no warnings.`,
+    );
+    const icon = guildIconUrl(message.guild);
+    if (icon) embed.setThumbnail(icon);
+    await adminReply(message, { embeds: [embed] });
+    await success(app, message);
+  },
+};
+
+const unwarn = {
+  name: 'انوارن',
+  category: cat,
+  description: 'Remove one warning (last one, or by number).',
+  usage: 'انوارن <member> [number]',
+  userPerm: 'ModerateMembers',
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { app, message, args } = ctx;
+    const t = await needTarget(ctx);
+    if (!t) return;
+    const n = Number(args[t.consumed]);
+    const removed = mod.removeWarning(app, message.guild.id, t.id, Number.isInteger(n) && n > 0 ? n : 0);
+    if (!removed) return quick(message, 'No such warning.');
+    await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'unwarn', reason: removed.reason, total: mod.warningsOf(app, message.guild.id, t.id).length });
+    await finish(ctx, { text: `Removed a warning from <@${t.id}>`, target: t, command: 'انوارن', reason: removed.reason });
+  },
+};
+
+const warnall = {
+  name: 'وارن كلو',
+  category: cat,
+  description: "Clear all of a member's warnings.",
+  usage: 'وارن كلو <member>',
+  userPerm: 'ModerateMembers',
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { app, message } = ctx;
+    const t = await needTarget(ctx);
+    if (!t) return;
+    const count = mod.clearWarnings(app, message.guild.id, t.id);
+    await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'warnall' });
+    await finish(ctx, { text: `Cleared ${count} warning(s) for <@${t.id}>`, target: t, command: 'وارن كلو', reason: `${count} warnings cleared` });
+  },
+};
+
+const softban = {
+  name: 'سوفت',
+  category: cat,
+  description: 'Softban: ban + delete 1 day of messages, then unban. With a duration it is a temporary ban.',
+  usage: 'سوفت <member> [duration] [reason]',
+  userPerm: 'BanMembers',
+  botPerms: ['BanMembers'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { app, message, args } = ctx;
+    const t = await needTarget(ctx);
+    if (!t || !(await guardHierarchy(ctx, t))) return;
+    const rest = args.slice(t.consumed);
+    const { ms, consumed } = takeDuration(rest);
+    const reason = reasonOf(rest, consumed);
+    // DM first: a softbanned user may no longer be reachable through the guild.
+    await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'softban', reason, durationMs: ms || undefined });
+    try {
+      await message.guild.members.ban(t.user, { reason: audit(message, `softban: ${reason}`), deleteMessageSeconds: 86400 });
+      if (ms) mod.trackTempBan(app, message.guild.id, t.id, Date.now() + ms);
+      else await message.guild.members.unban(t.id, 'Softban');
+    } catch (err) {
+      return fail(message, err, 'Softban');
+    }
+    await finish(ctx, {
+      text: ms ? `Temporarily banned <@${t.id}> for ${formatDuration(ms)} — ${reason}` : `Softbanned <@${t.id}> — ${reason}`,
+      target: t,
+      command: 'سوفت',
+      reason,
+      extra: ms ? `Duration: ${formatDuration(ms)}` : undefined,
+    });
+  },
+};
+
+module.exports = [ban, unban, kick, timeout, untimeout, warnCmd, warnings, unwarn, warnall, softban];

@@ -1,134 +1,211 @@
 'use strict';
 
-const fs = require('node:fs');
-const fsp = require('node:fs/promises');
-const path = require('node:path');
-const { root } = require('../utils/config');
-const logger = require('../utils/logger');
+const fs = require('fs');
+const path = require('path');
 
-const DATA_DIR = path.join(root, 'data');
-const DB_FILE = path.join(DATA_DIR, 'milan-db.json');
+const DEFAULT_DEBOUNCE_MS = 250;
 
-const DEFAULTS = {
-  settings: {
-    prefix: null,
-    autoroleId: null,
-    logChannels: {},
-    welcomeChannels: {},
-    welcomeEnabled: null,
-    voiceChannel: null,
-    levelSystem: {
-      enabled: true,
-      textXpPerMessage: 3,
-      textCooldownSeconds: 2,
-      voiceXpEnabled: false,
+function defaultData() {
+  return {
+    settings: {
+      prefix: null,
+      autoroleId: null,
+      logChannels: {},
+      welcomeChannels: {},
+      welcomeEnabled: true,
+      voiceChannel: null,
+      roleManagers: [],
+      levelSystem: {
+        enabled: true,
+        textXpPerMessage: 3,
+        textCooldownSeconds: 2,
+        voiceXpEnabled: true,
+      },
+      shop: {},
     },
-    shop: {},
-  },
-  tickets: {},
-  warnings: {},
-  autoEmoji: [],
-  messages: { ticketPanel: null, reactionRoles: null, shopPanel: null },
-  meta: {},
-  levels: {},
-  coins: {},
-  inventories: {},
-  shopItems: [],
-  colorsPanel: { messageId: null, channelId: null, roles: [] },
-};
+    tickets: {},
+    warnings: {},
+    autoEmoji: [],
+    messages: { ticketPanel: null, reactionRoles: null, shopPanel: null },
+    levels: {},
+    coins: {},
+    inventories: {},
+    shopItems: [],
+    colorsPanel: { messageId: null, channelId: null, roles: [] },
+    meta: {},
+  };
+}
 
-function clone(value) {
-  return JSON.parse(JSON.stringify(value));
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+// Fill missing keys from defaults without dropping any stored key.
+function mergeDefaults(target, defaults) {
+  for (const key of Object.keys(defaults)) {
+    if (!(key in target) || target[key] === undefined) {
+      target[key] = JSON.parse(JSON.stringify(defaults[key]));
+    } else if (isPlainObject(defaults[key]) && isPlainObject(target[key])) {
+      mergeDefaults(target[key], defaults[key]);
+    }
+  }
+  return target;
+}
+
+class Collection {
+  constructor(store, name) {
+    this.store = store;
+    this.name = name;
+  }
+  get data() {
+    if (!isPlainObject(this.store.data[this.name])) this.store.data[this.name] = {};
+    return this.store.data[this.name];
+  }
+  get(key) {
+    return this.data[key];
+  }
+  has(key) {
+    return Object.prototype.hasOwnProperty.call(this.data, key);
+  }
+  set(key, value) {
+    this.data[key] = value;
+    this.store.markDirty();
+    return value;
+  }
+  delete(key) {
+    const existed = this.has(key);
+    delete this.data[key];
+    if (existed) this.store.markDirty();
+    return existed;
+  }
+  all() {
+    return this.data;
+  }
+  keys() {
+    return Object.keys(this.data);
+  }
+  values() {
+    return Object.values(this.data);
+  }
+  entries() {
+    return Object.entries(this.data);
+  }
+  update(key, fn) {
+    const next = fn(this.data[key]);
+    this.set(key, next);
+    return next;
+  }
 }
 
 class Store {
-  constructor(file = DB_FILE) {
-    this.file = file;
-    this.data = clone(DEFAULTS);
-    this._timer = null;
-    this._writing = null;
+  constructor(filePath, options = {}) {
+    this.filePath = filePath;
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.timer = null;
+    this.dirty = false;
+    this.saveCount = 0;
+    this.data = defaultData();
+    this.load();
   }
 
-  async init() {
-    await fsp.mkdir(path.dirname(this.file), { recursive: true });
-    try {
-      const raw = await fsp.readFile(this.file, 'utf8');
-      const parsed = JSON.parse(raw);
-      for (const key of Object.keys(DEFAULTS)) {
-        if (parsed[key] === undefined) continue;
-        if (typeof parsed[key] === 'object' && parsed[key] !== null && !Array.isArray(parsed[key])) {
-          this.data[key] = { ...clone(DEFAULTS[key]), ...parsed[key] };
-        } else {
-          this.data[key] = parsed[key];
+  load() {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    let parsed = null;
+    if (fs.existsSync(this.filePath)) {
+      try {
+        parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+        if (!isPlainObject(parsed)) throw new Error('database root is not an object');
+      } catch (err) {
+        const backup = `${this.filePath}.corrupt-${Date.now()}`;
+        try {
+          fs.renameSync(this.filePath, backup);
+          console.warn(`[store] unreadable database moved to ${path.basename(backup)}: ${err.message}`);
+        } catch (renameErr) {
+          console.warn(`[store] could not back up unreadable database: ${renameErr.message}`);
         }
+        parsed = null;
       }
-      logger.ok(`Database loaded: ${path.relative(root, this.file)}`);
-    } catch (err) {
-      if (err.code !== 'ENOENT') logger.error('Failed to read database, starting with defaults:', err.message);
-      else logger.info('No database found, creating a new one.');
-      await this.save();
     }
-  }
-
-  collection(name) {
-    if (!this.data[name]) this.data[name] = Array.isArray(DEFAULTS[name]) ? [] : {};
-    return this.data[name];
+    this.data = mergeDefaults(parsed || {}, defaultData());
+    if (!parsed) this.save();
+    return this.data;
   }
 
   getPath(dotPath, fallback) {
-    const parts = String(dotPath).split('.');
-    let current = this.data;
-    for (const part of parts) {
-      if (current === undefined || current === null) return fallback;
-      current = current[part];
+    if (!dotPath) return this.data;
+    let cur = this.data;
+    for (const part of String(dotPath).split('.')) {
+      if (cur === null || typeof cur !== 'object' || !(part in cur)) return fallback;
+      cur = cur[part];
     }
-    return current === undefined ? fallback : current;
+    return cur === undefined ? fallback : cur;
   }
 
   setPath(dotPath, value) {
     const parts = String(dotPath).split('.');
-    let current = this.data;
+    let cur = this.data;
     for (let i = 0; i < parts.length - 1; i += 1) {
-      if (!current[parts[i]] || typeof current[parts[i]] !== 'object') current[parts[i]] = {};
-      current = current[parts[i]];
+      if (!isPlainObject(cur[parts[i]])) cur[parts[i]] = {};
+      cur = cur[parts[i]];
     }
-    current[parts[parts.length - 1]] = value;
-    this.scheduleSave();
+    cur[parts[parts.length - 1]] = value;
+    this.markDirty();
     return value;
   }
 
-  scheduleSave() {
-    if (this._timer) clearTimeout(this._timer);
-    this._timer = setTimeout(() => {
-      this._timer = null;
-      this.save().catch((err) => logger.error('Database save failed:', err.message));
-    }, 250);
+  deletePath(dotPath) {
+    const parts = String(dotPath).split('.');
+    let cur = this.data;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      if (!isPlainObject(cur[parts[i]])) return false;
+      cur = cur[parts[i]];
+    }
+    const existed = Object.prototype.hasOwnProperty.call(cur, parts[parts.length - 1]);
+    delete cur[parts[parts.length - 1]];
+    if (existed) this.markDirty();
+    return existed;
   }
 
-  async save() {
-    if (this._writing) await this._writing.catch(() => {});
-    const tmp = `${this.file}.tmp`;
-    this._writing = (async () => {
-      await fsp.mkdir(path.dirname(this.file), { recursive: true });
-      await fsp.writeFile(tmp, JSON.stringify(this.data, null, 2), 'utf8');
-      await fsp.rename(tmp, this.file);
-    })();
-    try {
-      await this._writing;
-    } finally {
-      this._writing = null;
-    }
+  collection(name) {
+    if (!(name in this.data)) this.data[name] = {};
+    return new Collection(this, name);
   }
 
-  async flush() {
-    if (this._timer) {
-      clearTimeout(this._timer);
-      this._timer = null;
+  markDirty() {
+    this.dirty = true;
+    if (this.timer) return; // debounce: one pending write covers every update made in the window
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      try {
+        this.save();
+      } catch (err) {
+        console.error(`[store] save failed: ${err.message}`);
+      }
+    }, this.debounceMs);
+    if (typeof this.timer.unref === 'function') this.timer.unref();
+  }
+
+  // Atomic: write a temp file in the same directory, then rename over the target.
+  save() {
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    const json = JSON.stringify(this.data, null, 2);
+    fs.writeFileSync(tmp, json, 'utf8');
+    fs.renameSync(tmp, this.filePath);
+    this.dirty = false;
+    this.saveCount += 1;
+  }
+
+  flush() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
     }
-    await this.save();
+    if (this.dirty) this.save();
+  }
+
+  close() {
+    this.flush();
   }
 }
 
-const db = new Store();
-
-module.exports = { db, Store, DEFAULTS, DB_FILE };
+module.exports = { Store, Collection, defaultData, mergeDefaults, DEFAULT_DEBOUNCE_MS };

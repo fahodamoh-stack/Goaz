@@ -1,10 +1,7 @@
-﻿node_modules/
+node_modules/
 .env
 .env.*
-data/*.json
-data/*.gif
-npm-debug.log*
-test-audio.*
-.DS_Store
-Thumbs.db
+!.env.example
+data/
+assets/shop/
 *.log

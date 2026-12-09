@@ -1,32 +1,35 @@
 'use strict';
 
-const { handleMessage } = require('../commands');
-const { reactToMessage } = require('../slash/autoEmoji');
-const { handleRelayMessage } = require('../systems/relay');
-const { handleRankMessage } = require('../systems/levels');
+const { Events } = require('discord.js');
+const { handleRelay } = require('../systems/relay');
+const { handleCommand } = require('../commands');
+const { buildRankMessage } = require('../systems/rankCard');
+const autoEmoji = require('../systems/autoEmoji');
+const { warn } = require('../utils/errors');
 
-module.exports = {
-  name: 'messageCreate',
-  execute: async (client, message) => {
-    if (!message.guild) return;
-    if (message.author.bot || message.webhookId) return;
+const RANK_WORD = 'رانك';
 
-    // Relay room: repost messages as bot (no normal commands there), per spec.
-    if (await handleRelayMessage(message, client)) return;
+// Order: relay -> rank -> commands -> text XP -> auto emoji.
+async function execute(app, message) {
+  if (!message.guild || message.author?.bot || message.webhookId || message.system) return;
 
-    // Rank command (literal "رانك") posts rank data in configured rank room.
-    if (await handleRankMessage(message, client)) return;
+  const relay = await handleRelay(app, message);
+  if (relay.inRelay) {
+    // Relay room: no commands and no XP here (the reposted copy is the bot's anyway).
+    return;
+  }
 
-    if (await handleMessage(message, client)) return;
+  if ((message.content || '').trim() === RANK_WORD) {
+    if (message.channelId !== app.settings.channel('rankRoom')) return; // ignored silently outside the rank room
+    const { card, fallback, ...payload } = await buildRankMessage(app, message.member);
+    await message.channel.send(payload);
+    return;
+  }
 
-    // Text XP/levels (configurable; voice XP disabled by config).
-    try {
-      const { handleTextXp } = require('../systems/levels');
-      await handleTextXp(message, client);
-    } catch (err) {
-      client.logger?.debug?.(`Text XP failed: ${err.message}`);
-    }
+  if (await handleCommand(app, message)) return; // handled commands earn no XP
 
-    await reactToMessage(message);
-  },
-};
+  await app.levels.handleText(message).catch((err) => warn('levels', 'text xp failed', err));
+  await autoEmoji.handleMessage(app, message);
+}
+
+module.exports = { name: Events.MessageCreate, execute, RANK_WORD };

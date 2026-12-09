@@ -1,40 +1,67 @@
 'use strict';
 
-const { config } = require('./config');
-const { db } = require('../database/store');
+const LOG_KEYS = ['logs', 'moderationLogs', 'deletedMessages', 'editedMessages', 'serverLogs', 'ticketLogs'];
+const WELCOME_KEYS = ['firstWelcome', 'gifWelcome'];
 
-function prefix() {
-  return db.getPath('settings.prefix') || config.prefix || '.';
-}
+// Resolves effective settings: DB overrides (settings.*) win over config.json defaults.
+class Settings {
+  constructor(config, store) {
+    this.config = config;
+    this.store = store;
+  }
 
-function logChannel(client, key) {
-  const id = db.getPath(`settings.logChannels.${key}`) || config.channels[key];
-  if (!id) return null;
-  return client.channels.cache.get(id) || null;
-}
+  get prefix() {
+    return this.store.getPath('settings.prefix') || this.config.prefix || '.';
+  }
 
-async function fetchChannel(client, id) {
-  if (!id) return null;
-  if (client.channels.cache.has(id)) return client.channels.cache.get(id);
-  try {
-    return await client.channels.fetch(id);
-  } catch {
-    return null;
+  get guildId() {
+    const id = this.config.guildId;
+    return id && id !== '0' ? id : null;
+  }
+
+  logChannel(key) {
+    return this.store.getPath(`settings.logChannels.${key}`) || this.config.channels[key] || null;
+  }
+
+  welcomeChannel(key) {
+    return this.store.getPath(`settings.welcomeChannels.${key}`) || this.config.channels[key] || null;
+  }
+
+  channel(key) {
+    if (LOG_KEYS.includes(key)) return this.logChannel(key);
+    if (WELCOME_KEYS.includes(key)) return this.welcomeChannel(key);
+    return this.store.getPath(`settings.channels.${key}`) || this.config.channels[key] || null;
+  }
+
+  role(key) {
+    return this.store.getPath(`settings.roles.${key}`) || this.config.roles[key] || null;
+  }
+
+  get autoroleId() {
+    return this.store.getPath('settings.autoroleId') || this.config.autoroleId || null;
+  }
+
+  get welcomeEnabled() {
+    const v = this.store.getPath('settings.welcomeEnabled');
+    if (typeof v === 'boolean') return v;
+    return this.config.welcome?.enabled !== false;
+  }
+
+  get voiceChannel() {
+    return this.store.getPath('settings.voiceChannel') || null;
+  }
+
+  get roleManagers() {
+    return this.store.getPath('settings.roleManagers', []);
+  }
+
+  get levelSystem() {
+    return { ...this.config.levelSystem, ...(this.store.getPath('settings.levelSystem') || {}) };
+  }
+
+  get shopSettings() {
+    return this.store.getPath('settings.shop', {}) || {};
   }
 }
 
-function welcomeChannel(client, kind) {
-  const fallback = kind === 'gif' ? config.channels.gifWelcome : config.channels.firstWelcome;
-  const id = db.getPath(`settings.welcomeChannels.${kind}`) || fallback;
-  if (!id) return null;
-  return client.channels.cache.get(id) || null;
-}
-
-function welcomeEnabled() {
-  const saved = db.getPath('settings.welcomeEnabled');
-  return saved === null ? true : Boolean(saved);
-}
-
-module.exports = {
-  prefix, logChannel, fetchChannel, welcomeChannel, welcomeEnabled,
-};
+module.exports = { Settings, LOG_KEYS, WELCOME_KEYS };

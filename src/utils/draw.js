@@ -1,0 +1,114 @@
+'use strict';
+
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const GIFEncoder = require('gif-encoder-2');
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawCircleImage(ctx, img, cx, cy, diameter) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, diameter / 2, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+  ctx.drawImage(img, cx - diameter / 2, cy - diameter / 2, diameter, diameter);
+  ctx.restore();
+}
+
+// Draws `img` covering the whole box (center crop).
+function drawCover(ctx, img, w, h) {
+  const scale = Math.max(w / img.width, h / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+function placeholderAvatar(size, label = '?') {
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#5865f2';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `${Math.floor(size / 2)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(label).slice(0, 1).toUpperCase(), size / 2, size / 2);
+  return canvas;
+}
+
+// Fetches an avatar (png) and decodes it by content. Falls back to a placeholder on any failure.
+async function loadAvatar(app, target, size, label) {
+  try {
+    const src = typeof target.displayAvatarURL === 'function' ? target : target.user;
+    const url = src.displayAvatarURL({ extension: 'png', size, forceStatic: true });
+    const buf = await app.fetchBuffer(url);
+    return await loadImage(buf);
+  } catch (err) {
+    console.warn(`[draw] avatar unavailable, using placeholder: ${err.message}`);
+    return placeholderAvatar(size, label);
+  }
+}
+
+// Renders `frames` frames via drawFrame(ctx, index) and returns a real animated GIF buffer (infinite loop).
+async function renderGif({ width, height, frames, delay, quality }, drawFrame) {
+  const encoder = new GIFEncoder(width, height, 'neuquant', false);
+  encoder.start();
+  encoder.setRepeat(0);
+  encoder.setDelay(delay);
+  encoder.setQuality(quality);
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  for (let i = 0; i < frames; i += 1) {
+    ctx.clearRect(0, 0, width, height);
+    await drawFrame(ctx, i);
+    encoder.addFrame(ctx);
+  }
+  encoder.finish();
+  return Buffer.from(encoder.out.getData());
+}
+
+// Counts frames in a GIF buffer (graphic control extension blocks).
+function countGifFrames(buf) {
+  let count = 0;
+  for (let i = 0; i < buf.length - 3; i += 1) {
+    if (buf[i] === 0x21 && buf[i + 1] === 0xf9 && buf[i + 2] === 0x04) count += 1;
+  }
+  return count;
+}
+
+function hexToRgb(hex) {
+  const m = String(hex).replace('#', '').match(/^([0-9a-f]{6})$/i);
+  if (!m) return [255, 255, 255];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function fitText(ctx, text, maxWidth) {
+  let t = String(text);
+  if (ctx.measureText(t).width <= maxWidth) return t;
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
+module.exports = {
+  createCanvas,
+  loadImage,
+  roundRectPath,
+  drawCircleImage,
+  drawCover,
+  placeholderAvatar,
+  loadAvatar,
+  renderGif,
+  countGifFrames,
+  hexToRgb,
+  fitText,
+};

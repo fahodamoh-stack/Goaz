@@ -1,0 +1,47 @@
+'use strict';
+
+const path = require('path');
+const { Settings } = require('./utils/settings');
+const { Assets } = require('./utils/assets');
+const { Cooldowns } = require('./utils/cooldown');
+const { Coins } = require('./systems/coins');
+const { Levels } = require('./systems/levels');
+const { LevelUp } = require('./systems/levelUp');
+const { Shop } = require('./systems/shop');
+const { Tickets } = require('./tickets/tickets');
+const { ReactionRoles } = require('./reactionRoles/reactionRoles');
+const { VoiceManager } = require('./voice/voice');
+const { Registry } = require('./commands');
+
+async function defaultFetchBuffer(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} while fetching ${new URL(url).hostname}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+// Wires every system into one container shared by commands, events and slash handlers.
+function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib }) {
+  const app = { client, config, store, rootDir, _guildId: null, readyDone: false, timers: [] };
+  Object.defineProperty(app, 'guildId', {
+    get() {
+      return app.settings.guildId || app._guildId;
+    },
+  });
+  app.settings = new Settings(config, store);
+  app.assets = new Assets(config, rootDir);
+  app.cooldowns = new Cooldowns();
+  app.fetchBuffer = fetchBuffer || defaultFetchBuffer;
+  app.ignoreDeleted = new Set();
+  app.coins = new Coins(store);
+  app.levels = new Levels(app);
+  app.levelUp = new LevelUp(app);
+  app.shop = new Shop(app);
+  app.shop.seedDefaults();
+  app.tickets = new Tickets(app);
+  app.reactionRoles = new ReactionRoles(app);
+  app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
+  app.registry = new Registry();
+  return app;
+}
+
+module.exports = { createApp, defaultFetchBuffer };

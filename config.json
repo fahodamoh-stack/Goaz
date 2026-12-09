@@ -1,8 +1,9 @@
 {
-  "guildId": "0",
-  "applicationId": "0",
   "prefix": ".",
-
+  "guildId": "0",
+  "commandSuccessEmoji": "1570678793545322609",
+  "buyBotId": "1563541870150164631",
+  "autoroleId": null,
   "channels": {
     "ticketPanel": "1560996880073363606",
     "ticketCategory": "1560996792202690680",
@@ -16,31 +17,22 @@
     "editedMessages": "1560996906686091284",
     "serverLogs": "1560996912256131132",
     "voice247": "1571189604155924542",
-
     "relay": "1560996806345629706",
     "forumThanks": "1560996820212256789",
     "levelUpGif": "1579791885881581598",
-    "levelUpEmbed": "1579914535022628955",
+    "levelUpEmbed": "1579791885881581598",
     "rankRoom": "1579929924712669416"
   },
-
   "roles": {
     "admin": "1563541870150164631",
-    "buyBot": "1563541870150164631",
     "support": "1563089554028634132",
     "escalation": "1565446860359868508",
-
     "levelManager": "1561045275643215992",
     "levelPermanent": "1563058044856696932",
     "level100": "1564951749985312808",
     "max": "1564951787004235858",
     "status100DisplayOnly": "1579916413336813598"
   },
-
-  "stickers": {
-    "welcome": "749054660769218631"
-  },
-
   "emojis": {
     "welcome": "1579914568870924338",
     "forumPostThanks": "1579914535022628955",
@@ -56,107 +48,144 @@
     "barPurple": "1579916413336813598",
     "shopRoles": "1579914554044059729"
   },
-
-  "levelSystem": {
-    "enabled": true,
-    "textXpPerMessage": 3,
-    "textCooldownSeconds": 2,
-    "voiceXpEnabled": false,
-    "rankCommand": "رانك",
-    "levelRoles": [
-      { "level": 1, "roleId": "1564951443696255167" },
-      { "level": 10, "roleId": "1564951504442490913" },
-      { "level": 25, "roleId": "1564951537627828284" },
-      { "level": 50, "roleId": "1564951646004453436" },
-      { "level": 75, "roleId": "1564951679819055115" },
-      { "level": 100, "roleId": "1564951749985312808" }
-    ],
-    "maxRoleId": "1564951787004235858",
-    "permanentRoleId": "1563058044856696932",
-    "messageMilestones": [
-      { "level": 1, "messages": 11 },
-      { "level": 10, "messages": 100 },
-      { "level": 25, "messages": 278 },
-      { "level": 50, "messages": 400 },
-      { "level": 75, "messages": 1111 },
-      { "level": 100, "messages": 1600 },
-      { "level": 101, "messages": 2844 }
-    ],
-    "coinRewards": [
-      { "minLevel": 1, "maxLevel": 25, "coins": 100 },
-      { "minLevel": 25, "maxLevel": 50, "coins": 250 },
-      { "minLevel": 50, "maxLevel": 75, "coins": 500 },
-      { "minLevel": 75, "maxLevel": 100, "coins": 1000 }
-    ],
-    "statusTiers": [
-      { "minLevel": 1, "maxLevel": 24, "roleId": "1579916337663451216" },
-      { "minLevel": 25, "maxLevel": 49, "roleId": "1579916266112811029" },
-      { "minLevel": 50, "maxLevel": 74, "roleId": "1579916011975610399" },
-      { "minLevel": 75, "maxLevel": 100, "roleId": "1579916413336813598" }
-    ]
+  "sticker": {
+    "welcome": "749054660769218631"
   },
-
+  "ticketOptions": {
+    "support": { "label": "Support", "emoji": "1575883561393848462" },
+    "buyBot": { "label": "Buy Bot", "emoji": "1570690002839539742" }
+  },
+  "tickets": {
+    "deleteOnClose": true,
+    "deleteDelaySeconds": 5,
+    "autoDeleteAfterHours": 4
+  },
+  "reactionRoles": {
+    "1563110033372356754": "1570689989384347689",
+    "1563118956426960979": "1570689977195433994",
+    "1563110031870795860": "1570689981142274169",
+    "1563110027781472266": "1570689991066132560",
+    "1563119991644098664": "1570692858208460860"
+  },
   "shop": {
-    "command": "shop",
-    "managerRoleId": "1561045275643215992",
-    "gif": "assets/shp.gif",
-    "items": [
-      { "roleId": "1566541164138594324", "price": 5000 },
-      { "roleId": "1565079697614704752", "price": 10000 },
-      { "roleId": "1565025879644446760", "price": 15000 },
-      { "roleId": "1565025877761196205", "price": 20000 },
-      { "roleId": "1565025873067909211", "price": 25000 }
-    ]
+    "items": {
+      "1566541164138594324": 5000,
+      "1565079697614704752": 10000,
+      "1565025879644446760": 15000,
+      "1565025877761196205": 20000,
+      "1565025873067909211": 25000
+    }
   },
-
-  "reactionRoles": [
-    { "roleId": "1563110033372356754", "emojiId": "1570689989384347689" },
-    { "roleId": "1563118956426960979", "emojiId": "1570689977195433994" },
-    { "roleId": "1563110031870795860", "emojiId": "1570689981142274169" },
-    { "roleId": "1563110027781472266", "emojiId": "1570689991066132560" },
-    { "roleId": "1563119991644098664", "emojiId": "1570692858208460860" }
-  ],
-
-  "reactionRoleMessage": {
-    "title": "Glory・REACTION ROLES",
-    "body": "Choose your roles below.",
-    "footer": "Glory・ROLE SELECTION"
+  "permissions": {
+    "roleManagerRoles": [
+      "1561045275643215992",
+      "1563541870150164631",
+      "1561044845269876736",
+      "1539363458145853590"
+    ],
+    "coinsManagerRole": "1561045275643215992",
+    "staffManagerRole": "1561045275643215992",
+    "shopManagerRole": "1561045275643215992"
   },
-
-  "commandSuccessEmoji": "1570678793545322609",
-
-  "welcome": {
-    "background": "assets/wlc.png",
-    "fonts": {
-      "english": "assets/Awkward.ttf",
-      "arabic": "assets/alfont_com_Zain-Rounded-mob.ttf"
-    },
-    "text": "Welcome to Glory",
-    "subtitle": "MILAN",
-    "avatarSize": 214,
-    "avatarCenterX": 545,
-    "avatarCenterY": 198,
-    "bounceAmplitude": 17,
-    "frames": 24,
-    "frameDelayMs": 70
-  },
-
-  "ticketPanel": {
-    "image": "assets/tic.png",
-    "options": [
-      { "label": "Support", "value": "support", "emoji": "1575883561393848462" },
-      { "label": "Buy Bot", "value": "buybot", "emoji": "1570690002839539742" }
-    ]
-  },
-
   "cooldowns": {
     "default": 3,
     "avatar": 10,
     "moderation": 2,
     "setup": 3
   },
-
-  "replyDeleteMs": 8000,
-  "commandDeleteMs": 5000,
-  "logLanguage": "en"
+  "levelSystem": {
+    "enabled": true,
+    "textXpPerMessage": 3,
+    "textCooldownSeconds": 2,
+    "voiceXpEnabled": true,
+    "voiceXpPerMinute": 1,
+    "maxLevel": 101,
+    "milestones": [
+      [1, 17],
+      [10, 150],
+      [25, 417],
+      [50, 600],
+      [75, 1667],
+      [100, 2400],
+      [101, 4266]
+    ],
+    "levelRoles": {
+      "1": "1564951443696255167",
+      "10": "1564951504442490913",
+      "25": "1564951537627828284",
+      "50": "1564951646004453436",
+      "75": "1564951679819055115",
+      "100": "1564951749985312808"
+    },
+    "permanentRoleLevel": 10,
+    "maxRoleLevel": 100,
+    "rewardTiers": [
+      { "min": 1, "max": 25, "coins": 100 },
+      { "min": 25, "max": 50, "coins": 250 },
+      { "min": 50, "max": 75, "coins": 500 },
+      { "min": 75, "max": 100, "coins": 1000 }
+    ],
+    "statusTiers": [
+      { "min": 1, "max": 24, "name": "Yellow", "color": "#ffc817", "barEmoji": "barYellow", "roleId": "1579916337663451216" },
+      { "min": 25, "max": 49, "name": "Green", "color": "#3ee939", "barEmoji": "barGreen", "roleId": "1579916266112811029" },
+      { "min": 50, "max": 74, "name": "Blue", "color": "#0b90fd", "barEmoji": "barBlue", "roleId": "1579916011975610399" },
+      { "min": 75, "max": 100, "name": "Purple", "color": "#ad24fd", "barEmoji": "barPurple", "roleId": "1579916413336813598" }
+    ],
+    "barBands": [
+      { "minPct": 1, "maxPct": 29, "file": "bar.1.png", "fallbackFill": [255, 200, 23] },
+      { "minPct": 30, "maxPct": 59, "file": "bar.2.png", "fallbackFill": [62, 233, 57] },
+      { "minPct": 60, "maxPct": 98, "file": "bar.3.png", "fallbackFill": [11, 144, 253] },
+      { "minPct": 99, "maxPct": 100, "file": "bar.4.png", "fallbackFill": [173, 36, 253] }
+    ],
+    "barTrackFallback": [43, 43, 43]
+  },
+  "welcome": {
+    "enabled": true,
+    "text": "Welcome to Glory",
+    "subtitle": "MILAN",
+    "width": 1090,
+    "height": 396,
+    "centerX": 545,
+    "centerY": 198,
+    "avatarSize": 214,
+    "avatarFetchSize": 512,
+    "bounceAmplitude": 17,
+    "frames": 24,
+    "delayMs": 70,
+    "quality": 10
+  },
+  "levelUp": {
+    "frames": 16,
+    "delayMs": 80,
+    "quality": 10,
+    "width": 800,
+    "height": 300,
+    "waveAmplitude": 10
+  },
+  "rankCard": {
+    "width": 1000,
+    "height": 520,
+    "background": "#2b2d31"
+  },
+  "voice": {
+    "watchdogMs": 30000,
+    "retryMs": 5000,
+    "joinTimeoutMs": 20000
+  },
+  "assets": {
+    "dir": "assets",
+    "fonts": {
+      "ZainRounded": "alfont_com_Zain-Rounded-mob.ttf",
+      "Awkward": "Awkward.ttf"
+    },
+    "bars": ["bar.1.png", "bar.2.png", "bar.3.png", "bar.4.png"],
+    "levelUpBackground": "lv1.gif",
+    "shopBanner": "shp.gif",
+    "ticketPanel": "tic.png",
+    "welcomeBackground": "wlc.png"
+  },
+  "forum": {
+    "color": 2829617
+  },
+  "activity": "Glory | .help"
 }

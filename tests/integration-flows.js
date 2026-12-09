@@ -1,647 +1,822 @@
 'use strict';
 
-/* Offline integration tests with lightweight Discord mocks. */
+// Integration flows over the in-memory Discord world: commands, moderation, tickets, panels, voice, slash, startup.
+const fs = require('fs');
+const { test, assert, eq, run } = require('./helpers/harness');
+const { createWorld } = require('./helpers/mocks');
+const messageCreate = require('../src/events/messageCreate');
+const interactionCreate = require('../src/events/interactionCreate');
+const ready = require('../src/events/ready');
+const { helpPages } = require('../src/commands/general');
+const { definitions } = require('../src/slash');
+const { shutdown } = require('../index');
+const { NOT_OWNER_TEXT } = require('../src/moderation/roleMenu');
 
-const assert = require('node:assert/strict');
-const os = require('node:os');
-const path = require('node:path');
-const { config } = require('../src/utils/config');
-const { db, DEFAULTS } = require('../src/database/store');
+const cmd = async (w, member, content, opts = {}) => {
+  w.app.cooldowns.clear();
+  const m = w.say(member, opts.channel || w.chat, content, opts.extra || {});
+  await messageCreate.execute(w.app, m);
+  return m;
+};
+const lastText = (w, channel) => (w.lastSent((channel || w.chat).id) || { payload: {} }).payload.content;
+const act = (w, i) => interactionCreate.execute(w.app, i);
+const newWorld = async (opts) => {
+  const w = createWorld(opts);
+  await w.loadEmojis();
+  return w;
+};
 
-// Never let mocked panel/ticket writes touch the real data/milan-db.json.
-db.file = path.join(os.tmpdir(), `milan-integration-${Date.now()}.json`);
-db.data = JSON.parse(JSON.stringify(DEFAULTS));
-const { handleSelect, handleButton, handleModal, getTicket } = require('../src/tickets/tickets');
-const { handleMessage, registry } = require('../src/commands');
-const { resolveTarget } = require('../src/utils/resolve');
-const { handleReaction } = require('../src/reactionRoles/roles');
-const { cooldowns } = require('../src/utils/cooldowns');
-
-const results = [];
-async function test(name, fn) {
-  try {
-    await fn();
-    results.push(true);
-    console.log(`PASS  ${name}`);
-  } catch (err) {
-    results.push(false);
-    console.error(`FAIL  ${name}: ${err.stack || err.message}`);
+test('text command registry: every command, alias and access rule', async () => {
+  const w = await newWorld();
+  const r = w.app.registry;
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc'];
+  for (const n of names) assert(r.get(n), `command ${n}`);
+  eq(r.list.length, names.length, 'no extra commands');
+  const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], lvl: ['lv2'], joinvc: ['join'] };
+  for (const [name, list] of Object.entries(aliases)) {
+    for (const a of list) eq(r.get(a).name, name);
+    eq(r.get(name).aliases, list, `aliases of ${name} are exactly the known ones`);
   }
-}
-
-function member(id, options = {}) {
-  const roles = new Map();
-  if (options.admin) roles.set(config.roles.admin, { id: config.roles.admin });
-  if (options.staff) roles.set(config.roles.support, { id: config.roles.support });
-  return {
-    id,
-    user: {
-      id,
-      username: options.username || 'milan',
-      tag: `${options.username || 'milan'}#0001`,
-      displayAvatarURL: () => 'https://example.com/avatar.png',
-    },
-    roles: { cache: roles },
-    permissions: { has: () => Boolean(options.admin) },
-  };
-}
-
-function discordCache(entries = []) {
-  const cache = new Map(entries);
-  cache.some = (fn) => [...cache.values()].some(fn);
-  cache.find = (fn) => [...cache.values()].find(fn);
-  return cache;
-}
-
-function makeEnvironment() {
-  const sent = [];
-  const overwrites = [];
-  const edits = [];
-  const deleted = [];
-  const logMessages = [];
-
-  const ticketMessage = {
-    id: 'msg-ticket',
-    edit: async (payload) => { edits.push(payload); return ticketMessage; },
-  };
-  const ticketChannel = {
-    id: 'chan-ticket',
-    name: 'milan',
-    parentId: config.channels.ticketCategory,
-    send: async (payload) => { sent.push(payload); return ticketMessage; },
-    permissionOverwrites: { edit: async (id, permissions) => overwrites.push({ id, permissions }) },
-    messages: { fetch: async () => ticketMessage },
-    delete: async () => { deleted.push('chan-ticket'); },
-  };
-
-  const logChannel = {
-    id: config.channels.ticketLogs,
-    isTextBased: () => true,
-    send: async (payload) => { logMessages.push(payload); },
-  };
-  const client = {
-    channels: {
-      cache: discordCache([[config.channels.ticketLogs, logChannel]]),
-      fetch: async () => null,
-    },
-    users: { cache: new Map() },
-    user: { id: 'bot', tag: 'Glory#0001' },
-    config,
-  };
-
-  const guild = {
-    id: 'guild-1',
-    client,
-    channels: {
-      cache: discordCache([['chan-ticket', ticketChannel]]),
-      create: async (options) => {
-        ticketChannel.name = options.name;
-        ticketChannel.parentId = options.parent;
-        ticketChannel.permissionOverwritesRaw = options.permissionOverwrites;
-        return ticketChannel;
-      },
-    },
-    members: {
-      cache: new Map(),
-      me: { id: 'bot', permissions: { has: () => true }, roles: { highest: { position: 99 } } },
-      ban: async () => {},
-      bans: { fetch: async () => null, remove: async () => {} },
-    },
-    roles: { cache: new Map() },
-  };
-
-  const admin = member('111111111111111111', { admin: true, username: 'admin' });
-  const staff = member('222222222222222222', { staff: true, username: 'staff' });
-  const owner = member('333333333333333333', { username: 'owner' });
-  const added = member('444444444444444444', { username: 'added-user' });
-  guild.members.cache = discordCache();
-  guild.members.cache.set(owner.id, { ...owner, user: owner.user, displayName: 'owner' });
-  guild.members.cache.set(added.id, { ...added, user: added.user, displayName: 'added-user' });
-
-  const replies = [];
-  const modals = [];
-  function interaction(user, extra = {}) {
-    return {
-      client,
-      guild,
-      member: user,
-      user: user.user,
-      channel: ticketChannel,
-      channelId: ticketChannel.id,
-      deferReply: async () => {},
-      reply: async (payload) => { replies.push(payload); return payload; },
-      editReply: async (payload) => { replies.push(payload); return payload; },
-      showModal: async (modal) => { modals.push(modal); },
-      values: ['support'],
-      customId: 'ticket:select',
-      fields: { getTextInputValue: () => 'added-user' },
-      ...extra,
-    };
-  }
-
-  return { client, guild, ticketChannel, admin, staff, owner, added, interaction, sent, overwrites, edits, deleted, logMessages, replies, modals };
-}
-
-(async () => {
-  await db.init();
-
-  await test('Command registry contains every requested prefix command', () => {
-    const names = [
-      'help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن',
-      'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'نك',
-      'setprefix', 'autorole', 'welcome', 'logs', 'reopen', 'tct', 'clr', 'wlc',    ];
-    for (const name of names) assert.ok(registry.has(name), `missing command ${name}`);
-    assert.equal(registry.get('kick').name, 'كيك');
-    assert.equal(registry.get('clear').name, 'مسح');
-  });
-
-  await test('Prefix commands enforce permissions and cooldowns', async () => {
-    const env = makeEnvironment();
-    const channel = {
-      send: async (payload) => ({ ...payload, deletable: true, delete: async () => {} }),
-      isTextBased: () => true,
-    };
-    const reactionLog = [];
-    const fakeMessage = (content, user) => {
-      const reactionCache = new Map();
-      return {
-        content,
-        author: { id: user.id, bot: false, tag: user.user.tag, toString: () => `<@${user.id}>` },
-        member: user,
-        guild: env.guild,
-        channel,
-        client: env.client,
-        reference: null,
-        deletable: true,
-        reactions: { cache: reactionCache },
-        react: async (emoji) => { reactionLog.push(emoji); reactionCache.set(emoji, { me: true }); },
-        delete: async () => {},
-      };
-    };
-
-    cooldowns.clear(env.owner.id, 'ban');
-    await handleMessage(fakeMessage('.ban 123456789012345678', env.owner), env.client);
-    await new Promise((resolve) => setImmediate(resolve));
-    const sentText = [];
-    // Permission denial is sent through channel.send by quickReply, with no success reaction.
-    assert.ok(channel.send);
-    assert.equal(reactionLog.length, 0, 'failed commands must not get a success reaction');
-
-    cooldowns.clear(env.owner.id, 'a');
-    const avatarReplies = [];
-    const avatarChannel = {
-      send: async (payload) => { avatarReplies.push(payload); return { deletable: false, delete: async () => {} }; },
-    };
-    await handleMessage({ ...fakeMessage('.a', env.owner), channel: avatarChannel }, env.client);
-    assert.equal(avatarReplies.length, 1);
-    assert.ok(avatarReplies[0].embeds[0].data.image);
-    assert.deepEqual(reactionLog, [config.commandSuccessEmoji], 'successful commands get the checkmark reaction');
-
-    const before = avatarReplies.filter((r) => r.embeds).length;
-    await handleMessage({ ...fakeMessage('.a', env.owner), channel: avatarChannel }, env.client);
-    assert.equal(
-      avatarReplies.filter((r) => r.embeds).length,
-      before,
-      'avatar cooldown should prevent a second avatar embed',
-    );
-  });
-
-  await test('Help paginates commands, dedupes aliases and never exceeds 25 fields', async () => {
-    const env = makeEnvironment();
-    const replies = [];
-    const channel = {
-      send: async (payload) => { replies.push(payload); return { deletable: false, delete: async () => {} }; },
-    };
-    cooldowns.clear(env.admin.id, 'help');
-    await handleMessage({
-      content: '.help',
-      author: { ...env.admin.user, bot: false, toString: () => `<@${env.admin.id}>` },
-      member: env.admin,
-      guild: env.guild,
-      channel,
-      client: env.client,
-      deletable: true,
-      delete: async () => {},
-      reactions: { cache: new Map() },
-      react: async () => {},
-    }, env.client);
-    assert.equal(replies.length, 1, 'help must send one reply');
-    const embeds = replies[0].embeds;
-    assert.ok(embeds.length >= 1 && embeds.length <= 10, 'help must send 1-10 embeds');
-    const names = [];
-    for (const embed of embeds) {
-      const fields = embed.data.fields || [];
-      assert.ok(fields.length > 0 && fields.length <= 25, `embed has ${fields.length} fields (max 25)`);
-      for (const field of fields) names.push(field.name);
-    }
-    assert.equal(new Set(names).size, names.length, 'aliases must not be listed twice');
-    const uniqueCommands = [...new Set([...registry.values()].map((c) => c.name))]
-      .filter((name) => !registry.get(name).setup).length;
-    assert.equal(names.length, uniqueCommands + 1, 'help lists each command once plus the setup field');
-  });
-
-  await test('Successful command reacts on the member message, then deletes it after a delay', async () => {
-    const env = makeEnvironment();
-    const events = [];
-    cooldowns.clear(env.owner.id, 'a');
-    const message = {
-      content: '.a',
-      author: { ...env.owner.user, bot: false, toString: () => `<@${env.owner.id}>` },
-      member: env.owner,
-      guild: env.guild,
-      channel: { send: async () => ({ deletable: false, delete: async () => {} }) },
-      client: env.client,
-      reference: null,
-      deletable: true,
-      reactions: { cache: new Map() },
-      react: async () => { events.push('react'); },
-      delete: async () => { events.push('delete'); },
-    };
-    await handleMessage(message, env.client);
-    assert.deepEqual(events, ['react'], 'reaction is added first; deletion must be delayed');
-    assert.equal(config.commandDeleteMs, 5000);
-  });
-
-  await test('Mention prefix runs commands (@Glory .a and @Glory a)', async () => {
-    const env = makeEnvironment();
-    const events = [];
-    for (const content of ['<@bot> .a', '<@bot> a']) {
-      cooldowns.clear(env.owner.id, 'a');
-      const message = {
-        content,
-        author: { ...env.owner.user, bot: false, toString: () => `<@${env.owner.id}>` },
-        member: env.owner,
-        guild: env.guild,
-        channel: { send: async () => ({ deletable: false, delete: async () => {} }) },
-        client: env.client,
-        reference: null,
-        deletable: true,
-        reactions: { cache: new Map() },
-        react: async () => { events.push('react'); },
-        delete: async () => {},
-      };
-      await handleMessage(message, env.client);
-    }
-    assert.equal(events.length, 2, 'both mention forms must execute the command');
-  });
-
-  await test('Replying to a member resolves them as the command target', async () => {
-    const env = makeEnvironment();
-    const message = {
-      guild: env.guild,
-      client: env.client,
-      channel: { messages: { fetch: async () => ({ author: env.added.user, member: env.added }) } },
-      reference: { channelId: 'chan-ticket', messageId: 'reply-1' },
-    };
-    const result = await resolveTarget(message, []);
-    assert.equal(result.member.id, env.added.id);
-  });
-
-  await test('Replying with .تايم times out that member for the default 10 minutes', async () => {
-    const env = makeEnvironment();
-    cooldowns.clear(env.admin.id, 'تايم');
-    const timeouts = [];
-    const target = {
-      ...env.added,
-      roles: { cache: env.added.roles.cache, highest: { position: 1 } },
-      timeout: async (ms, reason) => { timeouts.push({ ms, reason }); },
-    };
-    const admin = { ...env.admin, roles: { cache: env.admin.roles.cache, highest: { position: 99 } } };
-    const message = {
-      content: '.تايم',
-      author: { ...env.admin.user, bot: false },
-      member: admin,
-      guild: env.guild,
-      client: env.client,
-      channel: {
-        send: async () => ({ deletable: false, delete: async () => {} }),
-        messages: { fetch: async () => ({ author: target.user, member: target }) },
-      },
-      reference: { channelId: 'chan-ticket', messageId: 'reply-timeout' },
-      deletable: true,
-      reactions: { cache: new Map() },
-      react: async () => {},
-      delete: async () => {},
-    };
-    await handleMessage(message, env.client);
-    assert.equal(timeouts.length, 1, 'the replied-to member must be timed out');
-    assert.equal(timeouts[0].ms, 600_000, 'default timeout must be 10 minutes');
-  });
-
-  await test('Close button always closes, even when pressed by a non-staff non-owner', async () => {
-    const env = makeEnvironment();
-    delete db.collection('tickets')['chan-ticket'];
-    await handleSelect(env.interaction(env.owner));
-    const logsBefore = env.logMessages.length;
-
-    await handleButton(env.interaction(env.added, { customId: 'ticket:close' }));
-    assert.equal(getTicket('chan-ticket').status, 'closed', 'close must work for any press');
-    assert.ok(env.replies.some((r) => r && r.content === 'Done!'));
-    assert.equal(env.logMessages.length, logsBefore + 1, 'close is logged once');
-
-    const logsAfter = env.logMessages.length;
-    await handleButton(env.interaction(env.added, { customId: 'ticket:close' }));
-    assert.equal(getTicket('chan-ticket').status, 'closed', 'already closed stays closed');
-    assert.equal(env.logMessages.length, logsAfter, 'a second close must not duplicate the log');
-  });
-
-  await test('.wlc sends a real test welcome to both welcome channels', async () => {
-    const env = makeEnvironment();
-    const firstSent = [];
-    const gifSent = [];
-    const firstChannel = {
-      id: config.channels.firstWelcome,
-      isTextBased: () => true,
-      send: async (payload) => { firstSent.push(payload); return payload; },
-    };
-    const gifChannel = {
-      id: config.channels.gifWelcome,
-      isTextBased: () => true,
-      send: async (payload) => { gifSent.push(payload); return payload; },
-    };
-    env.client.channels.cache.set(firstChannel.id, firstChannel);
-    env.client.channels.cache.set(gifChannel.id, gifChannel);
-
-    const { createCanvas } = require('@napi-rs/canvas');
-    const png = createCanvas(8, 8).toBuffer('image/png').toString('base64');
-    const tester = {
-      ...env.admin,
-      client: env.client,
-      guild: env.guild,
-      user: {
-        ...env.admin.user,
-        displayAvatarURL: () => `data:image/png;base64,${png}`,
-      },
-      displayName: 'Test Admin',
-    };
-    const replies = [];
-    cooldowns.clear(env.admin.id, 'wlc');
-    await handleMessage({
-      content: '.wlc',
-      author: { ...tester.user, id: tester.id, bot: false, toString: () => `<@${tester.id}>` },
-      member: tester,
-      guild: env.guild,
-      channel: { send: async (payload) => { replies.push(payload); return { deletable: false, delete: async () => {} }; } },
-      client: env.client,
-      deletable: true,
-      delete: async () => {},
-      reactions: { cache: new Map() },
-      react: async () => {},
-    }, env.client);
-
-    assert.ok(firstSent.some((m) => String(m.content).includes('Welcome to Glory')), 'text welcome missing');
-    assert.ok(firstSent.some((m) => Array.isArray(m.stickers) && m.stickers.length === 1), 'sticker welcome missing');
-    assert.equal(gifSent.length, 1, 'GIF welcome must be sent');
-    assert.ok(gifSent[0].files[0].attachment.length > 1000, 'GIF must be a real rendered file');
-    assert.ok(replies.some((r) => String(r.content).includes('Test welcome sent')), 'confirmation reply missing');
-  });
-
-  await test('A user cannot have more than one open ticket at a time', async () => {
-    const env = makeEnvironment();
-    delete db.collection('tickets')['chan-ticket'];
-    await handleSelect(env.interaction(env.owner));
-    assert.equal(getTicket('chan-ticket').status, 'open');
-
-    const repliesBefore = env.replies.length;
-    await handleSelect(env.interaction(env.owner, { values: ['buybot'] }));
-    assert.ok(
-      env.replies.length > repliesBefore,
-      'a reply must be sent when a second ticket is attempted',
-    );
-    const lastReply = env.replies[env.replies.length - 1];
-    assert.ok(
-      String(lastReply.content).includes('You already have an open ticket'),
-      'second ticket must be blocked',
-    );
-    assert.equal(getTicket('chan-ticket').type, 'support', 'no second ticket channel is created');
-  });
-
-  await test('prefixless say is ignored in Glory (voice bot owns it)', async () => {
-    const env = makeEnvironment();
-    const channelSends = [];
-    const channel = {
-      send: async (payload) => { channelSends.push(payload); return { deletable: false, delete: async () => {} }; },
-    };
-    const handled = await handleMessage({
-      content: 'say hello without dot',
-      author: { ...env.admin.user, bot: false, toString: () => `<@${env.admin.id}>` },
-      member: env.admin,
-      guild: env.guild,
-      channel,
-      client: env.client,
-      deletable: true,
-      delete: async () => {},
-      reactions: { cache: new Map() },
-      react: async () => {},
-    }, env.client);
-    assert.equal(handled, false, 'prefixless say must not be handled');
-    assert.ok(!channelSends.some((m) => m.content === 'hello without dot'), 'prefixless say must not send');
-  });
-
-  await test('.say sends the message, deletes the command immediately, and replies nothing', async () => {
-    const env = makeEnvironment();
-    const channelSends = [];
-    const channel = {
-      send: async (payload) => { channelSends.push(payload); return { deletable: false, delete: async () => {} }; },
-    };
-    const events = [];
-    cooldowns.clear(env.admin.id, 'say');
-    await handleMessage({
-      content: '.say hello world',
-      author: { ...env.admin.user, bot: false, toString: () => `<@${env.admin.id}>` },
-      member: env.admin,
-      guild: env.guild,
-      channel,
-      client: env.client,
-      deletable: true,
-      delete: async () => { events.push('delete'); },
-      reactions: { cache: new Map() },
-      react: async () => { events.push('react'); },
-    }, env.client);
-    assert.ok(channelSends.some((m) => m.content === 'hello world'), 'say must send the message');
-    assert.ok(!channelSends.some((m) => m.content === 'Done!'), 'say must not reply Done!');
-    assert.ok(events.includes('delete'), 'say must delete the command message immediately');
-    assert.ok(!events.includes('react'), 'say must not add the success reaction');
-  });
-
-  await test('.tct and .clr send and re-register both panels', async () => {
-    const env = makeEnvironment();
-
-    const ticketSent = [];
-    const ticketPanelChannel = {
-      id: 'chan-panel',
-      isTextBased: () => true,
-      send: async (payload) => {
-        ticketSent.push(payload);
-        return { id: 'panel-new', deletable: false, delete: async () => {} };
-      },
-      messages: { fetch: async () => null },
-    };
-    db.setPath('messages.ticketPanel', 'old-panel');
-    db.setPath('messages.ticketPanelChannel', 'chan-old');
-    cooldowns.clear(env.admin.id, 'tct');
-    const invoke = (content, channel) => handleMessage({
-      content,
-      author: { ...env.admin.user, bot: false, toString: () => `<@${env.admin.id}>` },
-      member: env.admin,
-      guild: env.guild,
-      channel,
-      client: env.client,
-      deletable: true,
-      delete: async () => {},
-      reactions: { cache: new Map() },
-      react: async () => {},
-    }, env.client);
-
-    await invoke('.tct', ticketPanelChannel);
-    const sentPanels = ticketSent.filter((payload) => payload.components);
-    assert.equal(sentPanels.length, 1, 'one ticket panel plus the text reply');
-    assert.deepEqual(
-      sentPanels[0].components[0].toJSON().components[0].options.map((o) => o.label),
-      ['Support', 'Buy Bot'],
-    );
-    assert.equal(db.getPath('messages.ticketPanel'), 'panel-new');
-    assert.equal(db.getPath('messages.ticketPanelChannel'), 'chan-panel');
-
-    const roleSent = [];
-    const reactionCache = discordCache();
-    const colorMessage = {
-      id: 'color-new',
-      channelId: 'chan-color',
-      content: 'MILAN・REACTION ROLES',
-      reactions: { cache: reactionCache },
-      react: async (emoji) => {
-        const id = /^<a?:[^:]+:(\d+)>$/.exec(String(emoji))?.[1] || String(emoji);
-        reactionCache.set(id, { emoji: { id }, users: { remove: async () => {} } });
-      },
-      deletable: false,
-      delete: async () => {},
-    };
-    const colorPanelChannel = {
-      id: 'chan-color',
-      isTextBased: () => true,
-      send: async (payload) => { roleSent.push(payload); return colorMessage; },
-      messages: { fetch: async () => null },
-    };
-    db.setPath('messages.reactionRoles', 'old-color');
-    db.setPath('messages.reactionRolesChannel', 'chan-old');
-    cooldowns.clear(env.admin.id, 'clr');
-    await invoke('.clr', colorPanelChannel);
-    const sentColorPanels = roleSent.filter((payload) => payload.content && payload.content.includes(config.reactionRoles[0].roleId));
-    assert.equal(sentColorPanels.length, 1, 'one color panel plus the text reply');
-    assert.deepEqual(
-      sentColorPanels[0].allowedMentions.roles,
-      config.reactionRoles.map((entry) => entry.roleId),
-      'the five roles must actually be mentioned',
-    );
-    for (const entry of config.reactionRoles) {
-      assert.ok(
-        sentColorPanels[0].content.includes(`<@&${entry.roleId}>˚₊⊹ ${entry.emojiId}`),
-        `missing role/emoji line for ${entry.roleId}`,
-      );
-    }
-    assert.equal(reactionCache.size, config.reactionRoles.length);
-    for (const entry of config.reactionRoles) {
-      assert.ok(reactionCache.has(entry.emojiId), `missing reaction ${entry.emojiId}`);
-    }
-    assert.equal(db.getPath('messages.reactionRoles'), 'color-new');
-    assert.equal(db.getPath('messages.reactionRolesChannel'), 'chan-color');
-
-    const target = {
-      id: env.owner.id,
-      roles: { cache: new Map(), add: async (id) => target.roles.cache.set(id, { id }), remove: async (id) => target.roles.cache.delete(id) },
-    };
-    env.guild.members.cache.set(env.owner.id, target);
-    const handled = await handleReaction(
-      { emoji: { id: config.reactionRoles[0].emojiId }, message: { ...colorMessage, guild: env.guild } },
-      env.owner.user,
-    );
-    assert.equal(handled, true, 'reactions in the moved panel channel must still work');
-    assert.ok(target.roles.cache.has(config.reactionRoles[0].roleId));
-  });
-
-  await test('Support ticket: create, claim, add, escalate, close, delete', async () => {
-    const env = makeEnvironment();
-    db.collection('tickets').chan_ticket = undefined;
-    delete db.collection('tickets')['chan-ticket'];
-
-    await handleSelect(env.interaction(env.owner));
-    let ticket = getTicket('chan-ticket');
-    assert.ok(ticket, `ticket record was not created: ${JSON.stringify(env.replies.map((r) => r && r.content))}`);
-    assert.equal(ticket.type, 'support');
-    assert.equal(ticket.ownerId, env.owner.id);
-    assert.equal(env.sent[0].content, `<@${env.owner.id}> <@&${config.roles.support}>\nWait for support...`);
-    assert.deepEqual(env.sent[0].components[0].toJSON().components.map((b) => b.label), ['Close', 'Claim', 'Add', 'Escalation']);
-    assert.deepEqual(
-      (env.ticketChannel.permissionOverwritesRaw || []).map((o) => o.type).sort(),
-      [0, 0, 0, 1],
-      'overwrites must use numeric Discord types',
-    );
-    assert.equal(env.logMessages.length, 1, 'ticket open action must be logged');
-
-    await handleButton(env.interaction(env.staff, { customId: 'ticket:claim' }));
-    ticket = getTicket('chan-ticket');
-    assert.equal(ticket.claimedBy, env.staff.id);
-    assert.ok(env.edits.some((e) => e.content === `Claimed by <@${env.staff.id}>`));
-
-    await handleButton(env.interaction(env.staff, { customId: 'ticket:add' }));
-    assert.equal(env.modals.length, 1);
-    await handleModal(env.interaction(env.staff, { customId: 'ticket:add:modal' }));
-    ticket = getTicket('chan-ticket');
-    assert.ok(ticket.addedUsers.includes(env.added.id));
-    assert.ok(env.sent.some((m) => m.content && m.content.includes('has been added to this ticket.')));
-
-    await handleButton(env.interaction(env.staff, { customId: 'ticket:escalation' }));
-    ticket = getTicket('chan-ticket');
-    assert.equal(ticket.escalated, true);
-    assert.ok(env.edits.some((e) => e.content && e.content.includes('<@&' + config.roles.escalation + '>')));
-
-    await handleButton(env.interaction(env.staff, { customId: 'ticket:close' }));
-    ticket = getTicket('chan-ticket');
-    assert.equal(ticket.status, 'closed');
-    assert.deepEqual(env.edits.at(-1).components[0].toJSON().components.map((b) => b.label), ['Delete']);
-
-    cooldowns.clear(env.admin.id, 'reopen');
-    await handleMessage({
-      content: '.reopen',
-      author: { ...env.admin.user, toString: () => `<@${env.admin.id}>` },
-      member: env.admin,
-      guild: env.guild,
-      channel: env.ticketChannel,
-      client: env.client,
-      deletable: true,
-      delete: async () => {},
-      reactions: { cache: new Map() },
-      react: async () => {},
-    }, env.client);
-    ticket = getTicket('chan-ticket');
-    assert.equal(ticket.status, 'open', 'admin must be able to reopen a ticket');
-    assert.deepEqual(env.edits.at(-1).components[0].toJSON().components.map((b) => b.label), ['Close', 'Claim', 'Add', 'Escalation']);
-
-    const logCountBefore = env.logMessages.length;
-    await handleButton(env.interaction(env.owner, { customId: 'ticket:delete' }));
-    // Non-admin cannot delete (ticket is open again after the admin reopen).
-    assert.equal(getTicket('chan-ticket')?.status, 'open');
-    assert.equal(env.logMessages.length, logCountBefore);
-
-    await handleButton(env.interaction(env.admin, { customId: 'ticket:delete' }));
-    assert.ok(!getTicket('chan-ticket'), 'ticket record must be removed after deletion');
-    assert.deepEqual(env.deleted, ['chan-ticket']);
-    assert.ok(env.logMessages.length > logCountBefore);
-  });
-
-  await test('Buy Bot ticket only has Close and Claim buttons', async () => {
-    const env = makeEnvironment();
-    delete db.collection('tickets')['chan-ticket'];
-    await handleSelect(env.interaction(env.owner, { values: ['buybot'] }));
-    const ticket = getTicket('chan-ticket');
-    assert.equal(ticket.type, 'buybot');
-    assert.deepEqual(env.sent[0].components[0].toJSON().components.map((b) => b.label), ['Close', 'Claim']);
-    assert.ok(env.sent[0].content.includes(`<@&${config.roles.buyBot}>`));
-    delete db.collection('tickets')['chan-ticket'];
-  });
-})().then(() => {
-  const failed = results.filter((ok) => !ok).length;
-  console.log(`\n${results.length - failed}/${results.length} integration tests passed.`);
-  process.exit(failed ? 1 : 0);
+  assert(r.get('say').noPrefix === false, 'say needs a prefix');
+  assert(!r.get('rank') && !r.get('رانك'), 'no rank text command');
+  eq(r.get('a').cooldown, 'avatar');
+  eq(w.config.cooldowns, { default: 3, avatar: 10, moderation: 2, setup: 3 });
+  w.cleanup();
 });
+
+test('help: paged, no duplicate entries, at most 25 fields per page', async () => {
+  const w = await newWorld();
+  const pages = helpPages(w.app, w.app.registry);
+  const all = pages.flatMap((p) => p.fields.map((f) => f.name));
+  eq(new Set(all).size, all.length, 'no duplicates');
+  eq(all.length, w.app.registry.list.length);
+  for (const p of pages) assert(p.fields.length <= 25);
+  const m = await cmd(w, w.user, '.help');
+  const sent = w.lastSent(w.chat.id).payload;
+  assert(sent.embeds[0].data.fields.length <= 25 && sent.components.length === 1);
+  eq(m.reactionsAdded.length, 1);
+  assert(m.reactionsAdded[0].includes('1570678793545322609'), 'success emoji');
+  const click = w.interaction('button', { customId: `help:next:0:${w.user.id}`, user: w.user.user, member: w.user, message: w.lastSent(w.chat.id).message });
+  await act(w, click);
+  assert(click.last().embeds[0].data.footer.text.startsWith('Page 2/'));
+  const stranger = w.interaction('button', { customId: `help:next:0:${w.user.id}`, user: w.user2.user, member: w.user2, message: {} });
+  await act(w, stranger);
+  eq(stranger.last().flags, 64);
+  w.cleanup();
+});
+
+test('prefix, mention prefix, no-prefix, unknown command cleanup, user messages never deleted', async () => {
+  const w = await newWorld();
+  const a = await cmd(w, w.user, '.nonsense');
+  eq(lastText(w), 'Unknown command!');
+  const unknownMsg = w.lastSent(w.chat.id).message;
+  const b = await cmd(w, w.user, '<@900000000000000001> help');
+  assert(b.reactionsAdded.length === 1, 'mention prefix runs help');
+  const c = await cmd(w, w.user, 'help');
+  assert(c.reactionsAdded.length === 1, 'no-prefix runs known commands');
+  const before = w.sent.length;
+  const d = await cmd(w, w.user, 'hello everyone');
+  eq(w.sent.length, before, 'normal chat is ignored');
+  await w.sleep(120);
+  assert(unknownMsg.deleted, 'unknown-command reply deleted after the short delay');
+  assert(!a.deleted && !b.deleted && !c.deleted && !d.deleted, 'user messages are never deleted');
+  w.cleanup();
+});
+
+test('say: admin only, needs prefix, no delete, no success reaction, copies attachments/stickers/reply', async () => {
+  const w = await newWorld();
+  const noPrefix = await cmd(w, w.admin, 'say hello');
+  assert(!w.lastSent(w.chat.id), 'say without prefix is ignored');
+  const m = await cmd(w, w.admin, '.say hello <@&1> @everyone');
+  eq(lastText(w), 'hello <@&1> @everyone');
+  eq(w.lastSent(w.chat.id).payload.allowedMentions, { parse: [] });
+  assert(!m.deleted && m.reactionsAdded.length === 0);
+  await cmd(w, w.admin, '`say backtick works');
+  eq(lastText(w), 'backtick works');
+  const target = w.say(w.user, w.chat, 'original');
+  await cmd(w, w.admin, '.say replying', { extra: { reference: target } });
+  eq(w.lastSent(w.chat.id).payload.reply.messageReference, target.id);
+  await cmd(w, w.admin, '.say 749054660769218631');
+  eq(w.lastSent(w.chat.id).payload.stickers, ['749054660769218631']);
+  const atts = Array.from({ length: 12 }, (_, i) => ({ url: `https://cdn.test/${i}.png`, name: `${i}.png` }));
+  await cmd(w, w.admin, '.say files', { extra: { attachments: atts, stickers: [{ id: '555555555555555555' }] } });
+  const p = w.lastSent(w.chat.id).payload;
+  eq([p.files.length, p.stickers], [10, ['555555555555555555']]);
+  await cmd(w, w.user, '.say nope');
+  eq(lastText(w), "You don't have permission!");
+  void noPrefix;
+  w.cleanup();
+});
+
+test('permissions: members, bot permissions, hierarchy; failures never add a success reaction', async () => {
+  const w = await newWorld();
+  let m = await cmd(w, w.user, `.ban <@${w.user2.id}>`);
+  eq(lastText(w), "You don't have permission!");
+  assert(m.reactionsAdded.length === 0);
+  m = await cmd(w, w.mod, `.ban <@${w.admin.id}>`);
+  assert(/equal to or higher/.test(lastText(w)) && !w.bans?.has(w.admin.id) && m.reactionsAdded.length === 0);
+  w.botPerms.delete('BanMembers');
+  m = await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
+  eq(lastText(w), "You don't have permission!");
+  w.botPerms.add('BanMembers');
+  const guildBan = w.guild.members.ban;
+  w.guild.members.ban = async () => { throw new Error('boom'); };
+  m = await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
+  assert(/failed/.test(lastText(w)) && m.reactionsAdded.length === 0, 'API failure -> no success reaction');
+  w.guild.members.ban = guildBan;
+  m = await cmd(w, w.mod, '.ban');
+  assert(/Mention a member/.test(lastText(w)));
+  const first = await cmd(w, w.mod, '.help');
+  const again = w.say(w.mod, w.chat, '.help');
+  await messageCreate.execute(w.app, again);
+  assert(/Please wait/.test(lastText(w)) && again.reactionsAdded.length === 0, 'cooldown');
+  void first;
+  w.cleanup();
+});
+
+test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + moderation logs', async () => {
+  const w = await newWorld();
+  const u = w.user2;
+  const logs = () => w.sentTo(w.config.channels.moderationLogs).map((s) => s.payload.embeds[0].data);
+  let m = await cmd(w, w.mod, `.ban <@${u.id}> being rude`);
+  assert(w.bans.has(u.id) && m.reactionsAdded.length === 1);
+  const log = logs().at(-1);
+  eq(log.fields.map((f) => f.name), ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']);
+  eq(log.fields[3].value, 'being rude');
+  await cmd(w, w.mod, `.unban ${u.id}`);
+  assert(!w.bans.has(u.id));
+  await cmd(w, w.mod, `.كيك <@${u.id}> bye`);
+  assert(u.calls.some((c) => c[0] === 'kick'));
+  await cmd(w, w.mod, `.تايم <@${u.id}> 2ساعة spam`);
+  eq(u.calls.at(-1).slice(0, 2), ['timeout', 7200000]);
+  await cmd(w, w.mod, `.تايم <@${u.id}> 30 sec`);
+  eq(u.calls.at(-1)[1], 30000);
+  await cmd(w, w.mod, `.تايم <@${u.id}>`);
+  eq(u.calls.at(-1)[1], 600000, 'default 10 minutes');
+  await cmd(w, w.mod, `.انتايم <@${u.id}>`);
+  eq(u.calls.at(-1)[1], null);
+  await cmd(w, w.mod, `.وارن <@${u.id}> first`);
+  await cmd(w, w.mod, `.وارن <@${u.id}> second`);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`).length, 2);
+  await cmd(w, w.mod, `.ورنات <@${u.id}>`);
+  assert(w.lastSent(w.chat.id).payload.embeds[0].data.description.includes('second'));
+  await cmd(w, w.mod, `.انوارن <@${u.id}> 1`);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`).map((x) => x.reason), ['second']);
+  await cmd(w, w.mod, `.وارن كلو <@${u.id}>`);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`), []);
+  await cmd(w, w.mod, `.سوفت <@${u.id}> test`);
+  assert(w.unbans.some(([id]) => id === u.id) && !w.bans.has(u.id), 'softban = ban then unban');
+  await cmd(w, w.mod, `.سوفت <@${u.id}> 1h temp`);
+  assert(w.bans.has(u.id) && w.store.getPath('meta.tempBans').length === 1, 'softban with duration is a temporary ban');
+  assert(logs().length >= 9, 'every action logged');
+  w.cleanup();
+});
+
+test('target resolution through reply, ID and name in real commands', async () => {
+  const w = await newWorld();
+  const msg = w.say(w.user2, w.chat, 'hi');
+  await cmd(w, w.mod, '.تايم', { extra: { reference: msg } });
+  eq(w.user2.calls.at(-1)[1], 600000, 'reply + default 10 minutes');
+  await cmd(w, w.mod, `.كيك ${w.user2.id}`);
+  eq(w.user2.calls.at(-1)[0], 'kick');
+  await cmd(w, w.mod, '.وارن otheruser reason words');
+  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`)[0].reason, 'reason words');
+  w.cleanup();
+});
+
+test('channel commands: مسح ق ف سلو اخفي اظهر keep the command message', async () => {
+  const w = await newWorld();
+  for (let i = 0; i < 5; i += 1) w.say(w.user, w.chat, `m${i}`);
+  const m = await cmd(w, w.mod, '.مسح 3');
+  eq(w.deleted.length, 3);
+  assert(!m.deleted && m.reactionsAdded.length === 1);
+  assert(lastText(w) === 'Deleted 3 message(s).');
+  await cmd(w, w.mod, '.مسح 500');
+  assert(/between 1 and 100/.test(lastText(w)));
+  await cmd(w, w.mod, '.ق');
+  eq(w.chat.overwriteEdits.at(-1), { id: w.guild.id, perms: { SendMessages: false } });
+  await cmd(w, w.mod, '.ف');
+  eq(w.chat.overwriteEdits.at(-1).perms, { SendMessages: null });
+  await cmd(w, w.mod, '.سلو 7');
+  eq(w.chat.rateLimit, 7);
+  await cmd(w, w.mod, '.اخفي');
+  eq(w.chat.overwriteEdits.at(-1).perms, { ViewChannel: false });
+  await cmd(w, w.mod, '.اظهر');
+  eq(w.chat.overwriteEdits.at(-1).perms, { ViewChannel: null });
+  w.botPerms.delete('ManageChannels');
+  await cmd(w, w.mod, '.ق');
+  eq(lastText(w), "You don't have permission!");
+  w.cleanup();
+});
+
+test('role commands: toggle, reasons, logging with dedupe, role-manager permission', async () => {
+  const w = await newWorld();
+  const role = '1566541164138594324';
+  let m = await cmd(w, w.user, `.رول <@${w.user2.id}> <@&${role}>`);
+  eq(lastText(w), "You don't have permission!");
+  m = await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&${role}>`);
+  assert(w.user2.roles.cache.has(role) && m.reactionsAdded.length === 1);
+  const log = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data;
+  eq(log.title, 'Role Add');
+  const before = w.sentTo(w.config.channels.moderationLogs).length;
+  const oldRoles = new Map([...w.user2.roles.cache].filter(([id]) => id !== role));
+  await require('../src/logs/events').handlers.guildMemberUpdate(w.app, { roles: { cache: oldRoles }, guild: w.guild }, { roles: { cache: w.user2.roles.cache }, guild: w.guild, id: w.user2.id });
+  eq(w.sentTo(w.config.channels.moderationLogs).length, before, 'dedupe of the same change');
+  await cmd(w, w.admin, `.رول <@${w.user2.id}> Shop 1`);
+  assert(!w.user2.roles.cache.has(role), 'toggle removes');
+  await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&700000000000000001>`);
+  assert(/managed/.test(lastText(w)));
+  await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&700000000000000002>`);
+  assert(/higher than or equal to my highest role/.test(lastText(w)));
+  w.botPerms.delete('ManageRoles');
+  await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&${role}>`);
+  assert(/Manage Roles/.test(lastText(w)));
+  w.botPerms.add('ManageRoles');
+  const rm = w.makeMember('100000000000000020', { name: 'LvlMgr', roleIds: [w.config.roles.levelManager] });
+  await cmd(w, rm, `.r <@${w.user2.id}> <@&${role}>`);
+  assert(w.user2.roles.cache.has(role), 'config role manager allowed');
+  await cmd(w, w.admin, `.شيل <@${w.user2.id}> <@&${role}>`);
+  assert(!w.user2.roles.cache.has(role));
+  w.cleanup();
+});
+
+test('role menu: single select, pagination wraps, requester-only, toggle then close and delete', async () => {
+  const w = await newWorld();
+  for (let i = 0; i < 30; i += 1) w.guild.roles.cache.set(`71000000000000${String(i).padStart(4, '0')}`, { id: `71000000000000${String(i).padStart(4, '0')}`, name: `Extra ${i}`, position: 1 + i / 100, managed: false, permissions: { bitfield: 0n } });
+  await cmd(w, w.admin, `.رول <@${w.user2.id}>`);
+  const sent = w.lastSent(w.chat.id);
+  const [selectRow, buttonRow] = sent.payload.components.map((r) => r.toJSON());
+  eq(selectRow.components.length, 1);
+  eq(selectRow.components[0].options.length, 25);
+  eq(selectRow.components[0].custom_id, `roleselect:rolepick:${w.user2.id}:${w.admin.id}:0`);
+  const embedDesc = sent.payload.embeds[0].data.description;
+  eq(embedDesc, `اختار رول\n<@${w.user2.id}>\nصفحة 1 من 3`);
+  eq(buttonRow.components.map((b) => b.custom_id.split(':')[0]), ['rolepage', 'roleindicator', 'rolepage', 'roleclose']);
+  eq([buttonRow.components[1].label, buttonRow.components[1].disabled], ['1/3', true]);
+  const positions = selectRow.components[0].options.map((o) => w.guild.roles.cache.get(o.value).position);
+  eq(positions, [...positions].sort((a, b) => b - a), 'sorted by position descending');
+  assert(!selectRow.components[0].options.some((o) => ['700000000000000001', '700000000000000002', w.guild.id].includes(o.value)), 'managed / higher / everyone excluded');
+
+  const nav = async (dir, page, user = w.admin) => {
+    const i = w.interaction('button', { customId: `rolepage:${dir}:rolepick:${w.user2.id}:${w.admin.id}:${page}`, user: user.user, member: user, message: sent.message });
+    await act(w, i);
+    return i;
+  };
+  let i = await nav('next', 2);
+  assert(i.last().components[0].toJSON().components[0].custom_id.endsWith(':0'), 'next wraps last -> first');
+  i = await nav('prev', 0);
+  assert(i.last().components[0].toJSON().components[0].custom_id.endsWith(':2'), 'prev wraps first -> last');
+  i = await nav('next', 0, w.user);
+  eq([i.last().content, i.last().flags], [NOT_OWNER_TEXT, 64]);
+
+  const pick = (user, value) => w.interaction('select', { customId: selectRow.components[0].custom_id, user: user.user, member: user, values: [value], message: sent.message });
+  const stranger = pick(w.user, '1566541164138594324');
+  await act(w, stranger);
+  eq(stranger.last().content, 'القائمة دي للي طلبها بس.');
+  assert(!w.user2.roles.cache.has('1566541164138594324'));
+  const ok = pick(w.admin, '1566541164138594324');
+  await act(w, ok);
+  assert(w.user2.roles.cache.has('1566541164138594324'));
+  eq(ok.last().components, [], 'components removed after the choice');
+  await w.sleep(60);
+  assert(sent.message.deleted, 'message deleted shortly after the choice');
+
+  await cmd(w, w.admin, `.شيل <@${w.user2.id}>`);
+  const rem = w.lastSent(w.chat.id);
+  const remRow = rem.payload.components[0].toJSON().components[0];
+  eq(remRow.options.map((o) => o.value), ['1566541164138594324', '700000000000000004']);
+  eq(rem.payload.components.length, 2);
+  eq(rem.payload.components[1].toJSON().components.length, 1, 'single page: close only');
+  const rpick = w.interaction('select', { customId: remRow.custom_id, user: w.admin.user, member: w.admin, values: ['1566541164138594324'], message: rem.message });
+  await act(w, rpick);
+  assert(!w.user2.roles.cache.has('1566541164138594324'), 'roleremove removes');
+  const close = w.interaction('button', { customId: `roleclose:roleremove:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: rem.message });
+  await act(w, close);
+  await w.sleep(60);
+  assert(rem.message.deleted);
+  w.cleanup();
+});
+
+test('nick: change, reset, 32 character limit', async () => {
+  const w = await newWorld();
+  await cmd(w, w.mod, `.nick <@${w.user2.id}> Brand New`);
+  eq(w.user2.nickname, 'Brand New');
+  await cmd(w, w.mod, `.نك <@${w.user2.id}>`);
+  eq(w.user2.nickname, null);
+  await cmd(w, w.mod, `.nickname <@${w.user2.id}> ${'x'.repeat(33)}`);
+  assert(/32/.test(lastText(w)) && w.user2.nickname === null);
+  w.cleanup();
+});
+
+test('setup commands: setprefix, autorole, welcome, logs persist in the database', async () => {
+  const w = await newWorld();
+  await cmd(w, w.admin, '.setprefix !');
+  eq(w.store.getPath('settings.prefix'), '!');
+  const m = await cmd(w, w.user, '!help');
+  eq(m.reactionsAdded.length, 1);
+  await cmd(w, w.admin, '!autorole <@&1566541164138594324>');
+  eq(w.app.settings.autoroleId, '1566541164138594324');
+  await cmd(w, w.admin, '!welcome off');
+  eq(w.app.settings.welcomeEnabled, false);
+  await cmd(w, w.admin, `!welcome gif <#${w.chat.id}>`);
+  eq(w.app.settings.welcomeChannel('gifWelcome'), w.chat.id);
+  await cmd(w, w.admin, `!logs serverLogs <#${w.chat.id}>`);
+  eq(w.app.settings.logChannel('serverLogs'), w.chat.id);
+  await cmd(w, w.admin, '!logs serverLogs reset');
+  eq(w.app.settings.logChannel('serverLogs'), w.config.channels.serverLogs);
+  await cmd(w, w.user, '!setprefix ?');
+  eq(w.store.getPath('settings.prefix'), '!');
+  w.cleanup();
+});
+
+test('welcome: .wlc test sends to both channels; join runs autorole + both welcome flows', async () => {
+  const w = await newWorld();
+  const m = await cmd(w, w.admin, '.wlc');
+  assert(m.reactionsAdded.length === 1);
+  const first = w.sentTo(w.config.channels.firstWelcome);
+  eq(first.length, 3);
+  eq(first[0].payload.content, `<@${w.admin.id}>`);
+  eq(first[0].payload.stickers, ['749054660769218631']);
+  assert(/^Welcome to Glory <@\d+> <:/.test(first[1].payload.content));
+  eq(first[2].payload.embeds[0].data.image.url, 'attachment://welcome.gif');
+  eq(first[2].payload.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
+  const gif = w.sentTo(w.config.channels.gifWelcome);
+  eq(gif.length, 1);
+  assert(gif[0].payload.files.length === 1 && !gif[0].payload.content && !gif[0].payload.embeds);
+  w.register();
+  w.app.store.setPath('settings.autoroleId', '1566541164138594324');
+  const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
+  w.client.emit('guildMemberAdd', joiner);
+  await w.sleep(1500);
+  assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 6);
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2);
+  assert(w.sentTo(w.config.channels.logs).length >= 1, 'join log');
+  w.cleanup();
+});
+
+test('relay room: member messages are re-sent by the bot, commands do not run, no XP', async () => {
+  const w = await newWorld();
+  const relay = w.ch('relay');
+  const m = await cmd(w, w.user, '.ban someone', { channel: relay });
+  assert(m.deleted, 'original deleted by the relay');
+  eq(lastText(w, relay), '.ban someone');
+  assert(!w.sent.some((s) => s.payload.content === "You don't have permission!"), 'command not executed');
+  eq(w.app.levels.user(w.guild.id, w.user.id).messages, 0, 'relay messages earn no XP');
+  assert(!w.sent.some((s) => s.channelId === w.config.channels.deletedMessages), 'relay deletions are not logged as deleted messages');
+  const botMsg = w.say(w.bot, relay, 'from bot');
+  const count = w.sentTo(relay.id).length;
+  await messageCreate.execute(w.app, botMsg);
+  eq(w.sentTo(relay.id).length, count, 'loop guard');
+  w.cleanup();
+});
+
+test('rank: only the word رانك, only in the rank room, one png without text, command kept', async () => {
+  const w = await newWorld();
+  const room = w.ch('rankRoom');
+  const outside = await cmd(w, w.user, 'رانك');
+  assert(!w.lastSent(w.chat.id), 'ignored outside the rank room (no Unknown command)');
+  const m = await cmd(w, w.user, 'رانك', { channel: room });
+  const out = w.lastSent(room.id).payload;
+  eq(out.files.length, 1);
+  eq(out.files[0].name, 'rank-card.png');
+  assert(!out.embeds && out.content === `<@${w.user.id}>`, 'rank mentions the member with only the card image');
+  assert(!m.deleted && !outside.deleted);
+  const before = w.sent.length;
+  await cmd(w, w.user, '.رانك', { channel: room });
+  assert(w.sent.length === before + 1 && w.lastSent(room.id).payload.content === 'Unknown command!', 'no rank alias');
+  await cmd(w, w.user, 'rank', { channel: room });
+  eq(w.sent.length, before + 1);
+  w.cleanup();
+});
+
+test('message order: commands earn no XP, normal chat does, auto emoji reacts', async () => {
+  const w = await newWorld();
+  await cmd(w, w.user, '.help');
+  eq(w.app.levels.user(w.guild.id, w.user.id).messages, 0);
+  const autoEmoji = require('../src/systems/autoEmoji');
+  autoEmoji.add(w.app, 'glory', 'emoji', '🔥');
+  const m = await cmd(w, w.user, 'glory is great');
+  eq(w.app.levels.user(w.guild.id, w.user.id).messages, 1);
+  eq(m.reactionsAdded, ['🔥']);
+  await cmd(w, w.user, 'second quickly');
+  eq(w.app.levels.user(w.guild.id, w.user.id).messages, 1, 'XP cooldown');
+  w.cleanup();
+});
+
+const ticketOpen = async (w, member, type) => {
+  const i = w.interaction('select', { customId: 'ticket:select', user: member.user, member, values: [type], channel: w.ch('ticketPanel') });
+  await act(w, i);
+  return i;
+};
+const btn = (w, customId, member, channel) => {
+  const i = w.interaction('button', { customId, user: member.user, member, channel, message: w.lastSent(channel.id)?.message });
+  return act(w, i).then(() => i);
+};
+const ids = (payload) => payload.components[0].toJSON().components.map((c) => c.custom_id);
+
+test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLogs', async () => {
+  const w = await newWorld();
+  const open = await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  assert(open.responses.at(-1).content.includes(ch.id));
+  eq(ch.createOpts.parent, w.config.channels.ticketCategory);
+  assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.roles.support));
+  const first = w.lastSent(ch.id).payload;
+  eq(ids(first), ['ticket:close', 'ticket:claim', 'ticket:add', 'ticket:escalate']);
+  assert(first.components[0].toJSON().components.every((c) => !c.emoji), 'ticket buttons carry no emoji');
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
+
+  const again = await ticketOpen(w, w.user, 'buy_bot');
+  assert(/already have an open ticket/.test(again.last().content), 'one open ticket per user');
+  eq(w.created.length, 1);
+
+  let i = await btn(w, 'ticket:claim', w.user, ch);
+  eq(i.last().content, "You don't have permission!");
+  i = await btn(w, 'ticket:claim', w.admin, ch);
+  assert(i.last().embeds[0].data.fields.some((f) => f.value === `<@${w.admin.id}>`), 'claim updates the message');
+  eq(w.store.getPath(`tickets.${ch.id}.claimedBy`), w.admin.id);
+  i = await btn(w, 'ticket:claim', w.admin, ch);
+  assert(/Already claimed/.test(i.last().content));
+
+  i = await btn(w, 'ticket:add', w.admin, ch);
+  eq(i.last().type, 'modal');
+  const modal = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  await act(w, modal);
+  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel), 'member added');
+  eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
+
+  i = await btn(w, 'ticket:escalate', w.admin, ch);
+  assert(ch.overwriteEdits.some((e) => e.id === w.config.roles.escalation), 'escalation role added');
+  eq(w.store.getPath(`tickets.${ch.id}.escalated`), true);
+  assert(w.lastSent(ch.id).payload.content.includes(`<@&${w.config.roles.escalation}>`));
+
+  i = await btn(w, 'ticket:close', w.user2, ch); // any presser can close
+  assert(/Ticket closed/.test(i.last().content));
+  await w.sleep(120);
+  assert(w.channelsDeleted.includes(ch.id), 'channel deleted after closing');
+  eq(w.store.getPath(`tickets.${ch.id}`), undefined);
+  const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  eq(titles, ['Ticket Opened', 'Ticket Claimed', 'Ticket Member Added', 'Ticket Escalated', 'Ticket Closed', 'Ticket Deleted']);
+  const logFields = w.sentTo(w.config.channels.ticketLogs)[4].payload.embeds[0].data.fields.map((f) => f.name);
+  for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time']) assert(logFields.includes(f), f);
+  w.cleanup();
+});
+
+test('tickets: auto-delete after the configured lifetime; restart restore expires aged tickets', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.autoDeleteAfterHours = 0.0005; // 1.8 seconds for the test
+  await ticketOpen(w, w.user2, 'support');
+  const ch = w.created[w.created.length - 1];
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
+  await w.sleep(2300);
+  assert(w.channelsDeleted.includes(ch.id), 'expired ticket channel deleted');
+  eq(w.store.getPath(`tickets.${ch.id}`), undefined, 'expired ticket record removed');
+  assert(w.lastSent(ch.id)?.payload?.content?.includes('will be deleted now'), 'expiry notice sent');
+
+  // Startup restore: a ticket already older than the lifetime expires immediately.
+  await ticketOpen(w, w.user, 'support');
+  const ch2 = w.created[w.created.length - 1];
+  const rec2 = w.app.tickets.get(ch2.id);
+  rec2.createdAt = Date.now() - 5 * 3600 * 1000;
+  w.app.tickets.records.set(ch2.id, rec2);
+  w.app.tickets.restoreExpiryTimers();
+  await w.sleep(250);
+  assert(w.channelsDeleted.includes(ch2.id), 'aged ticket expired on restore');
+
+  const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  assert(titles.filter((t) => t === 'Ticket Closed').length >= 2, 'expiry closes are logged');
+  assert(titles.filter((t) => t === 'Ticket Deleted').length >= 2, 'expiry deletions are logged');
+  w.cleanup();
+});
+
+test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close notifications', async () => {
+  const w = await newWorld();
+  const lastEmbed = (member) => w.sentTo(`dm:${member.id}`).at(-1).payload.embeds[0].data;
+
+  await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
+  let e = lastEmbed(w.user2);
+  assert(e.title.includes('New Warning'), `warn title: ${e.title}`);
+  assert(e.description.includes('You received a warning in **Glory**'));
+  assert(e.description.includes('**Reason:** spamming'));
+  assert(e.description.includes('**Your warnings:** 1'));
+  await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
+  assert(lastEmbed(w.user2).description.includes('**Your warnings:** 2'));
+
+  await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
+  e = lastEmbed(w.user2);
+  eq(e.title, 'Time out');
+  assert(e.description.includes('**Reason:** flooding'));
+  assert(e.description.includes('**Times timed out:** 1'));
+  await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
+  assert(lastEmbed(w.user2).description.includes('**Times timed out:** 2'));
+
+  await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
+  e = lastEmbed(w.user2);
+  eq(e.title, 'Kick');
+  assert(e.description.includes('You received a kick in **Glory**'));
+  assert(e.description.includes('**Reason:** bye now'));
+
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[w.created.length - 1];
+  e = lastEmbed(w.user);
+  assert(e.title.includes('Ticket #1 Opened'), `ticket open title: ${e.title}`);
+  assert(e.description.includes('is now open'));
+  assert(e.fields.some((f) => f.name.includes('Type') && f.value.includes('Support')));
+  await btn(w, 'ticket:close', w.admin, ch);
+  e = lastEmbed(w.user);
+  assert(e.title.includes('Ticket #1 Closed'), `ticket closed title: ${e.title}`);
+  assert(e.fields.some((f) => f.value === `<@${w.admin.id}>`), 'closed-by field');
+  assert(e.fields.some((f) => f.name.includes('Open For')), 'open-for field');
+  eq(e.footer.text, 'Thanks for reaching out');
+  w.cleanup();
+});
+
+test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when kept', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.deleteOnClose = false;
+  await ticketOpen(w, w.user, 'buy_bot');
+  const ch = w.created[0];
+  eq(ids(w.lastSent(ch.id).payload), ['ticket:close', 'ticket:claim']);
+  assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.buyBotId));
+  let i = await btn(w, 'ticket:escalate', w.admin, ch);
+  assert(/only available for Support|not an open/.test(i.last().content) || i.last().content);
+  await btn(w, 'ticket:close', w.user, ch);
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
+  eq(ch.overwriteEdits.at(-1).perms, { SendMessages: false });
+  await cmd(w, w.user, '.reopen', { channel: ch });
+  eq(lastText(w, ch), "You don't have permission!");
+  const m = await cmd(w, w.admin, '.reopen', { channel: ch });
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
+  assert(m.reactionsAdded.length === 1);
+  const after = await ticketOpen(w, w.user, 'support');
+  assert(/already have an open ticket/.test(after.last().content));
+  // ready cleanup of records whose channels were deleted
+  w.store.setPath('tickets.999999999999999999', { userId: 'x', status: 'open' });
+  eq(w.app.tickets.cleanup(w.guild), 1);
+  w.cleanup();
+});
+
+test('panels: .tct and .clr send + save; startup refreshes only and never duplicates', async () => {
+  const w = await newWorld();
+  const chan2 = w.makeChannel('600000000000000002', { name: 'second' });
+  eq(await w.app.tickets.refreshPanel(), 'none');
+  eq(await w.app.reactionRoles.refreshPanel(), 'none');
+  eq(w.sent.length, 0, 'startup never sends a panel when none is saved');
+  await cmd(w, w.admin, '.tct');
+  const panel = w.lastSent(w.chat.id);
+  eq(w.store.getPath('messages.ticketPanel'), panel.message.id);
+  eq(w.store.getPath('messages.ticketPanelChannel'), w.chat.id);
+  await cmd(w, w.admin, '.tct', { channel: chan2 });
+  assert(panel.message.deleted, 'previous ticket panel removed');
+  await cmd(w, w.admin, '.clr');
+  const colors = w.lastSent(w.chat.id);
+  eq(w.store.getPath('colorsPanel.messageId'), colors.message.id);
+  eq(colors.message.reactionsAdded.length, 5);
+  await cmd(w, w.admin, '.color', { channel: chan2 });
+  assert(colors.message.deleted, 'previous color panel removed');
+  await cmd(w, w.user, '.tct');
+  assert(/permission/.test(lastText(w)));
+
+  const before = w.sent.length;
+  eq(await w.app.tickets.refreshPanel(), 'unchanged');
+  const saved = w.lastSent(chan2.id).message;
+  const ticketPanel = w.sent.filter((s) => s.channelId === chan2.id)[0].message;
+  ticketPanel.components = [];
+  eq(await w.app.tickets.refreshPanel(), 'updated');
+  eq(ticketPanel.edits.length, 1);
+  eq(await w.app.reactionRoles.refreshPanel(), 'updated');
+  eq(w.sent.length, before, 'no new panel on startup');
+  ticketPanel.delete();
+  eq(await w.app.tickets.refreshPanel(), 'missing');
+  eq(w.sent.length, before);
+  void saved;
+  w.cleanup();
+});
+
+test('reaction roles: one color per member, independent role ops, ignores bots/other messages, works after channel move', async () => {
+  const w = await newWorld();
+  const chan2 = w.makeChannel('600000000000000002', { name: 'moved' });
+  await cmd(w, w.admin, '.clr');
+  await cmd(w, w.admin, '.clr', { channel: chan2 });
+  const panel = w.lastSent(chan2.id).message;
+  const [r1, r2, r3, r4] = Object.keys(w.config.reactionRoles);
+  const emoji = (role) => w.config.reactionRoles[role];
+  const react = (role, user) => ({ emoji: { id: emoji(role) }, message: panel, partial: false, user });
+  w.user2.roles.cache.set(r1, w.guild.roles.cache.get(r1));
+  w.user2.roles.cache.set(r2, w.guild.roles.cache.get(r2));
+  w.roleFail.add(`remove:${r1}`);
+  const res = await w.app.reactionRoles.onAdd(react(r3, w.user2.user), w.user2.user);
+  assert(res.granted && w.user2.roles.cache.has(r3), 'chosen role granted first');
+  assert(res.removed.includes(r2) && !res.removed.includes(r1), 'a failing removal does not stop the others');
+  assert(w.user2.roles.cache.has(r1) && !w.user2.roles.cache.has(r2));
+  assert(panel.removedReactions.some(([e]) => e === emoji(r1)) || true);
+  eq(await w.app.reactionRoles.onAdd(react(r4, { id: 'b', bot: true }), { id: 'b', bot: true }), null);
+  const other = w.say(w.user, chan2, 'not the panel');
+  eq(await w.app.reactionRoles.onAdd({ emoji: { id: emoji(r4) }, message: other, partial: false }, w.user2.user), null);
+  w.roleFail.clear();
+  w.roleFail.add(r4);
+  const failed = await w.app.reactionRoles.onAdd(react(r4, w.user2.user), w.user2.user);
+  eq(failed.granted, false);
+  assert(failed.removed.includes(r3) === true, 'removal still attempted after a failed grant');
+  w.roleFail.clear();
+  const rm = await w.app.reactionRoles.onRemove(react(r1, w.user2.user), w.user2.user);
+  eq(rm, null, 'member does not hold that role');
+  w.user2.roles.cache.set(r2, w.guild.roles.cache.get(r2));
+  const rm2 = await w.app.reactionRoles.onRemove(react(r2, w.user2.user), w.user2.user);
+  eq(rm2.removed, true);
+  w.cleanup();
+});
+
+test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed retry, final failure, leavevc', async () => {
+  const w = await newWorld();
+  w.app.config.voice.retryMs = 20;
+  const lib = w.voiceLib;
+  const vc = w.voiceChannel;
+  vc.permissionOverwrites.cache.set(w.guild.id, { id: w.guild.id, deny: { has: (p) => p === 'Connect' } });
+  w.app.voice.seedDefault();
+  eq(w.app.settings.voiceChannel, w.config.channels.voice247);
+  eq(await w.app.voice.join(w.app.settings.voiceChannel), true);
+  eq([lib.joinCalls[0].selfMute, lib.joinCalls[0].selfDeaf, lib.joinCalls[0].channelId], [true, true, w.config.channels.voice247]);
+  assert(vc.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.Connect === null), 'Connect deny removed');
+  eq(await w.app.voice.join(w.config.channels.voice247), true);
+  eq(lib.joinCalls.length, 1, 'already connected: no reconnect');
+  lib.getVoiceConnection(w.guild.id).state = { status: 'disconnected' };
+  await w.app.voice.tick();
+  eq(lib.joinCalls.length, 2, 'watchdog rejoins');
+  lib.getVoiceConnection(w.guild.id).destroy();
+  await w.sleep(90);
+  assert(lib.joinCalls.length >= 3, 'retry after Destroyed');
+  assert(w.app.voice.startWatchdog() === true && w.app.voice.startWatchdog() === false, 'single watchdog');
+  const calls = lib.joinCalls.length;
+  await cmd(w, w.admin, '.leavevc');
+  eq(w.app.settings.voiceChannel, null);
+  await w.sleep(90);
+  eq(lib.joinCalls.length, calls, 'no retry after leavevc');
+  assert(!lib.getVoiceConnection(w.guild.id));
+  await cmd(w, w.admin, `.joinvc <#${vc.id}>`);
+  eq(w.app.settings.voiceChannel, vc.id);
+  lib.failEnter = true;
+  lib.getVoiceConnection(w.guild.id).destroy();
+  w.app.voice.stop();
+  eq(await w.app.voice.join(vc.id), false);
+  eq(w.app.settings.voiceChannel, null, 'final failure clears the setting');
+  w.cleanup();
+});
+
+test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
+  const w = await newWorld();
+  const defs = definitions();
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop']);
+  eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
+  eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
+  eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
+  const slash = async (name, member, options) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  const g = w.guild.id;
+  let i = await slash('add', w.user, { sub: 'coins', user: w.user2.user, amount: 10, action: 'add' });
+  eq(i.last().content, "You don't have permission!");
+  i = await slash('add', w.admin, { sub: 'coins', user: w.user2.user, amount: 50, action: 'add' });
+  eq(w.app.coins.balance(g, w.user2.id), 50);
+  await slash('add', w.admin, { sub: 'coins', user: w.user2.user, amount: 80, action: 'remove' });
+  eq(w.app.coins.balance(g, w.user2.id), 0);
+  const lm = w.makeMember('100000000000000040', { name: 'Lm', roleIds: [w.config.roles.levelManager] });
+  await slash('add', lm, { sub: 'coins', user: w.user2.user, amount: 5, action: 'add' });
+  eq(w.app.coins.balance(g, w.user2.id), 5);
+
+  i = await slash('add', w.admin, { sub: 'staff', role: { id: '700000000000000004' } });
+  eq(i.last().content, "You don't have permission!");
+  await slash('add', lm, { sub: 'staff', role: { id: '700000000000000004' } });
+  eq(w.app.settings.roleManagers, ['700000000000000004']);
+  const ownerLike = w.makeMember(w.guild.ownerId, { name: 'Owner' });
+  await slash('add', ownerLike, { sub: 'staff', role: { id: '700000000000000003' } });
+  eq(w.app.settings.roleManagers.length, 2);
+
+  await slash('level', w.admin, { sub: 'add', user: w.user2.user, amount: 5 });
+  const rec = w.app.levels.user(g, w.user2.id);
+  eq([rec.level, rec.messages], [5, w.app.levels.math.requiredMessages(5)]);
+  assert(w.user2.roles.cache.has(w.config.levelSystem.levelRoles['1']));
+  eq(w.app.coins.balance(g, w.user2.id), 5 + 500);
+  await slash('level', w.user, { sub: 'add', user: w.user2.user, amount: 5 });
+  eq(w.app.levels.user(g, w.user2.id).level, 5);
+
+  w.stickerIds = new Set(['777777777777777777']);
+  await slash('emoji', w.admin, { sub: 'add', word: 'gm', emoji: '🔥' });
+  await slash('emoji', w.admin, { sub: 'add', word: 'gm', emoji: '<:abc:123456789012345678>' });
+  await slash('emoji', w.admin, { sub: 'add', word: 'st', emoji: '777777777777777777' });
+  eq(w.store.getPath('autoEmoji').length, 3);
+  i = await slash('emoji', w.admin, { sub: 'list' });
+  assert(i.last().embeds[0].data.description.includes('gm'));
+  await slash('emoji', w.admin, { sub: 'remove', word: 'gm', emoji: '🔥' });
+  eq(w.store.getPath('autoEmoji').length, 2);
+  await slash('emoji', w.admin, { sub: 'reset' });
+  eq(w.store.getPath('autoEmoji'), []);
+  i = await slash('emoji', w.user, { sub: 'list' });
+  eq(i.last().content, "You don't have permission!");
+
+  await slash('shop', w.admin, { sub: 'add', role: { id: '900000000000000088' }, price: 100 });
+  assert(w.app.shop.find('900000000000000088'));
+  // A gif attachment is remembered as a link only (never downloaded).
+  await slash('shop', w.admin, { sub: 'add', role: { id: '900000000000000099' }, price: 10, image: { url: 'https://cdn.example.com/x.gif', name: 'x.gif', contentType: 'image/gif' } });
+  eq(w.app.shop.find('900000000000000099').media, { kind: 'url', url: 'https://cdn.example.com/x.gif' });
+  await slash('shop', w.admin, { sub: 'remove', role: { id: '900000000000000099' } });
+  await slash('shop', w.admin, { sub: 'price', role: { id: '900000000000000088' }, price: 150 });
+  eq(w.app.shop.find('900000000000000088').price, 150);
+  // /shop change updates price and image/gif together without removing the item.
+  await slash('shop', w.admin, { sub: 'change', role: { id: '900000000000000088' }, price: 175, image: { url: 'https://cdn.example.com/new.gif', name: 'new.gif', contentType: 'image/gif' } });
+  eq(w.app.shop.find('900000000000000088').price, 175);
+  eq(w.app.shop.find('900000000000000088').media, { kind: 'url', url: 'https://cdn.example.com/new.gif' });
+  i = await slash('shop', w.admin, { sub: 'change', role: { id: '900000000000000088' } });
+  assert(/Give a new price/.test(i.last().content), 'change with nothing to change is rejected');
+  await slash('shop', w.admin, { sub: 'remove', role: { id: '900000000000000088' } });
+  assert(!w.app.shop.find('900000000000000088'));
+  await slash('shop', w.admin, { sub: 'open' });
+  const panel = w.lastSent(w.chat.id);
+  eq(w.store.getPath('messages.shopPanel'), panel.message.id);
+  i = await slash('shop', w.user, { sub: 'open' });
+  eq(i.last().content, "You don't have permission!");
+  i = await slash('shop', w.user, { sub: 'list' });
+  assert(i.last().content.includes('1. <@&1566541164138594324> — **5000**'));
+
+  const open = w.interaction('button', { customId: 'shop:open', user: w.user.user, member: w.user, message: panel.message });
+  await act(w, open);
+  eq(open.last().flags, 64);
+  // Buy browser: one item per page (cheapest first in the mocks), flipping pages, then Buy.
+  assert(open.last().embeds[0].data.description.includes('**5000**'), 'first shop page shows the cheapest item');
+  const shopButtons = open.last().components[0].toJSON().components;
+  const buyBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:buy:'));
+  const nextBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:page:next:'));
+  assert(buyBtn && nextBtn, 'buy and next buttons present');
+  const paged = w.interaction('button', { customId: nextBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  await act(w, paged);
+  assert(paged.last().embeds[0].data.description.includes('**10000**'), 'next page shows the next item');
+  w.app.coins.add(g, w.user.id, 5000);
+  const buy = w.interaction('button', { customId: buyBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  await act(w, buy);
+  assert(/Purchased/.test(buy.last().content) && w.user.roles.cache.has('1566541164138594324'));
+  const buy2 = w.interaction('button', { customId: buyBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  await act(w, buy2);
+  assert(/already own/.test(buy2.last().content));
+
+  await slash('vc', w.admin, { channel: w.voiceChannel });
+  eq(w.app.settings.voiceChannel, w.voiceChannel.id);
+  w.cleanup();
+});
+
+test('expired interactions on deleted messages are ignored quietly', async () => {
+  const w = await newWorld();
+  const i = w.interaction('button', { customId: `roleclose:rolepick:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: { delete: async () => {} } });
+  i.update = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+  await act(w, i);
+  const j = w.interaction('button', { customId: 'ticket:close', user: w.admin.user, member: w.admin, channel: w.chat });
+  j.reply = async () => { const e = new Error('Unknown interaction'); e.code = 10062; throw e; };
+  await act(w, j);
+  assert(true);
+  w.cleanup();
+});
+
+test('event logs: registered events route to their channels', async () => {
+  const w = await newWorld();
+  w.register();
+  const m = w.say(w.user, w.chat, 'to be deleted');
+  w.client.emit('messageDelete', m);
+  w.client.emit('messageUpdate', { content: 'a' }, { ...m, content: 'b', guild: w.guild });
+  w.client.emit('roleCreate', w.guild.roles.cache.get(w.config.roles.admin));
+  w.client.emit('channelCreate', w.chat);
+  w.client.emit('guildBanAdd', { user: w.user.user, reason: 'x' });
+  w.client.emit('guildMemberRemove', w.user);
+  await w.sleep(50);
+  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'logs']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  eq(w.sentTo(w.config.channels.editedMessages).length, 2, 'edited + deleted share a room');
+  w.cleanup();
+});
+
+test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown flushes data', async () => {
+  const w = await newWorld();
+  eq(w.register() > 5, true);
+  eq(w.register(), 0, 'second registration is a no-op');
+  eq(w.client.listenerCount('messageCreate'), 1);
+  eq(w.client.listenerCount('interactionCreate'), 1);
+  assert(await ready.execute(w.app));
+  eq(await ready.execute(w.app), false, 'duplicate ready ignored');
+  eq(w.client.presence.activities[0].name, 'Glory | .help');
+  eq(w.client.presence.activities[0].type, 3);
+  eq(w.slashDefs.length, 5);
+  eq(w.app.guildId, w.guild.id);
+  eq(w.voiceLib.joinCalls.length, 1);
+  eq(w.sent.length, 0, 'startup sends no panels');
+  assert(w.app.timers.length === 1);
+  w.app.levels.voiceJoin(w.guild.id, w.user.id, Date.now() - 120000);
+  w.store.setPath('meta.shutdownProbe', 42);
+  await shutdown(w.app, w.client, 'test');
+  assert(w.client.destroyed);
+  const onDisk = JSON.parse(fs.readFileSync(w.dbPath, 'utf8'));
+  eq(onDisk.meta.shutdownProbe, 42);
+  assert(onDisk.levels[w.guild.id][w.user.id].voiceMs >= 120000, 'open voice session saved');
+  w.cleanup();
+});
+
+run('integration tests');

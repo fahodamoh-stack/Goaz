@@ -1,0 +1,98 @@
+'use strict';
+
+const { quick } = require('../utils/reply');
+const { botHasPerms } = require('../utils/permissions');
+const { fail, finish } = require('./helpers');
+const { NO_PERMISSION } = require('./constants');
+
+const cat = 'Channels';
+
+function targetChannel(message, args) {
+  const m = args[0] && args[0].match(/^<#(\d+)>$/);
+  const ch = m ? message.guild.channels.cache.get(m[1]) : null;
+  return { channel: ch || message.channel, consumed: ch ? 1 : 0 };
+}
+
+async function ensureBot(message, channel, perms) {
+  if (botHasPerms(message.guild, channel, perms)) return true;
+  await quick(message, NO_PERMISSION);
+  return false;
+}
+
+function overwriteCommand({ name, description, usage, field, value, text }) {
+  return {
+    name,
+    category: cat,
+    description,
+    usage,
+    userPerm: 'ManageChannels',
+    botPerms: ['ManageChannels'],
+    cooldown: 'moderation',
+    async run(ctx) {
+      const { message, args } = ctx;
+      const { channel } = targetChannel(message, args);
+      if (!(await ensureBot(message, channel, ['ManageChannels']))) return;
+      try {
+        await channel.permissionOverwrites.edit(message.guild.id, { [field]: value }, { reason: `${name} by ${message.author.id}` });
+      } catch (err) {
+        return fail(message, err, name);
+      }
+      await finish(ctx, { text: `${text} <#${channel.id}>`, command: name, reason: text });
+    },
+  };
+}
+
+const clear = {
+  name: 'مسح',
+  category: cat,
+  description: 'Delete a number of recent messages (1-100).',
+  usage: 'مسح <count>',
+  userPerm: 'ManageMessages',
+  botPerms: ['ManageMessages'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const n = Number(args[0]);
+    if (!Number.isInteger(n) || n < 1 || n > 100) return quick(message, 'Give a number between 1 and 100.');
+    let deleted;
+    try {
+      // `before` keeps the command message itself: user command messages are never deleted.
+      const msgs = await message.channel.messages.fetch({ limit: n, before: message.id });
+      deleted = await message.channel.bulkDelete(msgs, true);
+    } catch (err) {
+      return fail(message, err, 'Clear');
+    }
+    const count = deleted?.size ?? 0;
+    await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared` });
+  },
+};
+
+const lock = overwriteCommand({ name: 'ق', description: 'Lock a channel for @everyone.', usage: 'ق [#channel]', field: 'SendMessages', value: false, text: 'Locked' });
+const unlock = overwriteCommand({ name: 'ف', description: 'Unlock a channel for @everyone.', usage: 'ف [#channel]', field: 'SendMessages', value: null, text: 'Unlocked' });
+const hide = overwriteCommand({ name: 'اخفي', description: 'Hide a channel from @everyone.', usage: 'اخفي [#channel]', field: 'ViewChannel', value: false, text: 'Hid' });
+const show = overwriteCommand({ name: 'اظهر', description: 'Show a hidden channel to @everyone.', usage: 'اظهر [#channel]', field: 'ViewChannel', value: null, text: 'Showed' });
+
+const slow = {
+  name: 'سلو',
+  category: cat,
+  description: 'Set slowmode in seconds (0 disables, max 21600).',
+  usage: 'سلو <seconds> [#channel]',
+  userPerm: 'ManageChannels',
+  botPerms: ['ManageChannels'],
+  cooldown: 'moderation',
+  async run(ctx) {
+    const { message, args } = ctx;
+    const seconds = Number(args[0]);
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 21600) return quick(message, 'Give seconds between 0 and 21600.');
+    const { channel } = targetChannel(message, args.slice(1));
+    if (!(await ensureBot(message, channel, ['ManageChannels']))) return;
+    try {
+      await channel.setRateLimitPerUser(seconds, `Slowmode by ${message.author.id}`);
+    } catch (err) {
+      return fail(message, err, 'Slowmode');
+    }
+    await finish(ctx, { text: seconds ? `Slowmode set to ${seconds}s in <#${channel.id}>` : `Slowmode disabled in <#${channel.id}>`, command: 'سلو', reason: `${seconds}s` });
+  },
+};
+
+module.exports = [clear, lock, unlock, slow, hide, show];

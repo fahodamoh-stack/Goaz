@@ -1,45 +1,92 @@
 'use strict';
 
-const { PermissionFlagsBits } = require('discord.js');
-const { config } = require('./config');
-
 function hasRole(member, roleId) {
-  if (!member || !roleId || roleId === '0') return false;
-  return Boolean(member.roles && member.roles.cache.has(roleId));
+  return Boolean(member && roleId && member.roles?.cache?.has(roleId));
 }
 
-function isAdmin(member) {
+function hasAnyRole(member, ids) {
+  return (ids || []).some((id) => hasRole(member, id));
+}
+
+function isAdmin(member, app) {
   if (!member) return false;
-  if (member.permissions && member.permissions.has(PermissionFlagsBits.Administrator)) return true;
-  if (member.permissions && member.permissions.has(PermissionFlagsBits.ManageGuild)) return true;
-  return hasRole(member, config.roles.admin);
+  if (member.permissions?.has('Administrator') || member.permissions?.has('ManageGuild')) return true;
+  return hasRole(member, app.settings.role('admin'));
 }
 
-function isStaff(member) {
-  if (!member) return false;
-  if (isAdmin(member)) return true;
-  if (member.permissions && member.permissions.has(PermissionFlagsBits.ManageChannels)) return true;
-  if (member.permissions && member.permissions.has(PermissionFlagsBits.ManageMessages)) return true;
-  return hasRole(member, config.roles.support) || hasRole(member, config.roles.buyBot);
+function isOwner(member) {
+  return Boolean(member && member.guild && member.guild.ownerId === member.id);
 }
 
-function canDeleteTicket(member) {
-  return isAdmin(member);
+function isRoleManager(member, app) {
+  if (isAdmin(member, app)) return true;
+  const ids = [...(app.config.permissions?.roleManagerRoles || []), ...app.settings.roleManagers];
+  return hasAnyRole(member, ids);
 }
 
-function botHas(guild, channel, permission) {
-  const me = guild && guild.members.me;
+function isLevelManager(member, app) {
+  return isAdmin(member, app) || hasRole(member, app.config.permissions?.coinsManagerRole);
+}
+
+function isShopManager(member, app) {
+  return isAdmin(member, app) || hasRole(member, app.config.permissions?.shopManagerRole);
+}
+
+function isStaffManager(member, app) {
+  return isOwner(member) || hasRole(member, app.config.permissions?.staffManagerRole);
+}
+
+function isTicketStaff(member, app) {
+  return (
+    isAdmin(member, app) ||
+    hasRole(member, app.settings.role('support')) ||
+    hasRole(member, app.settings.role('escalation'))
+  );
+}
+
+function botMember(guild) {
+  return guild?.members?.me || null;
+}
+
+// Does the bot hold every permission in this channel?
+function botHasPerms(guild, channel, perms) {
+  const me = botMember(guild);
   if (!me) return false;
-  if (me.permissions.has(PermissionFlagsBits.Administrator)) return true;
-  return channel ? me.permissionsIn(channel).has(permission) : me.permissions.has(permission);
+  if (!perms || !perms.length) return true;
+  const resolved = typeof me.permissionsIn === 'function' ? me.permissionsIn(channel) : me.permissions;
+  return Boolean(resolved && resolved.has(perms));
 }
 
-function missingBotPermissions(guild, channel, permissions) {
-  const me = guild && guild.members.me;
-  if (!me) return permissions.slice();
-  if (me.permissions.has(PermissionFlagsBits.Administrator)) return [];
-  const perms = channel ? me.permissionsIn(channel) : me.permissions;
-  return permissions.filter((p) => !perms.has(p));
+function topPosition(member) {
+  return member?.roles?.highest?.position ?? 0;
 }
 
-module.exports = { hasRole, isAdmin, isStaff, canDeleteTicket, botHas, missingBotPermissions };
+// Hierarchy guard for actions on members. Returns {ok, reason}.
+function canModerate(moderator, target, bot) {
+  if (!target) return { ok: true };
+  if (target.guild && target.guild.ownerId === target.id) return { ok: false, reason: 'You cannot act on the server owner.' };
+  if (moderator.id === target.id) return { ok: false, reason: 'You cannot act on yourself.' };
+  if (!isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
+    return { ok: false, reason: 'You cannot act on someone with a role equal to or higher than yours.' };
+  }
+  if (bot && topPosition(bot) <= topPosition(target)) {
+    return { ok: false, reason: 'My highest role is not above that member.' };
+  }
+  return { ok: true };
+}
+
+module.exports = {
+  hasRole,
+  hasAnyRole,
+  isAdmin,
+  isOwner,
+  isRoleManager,
+  isLevelManager,
+  isShopManager,
+  isStaffManager,
+  isTicketStaff,
+  botMember,
+  botHasPerms,
+  canModerate,
+  topPosition,
+};

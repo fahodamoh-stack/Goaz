@@ -2,436 +2,509 @@
 
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  EmbedBuilder,
   ModalBuilder,
-  MessageFlags,
-  PermissionFlagsBits,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
-const { config } = require('../utils/config');
-const { db } = require('../database/store');
-const { logTicket, ticketFields } = require('../logs');
-const { isAdmin, isStaff } = require('../utils/permissions');
-const { fetchMember, fetchUser } = require('../utils/resolve');
-const { COLORS } = require('../utils/embeds');
-const { SELECT_ID } = require('./panel');
-const logger = require('../utils/logger');
+const { sendLog, logEmbed } = require('../logs/logger');
+const { sendTicketDm, guildIconUrl } = require('../moderation/dmEmbeds');
+const { isTicketStaff, hasRole } = require('../utils/permissions');
+const { warn } = require('../utils/errors');
 
-const IDS = {
-  close: 'ticket:close',
-  claim: 'ticket:claim',
-  add: 'ticket:add',
-  escalation: 'ticket:escalation',
-  delete: 'ticket:delete',
-  modal: 'ticket:add:modal',
-  input: 'ticket:add:user',
-};
+const TYPE_KEYS = { support: 'support', buy_bot: 'buyBot' };
+const TICKET_PERMS = ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'AttachFiles'];
 
-const VIEW = [
-  PermissionFlagsBits.ViewChannel,
-  PermissionFlagsBits.ReadMessageHistory,
-  PermissionFlagsBits.SendMessages,
-  PermissionFlagsBits.AttachFiles,
-];
-
-function button(id, label, style) {
-  return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+function slug(text) {
+  return String(text || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'user';
 }
 
-function buildButtons(type, closed) {
-  if (closed) {
-    return new ActionRowBuilder().addComponents(button(IDS.delete, 'Delete', ButtonStyle.Danger));
+function signature(rows) {
+  return JSON.stringify(
+    (rows || []).flatMap((r) => (r.toJSON ? r.toJSON() : r).components || []).map((c) => ({
+      id: c.custom_id,
+      options: (c.options || []).map((o) => [o.label, o.value, o.emoji?.id || null]),
+    })),
+  );
+}
+
+class Tickets {
+  constructor(app) {
+    this.app = app;
+    this.deleteTimers = new Map();
+    this.expireTimers = new Map();
   }
-  const buttons = [button(IDS.close, 'Close', ButtonStyle.Danger), button(IDS.claim, 'Claim', ButtonStyle.Primary)];
-  if (type === 'support') {
-    buttons.push(button(IDS.add, 'Add', ButtonStyle.Secondary));
-    buttons.push(button(IDS.escalation, 'Escalation', ButtonStyle.Secondary));
+
+  get records() {
+    return this.app.store.collection('tickets');
   }
-  return new ActionRowBuilder().addComponents(...buttons);
-}
 
-function getTicket(channelId) {
-  return db.collection('tickets')[channelId] || null;
-}
+  get(channelId) {
+    return this.records.get(channelId);
+  }
 
-function saveTicket(channelId, ticket) {
-  db.collection('tickets')[channelId] = ticket;
-  db.scheduleSave();
-  return ticket;
-}
+  typeLabel(type) {
+    return this.app.config.ticketOptions[TYPE_KEYS[type]].label;
+  }
 
-function removeTicket(channelId) {
-  delete db.collection('tickets')[channelId];
-  db.scheduleSave();
-}
+  // ---------- panel ----------
+  panelComponents() {
+    const o = this.app.config.ticketOptions;
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('ticket:select')
+      .setPlaceholder('Select a ticket type')
+      .addOptions(
+        { label: o.support.label, value: 'support', emoji: { id: o.support.emoji } },
+        { label: o.buyBot.label, value: 'buy_bot', emoji: { id: o.buyBot.emoji } },
+      );
+    return [new ActionRowBuilder().addComponents(menu)];
+  }
 
-function pruneStaleTickets(guild) {
-  for (const [channelId, ticket] of Object.entries(db.collection('tickets'))) {
-    if (!guild.channels.cache.has(channelId)) {
-      delete db.collection('tickets')[channelId];
-      logger.info(`Removed stale ticket record for deleted channel ${channelId}`);
+  panelPayload() {
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Tickets').setDescription('Choose a ticket type from the menu below.');
+    const payload = { embeds: [embed], components: this.panelComponents(), allowedMentions: { parse: [] } };
+    const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
+    if (img) {
+      embed.setImage('attachment://tic.png');
+      payload.files = [new AttachmentBuilder(img.buffer, { name: 'tic.png' })];
+    }
+    return payload;
+  }
+
+  // Manual .tct: delete the previous panel (if any), send a new one, remember it.
+  async sendPanel(channel) {
+    const { store, client } = this.app;
+    const oldId = store.getPath('messages.ticketPanel');
+    const oldCh = store.getPath('messages.ticketPanelChannel') || this.app.config.channels.ticketPanel;
+    if (oldId) {
+      try {
+        const ch = client.channels.cache.get(oldCh) || (await client.channels.fetch(oldCh));
+        const old = await ch.messages.fetch(oldId);
+        await old.delete();
+      } catch (_) { /* previous panel already gone */ }
+    }
+    const sent = await channel.send(this.panelPayload());
+    store.setPath('messages.ticketPanel', sent.id);
+    store.setPath('messages.ticketPanelChannel', channel.id);
+    return sent;
+  }
+
+  // Startup: update the saved panel only if its components changed. Never sends a new panel.
+  async refreshPanel() {
+    const { store, client } = this.app;
+    const messageId = store.getPath('messages.ticketPanel');
+    const channelId = store.getPath('messages.ticketPanelChannel') || this.app.config.channels.ticketPanel;
+    if (!messageId) {
+      console.log('[tickets] no saved ticket panel; not sending a new one (use .tct)');
+      return 'none';
+    }
+    try {
+      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
+      const message = await channel.messages.fetch(messageId);
+      const wanted = this.panelComponents();
+      if (signature(message.components) !== signature(wanted)) {
+        await message.edit({ components: wanted });
+        console.log('[tickets] ticket panel components updated');
+        return 'updated';
+      }
+      return 'unchanged';
+    } catch (err) {
+      warn('tickets', `saved ticket panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      return 'missing';
     }
   }
-  db.scheduleSave();
-}
 
-// Discord API overwrite types: 0 = role, 1 = member.
-const OVERWRITE_ROLE = 0;
-const OVERWRITE_MEMBER = 1;
-
-function buildOverwrites(guild, ownerId, type) {
-  const entries = new Map();
-  entries.set(`role:${guild.id}`, {
-    id: guild.id, type: OVERWRITE_ROLE, deny: [PermissionFlagsBits.ViewChannel],
-  });
-
-  const addAllow = (id, overwriteType) => {
-    const key = `${overwriteType}:${id}`;
-    const existing = entries.get(key);
-    if (existing) existing.allow = [...new Set([...(existing.allow || []), ...VIEW])];
-    else entries.set(key, { id, type: overwriteType, allow: [...VIEW] });
-  };
-
-  addAllow(ownerId, OVERWRITE_MEMBER);
-  addAllow(type === 'support' ? config.roles.support : config.roles.buyBot, OVERWRITE_ROLE);
-  addAllow(config.roles.admin, OVERWRITE_ROLE);
-  return [...entries.values()];
-}
-
-function safeChannelName(name) {
-  const clean = String(name || 'ticket')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^\w\u0600-\u06ff-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
-  return clean || 'ticket';
-}
-
-async function uniqueChannelName(guild, base) {
-  let name = base;
-  let counter = 2;
-  while (guild.channels.cache.some((c) => c.name === name && c.parentId === config.channels.ticketCategory)) {
-    name = `${base.slice(0, 75)}-${counter}`.replace(/-+$/, '');
-    counter += 1;
-  }
-  return name;
-}
-
-async function createTicket(interaction, type) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const guild = interaction.guild;
-  const member = interaction.member;
-  pruneStaleTickets(guild);
-
-  const existing = Object.values(db.collection('tickets')).find(
-    (t) => t.ownerId === member.id && t.status === 'open',
-  );
-  if (existing) {
-    return interaction.editReply({
-      content: `You already have an open ticket: <#${existing.channelId}>`,
-    });
+  // ---------- ticket message ----------
+  staffRoleFor(type) {
+    return type === 'support' ? this.app.settings.role('support') : this.app.config.buyBotId;
   }
 
-  const roleMention = type === 'support' ? config.roles.support : config.roles.buyBot;
-  try {
-    const channel = await guild.channels.create({
-      name: await uniqueChannelName(guild, safeChannelName(member.user.username)),
-      type: ChannelType.GuildText,
-      parent: config.channels.ticketCategory,
-      topic: `${type} ticket • ${member.user.tag}`,
-      permissionOverwrites: buildOverwrites(guild, member.id, type),
-    });
+  buttons(record) {
+    const mk = (id, label, style, disabled = false) =>
+      new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
+    const row = new ActionRowBuilder();
+    row.addComponents(mk('ticket:close', 'Close', ButtonStyle.Danger));
+    row.addComponents(mk('ticket:claim', record.claimedBy ? 'Claimed' : 'Claim', ButtonStyle.Success, Boolean(record.claimedBy)));
+    if (record.type === 'support') {
+      row.addComponents(mk('ticket:add', 'Add', ButtonStyle.Secondary));
+      row.addComponents(mk('ticket:escalate', 'Escalation', ButtonStyle.Primary, Boolean(record.escalated)));
+    }
+    return [row];
+  }
 
-    const content = `<@${member.id}> <@&${roleMention}>\nWait for support...`;
-    const message = await channel.send({
-      content,
-      components: [buildButtons(type, false)],
-      allowedMentions: { parse: ['users', 'roles'] },
-    });
+  ticketMessage(record) {
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle(`${this.typeLabel(record.type)} Ticket`)
+      .addFields(
+        { name: 'Owner', value: `<@${record.userId}>`, inline: true },
+        { name: 'Claimed by', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Not claimed', inline: true },
+      );
+    if (record.escalated) embed.addFields({ name: 'Escalated', value: 'Yes', inline: true });
+    const icon = guildIconUrl(this.app.client.guilds.cache.get(record.guildId));
+    if (icon) embed.setThumbnail(icon);
+    return { embeds: [embed], components: this.buttons(record) };
+  }
 
-    const ticket = saveTicket(channel.id, {
+  async log(action, record, by, extra = []) {
+    const fields = [
+      { name: 'Action', value: action },
+      { name: 'Ticket', value: `<#${record.channelId}> (${record.channelName || record.channelId})` },
+      { name: 'Type', value: this.typeLabel(record.type) },
+      { name: 'Owner', value: `<@${record.userId}>` },
+      { name: 'By', value: by ? `<@${by}>` : 'System' },
+      { name: 'Claimed by', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Nobody' },
+      { name: 'Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
+      { name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
+      ...extra,
+    ];
+    return sendLog(this.app, 'ticketLogs', { embeds: [logEmbed(`Ticket ${action}`, fields, 0x2b2d31, this.app.client.guilds.cache.get(record.guildId))] });
+  }
+
+  // ---------- auto-delete after the configured lifetime (default 4 hours) ----------
+  expireDelayMs() {
+    const h = Number(this.app.config.tickets?.autoDeleteAfterHours);
+    return (Number.isFinite(h) && h > 0 ? h : 4) * 3600 * 1000;
+  }
+
+  clearExpiry(channelId) {
+    const timer = this.expireTimers.get(channelId);
+    if (timer) {
+      clearTimeout(timer);
+      this.expireTimers.delete(channelId);
+    }
+  }
+
+  scheduleExpiry(record) {
+    if (!record) return null;
+    this.clearExpiry(record.channelId);
+    if (record.status !== 'open') return null;
+    const delay = (Number(record.createdAt) || Date.now()) + this.expireDelayMs() - Date.now();
+    if (delay <= 0) {
+      void this.expireTicket(record.channelId);
+      return null;
+    }
+    const timer = setTimeout(() => {
+      this.expireTimers.delete(record.channelId);
+      void this.expireTicket(record.channelId);
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.expireTimers.set(record.channelId, timer);
+    return timer;
+  }
+
+  // Re-arm expiry for every still-open ticket (called on startup after cleanup).
+  restoreExpiryTimers() {
+    for (const [, record] of this.records.entries()) this.scheduleExpiry(record);
+  }
+
+  async expireTicket(channelId) {
+    this.expireTimers.delete(channelId);
+    const record = this.get(channelId);
+    if (!record || record.status !== 'open') return false;
+    const cfg = this.app.config.tickets;
+    const hours = Number(cfg.autoDeleteAfterHours) > 0 ? Number(cfg.autoDeleteAfterHours) : 4;
+    record.status = 'closed';
+    record.closedBy = null;
+    record.closedAt = Date.now();
+    record.autoDeleted = true;
+    this.records.set(record.channelId, record);
+
+    let channel = null;
+    try {
+      channel = this.app.client.channels.cache.get(channelId) || (await this.app.client.channels.fetch(channelId));
+    } catch (_) { channel = null; }
+    if (!channel) {
+      this.records.delete(channelId);
+      return true;
+    }
+    try {
+      await channel.send({
+        content: `This ticket has been open for ${hours} hour(s) and will be deleted now.`,
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      warn('tickets', 'ticket expiry notice failed', err);
+    }
+    await this.log('Closed', record, null);
+    await sendTicketDm(this.app, record, 'closed', {});
+    const delay = Math.max(0, Number(cfg.deleteDelaySeconds) || 0) * 1000;
+    const timer = setTimeout(async () => {
+      this.deleteTimers.delete(record.channelId);
+      try {
+        await channel.delete('Ticket expired');
+        this.records.delete(record.channelId);
+        await this.log('Deleted', record, null);
+      } catch (err) {
+        warn('tickets', `expired ticket channel ${record.channelId} could not be deleted`, err);
+      }
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.deleteTimers.set(record.channelId, timer);
+    return true;
+  }
+
+  // ---------- flows ----------
+  findOpenFor(guild, userId) {
+    for (const [channelId, rec] of this.records.entries()) {
+      if (rec.userId === userId && rec.status === 'open') {
+        if (guild.channels.cache.has(channelId)) return rec;
+        this.records.delete(channelId); // stale record
+      }
+    }
+    return null;
+  }
+
+  async open(interaction, type) {
+    if (!TYPE_KEYS[type]) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
+    const guild = interaction.guild;
+    const user = interaction.user;
+    const existing = this.findOpenFor(guild, user.id);
+    if (existing) {
+      return interaction.reply({ content: `You already have an open ticket: <#${existing.channelId}>`, flags: 64 });
+    }
+    await interaction.deferReply({ flags: 64 });
+    const staffRole = this.staffRoleFor(type);
+    const overwrites = [
+      { id: guild.id, deny: ['ViewChannel'] },
+      { id: user.id, allow: TICKET_PERMS },
+      { id: this.app.client.user.id, allow: [...TICKET_PERMS, 'ManageChannels'] },
+    ];
+    if (staffRole) overwrites.push({ id: staffRole, allow: TICKET_PERMS });
+    let channel;
+    try {
+      channel = await guild.channels.create({
+        name: `${type === 'support' ? 'support' : 'buy-bot'}-${slug(user.username)}`,
+        type: ChannelType.GuildText,
+        parent: this.app.settings.channel('ticketCategory') || undefined,
+        topic: `ticket:${user.id}`,
+        permissionOverwrites: overwrites,
+        reason: `${this.typeLabel(type)} ticket for ${user.id}`,
+      });
+    } catch (err) {
+      warn('tickets', 'ticket channel could not be created', err);
+      return interaction.editReply({ content: 'I could not create the ticket channel. Please tell an admin.' });
+    }
+    const number = (Number(this.app.store.getPath('meta.ticketCounter', 0)) || 0) + 1;
+    this.app.store.setPath('meta.ticketCounter', number);
+    const record = {
       channelId: channel.id,
-      ownerId: member.id,
+      channelName: channel.name,
+      guildId: guild.id,
+      userId: user.id,
       type,
+      number,
       status: 'open',
       claimedBy: null,
       escalated: false,
-      addedUsers: [],
-      messageId: message.id,
+      added: [],
       createdAt: Date.now(),
-    });
-
-    await logTicket(clientOf(interaction), 'Opened', ticketFields(ticket));
-
-    return interaction.editReply({ content: 'Done!' });
-  } catch (err) {
-    logger.error('Ticket creation failed:', err.message);
-    return interaction.editReply({ content: `Could not create ticket: ${err.message}` }).catch(() => {});
-  }
-}
-
-function clientOf(interaction) {
-  return interaction.client;
-}
-
-async function logAction(interaction, ticket, action, extra = []) {
-  await logTicket(interaction.client, action, ticketFields(ticket, [
-    { name: 'Staff', value: `<@${interaction.user.id}> (\`${interaction.user.id}\`)` },
-    ...extra,
-  ]));
-}
-
-async function handleSelect(interaction) {
-  if (interaction.customId !== SELECT_ID) return false;
-  const type = interaction.values && interaction.values[0];
-  if (type !== 'support' && type !== 'buybot') {
-    await interaction.reply({ content: 'Invalid command usage!', flags: MessageFlags.Ephemeral });
-    return true;
-  }
-  await createTicket(interaction, type);
-  return true;
-}
-
-async function editTicketMessage(interaction, ticket, updates) {
-  const channel = interaction.guild.channels.cache.get(ticket.channelId)
-    || (await interaction.guild.channels.fetch(ticket.channelId).catch(() => null));
-  if (!channel) return null;
-  const message = ticket.messageId
-    ? await channel.messages.fetch(ticket.messageId).catch(() => null)
-    : null;
-  if (!message) return null;
-  try {
-    await message.edit(updates);
-  } catch (err) {
-    logger.debug(`Ticket message edit failed: ${err.message}`);
-  }
-  return message;
-}
-
-async function handleButton(interaction) {
-  const buttonIds = [IDS.close, IDS.claim, IDS.add, IDS.escalation, IDS.delete];
-  const ticket = getTicket(interaction.channelId);
-  if (!ticket || !buttonIds.includes(interaction.customId)) return false;
-
-  const member = interaction.member;
-  const admin = isAdmin(member);
-  const staff = isStaff(member);
-
-  if (interaction.customId === IDS.add) {
-    if (!staff || ticket.status !== 'open') {
-      await interaction.reply({ content: "You don't have permission!", flags: MessageFlags.Ephemeral });
-      return true;
-    }
-    const modal = new ModalBuilder().setCustomId(IDS.modal).setTitle('Add member to ticket');
-    const input = new TextInputBuilder()
-      .setCustomId(IDS.input)
-      .setLabel('User ID or Username')
-      .setStyle(TextInputStyle.Short)
-      .setPlaceholder('123456789012345678 or username')
-      .setMinLength(2)
-      .setMaxLength(100)
-      .setRequired(true);
-    modal.addComponents(new ActionRowBuilder().addComponents(input));
-    await interaction.showModal(modal);
-    return true;
-  }
-
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-  if (interaction.customId === IDS.claim) {
-    if (ticket.status !== 'open') return interaction.editReply({ content: 'This ticket is closed.' });
-    if (!staff) return interaction.editReply({ content: "You don't have permission!" });
-    if (ticket.claimedBy && ticket.claimedBy !== interaction.user.id && !admin) {
-      return interaction.editReply({ content: 'This ticket is already claimed.' });
-    }
-    saveTicket(ticket.channelId, { ...ticket, claimedBy: interaction.user.id });
-    await editTicketMessage(interaction, ticket, {
-      content: `Claimed by <@${interaction.user.id}>`,
-      allowedMentions: { parse: ['users'] },
-      components: [buildButtons(ticket.type, false)],
-    });
-    await logAction(interaction, ticket, 'Claimed', [
-      { name: 'Claimed By', value: `<@${interaction.user.id}>`, inline: true },
-    ]);
-    return interaction.editReply({ content: 'Done!' });
-  }
-
-  if (interaction.customId === IDS.escalation) {
-    if (ticket.type !== 'support') return interaction.editReply({ content: 'Buy Bot tickets cannot be escalated.' });
-    if (!staff || ticket.status !== 'open' || ticket.escalated) {
-      return interaction.editReply({ content: "You don't have permission!" });
-    }
-    saveTicket(ticket.channelId, { ...ticket, escalated: true });
-    await interaction.channel.permissionOverwrites.edit(config.roles.escalation, {
-      ViewChannel: true,
-      ReadMessageHistory: true,
-      SendMessages: true,
-      AttachFiles: true,
-    });
-    await editTicketMessage(interaction, ticket, {
-      content: `<@&${config.roles.escalation}>\nThis ticket has been escalated.`,
-      allowedMentions: { parse: ['roles'] },
-      components: [buildButtons(ticket.type, false)],
-    });
-    await logAction(interaction, ticket, 'Escalated', [
-      { name: 'Escalation Role', value: `<@&${config.roles.escalation}>`, inline: true },
-    ]);
-    return interaction.editReply({ content: 'Done!' });
-  }
-
-  if (interaction.customId === IDS.close) {
-    // Close always works: whoever presses the button closes the ticket, even
-    // if they are neither staff nor the ticket owner, or it is already closed.
-    const wasOpen = ticket.status === 'open';
-    saveTicket(ticket.channelId, { ...ticket, status: 'closed', closedAt: ticket.closedAt || Date.now() });
-    await interaction.channel.permissionOverwrites.edit(ticket.ownerId, {
-      ViewChannel: true,
-      SendMessages: false,
-      ReadMessageHistory: true,
-      AttachFiles: false,
-    });
-    // Keep @everyone denied from viewing; only block sending in the closed ticket.
-    await interaction.channel.permissionOverwrites.edit(interaction.guild.id, {
-      SendMessages: false,
-    });
-    await editTicketMessage(interaction, ticket, {
-      content: `Ticket closed by <@${interaction.user.id}>. Only administrators can delete it.`,
-      allowedMentions: { parse: ['users'] },
-      components: [buildButtons(ticket.type, true)],
-    });
-    if (wasOpen) {
-      await logAction(interaction, ticket, 'Closed', [
-        { name: 'Closed By', value: `<@${interaction.user.id}>`, inline: true },
-      ]);
-    }
-    return interaction.editReply({ content: 'Done!' });
-  }
-
-  if (interaction.customId === IDS.delete) {
-    if (!admin) return interaction.editReply({ content: "You don't have permission!" });
-    await logAction(interaction, ticket, 'Deleted', [
-      { name: 'Deleted By', value: `<@${interaction.user.id}>`, inline: true },
-    ]);
-    removeTicket(ticket.channelId);
-    await interaction.channel.delete(`Ticket deleted by ${interaction.user.tag}`).catch((err) => {
-      logger.error(`Ticket channel delete failed: ${err.message}`);
-    });
-    return interaction.editReply({ content: 'Done!' });
-  }
-
-  return false;
-}
-
-async function findUserForAdd(client, guild, input) {
-  const clean = input.trim().replace(/^<@!?(\d+)>$/, '$1').replace(/^@/, '');
-  if (/^\d{15,25}$/.test(clean)) {
-    const member = await fetchMember(guild, clean);
-    return (member && member.user) || (await fetchUser(client, clean));
-  }
-  const needle = clean.toLowerCase();
-  const found = guild.members.cache.find(
-    (m) => m.user.username.toLowerCase() === needle
-      || m.displayName.toLowerCase() === needle
-      || m.user.tag.toLowerCase() === needle
-      || m.user.username.toLowerCase().includes(needle),
-  );
-  if (!found) {
+    };
+    this.records.set(channel.id, record);
+    this.scheduleExpiry(record);
     try {
-      const fetched = await guild.members.fetch({ query: clean, limit: 5 });
-      return fetched.first() ? fetched.first().user : null;
-    } catch {
-      return null;
+      await channel.send({
+        content: `<@${user.id}>${staffRole ? ` <@&${staffRole}>` : ''}`,
+        ...this.ticketMessage(record),
+        allowedMentions: { users: [user.id], roles: staffRole ? [staffRole] : [] },
+      });
+    } catch (err) {
+      warn('tickets', 'ticket welcome message failed', err);
     }
-  }
-  return found.user;
-}
-
-async function handleModal(interaction) {
-  if (interaction.customId !== IDS.modal) return false;
-  const ticket = getTicket(interaction.channelId);
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  if (!ticket || !isStaff(interaction.member)) {
-    return interaction.editReply({ content: "You don't have permission!" });
+    await this.log('Opened', record, user.id);
+    await sendTicketDm(this.app, record, 'opened');
+    return interaction.editReply({ content: `Your ticket has been created: <#${channel.id}>` });
   }
 
-  const input = interaction.fields.getTextInputValue(IDS.input);
-  const user = await findUserForAdd(interaction.client, interaction.guild, input);
-  if (!user) return interaction.editReply({ content: 'Member not found!' });
-
-  try {
-    await interaction.channel.permissionOverwrites.edit(user.id, {
-      ViewChannel: true,
-      SendMessages: true,
-      ReadMessageHistory: true,
-      AttachFiles: true,
+  async close(interaction) {
+    const record = this.get(interaction.channelId);
+    if (!record || record.status !== 'open') {
+      return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    }
+    const cfg = this.app.config.tickets;
+    record.status = 'closed';
+    record.closedBy = interaction.user.id;
+    record.closedAt = Date.now();
+    this.records.set(record.channelId, record);
+    this.clearExpiry(record.channelId);
+    const del = cfg.deleteOnClose;
+    await interaction.reply({
+      content: `Ticket closed by <@${interaction.user.id}>.${del ? ` This channel will be deleted in ${cfg.deleteDelaySeconds} seconds.` : ''}`,
+      allowedMentions: { users: [interaction.user.id] },
     });
-  } catch (err) {
-    return interaction.editReply({ content: `Could not add member: ${err.message}` });
+    await this.log('Closed', record, interaction.user.id);
+    await sendTicketDm(this.app, record, 'closed', { closedBy: interaction.user.id });
+    const channel = interaction.channel;
+    if (del) {
+      const timer = setTimeout(async () => {
+        this.deleteTimers.delete(record.channelId);
+        try {
+          await channel.delete(`Ticket closed by ${interaction.user.id}`);
+          this.records.delete(record.channelId);
+          await this.log('Deleted', record, interaction.user.id);
+        } catch (err) {
+          warn('tickets', `ticket channel ${record.channelId} could not be deleted`, err);
+        }
+      }, cfg.deleteDelaySeconds * 1000);
+      if (typeof timer.unref === 'function') timer.unref();
+      this.deleteTimers.set(record.channelId, timer);
+    } else {
+      try {
+        await channel.permissionOverwrites.edit(record.userId, { SendMessages: false });
+      } catch (err) {
+        warn('tickets', 'could not lock closed ticket', err);
+      }
+    }
+    return record;
   }
 
-  const added = new Set([...(ticket.addedUsers || []), user.id]);
-  saveTicket(ticket.channelId, { ...ticket, addedUsers: [...added] });
-  await interaction.channel.send({
-    content: `${user} has been added to this ticket.`,
-    allowedMentions: { parse: ['users'] },
-  });
-  await logTicket(interaction.client, 'Member Added', ticketFields(ticket, [
-    { name: 'Added', value: `${user} (\`${user.id}\`)` },
-    { name: 'By', value: `<@${interaction.user.id}> (\`${interaction.user.id}\`)` },
-  ]));
-  return interaction.editReply({ content: 'Done!' });
-}
-
-async function reopenTicket(ctx) {
-  const channel = ctx.channel;
-  const ticket = channel && getTicket(channel.id);
-  if (!ticket) return ctx.reply('Member not found!');
-  if (ticket.status !== 'closed') return ctx.reply('Invalid command usage!');
-
-  const reopened = saveTicket(ticket.channelId, {
-    ...ticket,
-    status: 'open',
-    closedAt: null,
-    reopenedAt: Date.now(),
-  });
-
-  try {
-    await channel.permissionOverwrites.edit(ticket.ownerId, {
-      ViewChannel: true,
-      SendMessages: true,
-      ReadMessageHistory: true,
-      AttachFiles: true,
-    });
-    await channel.permissionOverwrites.edit(ctx.guild.id, { SendMessages: null });
-  } catch (err) {
-    logger.warn(`Ticket reopen permissions failed: ${err.message}`);
+  async reopen(channel, byId) {
+    const record = this.get(channel.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status === 'open') return { ok: false, reason: 'This ticket is already open.' };
+    const timer = this.deleteTimers.get(channel.id);
+    if (timer) {
+      clearTimeout(timer);
+      this.deleteTimers.delete(channel.id);
+    }
+    record.status = 'open';
+    record.reopenedBy = byId;
+    delete record.closedAt;
+    this.records.set(channel.id, record);
+    this.scheduleExpiry(record);
+    try {
+      await channel.permissionOverwrites.edit(record.userId, { SendMessages: true });
+    } catch (err) {
+      warn('tickets', 'could not unlock reopened ticket', err);
+    }
+    await this.log('Reopened', record, byId);
+    return { ok: true, record };
   }
 
-  const roleMention = ticket.type === 'support' ? config.roles.support : config.roles.buyBot;
-  await editTicketMessage(ctx, ticket, {
-    content: `<@${ticket.ownerId}> <@&${roleMention}>\nWait for support...`,
-    allowedMentions: { parse: ['users', 'roles'] },
-    components: [buildButtons(ticket.type, false)],
-  });
+  async claim(interaction) {
+    const record = this.get(interaction.channelId);
+    if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    if (!isTicketStaff(interaction.member, this.app) && !hasRole(interaction.member, this.staffRoleFor(record.type))) {
+      return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    }
+    if (record.claimedBy) return interaction.reply({ content: `Already claimed by <@${record.claimedBy}>.`, flags: 64 });
+    record.claimedBy = interaction.user.id;
+    this.records.set(record.channelId, record);
+    await interaction.update(this.ticketMessage(record));
+    await this.log('Claimed', record, interaction.user.id);
+    return record;
+  }
 
-  await logTicket(ctx.client, 'Reopened', ticketFields(reopened, [
-    { name: 'Reopened By', value: `${ctx.message.author} (\`${ctx.message.author.id}\`)` },
-  ]));
-  return ctx.reply('Done!');
+  async showAddModal(interaction) {
+    const record = this.get(interaction.channelId);
+    if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    const modal = new ModalBuilder()
+      .setCustomId('ticket:addmodal')
+      .setTitle('Add member to ticket')
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder().setCustomId('userId').setLabel('User ID or mention').setStyle(TextInputStyle.Short).setRequired(true),
+        ),
+      );
+    return interaction.showModal(modal);
+  }
+
+  async submitAdd(interaction) {
+    const record = this.get(interaction.channelId);
+    if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    const raw = interaction.fields.getTextInputValue('userId');
+    const id = (raw.match(/\d{15,20}/) || [])[0];
+    const member = id ? await interaction.guild.members.fetch(id).catch(() => null) : null;
+    if (!member) return interaction.reply({ content: 'Member not found.', flags: 64 });
+    try {
+      await interaction.channel.permissionOverwrites.edit(member.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true });
+    } catch (err) {
+      warn('tickets', `could not add ${member.id} to ticket`, err);
+      return interaction.reply({ content: 'I could not add that member (missing permissions).', flags: 64 });
+    }
+    if (!record.added.includes(member.id)) record.added.push(member.id);
+    this.records.set(record.channelId, record);
+    await interaction.reply({ content: `Added <@${member.id}> to the ticket.`, allowedMentions: { users: [member.id] } });
+    await this.log('Member Added', record, interaction.user.id, [{ name: 'Added', value: `<@${member.id}>` }]);
+    return record;
+  }
+
+  async escalate(interaction) {
+    const record = this.get(interaction.channelId);
+    if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    if (record.type !== 'support') return interaction.reply({ content: 'Escalation is only available for Support tickets.', flags: 64 });
+    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    if (record.escalated) return interaction.reply({ content: 'This ticket is already escalated.', flags: 64 });
+    const roleId = this.app.settings.role('escalation');
+    try {
+      await interaction.channel.permissionOverwrites.edit(roleId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true });
+    } catch (err) {
+      warn('tickets', 'could not add the escalation role', err);
+      return interaction.reply({ content: 'I could not add the escalation role (missing permissions).', flags: 64 });
+    }
+    record.escalated = true;
+    record.escalatedBy = interaction.user.id;
+    this.records.set(record.channelId, record);
+    await interaction.update(this.ticketMessage(record));
+    try {
+      await interaction.channel.send({
+        content: `<@&${roleId}> this ticket was escalated by <@${interaction.user.id}>.`,
+        allowedMentions: { roles: [roleId] },
+      });
+    } catch (err) {
+      warn('tickets', 'escalation notice failed', err);
+    }
+    await this.log('Escalated', record, interaction.user.id);
+    return record;
+  }
+
+  // Remove records whose channels no longer exist.
+  cleanup(guild) {
+    let removed = 0;
+    for (const channelId of this.records.keys()) {
+      if (!guild.channels.cache.has(channelId)) {
+        this.clearExpiry(channelId);
+        this.records.delete(channelId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  onChannelDelete(channel) {
+    const t = this.deleteTimers.get(channel.id);
+    if (t) clearTimeout(t);
+    this.deleteTimers.delete(channel.id);
+    this.clearExpiry(channel.id);
+    return this.records.delete(channel.id);
+  }
+
+  clearTimers() {
+    for (const t of this.deleteTimers.values()) clearTimeout(t);
+    this.deleteTimers.clear();
+    for (const t of this.expireTimers.values()) clearTimeout(t);
+    this.expireTimers.clear();
+  }
+
+  async handleInteraction(interaction) {
+    const id = interaction.customId;
+    if (interaction.isStringSelectMenu?.() && id === 'ticket:select') return this.open(interaction, interaction.values[0]);
+    if (interaction.isButton?.()) {
+      if (id === 'ticket:close') return this.close(interaction);
+      if (id === 'ticket:claim') return this.claim(interaction);
+      if (id === 'ticket:add') return this.showAddModal(interaction);
+      if (id === 'ticket:escalate') return this.escalate(interaction);
+    }
+    if (interaction.isModalSubmit?.() && id === 'ticket:addmodal') return this.submitAdd(interaction);
+    return null;
+  }
 }
 
-module.exports = {
-  IDS,
-  handleSelect,
-  handleButton,
-  handleModal,
-  buildButtons,
-  getTicket,
-  pruneStaleTickets,
-  reopenTicket,
-  COLORS,
-};
+module.exports = { Tickets, signature, TICKET_PERMS };

@@ -1,319 +1,527 @@
 'use strict';
 
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { createCanvas } = require('@napi-rs/canvas');
-
-const { config } = require('../src/utils/config');
+// Unit tests: config, store, math, XP, rewards, rank card, welcome gif, relay, emoji, shop, logging, panels.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { test, assert, eq, run } = require('./helpers/harness');
+const { createWorld, pngBuffer, ROOT } = require('./helpers/mocks');
 const { Store } = require('../src/database/store');
-const { parseDuration } = require('../src/utils/resolve');
-const { Cooldowns } = require('../src/utils/cooldowns');
-const { buildPanelRow } = require('../src/tickets/panel');
-const { buildButtons } = require('../src/tickets/tickets');
-const { routeFor, logAdminAction, ticketFields, markAction, wasRecentAction } = require('../src/logs');
-const { resolveEmoji } = require('../src/utils/emojis');
-const { addSuccessReaction } = require('../src/commands');
-const { panelContent } = require('../src/reactionRoles/roles');
-const autoEmoji = require('../src/slash/autoEmoji');
-const { generateWelcomeGif } = require('../src/welcome/gifWelcome');
+const { loadConfig, validateConfig } = require('../src/utils/config');
+const { makeMath } = require('../src/systems/levelMath');
+const { parseDuration, takeDuration } = require('../src/utils/time');
+const { parseMessage } = require('../src/commands');
+const { resolveTarget } = require('../src/utils/resolveTarget');
+const { detectImageType, Assets } = require('../src/utils/assets');
+const { countGifFrames, createCanvas } = require('../src/utils/draw');
+const { isValidToken } = require('../src/utils/token');
+const { Cooldowns } = require('../src/utils/cooldown');
+const emojiUtil = require('../src/utils/emoji');
+const { handleRelay } = require('../src/systems/relay');
+const autoEmoji = require('../src/systems/autoEmoji');
+const { renderWelcomeGif } = require('../src/welcome/welcome');
+const { barPalette, renderRankCard, buildRankMessage } = require('../src/systems/rankCard');
+const { ROUTES } = require('../src/logs/events');
+const { logModeration } = require('../src/moderation/moderation');
+const { ROUTE_KEYS } = require('../src/logs/logger');
+const { handleThreadCreate } = require('../src/systems/forum');
 
-const results = [];
-async function test(name, fn) {
-  try {
-    await fn();
-    results.push([true, name]);
-    console.log(`PASS  ${name}`);
-  } catch (err) {
-    results.push([false, name]);
-    console.error(`FAIL  ${name}: ${err.stack || err.message}`);
-  }
-}
+const config = loadConfig(ROOT);
+const math = makeMath(config.levelSystem);
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'glory-unit-'));
 
-(async () => {
-  await test('IDs and assets are configured', () => {
-    for (const [key, value] of Object.entries(config.channels)) {
-      assert.match(String(value), /^\d{15,25}$/, `channel ${key}`);
-    }
-    for (const entry of config.reactionRoles) {
-      assert.match(entry.roleId, /^\d{15,25}$/);
-      assert.match(entry.emojiId, /^\d{15,25}$/);
-    }
-    for (const file of ['assets/tic.png', 'assets/wlc.png', 'assets/Awkward.ttf', 'assets/alfont_com_Zain-Rounded-mob.ttf']) {
-      assert.ok(fs.existsSync(path.join(__dirname, '..', file)), `missing ${file}`);
-    }
-  });
-
-  await test('Ticket panel has only Support and Buy Bot with the configured option emojis', () => {
-    const row = buildPanelRow().toJSON();
-    const values = row.components[0].options.map((o) => o.value);
-    assert.deepEqual(values, ['support', 'buybot']);
-    assert.deepEqual(row.components[0].options.map((o) => o.emoji.id), [
-      '1575883561393848462',
-      '1570690002839539742',
-    ]);
-    const forbidden = ['Report a Staff/Member', 'Girl Verification', 'Suggestions', 'Advertisements'];
-    for (const option of row.components[0].options) {
-      assert.ok(!forbidden.includes(option.label));
-    }
-  });
-
-  await test('All log events are routed to one of the five channels', () => {
-    const expected = {
-      logs: ['Member Joined', 'Member Left'],
-      moderationLogs: [
-        'Ban', 'Unban', 'Softban', 'Kick', 'Timeout', 'Timeout Removed',
-        'Warning Added', 'Warning Removed', 'Warnings Cleared', 'Clear Messages',
-        'Lock Channel', 'Unlock Channel', 'Slowmode', 'Hide Channel', 'Show Channel',
-        'Nickname Changed', 'Role Add', 'Role Remove', 'Say', 'Embed',
-        'Set Prefix', 'Autorole Updated', 'Welcome Updated', 'Log Channel Updated',
-        'Member Banned', 'Member Unbanned',
-        'Member Kicked', 'Member Timed Out', 'Role Added', 'Role Removed',
-      ],
-      deletedMessages: ['Message Deleted'],
-      editedMessages: ['Message Edited'],
-      serverLogs: [
-        'Channel Created', 'Channel Deleted', 'Channel Updated', 'Category Created',
-        'Category Deleted', 'Permission Changes', 'Role Created', 'Role Deleted',
-        'Role Updated', 'Server Settings Updated', 'Emoji Created', 'Emoji Deleted',
-        'Webhook Created', 'Webhook Deleted', 'Webhooks Updated',
-      ],
-      ticketLogs: [
-        'Ticket • Opened', 'Ticket • Claimed', 'Ticket • Member Added',
-        'Ticket • Escalated', 'Ticket • Closed', 'Ticket • Reopened', 'Ticket • Deleted',
-      ],
-    };
-    for (const [channelKey, titles] of Object.entries(expected)) {
-      for (const title of titles) {
-        assert.equal(routeFor(title), channelKey, `${title} must go to ${channelKey}`);
-      }
-    }
-    assert.equal(config.channels.logs, '1560996893499334697');
-    assert.equal(config.channels.moderationLogs, '1560996901287891036');
-    assert.equal(config.channels.deletedMessages, '1560996906686091284');
-    assert.equal(config.channels.editedMessages, '1560996906686091284');
-    assert.equal(config.channels.serverLogs, '1560996912256131132');
-    assert.equal(config.channels.ticketLogs, '1560996917754859633');
-    assert.notEqual(routeFor('Some Unknown Event'), 'logs', 'member channel is join/leave only');
-    assert.equal(routeFor('Ticket • Custom'), 'ticketLogs');
-  });
-
-  await test('Stale interactions on deleted messages are ignored quietly', async () => {
-    const { execute } = require('../src/events/interactionCreate');
-    let replied = false;
-    const interaction = {
-      isStringSelectMenu: () => false,
-      isButton: () => false,
-      isModalSubmit: () => false,
-      isChatInputCommand: () => false,
-      reply: async () => { replied = true; throw new Error('Unknown Message'); },
-      editReply: async () => { replied = true; throw new Error('Unknown Message'); },
-    };
-    await execute({}, interaction);
-    assert.equal(replied, false, 'must not attempt an error reply for Unknown Message');
-  });
-
-  await test('Admin logs contain moderator, target, command, reason, channel and time', async () => {
-    const sent = [];
-    const channel = {
-      id: config.channels.moderationLogs,
-      isTextBased: () => true,
-      send: async (payload) => { sent.push(payload); return payload; },
-    };
-    const client = { channels: { cache: new Map([[channel.id, channel]]), fetch: async () => null } };
-    await logAdminAction(client, {
-      action: 'Ban',
-      moderator: { id: '111111111111111111', tag: 'admin#0001', toString: () => '<@111111111111111111>' },
-      target: { id: '222222222222222222', tag: 'member#0002', toString: () => '<@222222222222222222>' },
-      command: '.ban 222222222222222222 spam',
-      reason: 'spam',
-      duration: '10m',
-      channel: { id: '333333333333333333' },
-      dedupe: ['ban:222222222222222222'],
-    });
-    assert.equal(sent.length, 1, 'admin action must be written exactly once');
-    const fields = sent[0].embeds[0].data.fields.map((f) => f.name);
-    for (const name of ['Moderator', 'Moderator ID', 'Target', 'Target ID', 'Command', 'Reason', 'Duration', 'Channel', 'Time']) {
-      assert.ok(fields.includes(name), `missing admin field ${name}`);
-    }
-    assert.ok(wasRecentAction('ban:222222222222222222'));
-    markAction('unit:dedupe');
-    assert.ok(wasRecentAction('unit:dedupe'));
-  });
-
-  await test('Ticket logs include full ticket data', () => {
-    const fields = ticketFields({
-      channelId: '123456789012345678',
-      ownerId: '222222222222222222',
-      type: 'support',
-      status: 'closed',
-      claimedBy: '333333333333333333',
-      escalated: true,
-      addedUsers: ['444444444444444444'],
-      createdAt: 1_700_000_000_000,
-      closedAt: 1_700_000_100_000,
-      reopenedAt: 1_700_000_200_000,
-    }).map((f) => f.name);
-    for (const name of ['Ticket Channel', 'Type', 'Status', 'Owner', 'Claimed By', 'Escalated', 'Added Users', 'Created At', 'Closed At', 'Reopened At']) {
-      assert.ok(fields.includes(name), `missing ticket field ${name}`);
-    }
-  });
-
-  await test('Five color reaction roles use the new IDs', () => {
-    assert.equal(config.reactionRoles.length, 5);
-    assert.deepEqual(config.reactionRoles.map((r) => [r.roleId, r.emojiId]), [
-      ['1563110033372356754', '1570689989384347689'],
-      ['1563118956426960979', '1570689977195433994'],
-      ['1563110031870795860', '1570689981142274169'],
-      ['1563110027781472266', '1570689991066132560'],
-      ['1563119991644098664', '1570692858208460860'],
-    ]);
-  });
-
-  await test('Ticket buttons are correct per type and have no emojis', () => {
-    const support = buildButtons('support', false).toJSON().components;
-    assert.deepEqual(support.map((b) => b.label), ['Close', 'Claim', 'Add', 'Escalation']);
-    const buy = buildButtons('buybot', false).toJSON().components;
-    assert.deepEqual(buy.map((b) => b.label), ['Close', 'Claim']);
-    assert.deepEqual(buildButtons('support', true).toJSON().components.map((b) => b.label), ['Delete']);
-    for (const button of [...support, ...buy]) assert.equal(button.emoji, undefined);
-  });
-
-  await test('Reaction role message lists each mentioned role with its emoji on its own line only', () => {
-    const map = Object.fromEntries(config.reactionRoles.map((entry) => [entry.emojiId, `<:emoji:${entry.emojiId}>`]));
-    const text = panelContent(map);
-    const lines = text.split('\n');
-    assert.equal(lines.length, config.reactionRoles.length, 'only the role lines remain');
-    assert.equal(lines.every((line) => line.startsWith('❖│')), true);
-    for (const entry of config.reactionRoles) {
-      const expected = `❖│<@&${entry.roleId}>˚₊⊹ <:emoji:${entry.emojiId}>`;
-      assert.ok(lines.includes(expected), `missing role line ${expected}`);
-    }
-    assert.ok(!text.includes('MILAN・REACTION ROLES'));
-    assert.ok(!text.includes('Choose your roles below.'));
-    assert.ok(!text.includes('MILAN・ROLE SELECTION'));
-  });
-
-  await test('Application emojis resolve to named identifiers, with a safe raw-ID fallback', async () => {
-    const id = config.commandSuccessEmoji;
-    const applicationEmoji = {
-      id,
-      name: 'greencheck',
-      animated: false,
-      toString: () => `<:greencheck:${id}>`,
-    };
-    const client = {
-      application: { emojis: { cache: new Map([[id, applicationEmoji]]) } },
-      emojis: { cache: new Map() },
-    };
-    assert.equal(await resolveEmoji(client, id), `<:greencheck:${id}>`);
-    assert.equal(await resolveEmoji({}, id), id, 'mocks without an emoji cache keep the raw ID');
-  });
-
-  await test('Command success reaction uses the configured emoji, once per execution', async () => {
-    assert.equal(config.commandSuccessEmoji, '1570678793545322609');
-    assert.equal(config.roleMentionMessage, undefined);
-    assert.equal(config.ticketPanel.openReaction, undefined);
-    const id = config.commandSuccessEmoji;
-    const applicationEmoji = {
-      id,
-      name: 'greencheck',
-      animated: false,
-      toString: () => `<:greencheck:${id}>`,
-    };
-    const client = {
-      application: { emojis: { cache: new Map([[id, applicationEmoji]]) } },
-      emojis: { cache: new Map() },
-    };
-    const cache = new Map();
-    const reacted = [];
-    const message = {
-      client,
-      reactions: { cache },
-      react: async (emoji) => { reacted.push(emoji); cache.set(id, { me: true }); },
-    };
-    assert.equal(await addSuccessReaction(message), true);
-    assert.equal(await addSuccessReaction(message), false, 'must not react twice for the same execution');
-    assert.deepEqual(reacted, [`<:greencheck:${id}>`], 'react with the resolved name, not undefined:ID');
-
-    const failing = { client, reactions: { cache: new Map() }, react: async () => { throw new Error('Missing Access'); } };
-    assert.equal(await addSuccessReaction(failing), false, 'reaction failure must not throw');
-  });
-
-  await test('Duration parser understands English and Arabic units', () => {
-    assert.equal(parseDuration(['30', 'دقيقة']).ms, 30 * 60_000);
-    assert.equal(parseDuration(['45m']).ms, 45 * 60_000);
-    assert.equal(parseDuration([]).ms, 600_000);
-    assert.equal(parseDuration(['2', 'ساعة']).ms, 2 * 3_600_000);
-    assert.equal(parseDuration(['10']).ms, 10 * 60_000);
-    assert.equal(parseDuration(['999', 'يوم']).ms, 28 * 86_400_000);
-  });
-
-  await test('Command cooldown blocks repeats', () => {
-    const cd = new Cooldowns();
-    assert.equal(cd.check('user-1', 'a', 10), 0);
-    assert.ok(cd.check('user-1', 'a', 10) > 0);
-    assert.equal(cd.check('user-2', 'a', 10), 0);
-  });
-
-  await test('JSON database survives re-opening', async () => {
-    const file = path.join(os.tmpdir(), `milan-test-${Date.now()}.json`);
-    const first = new Store(file);
-    await first.init();
-    first.setPath('settings.prefix', '!');
-    first.collection('tickets')['123456789012345678'] = { type: 'support', status: 'open' };
-    first.collection('warnings')['123456789012345678'] = [{ number: 1, reason: 'test' }];
-    await first.flush();
-
-    const second = new Store(file);
-    await second.init();
-    assert.equal(second.getPath('settings.prefix'), '!');
-    assert.equal(second.collection('tickets')['123456789012345678'].type, 'support');
-    assert.equal(second.collection('warnings')['123456789012345678'][0].reason, 'test');
-    fs.unlinkSync(file);
-  });
-
-  await test('Auto emoji entries add, list and delete', () => {
-    autoEmoji.reset();
-    const fakeClient = { emojis: { cache: new Map([['1570689989384347689', {}]]) } };
-    assert.ok(autoEmoji.isValidEmoji(fakeClient, '1570689989384347689'));
-    assert.ok(autoEmoji.isValidEmoji(fakeClient, '🔥'));
-    assert.ok(!autoEmoji.isValidEmoji(fakeClient, 'not-an-emoji'));
-    autoEmoji.add('hello', '🔥');
-    autoEmoji.add('hello', '1570689989384347689');
-    autoEmoji.add('milan', '🔥');
-    assert.match(autoEmoji.list(), /hello/);
-    assert.match(autoEmoji.list(), /milan/);
-    autoEmoji.remove('hello', '🔥');
-    assert.match(autoEmoji.list(), /hello/);
-    autoEmoji.remove('milan');
-    assert.ok(!autoEmoji.list().includes('milan'));
-    autoEmoji.reset();
-    assert.equal(autoEmoji.list(), 'No entries configured.');
-  });
-
-  await test('Welcome renderer produces a real looping animated GIF', async () => {
-    const canvas = createCanvas(180, 180);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#cf4b8f';
-    ctx.fillRect(0, 0, 180, 180);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 100px sans-serif';
-    ctx.fillText('M', 48, 130);
-    const dataUrl = `data:image/png;base64,${Buffer.from(await canvas.encode('png')).toString('base64')}`;
-    const member = {
-      displayName: 'MILAN Tester',
-      user: { username: 'milan', tag: 'milan#0001', displayAvatarURL: () => dataUrl },
-    };
-    const buffer = await generateWelcomeGif(member);
-    const out = path.join(__dirname, '..', 'data', 'test-welcome.gif');
-    fs.writeFileSync(out, buffer);
-    assert.equal(buffer.subarray(0, 6).toString(), 'GIF89a');
-    assert.ok(buffer.length > 100_000, 'GIF should contain real rendered frames');
-  });
-})().then(() => {
-  const failed = results.filter(([ok]) => !ok).length;
-  console.log(`\n${results.length - failed}/${results.length} tests passed.`);
-  process.exit(failed ? 1 : 0);
+test('config: valid snowflakes and spec IDs', () => {
+  eq(validateConfig(config), []);
+  eq(config.guildId, '0');
+  eq(config.prefix, '.');
+  eq(config.channels.relay, '1560996806345629706');
+  eq(config.channels.rankRoom, '1579929924712669416');
+  eq(config.channels.deletedMessages, config.channels.editedMessages);
+  eq(config.roles.admin, config.buyBotId);
+  eq(config.commandSuccessEmoji, '1570678793545322609');
+  eq(config.sticker.welcome, '749054660769218631');
+  eq(Object.keys(config.reactionRoles).length, 5);
+  eq(Object.keys(config.shop.items).length, 5);
+  eq(config.emojis.barPurple, config.roles.status100DisplayOnly); // dual-use ID, separate namespaces
+  eq(config.levelSystem.voiceXpEnabled, true);
+  assert(config.levelSystem.voiceXpPerMinute > 0, 'voiceXpPerMinute is configurable');
+  eq(validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length, 1);
 });
+
+test('store: get/set/collection/debounce/flush/atomic save/reload', async () => {
+  const dir = tmp();
+  const file = path.join(dir, 'milan-db.json');
+  const store = new Store(file, { debounceMs: 30 });
+  for (const k of ['settings', 'tickets', 'warnings', 'autoEmoji', 'messages', 'levels', 'coins', 'inventories', 'shopItems', 'colorsPanel', 'meta']) assert(k in store.data, `default key ${k}`);
+  eq(store.getPath('settings.levelSystem.textXpPerMessage'), 3);
+  eq(store.getPath('nope.deep', 'fb'), 'fb');
+  const before = store.saveCount;
+  store.setPath('levels.g.u', { messages: 1 });
+  store.setPath('levels.g.u2', { messages: 2 });
+  store.collection('coins').set('g', { u: 5 });
+  assert(store.saveCount === before, 'writes are debounced');
+  await new Promise((r) => setTimeout(r, 80));
+  eq(store.saveCount, before + 1);
+  assert(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')), 'no tmp file left (atomic rename)');
+  store.setPath('meta.x', 1);
+  store.flush();
+  eq(JSON.parse(fs.readFileSync(file, 'utf8')).meta.x, 1);
+  const reopened = new Store(file);
+  eq(reopened.getPath('levels.g.u2.messages'), 2);
+  eq(reopened.collection('coins').get('g').u, 5);
+  fs.writeFileSync(file, '{broken');
+  const recovered = new Store(file);
+  assert(recovered.getPath('settings.prefix') === null, 'corrupt file recovers with defaults');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('duration parsing: s/sec/ثانية m/min/دقيقة h/ساعة d/يوم', () => {
+  eq(parseDuration('10s'), 10000);
+  eq(parseDuration('5sec'), 5000);
+  eq(parseDuration('30ثانية'), 30000);
+  eq(parseDuration('2m'), 120000);
+  eq(parseDuration('3min'), 180000);
+  eq(parseDuration('4دقيقة'), 240000);
+  eq(parseDuration('1h'), 3600000);
+  eq(parseDuration('2ساعة'), 7200000);
+  eq(parseDuration('1d'), 86400000);
+  eq(parseDuration('3يوم'), 259200000);
+  eq(parseDuration('abc'), null);
+  eq(takeDuration(['10', 'min', 'reason']), { ms: 600000, consumed: 2 });
+});
+
+test('level math: milestones, requiredMessages, inverse, progress', () => {
+  const table = { 1: 17, 10: 150, 25: 417, 50: 600, 75: 1667, 100: 2400, 101: 4266 };
+  for (const [lv, req] of Object.entries(table)) eq(math.requiredMessages(Number(lv)), req, `level ${lv}`);
+  eq(math.requiredMessages(0), 0);
+  eq(math.requiredMessages(500), 4266);
+  for (let lv = 1; lv <= 101; lv += 1) {
+    eq(math.levelFromMessages(math.requiredMessages(lv)), lv, `inverse ${lv}`);
+    assert(math.requiredMessages(lv) > math.requiredMessages(lv - 1), `strictly increasing at ${lv}`);
+  }
+  eq(math.levelFromMessages(16), 0);
+  eq(math.levelFromMessages(17), 1);
+  eq(math.levelFromMessages(99999), 101);
+  const p = math.progress(55);
+  eq([p.level, p.next], [3, math.requiredMessages(4)]);
+  assert(p.pct >= 0 && p.pct <= 100);
+  eq(math.progress(5000).pct, 100);
+  eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 17, pct: 0, isMax: false });
+});
+
+test('rewards, status tiers and bar bands follow the decided boundaries', () => {
+  eq([1, 24, 25, 49, 50, 74, 75, 99, 100, 101].map((l) => math.rewardCoins(l)), [100, 100, 250, 250, 500, 500, 1000, 1000, 1000, 1000]);
+  eq([1, 24, 25, 49, 50, 74, 75, 100, 150].map((l) => math.statusTier(l).name), ['Yellow', 'Yellow', 'Green', 'Green', 'Blue', 'Blue', 'Purple', 'Purple', 'Purple']);
+  eq([1, 29, 30, 59, 60, 98, 99, 100].map((p) => math.barBand(p).file), ['bar.1.png', 'bar.1.png', 'bar.2.png', 'bar.2.png', 'bar.3.png', 'bar.3.png', 'bar.4.png', 'bar.4.png']);
+});
+
+test('token shape validation', () => {
+  assert(!isValidToken(''));
+  assert(!isValidToken('a.b'));
+  assert(!isValidToken('a.b.c'));
+  assert(isValidToken(`${'a'.repeat(24)}.${'b'.repeat(6)}.${'c'.repeat(30)}`));
+});
+
+test('cooldowns are per user + command', () => {
+  const c = new Cooldowns();
+  eq(c.hit('u', 'a', 3, 1000), 0);
+  assert(c.hit('u', 'a', 3, 2000) > 0);
+  eq(c.hit('u', 'b', 3, 2000), 0);
+  eq(c.hit('v', 'a', 3, 2000), 0);
+  eq(c.hit('u', 'a', 3, 4001), 0);
+});
+
+test('parseMessage: prefix, mention prefix, no-prefix, two-word, say rules', async () => {
+  const w = createWorld();
+  const app = w.app;
+  const p = (c) => parseMessage(app, c, app.registry);
+  eq(p('.ban @x').command.name, 'ban');
+  eq(p('<@900000000000000001> ban x').command.name, 'ban');
+  eq(p('<@!900000000000000001> help').command.name, 'help');
+  eq(p('ban x').prefixed, false);
+  eq(p('.وارن كلو <@1>').command.name, 'وارن كلو');
+  eq(p('.وارن <@1> reason').command.name, 'وارن');
+  eq(p('.say hello  world').rest, 'hello  world');
+  assert(p('`say hi').command.name === 'say');
+  assert(p('`ban x').command === null && p('`ban x').prefixed === false);
+  eq(p('.nothing').command, null);
+  eq(p('.r').command.name, 'رول');
+  eq(p('.say!').command.name, 'say');
+  eq(p('.lv2').command.name, 'lvl');
+  eq(p('.color').command.name, 'clr');
+  assert(p('hello there').command === null && p('hello there').prefixed === false);
+  app.store.setPath('settings.prefix', '!');
+  eq(p('!help').command.name, 'help');
+  w.cleanup();
+});
+
+test('resolveTarget: mention, raw id, reply, name', async () => {
+  const w = createWorld();
+  const msg = w.say(w.admin, w.chat, '');
+  let t = await resolveTarget(w.app, msg, [`<@${w.user.id}>`, 'x']);
+  eq([t.id, t.consumed, t.source], [w.user.id, 1, 'mention']);
+  t = await resolveTarget(w.app, msg, [w.user2.id]);
+  eq([t.id, t.source], [w.user2.id, 'id']);
+  const target = w.say(w.user, w.chat, 'hi');
+  const replyMsg = w.say(w.admin, w.chat, '', { reference: target });
+  t = await resolveTarget(w.app, replyMsg, ['10m']);
+  eq([t.id, t.consumed, t.source], [w.user.id, 0, 'reply']);
+  t = await resolveTarget(w.app, msg, ['regularuser']);
+  eq([t.id, t.source], [w.user.id, 'name']);
+  t = await resolveTarget(w.app, msg, ['other']);
+  eq(t.id, w.user2.id);
+  eq(await resolveTarget(w.app, msg, ['zzzz-nobody']), null);
+  w.cleanup();
+});
+
+test('assets: magic bytes decide the type, not the extension', async () => {
+  const dir = tmp();
+  const c = createCanvas(30, 30);
+  c.getContext('2d').fillRect(0, 0, 30, 30);
+  fs.writeFileSync(path.join(dir, 'lv1.gif'), c.toBuffer('image/jpeg'));
+  fs.writeFileSync(path.join(dir, 'fake.png'), Buffer.from('this is not an image at all'));
+  const assets = new Assets({ assets: { dir, fonts: {} } }, '/');
+  eq(detectImageType(fs.readFileSync(path.join(dir, 'lv1.gif'))), 'jpeg');
+  assert((await assets.loadImage('lv1.gif')) !== null, 'jpeg named .gif decodes');
+  eq(await assets.loadImage('fake.png'), null);
+  eq(await assets.loadImage('absent.png'), null);
+  assert(assets.missing.has('fake.png') && assets.missing.has('absent.png'));
+  eq(detectImageType(pngBuffer()), 'png');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('emoji resolve: cache <- application <- guild <- raw id; text never prints raw ids', async () => {
+  const w = createWorld();
+  const { client, guild } = w;
+  eq(await emojiUtil.resolveEmoji(client, '5550000000000000001', guild), '5550000000000000001');
+  client.application.emojis.cache.set('5550000000000000002', { id: '5550000000000000002', name: 'app', animated: false });
+  eq(await emojiUtil.resolveEmoji(client, '5550000000000000002', guild), '<:app:5550000000000000002>');
+  guild.emojis.cache.set('5550000000000000003', { id: '5550000000000000003', name: 'gld', animated: true });
+  eq(await emojiUtil.resolveEmoji(client, '5550000000000000003', guild), '<a:gld:5550000000000000003>');
+  eq(await emojiUtil.resolveEmojiText(client, '5550000000000000009', guild), '');
+  await w.loadEmojis();
+  assert((await emojiUtil.resolveEmojiText(client, w.config.emojis.coins, guild)).startsWith('<:'));
+  w.cleanup();
+});
+
+test('text XP: +1 message, +3 XP, 2s cooldown; level comes from messages; rewards not repeated after restart', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  const m = w.say(w.user, w.chat, 'x');
+  const t0 = 1_000_000;
+  await levels.handleText(m, t0);
+  eq(levels.user(w.guild.id, w.user.id).messages, 1);
+  eq(levels.user(w.guild.id, w.user.id).xp, 3);
+  await levels.handleText(m, t0 + 1000);
+  eq(levels.user(w.guild.id, w.user.id).messages, 1, 'cooldown blocks');
+  for (let i = 1; i <= 16; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
+  const rec = levels.user(w.guild.id, w.user.id);
+  eq([rec.messages, rec.level], [17, 1]);
+  eq(rec.rewardsGiven, ['level:1']);
+  eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
+  assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'level 1 role granted');
+  w.store.flush();
+  const again = new Store(w.dbPath);
+  eq(again.getPath(`levels.${w.guild.id}.${w.user.id}.rewardsGiven`), ['level:1']);
+  const r2 = await levels.applyLevelRewards(w.guild, w.user);
+  eq(r2.coins, 0, 'no repeat reward');
+  eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
+  w.cleanup();
+});
+
+test('level rewards: roles (highest kept), permanent at >=10, MAX at 100, status roles never granted', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  const roles = w.config.levelSystem.levelRoles;
+  const grant = async (level) => {
+    const rec = levels.user(w.guild.id, w.user.id);
+    rec.messages = levels.math.requiredMessages(level);
+    return levels.applyLevelRewards(w.guild, w.user);
+  };
+  await grant(1);
+  assert(w.user.roles.cache.has(roles['1']));
+  const r10 = await grant(10);
+  assert(w.user.roles.cache.has(roles['10']) && !w.user.roles.cache.has(roles['1']), 'lower role removed');
+  assert(w.user.roles.cache.has(w.config.roles.levelPermanent), 'permanent role at 10');
+  eq([r10.rewards.bonus, r10.coins > 0], [true, true]);
+  await grant(30);
+  assert(w.user.roles.cache.has(roles['25']) && !w.user.roles.cache.has(roles['10']));
+  assert(w.user.roles.cache.has(w.config.roles.levelPermanent), 'permanent role never removed');
+  assert(!w.user.roles.cache.has(w.config.roles.max));
+  await grant(100);
+  assert(w.user.roles.cache.has(w.config.roles.max) && w.user.roles.cache.has(roles['100']), 'MAX at level 100');
+  await grant(101);
+  const forbidden = [w.config.roles.status100DisplayOnly, ...w.config.levelSystem.statusTiers.map((t) => t.roleId)];
+  assert(!w.user.roleOps.some(([, id]) => forbidden.includes(id)), 'status roles are display-only');
+  eq(levels.user(w.guild.id, w.user.id).rewardsGiven.length, 101);
+  w.cleanup();
+});
+
+test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  const st = (member, channelId) => ({ member, guild: w.guild, channelId });
+  const t0 = 5_000_000;
+  levels.handleVoiceState(st(w.user, null), st(w.user, 'a'), t0);
+  levels.handleVoiceState(st(w.user, 'a'), st(w.user, 'b'), t0 + 150_000); // move keeps tracking
+  levels.handleVoiceState(st(w.user, 'b'), st(w.user, null), t0 + 200_000);
+  const rec = levels.user(w.guild.id, w.user.id);
+  eq(rec.voiceMs, 200_000);
+  eq(levels.voiceMinutes(rec), 3);
+  eq(rec.xp, 3 * w.config.levelSystem.voiceXpPerMinute);
+  levels.handleVoiceState(st(w.bot, null), st(w.bot, 'a'), t0);
+  eq(levels.sessions.size, 0, 'bots are ignored');
+  levels.voiceJoin(w.guild.id, w.user2.id, t0);
+  levels.flushVoice(t0 + 61_000);
+  eq(levels.user(w.guild.id, w.user2.id).voiceMs, 61_000);
+  w.cleanup();
+});
+
+test('level-up announcement: gif embed + Add *photo* at 10, three-field embed in order', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const { levels } = w.app;
+  const rec = levels.user(w.guild.id, w.user.id);
+  rec.messages = levels.math.requiredMessages(10);
+  await levels.applyLevelRewards(w.guild, w.user);
+  const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
+  eq(gifMsgs.length, 3, 'gif + Add *photo* + info embed all land in the level room');
+  const first = gifMsgs[0].payload;
+  eq(first.embeds[0].data.title, 'Level up');
+  eq(first.embeds[0].data.description, `Level 10\n<@${w.user.id}>`);
+  eq(first.files[0].name, 'levelup.gif');
+  eq(first.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
+  eq(countGifFrames(first.files[0].attachment), w.config.levelUp.frames);
+  assert(first.content.includes(`<@${w.user.id}>`));
+  eq(gifMsgs[1].payload.content, 'Add *photo*');
+  eq(gifMsgs[2].payload.content, `<@${w.user.id}>`, 'info embed mentions only the leveling member');
+  eq(gifMsgs[2].payload.files[0].name, 'rank-card.png', 'info embed carries the sketch-style banner');
+  const e = gifMsgs[2].payload.embeds[0].data;
+  eq(e.image.url, 'attachment://rank-card.png');
+  eq(e.fields.map((f) => f.name), ['Level up', 'Rewards', 'Status']);
+  eq(e.fields[0].value, `Your Level Now: <@${w.user.id}>\nLevel: **10**`);
+  assert(e.fields[1].value.includes('Level Role:') && e.fields[1].value.includes('Bonus:') && e.fields[1].value.includes('Coins: +'));
+  assert(!e.fields[1].value.includes('MAX'));
+  assert(e.fields[2].value.includes('<@&1579916337663451216>'), 'level 10 -> Yellow status display');
+  w.cleanup();
+});
+
+test('level-up announcement falls back to the gif room when the embed room is missing', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  w.app.config.channels.levelUpEmbed = '999999999999999999';
+  const { levels } = w.app;
+  const rec = levels.user(w.guild.id, w.user.id);
+  rec.messages = levels.math.requiredMessages(1);
+  await levels.applyLevelRewards(w.guild, w.user);
+  const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
+  assert(gifMsgs.some((m) => m.payload.embeds?.[0]?.data?.title === 'Level up'), 'gif announcement sent');
+  const embedMsg = gifMsgs.find((m) => m.payload.embeds?.[0]?.data?.fields?.[0]?.name === 'Level up');
+  assert(embedMsg, 'three-field embed announcement fell back to the gif room');
+  eq(embedMsg.payload.content, `<@${w.user.id}>`, 'fallback embed mentions only the member');
+  eq(w.sentTo('999999999999999999').length, 0);
+  w.cleanup();
+});
+
+test('rank card: palette from asset pixels, fallback colors, single png without fields', async () => {
+  const w = createWorld();
+  // synthetic bar asset: left half fill, right half track
+  const dir = tmp();
+  const c = createCanvas(200, 20);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgb(200,30,30)';
+  ctx.fillRect(0, 0, 100, 20);
+  ctx.fillStyle = 'rgb(20,20,90)';
+  ctx.fillRect(100, 0, 100, 20);
+  fs.writeFileSync(path.join(dir, 'bar.1.png'), c.toBuffer('image/png'));
+  w.app.assets.dir = dir;
+  const band = w.config.levelSystem.barBands[0];
+  const pal = await barPalette(w.app, band);
+  eq([pal.source, pal.fill, pal.track], ['asset', [200, 30, 30], [20, 20, 90]]);
+  const missing = await barPalette(w.app, w.config.levelSystem.barBands[2]);
+  eq([missing.source, missing.fill, missing.track], ['fallback', [11, 144, 253], [43, 43, 43]]);
+
+  const rec = w.app.levels.user(w.guild.id, w.user.id);
+  rec.messages = 140;
+  w.app.coins.add(w.guild.id, w.user.id, 77);
+  const card = await renderRankCard(w.app, w.user);
+  eq(detectImageType(card.buffer), 'png');
+  eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
+  const msg = await buildRankMessage(w.app, w.user);
+  eq(msg.files[0].name, 'rank-card.png');
+  assert(!msg.embeds, 'image only, no embed/fields');
+  eq(msg.content, `<@${w.user.id}>`, 'the rank message mentions the member');
+  eq(msg.allowedMentions.users, [w.user.id]);
+  // fallback when rendering fails
+  w.app.assets.font = () => { throw new Error('boom'); };
+  const fb = await buildRankMessage(w.app, w.user);
+  assert(fb.fallback && fb.embeds[0].data.fields === undefined, 'fallback embed has no fields');
+  fs.rmSync(dir, { recursive: true, force: true });
+  w.cleanup();
+});
+
+test('welcome: real animated GIF (24 frames, 70ms, infinite loop)', async () => {
+  const w = createWorld({ small: false });
+  const gif = await renderWelcomeGif(w.app, w.user);
+  eq(gif.slice(0, 6).toString(), 'GIF89a');
+  eq(countGifFrames(gif), 24);
+  assert(gif.includes(Buffer.from('NETSCAPE2.0')), 'loop extension present');
+  const idx = gif.indexOf(Buffer.from([0x21, 0xf9, 0x04]));
+  eq(gif.readUInt16LE(idx + 4), 7, 'delay 70ms = 7 centiseconds');
+  eq(gif.readUInt16LE(6), 1090);
+  eq(gif.readUInt16LE(8), 396);
+  w.cleanup();
+});
+
+test('relay: loop guard, text/embeds/attachments/stickers re-sent, original deleted', async () => {
+  const w = createWorld();
+  const relayCh = w.ch('relay');
+  const link = 'https://example.com/a';
+  const embeds = [{ url: link, title: 'dup', toJSON: () => ({ title: 'dup', url: link }), data: { title: 'dup', url: link } }, { url: 'https://other', toJSON: () => ({ title: 'keep', url: 'https://other' }), data: { title: 'keep', url: 'https://other' } }];
+  const m = w.say(w.user, relayCh, `look ${link}`, { embeds, attachments: [{ url: 'https://cdn.test/f.txt', name: 'f.txt' }], stickers: [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }] });
+  const res = await handleRelay(w.app, m);
+  eq(res, { inRelay: true, relayed: true });
+  const out = w.lastSent(relayCh.id).payload;
+  eq(out.content, `look ${link}`);
+  eq(out.embeds.length, 1, 'embed whose link is in the text is skipped');
+  eq(out.files[0].name, 'f.txt');
+  assert(Buffer.isBuffer(out.files[0].attachment));
+  eq(out.stickers, ['s1', 's2', 's3']);
+  eq(out.allowedMentions, { parse: [] });
+  assert(m.deleted && w.app.ignoreDeleted.has(m.id));
+  const bot = w.say(w.bot, relayCh, 'bot message');
+  eq(await handleRelay(w.app, bot), { inRelay: true, relayed: false });
+  const hook = w.say(w.user, relayCh, 'hook');
+  hook.webhookId = '123';
+  eq((await handleRelay(w.app, hook)).relayed, false);
+  eq((await handleRelay(w.app, w.say(w.user, w.chat, 'elsewhere'))).inRelay, false);
+  w.cleanup();
+});
+
+test('auto emoji: add/remove/list/reset and message matching', async () => {
+  const w = createWorld();
+  eq(autoEmoji.add(w.app, 'Hello', 'emoji', '🔥').added, true);
+  eq(autoEmoji.add(w.app, 'hello', 'emoji', '🔥').added, false);
+  autoEmoji.add(w.app, 'hello', 'emoji', '👍');
+  autoEmoji.add(w.app, 'sticky', 'sticker', '749054660769218631');
+  eq(autoEmoji.list(w.app).length, 3);
+  const m = w.say(w.user, w.chat, 'well HELLO there sticky');
+  eq(await autoEmoji.handleMessage(w.app, m), 3);
+  eq(m.reactionsAdded, ['🔥', '👍']);
+  eq(w.lastSent(w.chat.id).payload.stickers, ['749054660769218631']);
+  eq(autoEmoji.remove(w.app, 'hello', '👍'), 1);
+  eq(autoEmoji.remove(w.app, 'hello'), 1);
+  eq(autoEmoji.reset(w.app), 1);
+  eq(autoEmoji.list(w.app), []);
+  w.cleanup();
+});
+
+test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blocked, refund on grant failure', async () => {
+  const w = createWorld();
+  const { shop, coins } = w.app;
+  eq(shop.items().length, 5);
+  eq(shop.items()[0], { roleId: '1566541164138594324', price: 5000 });
+  const g = w.guild.id;
+  eq((await shop.buy(w.guild, w.user, '1566541164138594324')).ok, false);
+  coins.add(g, w.user.id, 6000);
+  const ok = await shop.buy(w.guild, w.user, '1566541164138594324');
+  eq([ok.ok, ok.balance], [true, 1000]);
+  assert(w.user.roles.cache.has('1566541164138594324'));
+  eq(w.store.getPath(`inventories.${g}.${w.user.id}`), ['1566541164138594324']);
+  const dup = await shop.buy(w.guild, w.user, '1566541164138594324');
+  assert(!dup.ok && /already/.test(dup.reason));
+  eq(coins.balance(g, w.user.id), 1000);
+  coins.add(g, w.user2.id, 10000);
+  w.roleFail.add('1565079697614704752');
+  const bad = await shop.buy(w.guild, w.user2, '1565079697614704752');
+  eq([bad.ok, bad.refunded, coins.balance(g, w.user2.id)], [false, true, 10000]);
+  assert(shop.add('900000000000000099', 7) && !shop.add('900000000000000099', 7));
+  assert(shop.setPrice('900000000000000099', 9) && shop.find('900000000000000099').price === 9);
+  assert(shop.remove('900000000000000099'));
+  eq(coins.remove(g, w.user.id, 99999), { removed: 1000, balance: 0 });
+  const w2 = shop.panelPayload;
+  assert(typeof w2 === 'function');
+  const panel = await shop.panelPayload(w.guild);
+  eq(panel.embeds[0].data.title, 'Shop');
+  assert(!panel.embeds[0].data.description, 'panel carries no item list, just the Shop button below');
+  eq(panel.components[0].components[0].data.custom_id, 'shop:open');
+  w.cleanup();
+});
+
+test('tickets panel: select menu ticket:select with Support + Buy Bot options and emoji ids', async () => {
+  const w = createWorld();
+  const payload = w.app.tickets.panelPayload();
+  const menu = payload.components[0].components[0].toJSON();
+  eq(menu.custom_id, 'ticket:select');
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Buy Bot', 'buy_bot', '1570690002839539742']]);
+  w.cleanup();
+});
+
+test('color panel: one line per role (role mention + emoji), five roles, mentions limited', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const content = await w.app.reactionRoles.panelContent(w.guild);
+  const lines = content.split('\n');
+  eq(lines.length, 5);
+  for (const [role, emoji] of Object.entries(w.config.reactionRoles)) {
+    assert(lines.some((l) => l.startsWith(`❖│<@&${role}>˚₊⊹ <:`) && l.endsWith(`${emoji}>`)), `line for ${role}`);
+  }
+  const sent = await w.app.reactionRoles.sendPanel(w.chat);
+  eq(sent.payload.allowedMentions.roles.length, 5);
+  eq(sent.payload.allowedMentions.parse, []);
+  eq(sent.reactionsAdded.length, 5);
+  w.cleanup();
+});
+
+test('logging: every event routes to exactly one of the configured channels', async () => {
+  const w = createWorld();
+  eq(Object.keys(ROUTES).length, 14);
+  for (const key of Object.values(ROUTES)) assert(ROUTE_KEYS.includes(key), key);
+  eq(ROUTES.messageDelete, 'deletedMessages');
+  eq(ROUTES.messageUpdate, 'editedMessages');
+  eq(ROUTES.guildBanAdd, 'moderationLogs');
+  eq(ROUTES.roleUpdate, 'serverLogs');
+  eq(ROUTES.guildMemberAdd, 'logs');
+  const { handlers } = require('../src/logs/events');
+  const msg = w.say(w.user, w.chat, 'deleted text');
+  await handlers.messageDelete(w.app, msg);
+  eq(w.lastSent(w.config.channels.deletedMessages).payload.embeds[0].data.title, 'Message Deleted');
+  await handlers.messageUpdate(w.app, { content: 'a' }, { ...msg, content: 'b' });
+  assert(w.lastSent(w.config.channels.editedMessages));
+  await handlers.roleCreate(w.app, w.guild.roles.cache.get(w.config.roles.admin));
+  eq(w.lastSent(w.config.channels.serverLogs).payload.embeds[0].data.title, 'Role Created');
+  await handlers.guildBanAdd(w.app, { user: w.user.user, reason: 'r' });
+  eq(w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.title, 'Member Banned');
+  await handlers.guildMemberAdd(w.app, w.user);
+  eq(w.lastSent(w.config.channels.logs).payload.embeds[0].data.title, 'Member Joined');
+  w.app.store.setPath('settings.logChannels.serverLogs', w.chat.id);
+  await handlers.channelCreate(w.app, w.chat);
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Channel Created', 'DB override wins');
+  w.cleanup();
+});
+
+test('moderation log carries moderator, target, command, reason, channel and time', async () => {
+  const w = createWorld();
+  await logModeration(w.app, { guild: w.guild, moderator: w.mod.user, target: w.user.user, command: 'ban', reason: 'spam', channel: w.chat });
+  const fields = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.fields;
+  eq(fields.map((f) => f.name), ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']);
+  assert(fields[0].value.includes(w.mod.id) && fields[1].value.includes(w.user.id));
+  eq(fields[3].value, 'spam');
+  assert(fields[4].value.includes(w.chat.id));
+  w.cleanup();
+});
+
+test('forum thanks embed for threads under the forum channel only', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const sent = [];
+  const thread = { parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, send: async (p) => sent.push(p) };
+  eq(await handleThreadCreate(w.app, thread), true);
+  eq(sent[0].embeds[0].data.color, 0x2b2d31);
+  assert(sent[0].embeds[0].data.description.startsWith(`شكراً على البوست يا ملك <@${w.user.id}> <:`));
+  assert(sent[0].content.includes(w.user.id));
+  eq(await handleThreadCreate(w.app, { ...thread, parentId: '1' }), false);
+  w.cleanup();
+});
+
+run('unit tests');

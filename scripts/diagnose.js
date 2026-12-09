@@ -1,127 +1,90 @@
 'use strict';
 
-/* Live diagnostic: checks configured IDs and bot permissions. Never prints the token. */
+// Environment diagnostics. Never prints secrets. Missing assets are warnings, not failures.
+const fs = require('fs');
+const path = require('path');
 
-require('dotenv').config({ override: true });
+const ROOT = path.resolve(__dirname, '..');
+const results = [];
+const add = (level, name, detail = '') => {
+  results.push({ level, name, detail });
+  console.log(`${level.padEnd(4)} ${name}${detail ? ` — ${detail}` : ''}`);
+};
 
-const { Client, GatewayIntentBits, PermissionFlagsBits, Routes } = require('discord.js');
-const { config } = require('../src/utils/config');
+async function main() {
+  const pkg = require('../package.json');
 
-const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMessageReactions,
-    GatewayIntentBits.GuildEmojisAndStickers,
-    GatewayIntentBits.GuildModeration,
-  ],
-});
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  add(maj > 18 || (maj === 18 && min >= 17) ? 'PASS' : 'FAIL', 'Node version', `${process.version} (needs >= 18.17)`);
 
-const P = PermissionFlagsBits;
-const permsToCheck = [
-  ['ViewChannel', P.ViewChannel],
-  ['SendMessages', P.SendMessages],
-  ['EmbedLinks', P.EmbedLinks],
-  ['AttachFiles', P.AttachFiles],
-  ['AddReactions', P.AddReactions],
-  ['UseExternalEmojis', P.UseExternalEmojis],
-  ['ManageMessages', P.ManageMessages],
-  ['ManageChannels', P.ManageChannels],
-  ['ManageRoles', P.ManageRoles],
-];
+  for (const dep of Object.keys(pkg.dependencies)) {
+    try {
+      const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules', dep, 'package.json'), 'utf8')).version;
+      add('PASS', `dependency ${dep}`, version);
+    } catch (_) {
+      add('FAIL', `dependency ${dep}`, 'not installed (run npm install)');
+    }
+  }
 
-client.once('clientReady', async () => {
-  const guild = client.guilds.cache.get(config.guildId) || client.guilds.cache.first();
-  console.log(`Guild: ${guild.name} (${guild.id})`);
-  console.log(`Bot: ${client.user.tag}`);
+  const { loadConfig, validateConfig } = require('../src/utils/config');
+  const config = loadConfig(ROOT);
+  const problems = validateConfig(config);
+  add(problems.length ? 'FAIL' : 'PASS', 'config.json', problems.length ? problems.join('; ') : 'all IDs are valid snowflakes');
+
+  require('dotenv').config({ path: path.join(ROOT, '.env') });
+  const { isValidToken } = require('../src/utils/token');
+  add(isValidToken(process.env.DISCORD_TOKEN) ? 'PASS' : 'WARN', 'DISCORD_TOKEN', process.env.DISCORD_TOKEN ? 'present and well-formed' : 'not set in .env (needed to run the bot)');
+
+  const { Assets } = require('../src/utils/assets');
+  const assets = new Assets(config, ROOT);
+  for (const item of assets.inventory()) {
+    add(item.status === 'ok' ? 'PASS' : 'WARN', `asset ${item.name}`, item.status === 'ok' ? `${item.type}, ${item.bytes} bytes` : item.status);
+  }
+  const fonts = assets.registerFonts();
+  add(fonts.length ? 'PASS' : 'WARN', 'fonts', fonts.length ? fonts.join(', ') : 'none registered (generic fallback font is used)');
 
   try {
-    if (client.application && client.application.emojis) {
-      const all = await client.application.emojis.fetch();
-      console.log(`Application emojis loaded: ${all.size}`);
-    }
+    const { createCanvas, renderGif, countGifFrames } = require('../src/utils/draw');
+    const c = createCanvas(40, 40);
+    c.getContext('2d').fillRect(0, 0, 10, 10);
+    const png = c.toBuffer('image/png');
+    const gif = await renderGif({ width: 40, height: 40, frames: 3, delay: 50, quality: 10 }, (ctx, i) => {
+      ctx.fillStyle = i % 2 ? '#fff' : '#000';
+      ctx.fillRect(0, 0, 40, 40);
+    });
+    add(png.length && countGifFrames(gif) === 3 ? 'PASS' : 'FAIL', 'canvas + gif encoder', `png ${png.length}B, gif ${countGifFrames(gif)} frames`);
   } catch (err) {
-    console.log(`Application emojis fetch failed: ${err.message}`);
+    add('FAIL', 'canvas + gif encoder', err.message);
   }
 
-  const me = guild.members.me;
-  const global = [
-    ['Administrator', P.Administrator],
-    ['BanMembers', P.BanMembers],
-    ['KickMembers', P.KickMembers],
-    ['ModerateMembers', P.ModerateMembers],
-    ['ManageGuild', P.ManageGuild],
-    ['ViewAuditLog', P.ViewAuditLog],
-  ];
-  console.log('\n-- Global permissions --');
-  for (const [name, flag] of global) console.log(`${name}: ${me.permissions.has(flag) ? 'OK' : 'MISSING'}`);
-
-  console.log('\n-- Channels --');
-  for (const [key, id] of Object.entries(config.channels)) {
-    let channel = null;
-    try { channel = await guild.channels.fetch(id); } catch { /* missing */ }
-    if (!channel) {
-      console.log(`${key} (${id}): NOT FOUND / NO ACCESS`);
-      continue;
-    }
-    const p = me.permissionsIn(channel);
-    const missing = permsToCheck.filter(([, flag]) => !p.has(flag)).map(([name]) => name);
-    console.log(`${key} (${channel.name}, type ${channel.type}, text=${channel.isTextBased()}): ${missing.length ? `missing ${missing.join(', ')}` : 'all OK'}`);
-  }
-
-  console.log('\n-- Roles --');
-  for (const [key, id] of Object.entries(config.roles)) {
-    console.log(`${key} (${id}): ${guild.roles.cache.has(id) ? 'OK' : 'NOT FOUND'}`);
-  }
-  for (const entry of config.reactionRoles) {
-    console.log(`reaction role ${entry.roleId}: ${guild.roles.cache.has(entry.roleId) ? 'OK' : 'NOT FOUND'}`);
-  }
-
-  console.log('\n-- Emojis --');
-  const emojiIds = [
-    ...config.reactionRoles.map((entry) => entry.emojiId),
-    ...config.ticketPanel.options.map((option) => option.emoji),
-    config.commandSuccessEmoji,
-  ];
-  const appCache = client.application && client.application.emojis ? client.application.emojis.cache : null;
-  for (const emojiId of emojiIds) {
-    if (!emojiId) continue;
-    let emoji = appCache ? appCache.get(emojiId) : null;
-    let source = emoji ? 'application' : '';
-    if (!emoji) {
-      emoji = client.emojis.cache.get(emojiId);
-      if (emoji) source = 'guild';
-    }
-    if (!emoji && client.application && client.application.emojis) {
-      try {
-        emoji = await client.application.emojis.fetch(emojiId);
-        source = 'application';
-      } catch { /* try guild emojis */ }
-    }
-    if (!emoji) {
-      try {
-        emoji = await client.emojis.fetch(emojiId);
-        source = 'guild';
-      } catch { /* unavailable */ }
-    }
-    console.log(`${emojiId}: ${emoji ? `OK (${emoji.name}) [${source}]` : 'UNAVAILABLE to this bot'}`);
-  }
-
-  console.log('\n-- Welcome sticker --');
   try {
-    const sticker = await client.rest.get(Routes.sticker(config.stickers.welcome));
-    console.log(`${config.stickers.welcome}: OK (${sticker.name})`);
+    const { Registry } = require('../src/commands');
+    const registry = new Registry();
+    add('PASS', 'text commands', `${registry.list.length} commands, ${registry.map.size} names`);
+    const { definitions } = require('../src/slash');
+    add('PASS', 'slash commands', `${definitions().length} definitions build`);
+    const { eventList } = require('../src/events');
+    add('PASS', 'event handlers', `${eventList().length} registrations`);
   } catch (err) {
-    console.log(`${config.stickers.welcome}: UNAVAILABLE (${err.message.slice(0, 120)})`);
+    add('FAIL', 'module graph', err.message);
   }
 
-  client.destroy();
-  process.exit(0);
-});
+  try {
+    const dir = path.join(ROOT, 'data');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    add('PASS', 'data directory writable', 'data/');
+  } catch (err) {
+    add('FAIL', 'data directory writable', err.message);
+  }
 
-client.login(process.env.DISCORD_TOKEN).catch((err) => {
-  console.error(`Login failed: ${err.message}`);
+  const fails = results.filter((r) => r.level === 'FAIL').length;
+  const warns = results.filter((r) => r.level === 'WARN').length;
+  console.log(`\ndiagnose: ${results.length - fails - warns} passed, ${warns} warning(s), ${fails} failed`);
+  process.exit(fails ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(`diagnose crashed: ${err.message}`);
   process.exit(1);
 });
