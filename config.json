@@ -3,7 +3,7 @@
   "guildId": "0",
   "commandSuccessEmoji": "1570678793545322609",
   "buyBotId": "1563541870150164631",
-  "autoroleId": null,
+  "autoroleId": "1579084157122781244",
   "channels": {
     "ticketPanel": "1560996880073363606",
     "ticketCategory": "1560996792202690680",
@@ -18,12 +18,14 @@
     "serverLogs": "1560996912256131132",
     "voice247": "1571189604155924542",
     "badwordLogs": "1580189037069869177",
+    "dailyStats": "1560996917754859633",
     "relay": "1560996806345629706",
     "forumThanks": "1560996820212256789",
     "levelUpGif": "1579791885881581598",
     "levelUpEmbed": "1579791885881581598",
     "rankRoom": "1579929924712669416"
   },
+  "badwordsExemptChannels": ["1579220964586295336"],
   "defaultBadwords": [
     "كسمك", "زبي", "كسي", "شرموطة", "متناكة", "ابن المتناكة", "خول", "خوال", "لبوة",
     "يلعن دينك", "كسم أمك", "كسم أبوك", "نيك", "متناك", "شرموط", "قحبة", "ابن القحبة",
@@ -76,7 +78,27 @@
     "angryCat": "1579914710340603904",
     "blackHeart": "1579914606632112228",
     "fireFlames": "1579914480702193866",
-    "thumbsDown": "1579914503179731086"
+    "thumbsDown": "1579914503179731086",
+    "userGroup": "1580575015898980373",
+    "unlockKeyhole": "1580575013545836685",
+    "unlock": "1580575011746615296",
+    "rankingStar": "1580575010005852300",
+    "moneyBill": "1580575008269410374",
+    "money": "1580575006243553301",
+    "middleFinger": "1580575004016246925",
+    "microphone": "1580575001600598066",
+    "marker": "1580574998958051388",
+    "landMine": "1580574997015953528",
+    "icon5": "1570692212847546419",
+    "icon": "1570692203897036852",
+    "eraser": "1580574991848579184",
+    "dollarSign": "1580574988807708672",
+    "database": "1580574986672935064",
+    "comments": "1580574984890359825",
+    "comment": "1580574982541418616",
+    "check": "1580574980650041384",
+    "caretRight": "1580574959858622494",
+    "caretLeft": "1580574956989714475"
   },
   "sticker": {
     "welcome": "749054660769218631"
@@ -215,11 +237,12 @@
     "levelUpBackground": "lv1.gif",
     "shopBanner": "shp.gif",
     "ticketPanel": "tic.png",
-    "welcomeBackground": "wlc.png"
+    "welcomeBackground": "wlc.png",
+    "welcomeAfter": "welcome-after.png"
   },
   "forum": {
     "color": 2829617,
-    "boosterRoleId": "1577759471730556990"
+    "boosterRoleId": "1580289334999908423"
   },
   "activity": "Glory | .help"
 }

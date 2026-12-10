@@ -1,7 +1,7 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { quick, adminReply, success } = require('../utils/reply');
+const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { isTicketStaff } = require('../utils/permissions');
 const { sendWelcome } = require('../welcome/welcome');
@@ -81,7 +81,7 @@ const lvl = {
     const amount = Number(args[t.consumed]);
     if (!Number.isInteger(amount) || amount < 1 || amount > 100) return quick(message, 'The amount must be between 1 and 100.');
     const r = await app.levels.addLevels(message.guild, t.member, amount);
-    await adminReply(message, `<@${t.id}> is now level **${r.level}**.`);
+    await adminReply(message, { embeds: [resultEmbed(message, `<@${t.id}> is now level **${r.level}**.`, 'lvl')] });
     await success(app, message);
   },
 };
@@ -141,7 +141,7 @@ const setprefix = {
     const p = args[0];
     if (!p || p.length > 5 || /[\s<@>`]/.test(p)) return quick(message, 'Give a prefix of 1-5 characters (no spaces, mentions or backticks).');
     app.store.setPath('settings.prefix', p);
-    await adminReply(message, `Prefix is now \`${p}\``);
+    await adminReply(message, { embeds: [resultEmbed(message, `Prefix is now \`${p}\``, 'setprefix')] });
     await success(app, message);
   },
 };
@@ -156,14 +156,16 @@ const autorole = {
   async run({ app, message, args }) {
     if (!args.length) {
       const cur = app.settings.autoroleId;
-      return adminReply(message, cur ? `Autorole: <@&${cur}>` : 'Autorole is not set.');
+      return adminReply(message, { embeds: [resultEmbed(message, cur ? `Autorole: <@&${cur}>` : 'Autorole is not set.', 'autorole')] });
     }
     if (args[0].toLowerCase() === 'off') {
       app.store.setPath('settings.autoroleId', null);
+      await adminReply(message, { embeds: [resultEmbed(message, 'Autorole turned **off**.', 'autorole')] });
     } else {
       const role = resolveRole(message.guild, args);
       if (!role || role.id === message.guild.id) return quick(message, 'Role not found.');
       app.store.setPath('settings.autoroleId', role.id);
+      await adminReply(message, { embeds: [resultEmbed(message, `New members now get <@&${role.id}>.`, 'autorole')] });
     }
     await success(app, message);
   },

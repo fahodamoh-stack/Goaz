@@ -2,7 +2,6 @@
 
 const { AttachmentBuilder, EmbedBuilder } = require('discord.js');
 const { loadAvatar, renderGif } = require('../utils/draw');
-const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 
 // Old welcome GIF, restored as-is: the background and text stay fixed, only the
@@ -122,6 +121,26 @@ async function fetchChannel(app, id) {
   }
 }
 
+// The Glory logo banner posted right under every welcome (asset saved locally so
+// it never depends on an expiring Discord CDN link).
+async function sendWelcomeAfter(app, channel, seen) {
+  if (!channel || seen.has(channel.id)) return false;
+  const name = app.config.assets?.welcomeAfter;
+  const data = name ? app.assets.readImage(name) : null;
+  if (!data) return false;
+  try {
+    await channel.send({
+      files: [new AttachmentBuilder(data.buffer, { name: `welcome-after.${data.type}` })],
+      allowedMentions: { parse: [] },
+    });
+    seen.add(channel.id);
+    return true;
+  } catch (err) {
+    warn('welcome', 'welcome-after banner failed', err);
+    return false;
+  }
+}
+
 // Old flows, restored:
 // firstWelcome: mention+sticker, welcome text, then the GIF embed (title "Welcome to Glory").
 // gifWelcome: embed with the GIF plus "talk here / plz read the rules" links.
@@ -136,7 +155,6 @@ async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
     if (last && Date.now() - last < cooldownMs) return { skipped: true, cooldown: true };
     app.store.setPath(key, Date.now());
   }
-  const guild = member.guild;
   const first = await fetchChannel(app, app.settings.welcomeChannel('firstWelcome'));
   const second = await fetchChannel(app, app.settings.welcomeChannel('gifWelcome'));
   let gifBuffer = null;
@@ -145,9 +163,10 @@ async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
   } catch (err) {
     warn('welcome', 'gif generation failed; sending text only', err);
   }
-  const result = { first: false, gif: false, gifBuffer };
+  const result = { first: false, gif: false, gifBuffer, banner: false };
   const mention = `<@${member.id}>`;
   const allowed = { users: [member.id] };
+  const bannerSeen = new Set();
 
   if (first) {
     try {
@@ -156,27 +175,15 @@ async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
       warn('welcome', 'welcome sticker message failed; continuing', err);
     }
     try {
-      const emoji = await resolveEmojiText(app.client, app.config.emojis.welcome, guild);
-      await first.send({ content: `Welcome to Glory ${mention} ${emoji}`, allowedMentions: allowed });
+      await first.send({ content: `Welcome to Glory ${mention}`, allowedMentions: allowed });
+      // No emoji and no GIF in this room any more (the owner asked for it) — the
+      // text counts as a delivered welcome for the .wlc check.
+      result.first = true;
     } catch (err) {
       warn('welcome', 'first welcome text failed', err);
     }
-    if (gifBuffer) {
-      try {
-        const embed = new EmbedBuilder()
-          .setTitle('Welcome to Glory')
-          .setImage('attachment://welcome.gif')
-          .setColor(0x2b2d31);
-        await first.send({
-          embeds: [embed],
-          files: [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })],
-          allowedMentions: { parse: [] },
-        });
-        result.first = true;
-      } catch (err) {
-        warn('welcome', 'first welcome gif failed', err);
-      }
-    }
+    // Glory logo banner posted right under this welcome.
+    result.banner = await sendWelcomeAfter(app, first, bannerSeen) || result.banner;
   }
 
   if (second) {
@@ -197,6 +204,8 @@ async function sendWelcome(app, member, { force = false, gifOverrides } = {}) {
     } catch (err) {
       warn('welcome', 'gif welcome message failed', err);
     }
+    // Glory logo banner posted right under this welcome too.
+    result.banner = await sendWelcomeAfter(app, second, bannerSeen) || result.banner;
   }
   return result;
 }

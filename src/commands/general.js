@@ -1,9 +1,10 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { quick, success } = require('../utils/reply');
+const { quick, success, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { resolveEmojiText } = require('../utils/emoji');
+const { claimBooster } = require('../systems/boost');
 
 // Working entries that are not registry commands (handled in messageCreate / levels).
 const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
@@ -148,7 +149,91 @@ const embed = {
   },
 };
 
-module.exports = [help, avatar, say, embed];
+// .bost / .boost: claim the booster role (which also flips XP to x2, see systems/levels).
+const boost = {
+  name: 'bost',
+  aliases: ['boost', 'بوست', 'بوسط'],
+  category: 'General',
+  description: 'Get the booster role and double XP.',
+  usage: 'bost',
+  botPerms: ['ManageRoles'],
+  cooldown: 'setup',
+  async run({ app, message }) {
+    const claimed = await claimBooster(app, message.guild, message.member);
+    if (!claimed.ok) return quick(message, claimed.reason);
+    const { roleId, already } = claimed;
+    const fire = await resolveEmojiText(app.client, app.config.emojis?.fireFlames, message.guild);
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
+      .setDescription([
+        already ? `انت معاك رول البوستر أصلاً <@&${roleId}>` : `اتفضل <@&${roleId}>`,
+        'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+      ].join('\n'));
+    const sent = await message.channel.send({
+      content: `<@${message.author.id}>`,
+      embeds: [embed],
+      allowedMentions: { users: [message.author.id] },
+    });
+    if (sent) scheduleDelete(sent, timings.admin);
+    await success(app, message);
+  },
+};
+
+// .top: text XP and voice XP leaderboards (reference layout), with the
+// requester's own highlighted line when they fall outside the top five.
+const top = {
+  name: 'top',
+  category: 'Levels',
+  description: 'Show the text and voice XP leaderboards.',
+  usage: 'top',
+  async run({ app, message }) {
+    // Leaderboards are rank-room only (silently ignored elsewhere, like رانك).
+    if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
+    const guildId = message.guild.id;
+    const all = app.store.getPath(`levels.${guildId}`, {}) || {};
+    const entries = Object.entries(all).map(([userId, rec]) => ({
+      userId,
+      xp: Number(rec.xp) || 0,
+      voiceMs: Number(rec.voiceMs) || 0,
+      level: app.levels.math.levelFromMessages(Number(rec.messages) || 0),
+    }));
+    const voiceRate = Number(app.settings.levelSystem.voiceXpPerMinute) || 0;
+    const byText = entries.filter((e) => e.xp > 0).sort((a, b) => b.xp - a.xp);
+    const byVoice = entries
+      .map((e) => ({ ...e, voicePoints: Math.floor(e.voiceMs / 60000) * voiceRate }))
+      .filter((e) => e.voicePoints > 0)
+      .sort((a, b) => b.voicePoints - a.voicePoints);
+
+    // One field per ranked member (rank in the name, mention/level/xp in the
+    // value) so mixed Arabic/Latin lines never scramble in the embed layout.
+    const section = (title, list, getPoints) => {
+      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title);
+      if (!list.length) return embed.setDescription('—');
+      const fieldFor = (e, idx) => ({
+        name: `${e.userId === message.author.id ? '🔷' : '◆'} #${idx + 1}`,
+        value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
+        inline: false,
+      });
+      list.slice(0, 5).forEach((e, i) => embed.addFields(fieldFor(e, i)));
+      const myIdx = list.findIndex((e) => e.userId === message.author.id);
+      if (myIdx >= 5) embed.addFields(fieldFor(list[myIdx], myIdx));
+      return embed;
+    };
+
+    const sent = await message.channel.send({
+      embeds: [
+        section('💬 أفضل نقاط الكتابة', byText, (e) => e.xp),
+        section('🎙️ أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
+      ],
+      allowedMentions: { parse: [] },
+    });
+    if (sent) scheduleDelete(sent, timings.admin);
+    await success(app, message);
+  },
+};
+
+module.exports = [help, avatar, say, embed, boost, top];
 module.exports.helpPages = helpPages;
 module.exports.helpPayload = helpPayload;
 module.exports.handleHelpInteraction = handleHelpInteraction;

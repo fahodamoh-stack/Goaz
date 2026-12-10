@@ -25,6 +25,7 @@ const { ROUTES } = require('../src/logs/events');
 const { logModeration } = require('../src/moderation/moderation');
 const { ROUTE_KEYS } = require('../src/logs/logger');
 const { handleThreadCreate, catchUpForumThanks } = require('../src/systems/forum');
+const { recordJoin, recordLeave, recordMessage, sendDailyStats } = require('../src/systems/stats');
 
 const config = loadConfig(ROOT);
 const math = makeMath(config.levelSystem);
@@ -340,9 +341,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   eq(detectImageType(card.buffer), 'gif');
   eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
   const msg = await buildRankMessage(w.app, w.user);
-  eq(msg.files[0].name, 'rank-card.gif');
-  assert(!msg.embeds, 'image only, no embed/fields');
-  eq(msg.content, `<@${w.user.id}>`, 'the rank message mentions the member');
+  eq(msg.files[0].name, 'rank-banner.gif');
+  assert(!msg.embeds, 'cv2 message has no classic embeds');
+  assert(msg.flags & 32768, 'components v2 flag set');
+  assert(JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`), 'the rank container mentions the member');
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails
   w.app.assets.font = () => { throw new Error('boom'); };
@@ -441,7 +443,43 @@ test('forum booster role doubles text XP', async () => {
   w.cleanup();
 });
 
-test('relay: loop guard, text/embeds/attachments/stickers re-sent, original deleted', async () => {
+test('command parsing forgives trailing punctuation and fullwidth dot prefix', async () => {
+  const w = createWorld();
+  const { parseMessage } = require('../src/commands');
+  eq(parseMessage(w.app, '.bost.', w.app.registry)?.command?.name, 'bost');
+  eq(parseMessage(w.app, '．bost', w.app.registry)?.command?.name, 'bost');
+  eq(parseMessage(w.app, '.boost', w.app.registry)?.command?.name, 'bost');
+  w.cleanup();
+});
+
+test('daily stats: joins/leaves/messages tracked, embed sent once to the stats channel', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  recordJoin(w.app, w.guild.id);
+  recordJoin(w.app, w.guild.id);
+  recordLeave(w.app, w.guild.id);
+  recordMessage(w.app, w.guild.id, w.user.id);
+  recordMessage(w.app, w.guild.id, w.user.id);
+  recordMessage(w.app, w.guild.id, w.user.id);
+  recordMessage(w.app, w.guild.id, w.user2.id);
+
+  eq(await sendDailyStats(w.app, w.guild), true);
+  const sent = w.lastSent(w.config.channels.dailyStats);
+  assert(sent, 'stats embed sent to the daily stats channel');
+  const e = sent.payload.embeds[0].data;
+  assert(e.title.includes('إحصائيات اليوم'), `title: ${e.title}`);
+  assert(e.fields.some((f) => f.value === '2'), 'joins counted');
+  assert(e.fields.some((f) => f.value === '1'), 'leaves counted');
+  assert(e.fields.some((f) => f.value === '4'), 'messages counted');
+  assert(e.fields.some((f) => f.value === '2'), 'active members counted');
+  const top = e.fields.find((f) => f.name.includes('أنشط'));
+  assert(top.value.includes(`<@${w.user.id}>`), 'most active member listed first');
+  assert(top.value.indexOf(w.user.id) < top.value.indexOf(w.user2.id), 'top members sorted by activity');
+  eq(await sendDailyStats(w.app, w.guild), false, 'second send on the same day is suppressed');
+  w.cleanup();
+});
+
+test('relay: loop guard, text/embends/attachments/stickers re-sent, original deleted', async () => {
   const w = createWorld();
   const relayCh = w.ch('relay');
   const link = 'https://example.com/a';

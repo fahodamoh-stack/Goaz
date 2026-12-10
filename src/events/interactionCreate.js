@@ -4,6 +4,7 @@ const { Events } = require('discord.js');
 const { handleSlash, handleShopComponent } = require('../slash');
 const roleMenu = require('../moderation/roleMenu');
 const { handleHelpInteraction } = require('../commands/general');
+const { handleWarnPanelInteraction } = require('../commands/moderationCommands');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 
 // Interactions on deleted messages / expired tokens are ignored quietly.
@@ -15,6 +16,7 @@ async function execute(app, interaction) {
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
+    if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
     return null;
   } catch (err) {
     if (!isIgnorableDiscordError(err)) warn('interaction', `interaction ${interaction.customId || interaction.commandName} failed`, err);

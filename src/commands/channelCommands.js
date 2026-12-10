@@ -63,7 +63,7 @@ const clear = {
       return fail(message, err, 'Clear');
     }
     const count = deleted?.size ?? 0;
-    await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared` });
+    await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared`, quickReply: true });
   },
 };
 

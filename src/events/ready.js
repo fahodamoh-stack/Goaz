@@ -5,6 +5,7 @@ const { loadApplicationEmojis } = require('../utils/emoji');
 const { registerSlash } = require('../slash');
 const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
+const { startDailyStats } = require('../systems/stats');
 const { warn } = require('../utils/errors');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
@@ -46,6 +47,7 @@ async function execute(app) {
     app.tickets.restoreExpiryTimers();
     app.levels.seedVoice(client);
     await catchUpForumThanks(app);
+    startDailyStats(app);
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
   }

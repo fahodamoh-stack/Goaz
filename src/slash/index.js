@@ -2,7 +2,8 @@
 
 const { ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
 const { isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
-const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
+const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
+const { claimBooster } = require('../systems/boost');
 const autoEmoji = require('../systems/autoEmoji');
 const { listBadWords, addBadWords, removeBadWords, parseWordList } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
@@ -115,7 +116,21 @@ function definitions() {
     )
     .addSubcommand((s) => s.setName('list').setDescription('List the filtered bad words'));
 
-  return [vc, add, level, emoji, shop, badwords].map((b) => b.toJSON());
+  const bost = new SlashCommandBuilder()
+    .setName('bost')
+    .setDescription('Get the booster role and double XP');
+
+  const off = new SlashCommandBuilder()
+    .setName('off')
+    .setDescription('Turn a bot system off')
+    .addSubcommand((s) => s.setName('badwords').setDescription('Stop deleting messages that contain bad words'));
+
+  const on = new SlashCommandBuilder()
+    .setName('on')
+    .setDescription('Turn a bot system back on')
+    .addSubcommand((s) => s.setName('badwords').setDescription('Start deleting messages that contain bad words again'));
+
+  return [vc, add, level, emoji, shop, badwords, bost, off, on].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -212,6 +227,20 @@ const handlers = {
     return reply(i, r.added ? `Added ${parsed.value} for "${word}".` : 'Already exists.');
   },
 
+  async bost(app, i) {
+    const claimed = await claimBooster(app, i.guild, i.member);
+    if (!claimed.ok) return reply(i, claimed.reason);
+    const fire = await resolveEmojiText(app.client, app.config.emojis?.fireFlames, i.guild);
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
+      .setDescription([
+        claimed.already ? `انت معاك رول البوستر أصلاً <@&${claimed.roleId}>` : `اتفضل <@&${claimed.roleId}>`,
+        'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+      ].join('\n'));
+    return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+  },
+
   async badwords(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
@@ -233,6 +262,27 @@ const handlers = {
       return reply(i, removed ? `Removed ${removed} word(s).` : 'None of those words are in the list.');
     }
     return null;
+  },
+
+  // /off badwords — pauses the filter entirely (the stored words are kept).
+  async off(app, i) {
+    if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub !== 'badwords') return reply(i, 'Unknown system.');
+    if (app.settings.badwordsEnabled === false) return reply(i, 'فلتر الباد وورد مطفى أصلاً.');
+    app.store.setPath('settings.badwordsEnabled', false);
+    return reply(i, 'تم إيقاف فلتر الباد وورد — الرسايل مش هتتمسح تاني لحد ما ترجع تشغّله بـ `/on badwords`.');
+  },
+
+  // /on badwords — puts the filter back on.
+  async on(app, i) {
+    if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub !== 'badwords') return reply(i, 'Unknown system.');
+    if (app.settings.badwordsEnabled !== false) return reply(i, 'فلتر الباد وورد شغّال أصلاً.');
+    app.store.setPath('settings.badwordsEnabled', true);
+    const count = listBadWords(app).length;
+    return reply(i, `تم تشغيل فلتر الباد وورد تاني — ${count} كلمة مفعّلة.`);
   },
 
   async shop(app, i) {

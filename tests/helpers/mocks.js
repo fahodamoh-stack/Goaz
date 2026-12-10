@@ -77,6 +77,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   for (const [lv, id] of Object.entries(config.levelSystem.levelRoles)) addRole(id, `Level ${lv}`, 10 + Number(lv) / 10);
   Object.keys(config.reactionRoles).forEach((id, i) => addRole(id, `Color ${i + 1}`, 30 + i));
   Object.keys(config.shop.items).forEach((id, i) => addRole(id, `Shop ${i + 1}`, 40 + i));
+  if (config.forum?.boosterRoleId) addRole(config.forum.boosterRoleId, 'Booster', 25);
   addRole('700000000000000001', 'Managed', 5, { managed: true });
   addRole('700000000000000002', 'TooHigh', 200);
   addRole('700000000000000003', 'Mod', 70);

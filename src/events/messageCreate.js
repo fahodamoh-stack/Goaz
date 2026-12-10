@@ -7,6 +7,7 @@ const { buildRankMessage } = require('../systems/rankCard');
 const autoEmoji = require('../systems/autoEmoji');
 const { handleAfkSet, checkWelcomeBack, notifyAfkMentions } = require('../systems/afk');
 const { handleBadWordMessage } = require('../systems/badwords');
+const { recordMessage } = require('../systems/stats');
 const { warn } = require('../utils/errors');
 
 const RANK_WORD = 'رانك';
@@ -22,6 +23,8 @@ async function execute(app, message) {
     // Relay room: no commands and no XP here (the reposted copy is the bot's anyway).
     return;
   }
+
+  recordMessage(app, message.guild.id, message.author.id); // daily statistics: activity counting
 
   if (await handleAfkSet(app, message)) return; // "afk <reason>" marks the author AFK
   await checkWelcomeBack(app, message); // first message back clears AFK with a welcome embed

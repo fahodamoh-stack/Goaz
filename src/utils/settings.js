@@ -51,6 +51,13 @@ class Settings {
     return this.store.getPath('settings.voiceChannel') || null;
   }
 
+  // Bad-word filter master switch (/off badwords, /on badwords).
+  get badwordsEnabled() {
+    const v = this.store.getPath('settings.badwordsEnabled');
+    if (typeof v === 'boolean') return v;
+    return this.config.badwords?.enabled !== false;
+  }
+
   get roleManagers() {
     return this.store.getPath('settings.roleManagers', []);
   }

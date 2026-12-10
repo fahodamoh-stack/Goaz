@@ -1,7 +1,8 @@
 'use strict';
 
-const { EmbedBuilder } = require('discord.js');
-const { quick, adminReply, success } = require('../utils/reply');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { quick, adminReply, success, scheduleDelete, timings } = require('../utils/reply');
+const { isAdmin } = require('../utils/permissions');
 const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time');
 const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
 const mod = require('../moderation/moderation');
@@ -160,10 +161,100 @@ const warnCmd = {
   },
 };
 
+// Warnings panel (mirrors the reference UI): embed with the count and the
+// Add / Reverse / Remove buttons, usable only by the staff member who opened it.
+function warningsEmbed(app, guild, target) {
+  const list = mod.warningsOf(app, guild.id, target.id);
+  const name = target.username || target.displayName || target.id;
+  const embed = new EmbedBuilder()
+    .setColor(0x2b2d31)
+    .setTitle(`Warnings for ${name} (${list.length})`)
+    .setFooter({ text: `User ID: ${target.id}` });
+  if (!list.length) {
+    embed.setDescription('No warnings found.\nUse **Add Warning** to add one.');
+  } else {
+    embed.setDescription(list.slice(-20).map((w, i) => `**${i + 1}.** ${w.reason} — <@${w.moderatorId}> (<t:${Math.floor(w.at / 1000)}:R>)`).join('\n'));
+  }
+  const icon = guildIconUrl(guild);
+  if (icon) embed.setThumbnail(icon);
+  return embed;
+}
+
+function warningsPayload(app, guild, target, requesterId) {
+  return {
+    embeds: [warningsEmbed(app, guild, target)],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`warnpanel:add:${target.id}:${requesterId}`).setLabel('Add Warning').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`warnpanel:reverse:${target.id}:${requesterId}`).setLabel('Reverse Warning').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`warnpanel:remove:${target.id}:${requesterId}`).setLabel('Remove Warning').setStyle(ButtonStyle.Danger),
+      ),
+    ],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function canModerateWarnings(app, interaction) {
+  return isAdmin(interaction.member, app) || Boolean(interaction.member?.permissions?.has?.('ModerateMembers'));
+}
+
+async function handleWarnPanelInteraction(app, interaction) {
+  const customId = String(interaction.customId || '');
+  if (!customId.startsWith('warnpanel:')) return false;
+  const [, action, targetId, requesterId] = customId.split(':');
+  if (interaction.user.id !== requesterId) {
+    await interaction.reply({ content: 'This panel belongs to someone else.', flags: 64 });
+    return true;
+  }
+  if (!canModerateWarnings(app, interaction)) {
+    await interaction.reply({ content: "You don't have permission!", flags: 64 });
+    return true;
+  }
+  const guild = interaction.guild;
+  const target = guild.members.cache.get(targetId)?.user || (await app.client.users.fetch(targetId).catch(() => ({ id: targetId, username: targetId })));
+
+  if (action === 'add') {
+    const serverName = guild.name || 'Glory';
+    const modal = new ModalBuilder()
+      .setCustomId(`warnpanel:addmodal:${targetId}:${requesterId}`)
+      .setTitle('Add Warning')
+      .addComponents(
+        new TextDisplayBuilder().setContent(`⚠️ This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`),
+        new LabelBuilder()
+          .setLabel('Reason')
+          .setTextInputComponent(new TextInputBuilder().setCustomId('reason').setPlaceholder('Warning reason...').setStyle(TextInputStyle.Short).setRequired(true)),
+      );
+    return interaction.showModal(modal);
+  }
+  if (action === 'addmodal') {
+    const reason = (interaction.fields.getTextInputValue('reason') || '').trim() || 'No reason provided';
+    const { total } = mod.addWarning(app, guild.id, targetId, interaction.user.id, reason);
+    await sendModerationDm(app, { guild, user: target, kind: 'warn', reason, total });
+    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'وارن', reason, channel: interaction.channel });
+    return interaction.update(warningsPayload(app, guild, target, requesterId));
+  }
+  if (action === 'reverse') {
+    const removed = mod.removeWarning(app, guild.id, targetId, 0);
+    if (!removed) return interaction.reply({ content: 'No warnings found.', flags: 64 });
+    await sendModerationDm(app, { guild, user: target, kind: 'unwarn', reason: removed.reason, total: mod.warningsOf(app, guild.id, targetId).length });
+    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'انوارن', reason: removed.reason, channel: interaction.channel });
+    return interaction.update(warningsPayload(app, guild, target, requesterId));
+  }
+  if (action === 'remove') {
+    const count = mod.warningsOf(app, guild.id, targetId).length;
+    if (!count) return interaction.reply({ content: 'No warnings found.', flags: 64 });
+    mod.clearWarnings(app, guild.id, targetId);
+    await sendModerationDm(app, { guild, user: target, kind: 'warnall' });
+    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'وارن كلو', reason: `${count} warnings cleared`, channel: interaction.channel });
+    return interaction.update(warningsPayload(app, guild, target, requesterId));
+  }
+  return false;
+}
+
 const warnings = {
   name: 'ورنات',
   category: cat,
-  description: "Show a member's warnings.",
+  description: "Show a member's warnings panel (add / reverse / remove from the buttons).",
   usage: 'ورنات <member>',
   userPerm: 'ModerateMembers',
   cooldown: 'moderation',
@@ -171,15 +262,8 @@ const warnings = {
     const { app, message } = ctx;
     const t = await needTarget(ctx);
     if (!t) return;
-    const list = mod.warningsOf(app, message.guild.id, t.id);
-    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Warnings').setDescription(
-      list.length
-        ? list.slice(-20).map((w, i) => `**${i + 1}.** ${w.reason} — <@${w.moderatorId}> (<t:${Math.floor(w.at / 1000)}:R>)`).join('\n')
-        : `<@${t.id}> has no warnings.`,
-    );
-    const icon = guildIconUrl(message.guild);
-    if (icon) embed.setThumbnail(icon);
-    await adminReply(message, { embeds: [embed] });
+    const sent = await message.channel.send(warningsPayload(app, message.guild, t.user, message.author.id));
+    if (sent) scheduleDelete(sent, timings.admin);
     await success(app, message);
   },
 };
@@ -255,3 +339,4 @@ const softban = {
 };
 
 module.exports = [ban, unban, kick, timeout, untimeout, warnCmd, warnings, unwarn, warnall, softban];
+module.exports.handleWarnPanelInteraction = handleWarnPanelInteraction;

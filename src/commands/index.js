@@ -38,6 +38,8 @@ class Registry {
 function parseMessage(app, content, registry) {
   let text = String(content || '').trim();
   if (!text) return null;
+  // Forgiving prefix: a fullwidth/Arabic dot typed instead of "." still counts as the prefix.
+  text = text.replace(/^[\uFF0E\u06D4]/, '.');
   let prefixed = false;
   let backtick = false;
   const botId = app.client.user?.id;
@@ -56,18 +58,20 @@ function parseMessage(app, content, registry) {
   }
   const m = text.match(/^(\S+)(?:[ \t]+(\S+))?/);
   if (!m) return null;
+  // Forgiving command names: a trailing "." or "," (common at sentence ends) is ignored.
+  const cleanToken = (t) => t.replace(/[.,،;!?]+$/, '');
   let command = null;
   let consumed = m[1].length;
-  let name = m[1];
+  let name = cleanToken(m[1]);
   if (m[2]) {
-    const two = registry.get(`${m[1]} ${m[2]}`);
+    const two = registry.get(`${cleanToken(m[1])} ${cleanToken(m[2])}`);
     if (two) {
       command = two;
-      name = `${m[1]} ${m[2]}`;
+      name = `${cleanToken(m[1])} ${cleanToken(m[2])}`;
       consumed = m[0].length;
     }
   }
-  if (!command) command = registry.get(m[1]);
+  if (!command) command = registry.get(cleanToken(m[1]));
   if (backtick && (!command || command.name !== 'say')) return null;
   const rest = text.slice(consumed).replace(/^[ \t]+/, '');
   return { prefixed, command, name, rest, args: rest.split(/\s+/).filter(Boolean) };

@@ -1,17 +1,16 @@
 'use strict';
 
 const {
-  ButtonBuilder,
-  ButtonStyle,
   ContainerBuilder,
   MessageFlags,
   SectionBuilder,
   SeparatorBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
 } = require('discord.js');
 
 // Server rules content (owner-provided wording, kept verbatim EN + AR per rule).
-// `penalty` is the pill shown on the right of each rule.
+// `penalty` is the pill shown under each rule.
 const RULES = [
   {
     en: 'Respect & Conduct',
@@ -57,32 +56,36 @@ const RULES = [
   },
 ];
 
-// Alpha-style sections (Components V2): one bordered container per section with
-// an "icon || title" header, a divider under it, numbered rules as Sections with
-// the penalty as a link-button accessory on the right; the staff section is bullets.
+// Our own layout (not copied): every section is its own coloured container with
+// a custom-emoji header, rules as plain text blocks with an inline-code penalty
+// pill under each, and the staff rules as bullets.
 const SECTIONS = [
-  { icon: '🗣️', title: 'السلوك والاحترام', ruleIndexes: [0, 1] },
-  { icon: '📢', title: 'الدردشة والنشر', ruleIndexes: [2, 3, 4] },
-  { icon: '⚔️', title: 'التعامل مع الإدارة', bulletsFrom: 5 },
+  { emoji: 'userGroup', fallback: '🗣️', color: 0xe8637b, title: 'السلوك والاحترام', ruleIndexes: [0, 1] },
+  { emoji: 'comment', fallback: '💬', color: 0x4f8ef7, title: 'الدردشة والنشر', ruleIndexes: [2, 3, 4] },
+  { emoji: 'marker', fallback: '✍️', color: 0x9b6dff, title: 'التعامل مع الإدارة', bulletsFrom: 5 },
 ];
 
 const textPart = (content) => new TextDisplayBuilder().setContent(content);
 const separator = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
 
-function ruleSection(rule, n) {
-  return new SectionBuilder()
-    .addTextDisplayComponents(textPart(
-      `${n}. **${rule.ar} — ${rule.en}**\n${rule.enText}\n«${rule.arText}»`,
-    ))
-    .setButtonAccessory(new ButtonBuilder()
-      .setStyle(ButtonStyle.Link)
-      .setLabel(rule.penalty)
-      .setURL('https://discord.com'));
+// Custom emoji from the bot's Application Emojis, with a unicode fallback.
+function emo(app, key, fallback) {
+  const id = app?.config?.emojis?.[key];
+  return id ? `<:${key}:${id}>` : fallback;
 }
 
-function sectionContainer(section) {
-  const container = new ContainerBuilder().setAccentColor(0x2b2d31);
-  container.addTextDisplayComponents(textPart(`## ${section.icon} || ${section.title}`));
+function ruleBlock(rule, n) {
+  return [
+    `**${n}. ${rule.ar}** ‑ \`${rule.en}\``,
+    rule.arText,
+    `> ${rule.enText}`,
+    `العقوبة: \`${rule.penalty}\``,
+  ].join('\n');
+}
+
+function sectionContainer(app, section) {
+  const container = new ContainerBuilder().setAccentColor(section.color);
+  container.addTextDisplayComponents(textPart(`## ${emo(app, section.emoji, section.fallback)} ${section.title}`));
   container.addSeparatorComponents(separator());
 
   if (section.bulletsFrom !== undefined) {
@@ -91,12 +94,13 @@ function sectionContainer(section) {
       .map((s) => (s.endsWith('.') ? s : `${s}.`));
     bullets.push(rule.arText);
     container.addTextDisplayComponents(textPart(bullets.map((b) => `• ${b}`).join('\n')));
+    container.addTextDisplayComponents(textPart(`العقوبة: \`${rule.penalty}\``));
     return container;
   }
 
   section.ruleIndexes.forEach((ruleIndex, i) => {
     if (i > 0) container.addSeparatorComponents(separator());
-    container.addSectionComponents(ruleSection(RULES[ruleIndex], i + 1));
+    container.addTextDisplayComponents(textPart(ruleBlock(RULES[ruleIndex], i + 1)));
   });
   return container;
 }
@@ -104,20 +108,34 @@ function sectionContainer(section) {
 function buildRulesPayload(app, guild) {
   const serverName = guild?.name || 'Glory';
 
-  // Plain RULES header: no banner image, no emoji in the title.
-  const header = new ContainerBuilder()
-    .setAccentColor(0x2b2d31)
-    .addTextDisplayComponents(textPart('@everyone'))
-    .addTextDisplayComponents(textPart(`# RULES | قوانين سيرفر ${serverName}`));
+  // Header container: server icon as the thumbnail on the right, title + intro on the left.
+  const header = new ContainerBuilder().setAccentColor(0xf0b232);
+  const headerText = textPart([
+    '@everyone',
+    `# ${emo(app, 'check', '✅')} قوانين سيرفر ${serverName}`,
+    'اقرأ القوانين كاملةً قبل البدء في الدردشة، فمخالفتها تعرضك للعقوبة المذكورة أمام كل قانون.',
+    '*Read every rule before you chat — the penalty is listed under each one.*',
+  ].join('\n'));
+  const iconUrl = typeof guild?.iconURL === 'function' ? guild.iconURL({ size: 256 }) : null;
+  if (iconUrl) {
+    // A Section needs an accessory, so the thumbnail layout only applies with an icon.
+    const headerSection = new SectionBuilder().addTextDisplayComponents(headerText)
+      .setThumbnailAccessory(new ThumbnailBuilder().setURL(iconUrl).setSpoiler(false));
+    header.addSectionComponents(headerSection);
+  } else {
+    header.addTextDisplayComponents(headerText);
+  }
+  header.addSeparatorComponents(separator());
+  header.addTextDisplayComponents(textPart(`*آخر تحديث: <t:${Math.floor(Date.now() / 1000)}:D>*`));
 
-  const notice = new ContainerBuilder()
-    .setAccentColor(0x2b2d31)
-    .addTextDisplayComponents(textPart([
-      '⚠️ **ملاحظة هامة:** عدم قراءتك للقوانين لا يعفيك أبداً من المسؤولية أو العقوبة.',
-      '⚠️ **Notice:** Failure to read these rules does not exempt you from disciplinary actions.',
-    ].join('\n')));
+  const notice = new ContainerBuilder().setAccentColor(0xd4534a);
+  notice.addTextDisplayComponents(textPart([
+    `${emo(app, 'caution', '⚠️')} **ملاحظة هامة:** عدم قراءتك للقوانين لا يعفيك أبداً من المسؤولية أو العقوبة.`,
+    `${emo(app, 'caution', '⚠️')} **Notice:** Failure to read these rules does not exempt you from disciplinary actions.`,
+    `${emo(app, 'marker', '✍️')} **الإدارة تملك حق تعديل القوانين في أي وقت، ويسود الجديد على الأقدم.**`,
+  ].join('\n')));
 
-  const containers = [header, ...SECTIONS.map(sectionContainer), notice];
+  const containers = [header, ...SECTIONS.map((s) => sectionContainer(app, s)), notice];
   return {
     flags: MessageFlags.IsComponentsV2,
     // Containers go directly at the top level (they must NOT be wrapped in ActionRows).

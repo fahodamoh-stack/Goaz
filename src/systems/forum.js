@@ -31,6 +31,10 @@ async function grantBoosterRole(app, guild, member, ownerId) {
   const roleId = app.config.forum?.boosterRoleId || app.config.roles?.boosterReward;
   if (!roleId || !member) return 'none';
   if (member.roles.cache.has(roleId)) return 'already';
+  if (guild.roles?.cache?.get(roleId)?.managed) {
+    warn('forum', `booster role ${roleId} is managed by Discord and cannot be granted; configure a custom role in forum.boosterRoleId`);
+    return 'failed';
+  }
   try {
     await member.roles.add(roleId, 'Forum post thanks');
     console.log(`[forum] granted booster role ${roleId} to ${ownerId}`);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { quick, adminReply, success } = require('../utils/reply');
+const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
 const { toggleRole, sendMenu } = require('../moderation/roleMenu');
 
@@ -41,7 +41,7 @@ function roleCommand({ name, aliases, kind, description, usage }) {
           mode: kind === 'roleremove' ? 'remove' : 'toggle',
         });
         if (!result.ok) return quick(message, result.reason);
-        await adminReply(message, `${result.action === 'add' ? 'Added' : 'Removed'} <@&${role.id}> ${result.action === 'add' ? 'to' : 'from'} <@${t.id}>`);
+        await adminReply(message, { embeds: [resultEmbed(message, `${result.action === 'add' ? 'Added' : 'Removed'} <@&${role.id}> ${result.action === 'add' ? 'to' : 'from'} <@${t.id}>`, name)] });
         return success(app, message);
       }
       const menu = await sendMenu(app, message, kind, t.member);

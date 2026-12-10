@@ -1,5 +1,6 @@
 'use strict';
 
+const { EmbedBuilder } = require('discord.js');
 const { resolveEmoji } = require('./emoji');
 const { warn } = require('./errors');
 
@@ -55,4 +56,22 @@ async function success(app, message) {
   }
 }
 
-module.exports = { quick, adminReply, success, scheduleDelete, timings };
+// The big "Mission completed successfully!" card used for every successful
+// command result: the outcome text in the middle, the invoker's avatar on the
+// right and a congratulation footer underneath.
+function resultEmbed(message, text, command) {
+  const user = message.author || {};
+  const embed = new EmbedBuilder()
+    .setColor(0xf0b232)
+    .setTitle('✅ Mission completed successfully!')
+    .setDescription(String(text ?? '').slice(0, 4096))
+    .setFooter({ text: `Congrats ${user.username || 'there'}!${command ? ` · ${command}` : ''}` })
+    .setTimestamp();
+  try {
+    const url = typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL({ size: 256 }) : null;
+    if (url) embed.setThumbnail(url);
+  } catch (_) { /* no avatar, the card still sends */ }
+  return embed;
+}
+
+module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed };

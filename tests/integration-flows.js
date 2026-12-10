@@ -18,7 +18,12 @@ const cmd = async (w, member, content, opts = {}) => {
   await messageCreate.execute(w.app, m);
   return m;
 };
-const lastText = (w, channel) => (w.lastSent((channel || w.chat).id) || { payload: {} }).payload.content;
+// Text of the last bot reply: plain content, or the description of the result embed.
+const lastText = (w, channel) => {
+  const p = (w.lastSent((channel || w.chat).id) || { payload: {} }).payload;
+  if (p.content) return p.content;
+  return p.embeds?.[0]?.data?.description ?? '';
+};
 const act = (w, i) => interactionCreate.execute(w.app, i);
 const newWorld = async (opts) => {
   const w = createWorld(opts);
@@ -29,7 +34,7 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules', 'bost', 'top'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
   const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], lvl: ['lv2'], joinvc: ['join'] };
@@ -321,6 +326,8 @@ test('nick: change, reset, 32 character limit', async () => {
 
 test('setup commands: setprefix, autorole, welcome, logs persist in the database', async () => {
   const w = await newWorld();
+  // Default auto-role from the config is granted to every member who joins.
+  eq(w.app.settings.autoroleId, '1579084157122781244');
   await cmd(w, w.admin, '.setprefix !');
   eq(w.store.getPath('settings.prefix'), '!');
   const m = await cmd(w, w.user, '!help');
@@ -345,17 +352,21 @@ test('welcome: .wlc test sends to both channels; join runs autorole + both welco
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
   const first = w.sentTo(w.config.channels.firstWelcome);
-  eq(first.length, 3);
+  eq(first.length, 3, 'sticker + text + glory banner (no gif in this room any more)');
   eq(first[0].payload.content, `<@${w.admin.id}>`);
   eq(first[0].payload.stickers, ['749054660769218631']);
-  assert(/^Welcome to Glory <@\d+> <:/.test(first[1].payload.content));
-  eq(first[2].payload.embeds[0].data.image.url, 'attachment://welcome.gif');
-  eq(first[2].payload.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
+  assert(/^Welcome to Glory <@\d+>$/.test(first[1].payload.content), 'welcome text with no emoji');
+  assert(!first.some((m) => (m.payload.files || []).some((f) => f.name === 'welcome.gif')), 'no gif posted in the first welcome room');
+  eq(first[2].payload.files[0].name, 'welcome-after.png', 'glory banner posted under the welcome');
+  assert(first[2].payload.files[0].attachment.length > 100000, 'banner bytes attached');
   const gif = w.sentTo(w.config.channels.gifWelcome);
-  eq(gif.length, 1);
+  eq(gif.length, 2, 'gif welcome + glory banner');
   assert(gif[0].payload.files.length === 1);
+  assert(gif[0].payload.files[0].name === 'welcome.gif', 'the gif room still gets the gif');
   assert(gif[0].payload.content.includes('talk here') && gif[0].payload.content.includes('plz read the rules'), 'old gif welcome links restored');
   eq(gif[0].payload.embeds[0].data.title, 'Welcome to Glory');
+  eq(gif[0].payload.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
+  eq(gif[1].payload.files[0].name, 'welcome-after.png', 'banner under the gif welcome too');
   w.register();
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
@@ -363,12 +374,12 @@ test('welcome: .wlc test sends to both channels; join runs autorole + both welco
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
   eq(w.sentTo(w.config.channels.firstWelcome).length, 6);
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 2);
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 4);
   // Same member leaving/rejoining inside the minute: no second welcome.
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(400);
   eq(w.sentTo(w.config.channels.firstWelcome).length, 6, 'rejoin within a minute is not welcomed again');
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 2);
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 4);
   assert(w.sentTo(w.config.channels.logs).length >= 1, 'join log');
   w.cleanup();
 });
@@ -397,8 +408,8 @@ test('rank: only the word رانك, only in the rank room, one png without text,
   const m = await cmd(w, w.user, 'رانك', { channel: room });
   const out = w.lastSent(room.id).payload;
   eq(out.files.length, 1);
-  eq(out.files[0].name, 'rank-card.gif');
-  assert(!out.embeds && out.content === `<@${w.user.id}>`, 'rank mentions the member with only the card image');
+  eq(out.files[0].name, 'rank-banner.gif');
+  assert(!out.embeds && JSON.stringify(out.components[0].toJSON()).includes(`<@${w.user.id}>`), 'rank mentions the member inside the cv2 container');
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
   await cmd(w, w.user, '.رانك', { channel: room });
@@ -580,9 +591,11 @@ test('rules command: Alpha-style embeds with our rules, repost replaces the old 
   assert(!allText.includes('🌸'), 'no cherry blossom anywhere');
   assert(allText.includes('السلوك والاحترام'), 'conduct section header');
   assert(allText.includes('الاحترام المتبادل') && allText.includes('Be respectful to everyone'));
-  assert(flat.labels.includes('تحذير'), 'penalty pills present');
-  assert(flat.labels.includes('بان'), 'ban penalty pill present');
-  assert(flat.labels.includes('تحذير + مسح الرسالة'), 'spam penalty includes message deletion');
+  assert(allText.includes('العقوبة: `تحذير`'), 'warning penalty pill');
+  assert(allText.includes('العقوبة: `بان`'), 'ban penalty pill');
+  assert(allText.includes('العقوبة: `تحذير + مسح الرسالة`'), 'spam penalty includes message deletion');
+  assert(allText.includes('اقرأ القوانين كاملةً'), 'own intro line in the header');
+  assert(!flat.labels.length, 'no copied link-button penalties — pills are inline text');
   assert(allText.includes('الدردشة والنشر'), 'chat section header');
   assert(allText.includes('التعامل مع الإدارة'), 'staff section header');
   assert(allText.includes('• Follow staff instructions.'), 'staff bullets');
@@ -668,6 +681,171 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   assert(i.last().content.includes('Removed 2'), `bulk remove reply: ${i.last().content}`);
   const m3 = await cmd(w, w.user2, 'sv1 هنا');
   assert(!m3.deleted, 'bulk-removed word no longer filtered');
+
+  // Exempt channels are never filtered (configured list).
+  w.app.config.badwordsExemptChannels = [w.chat.id];
+  const exemptMsg = await cmd(w, w.user2, 'badword هنا');
+  assert(!exemptMsg.deleted, 'exempt channel is not filtered');
+  w.cleanup();
+});
+
+test('/off badwords pauses the whole filter, /on badwords brings it back (admin only)', async () => {
+  const w = await newWorld();
+  const slash = async (name, member, options = {}) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  await slash('badwords', w.admin, { sub: 'add', word: 'badword' });
+
+  // Not an admin: denied and the filter stays on.
+  let i = await slash('off', w.user, { sub: 'badwords' });
+  eq(i.last().content, "You don't have permission!");
+  assert(w.app.settings.badwordsEnabled !== false, 'denied attempt leaves the filter on');
+  assert((await cmd(w, w.user, 'badword قبل الإطفاء')).deleted, 'filter deletes messages before /off');
+
+  i = await slash('off', w.admin, { sub: 'badwords' });
+  assert(i.last().content.includes('تم إيقاف'), `off reply: ${i.last().content}`);
+  eq(w.app.settings.badwordsEnabled, false);
+  assert(!(await cmd(w, w.user, 'badword بعد الإطفاء')).deleted, 'nothing is deleted while the filter is off');
+  // Words are kept, not wiped.
+  i = await slash('badwords', w.admin, { sub: 'list' });
+  assert(i.last().content.includes('badword'), 'the word list survives /off');
+
+  i = await slash('off', w.admin, { sub: 'badwords' });
+  assert(i.last().content.includes('مطفى أصلاً'), 'a second /off says it is already off');
+
+  i = await slash('on', w.admin, { sub: 'badwords' });
+  assert(i.last().content.includes('تم تشغيل'), `on reply: ${i.last().content}`);
+  eq(w.app.settings.badwordsEnabled, true);
+  assert((await cmd(w, w.user, 'badword رجع تاني')).deleted, 'filter deletes again after /on');
+  w.cleanup();
+});
+
+test('bost command: grants the booster role with the x2 explanation, repeat says already owned', async () => {
+  const w = await newWorld();
+  await cmd(w, w.user, '.bost');
+  assert(w.user.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted');
+  let sent = w.lastSent(w.chat.id).payload;
+  assert(sent.content.includes(w.user.id), 'member mentioned');
+  assert(sent.embeds[0].data.description.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented');
+  assert(sent.embeds[0].data.description.includes('بقيت تلفل أسرع'), 'x2 explained');
+
+  // Alias form; second time the role is already owned.
+  await cmd(w, w.user, '.boost');
+  sent = w.lastSent(w.chat.id).payload;
+  assert(sent.embeds[0].data.description.includes('أصلاً'), 'already-owned wording on repeat');
+
+  // Managed roles (the official Discord Server Booster role) can never be granted by a bot.
+  const boosterRole = w.guild.roles.cache.get(w.config.forum.boosterRoleId);
+  boosterRole.managed = true;
+  await cmd(w, w.user2, '.bost');
+  assert(!w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'managed role is not granted');
+  assert(w.lastSent(w.chat.id).payload.content.includes('managed by Discord'), 'managed explanation shown');
+
+  // Role above the bot: clear hierarchy explanation instead of a raw API error.
+  boosterRole.managed = false;
+  boosterRole.position = 999;
+  await cmd(w, w.user2, '.bost');
+  assert(w.lastSent(w.chat.id).payload.content.includes('above my highest role'), 'hierarchy explanation shown');
+
+  // Arabic alias works once the role is assignable again.
+  boosterRole.managed = false;
+  boosterRole.position = 25;
+  await cmd(w, w.user2, '.بوست');
+  assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'Arabic alias grants the role');
+  w.cleanup();
+});
+
+test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the requester only', async () => {
+  const w = await newWorld();
+  await cmd(w, w.admin, `وارن <@${w.user2.id}> first reason`);
+  await cmd(w, w.admin, `وارن <@${w.user2.id}> second reason`);
+  await cmd(w, w.admin, `ورنات <@${w.user2.id}>`);
+  const panel = w.lastSent(w.chat.id);
+  const embed = panel.payload.embeds[0].data;
+  eq(embed.title, `Warnings for ${w.user2.user.username} (2)`);
+  assert(embed.description.includes('first reason') && embed.description.includes('second reason'));
+  eq(embed.footer.text, `User ID: ${w.user2.id}`);
+  const labels = panel.payload.components[0].toJSON().components.map((c) => c.label);
+  eq(labels, ['Add Warning', 'Reverse Warning', 'Remove Warning']);
+
+  // A stranger pressing the panel gets an ephemeral refusal and nothing changes.
+  const stranger = w.interaction('button', { customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`, user: w.user.user, member: w.user, message: panel.message });
+  await act(w, stranger);
+  eq(stranger.last().content, 'This panel belongs to someone else.');
+  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).length, 2);
+
+  // Reverse removes the most recent warning only.
+  const rev = w.interaction('button', { customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  await act(w, rev);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason), ['first reason']);
+  assert(rev.last().embeds[0].data.title.includes('(1)'), 'panel refreshed to one warning');
+
+  // Remove clears everything.
+  const rm = w.interaction('button', { customId: `warnpanel:remove:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  await act(w, rm);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`), []);
+  assert(rm.last().embeds[0].data.title.includes('(0)'));
+  assert(rm.last().embeds[0].data.description.includes('No warnings found.'));
+
+  // Add opens a modal; submitting adds the warning and refreshes the panel.
+  const addBtn = w.interaction('button', { customId: `warnpanel:add:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  await act(w, addBtn);
+  eq(addBtn.last().type, 'modal');
+  const modal = w.interaction('modal', { customId: `warnpanel:addmodal:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat, fields: { reason: 'third reason' } });
+  await act(w, modal);
+  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason), ['third reason']);
+  assert(modal.last().embeds[0].data.title.includes('(1)'), 'panel refreshed after modal add');
+  w.cleanup();
+});
+
+test('top command: text and voice leaderboards like the reference, with requester line', async () => {
+  const w = await newWorld();
+  const setRec = (uid, msgs, xp, voiceMs) => {
+    const r = w.app.levels.user(w.guild.id, uid);
+    r.messages = msgs;
+    r.xp = xp;
+    r.voiceMs = voiceMs;
+    w.app.levels.save(w.guild.id, uid, r);
+  };
+  const others = [...Array(6)].map((_, i) => `20000000000000000${i}`);
+  others.forEach((id, i) => setRec(id, 100 * (i + 1), 1000 * (6 - i), (6 - i) * 3600000));
+  setRec(w.user.id, 50, 500, 1800000);
+
+  // Rank-room only: ignored silently in a normal channel.
+  await cmd(w, w.user, '.top');
+  assert(!w.lastSent(w.chat.id), 'top ignored outside the rank room');
+
+  await cmd(w, w.user, '.top', { channel: w.ch('rankRoom') });
+  const embeds = w.lastSent(w.config.channels.rankRoom).payload.embeds;
+  eq(embeds.length, 2);
+  assert(embeds[0].data.title.includes('أفضل نقاط الكتابة'));
+  const textFields = embeds[0].data.fields;
+  assert(textFields[0].name.includes('#1') && textFields[0].value.includes(`<@${others[0]}>`), 'text leader first field');
+  assert(textFields[0].value.includes('خبرة: 6000'), 'leader xp shown in the field');
+  const selfText = textFields.at(-1);
+  assert(selfText.name.includes('#7') && selfText.value.includes(`<@${w.user.id}>`), 'requester field beyond top five');
+  assert(embeds[1].data.title.includes('أفضل نقاط الصوت'));
+  const voiceFields = embeds[1].data.fields;
+  assert(voiceFields.at(-1).name.includes('#7') && voiceFields.at(-1).value.includes(`<@${w.user.id}>`), 'voice requester field');
+  w.cleanup();
+});
+
+test('command results go out as the big mission-completed embed', async () => {
+  const w = await newWorld();
+  w.say(w.user, w.chat, 'one to delete');
+  await cmd(w, w.mod, '.مسح 1');
+  const p = w.lastSent(w.chat.id).payload;
+  assert(!p.content, 'plain text reply replaced by the embed');
+  const e = p.embeds[0].data;
+  eq(e.title, '✅ Mission completed successfully!');
+  eq(e.description, 'Deleted 1 message(s).');
+  assert(e.thumbnail.url.includes('avatar'), "the invoker's avatar is on the right");
+  assert(e.footer.text.includes(w.mod.user.username) && e.footer.text.includes('مسح'), `footer: ${e.footer.text}`);
+  // Failures stay short plain text (auto-deleted), not the success card.
+  await cmd(w, w.mod, '.مسح 999');
+  assert(/between 1 and 100/.test(w.lastSent(w.chat.id).payload.content), 'errors stay plain text');
   w.cleanup();
 });
 
@@ -897,7 +1075,7 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords']);
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on']);
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
   eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
   eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
@@ -991,6 +1169,10 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   await act(w, buy2);
   assert(/already own/.test(buy2.last().content));
 
+  i = await slash('bost', w.user2, {});
+  assert(i.last().embeds[0].data.description.includes('اتفضل'), 'slash /bost presents the role');
+  assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'slash /bost grants the role');
+
   await slash('vc', w.admin, { channel: w.voiceChannel });
   eq(w.app.settings.voiceChannel, w.voiceChannel.id);
   w.cleanup();
@@ -1034,11 +1216,11 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 6);
+  eq(w.slashDefs.length, 9);
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 0, 'startup sends no panels');
-  assert(w.app.timers.length === 1);
+  assert(w.app.timers.length >= 2, 'voice flusher + daily stats timers registered');
   w.app.levels.voiceJoin(w.guild.id, w.user.id, Date.now() - 120000);
   w.store.setPath('meta.shutdownProbe', 42);
   await shutdown(w.app, w.client, 'test');

@@ -1,6 +1,6 @@
 'use strict';
 
-const { quick, adminReply, success } = require('../utils/reply');
+const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { canModerate, botMember } = require('../utils/permissions');
 const { logModeration } = require('../moderation/moderation');
@@ -37,10 +37,14 @@ async function fail(message, err, what) {
   await quick(message, `${what} failed: ${describeError(err)}`);
 }
 
-// Success path: admin reply (kept 5 min), moderation log, success reaction.
-async function finish(ctx, { text, target, command, reason, log = true, extra }) {
+// Success path: the result goes out as the big "mission completed" embed (kept
+// 5 min, or 5 s when quickReply), then the moderation log and success reaction.
+async function finish(ctx, { text, target, command, reason, log = true, extra, quickReply = false }) {
   const { app, message } = ctx;
-  if (text) await adminReply(message, text);
+  if (text) {
+    const payload = { embeds: [resultEmbed(message, text, command)] };
+    quickReply ? await quick(message, payload) : await adminReply(message, payload);
+  }
   if (log) {
     await logModeration(app, { guild: message.guild, moderator: message.author, target: target?.user || target, command, reason, channel: message.channel, extra });
   }

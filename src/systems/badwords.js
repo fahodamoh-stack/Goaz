@@ -151,9 +151,14 @@ async function logBadWord(app, message, hit, repliedToId) {
 }
 
 // Deletes the message and posts a short-lived warning. Applies to everyone —
-// moderators and even the server owner included. Returns true when filtered.
+// moderators and even the server owner included — except exempt channels.
+// Returns true when the message was filtered.
 async function handleBadWordMessage(app, message) {
   if (!message.guild || !message.content) return false;
+  // Master switch: /off badwords pauses the whole filter (words stay stored).
+  if (app.settings && app.settings.badwordsEnabled === false) return false;
+  const exempt = (app.config.badwordsExemptChannels || []).map(String);
+  if (exempt.includes(String(message.channelId || message.channel?.id))) return false;
   const hit = findBadWord(app, message.content);
   if (!hit) return false;
   const repliedToId = await repliedAuthorId(message);

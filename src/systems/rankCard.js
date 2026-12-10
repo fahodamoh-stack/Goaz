@@ -1,6 +1,18 @@
 'use strict';
 
-const { AttachmentBuilder, EmbedBuilder } = require('discord.js');
+const {
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SectionBuilder,
+  SeparatorBuilder,
+  TextDisplayBuilder,
+} = require('discord.js');
 const { createCanvas, roundRectPath, drawCircleImage, drawCover, loadImage, placeholderAvatar, loadAvatar, renderGif, hexToRgb, fitText } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 
@@ -251,13 +263,115 @@ async function renderRankCard(app, member) {
   };
 }
 
-// Final Discord message: the member is mentioned, plus the animated card (no text fields).
-// Safe fallback = embed with the bar image only (still mentioning the member).
+// Banner-only animated GIF for the Components V2 rank message: our artwork with the
+// member avatar bouncing inside it (plus server icon and booster emoji), GIF tag on top.
+async function renderBannerGif(app, member) {
+  const width = Number(app.config.rankCard.width) || 1000;
+  const height = 280;
+  const frames = Number(app.config.rankCard.gifFrames) || 14;
+  const delay = Number(app.config.rankCard.gifDelayMs) || 90;
+  const guildId = member.guild.id;
+  const rec = app.levels.user(guildId, member.id);
+  const prog = app.levels.math.progress(rec.messages);
+  const tier = app.levels.math.statusTier(prog.level);
+  const color = tier.color;
+  const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
+  const avatar = await loadAvatar(app, member, 256, member.displayName);
+  const guildIcon = await loadGuildIcon(app, member.guild);
+  const iconImg = guildIcon || placeholderAvatar(128, member.guild?.name || 'Server');
+  const boosterImg = await loadEmojiImage(app, app.config.emojis?.booster);
+  const fontOf = (size, text, weight = '') => app.assets.font(size, text, weight);
+  const A = { cx: 150, cy: 150, d: 150 };
+  const S = { cx: width - 84, cy: 84, d: 76 };
+
+  const buffer = await renderGif({ width, height, frames, delay, quality: 10 }, (ctx, i) => {
+    const wave = Math.sin((i / frames) * Math.PI * 2);
+    const bounce = Math.round(wave * 10);
+    const pan = Math.round(wave * 12);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
+    ctx.translate(pan - 24, 0);
+    if (bg) drawCover(ctx, bg, width + 48, height);
+    else {
+      ctx.fillStyle = '#1e1f22';
+      ctx.fillRect(-pan + 24, 0, width, height);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.30)';
+    ctx.fillRect(-pan + 24, 0, width, height);
+    ctx.restore();
+
+    ctx.font = fontOf(20, 'GIF');
+    const gifW = ctx.measureText('GIF').width + 22;
+    roundRectPath(ctx, 14, 14, gifW, 30, 8);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('GIF', 14 + gifW / 2, 36);
+    ctx.textAlign = 'left';
+
+    const avCy = A.cy + bounce;
+    ctx.beginPath();
+    ctx.arc(A.cx, avCy, A.d / 2 + 7, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    drawCircleImage(ctx, avatar, A.cx, avCy, A.d);
+
+    ctx.beginPath();
+    ctx.arc(S.cx, S.cy, S.d / 2 + 5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    drawCircleImage(ctx, iconImg, S.cx, S.cy, S.d);
+    if (boosterImg) ctx.drawImage(boosterImg, width - 196, 60, 52, 52);
+  });
+  return { buffer, progress: prog, tier };
+}
+
+// Final rank message: Components V2 container — banner GIF media on top, then
+// Name/Level/Tier/progress sections with disabled pill buttons on the right,
+// mentioning only the member. Safe fallback = classic embed with the bar image.
+
 async function buildRankMessage(app, member) {
   const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id] } };
   try {
-    const card = await renderRankCard(app, member);
-    return { ...mention, files: [new AttachmentBuilder(card.buffer, { name: 'rank-card.gif' })], card };
+    const banner = await renderBannerGif(app, member);
+    const { tier, progress: prog } = banner;
+    const nf = (n) => Number(n).toLocaleString('en-US');
+    const username = member.user?.username || member.displayName || member.id;
+    const pillButton = (customId, label, emojiId) => {
+      const b = new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(ButtonStyle.Secondary).setDisabled(true);
+      if (emojiId) b.setEmoji({ id: emojiId });
+      return b;
+    };
+    const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
+    const row = (text, accessory) => new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+      .setButtonAccessory(accessory);
+    const caption = prog.isMax
+      ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} to level ${prog.level + 1} · ${prog.pct}%`;
+    const container = new ContainerBuilder()
+      .setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
+      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://rank-banner.gif')))
+      .addSeparatorComponents(sep())
+      .addSectionComponents(row(`**Name**\n<@${member.id}>`, pillButton('rank:noop:name', username, app.config.emojis?.member)))
+      .addSeparatorComponents(sep())
+      .addSectionComponents(row('**Level**', pillButton('rank:noop:level', `📊 ${prog.level}`)))
+      .addSeparatorComponents(sep())
+      .addSectionComponents(row('**Tier**', pillButton('rank:noop:tier', `○ ${tier.name}`)))
+      .addSeparatorComponents(sep())
+      .addSectionComponents(row(caption, pillButton('rank:noop:pct', `☆ ${prog.pct}%`)));
+    return {
+      flags: MessageFlags.IsComponentsV2,
+      components: [container],
+      files: [new AttachmentBuilder(banner.buffer, { name: 'rank-banner.gif' })],
+      allowedMentions: { users: [member.id] },
+      card: banner,
+    };
   } catch (err) {
     warn('rank', 'rank-card render failed, using bar fallback', err);
     const rec = app.levels.user(member.guild.id, member.id);

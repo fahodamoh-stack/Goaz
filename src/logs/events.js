@@ -2,6 +2,7 @@
 
 const { sendLog, logEmbed } = require('./logger');
 const { logRoleChange } = require('../moderation/moderation');
+const { recordJoin, recordLeave } = require('../systems/stats');
 
 // Every logged event goes to exactly one channel key.
 const ROUTES = {
@@ -58,6 +59,7 @@ const handlers = {
   },
 
   async guildMemberAdd(app, member) {
+    if (!member.user?.bot) recordJoin(app, member.guild.id);
     const embed = logEmbed('Member Joined', [
       { name: 'Member', value: `${member.user} (\`${member.id}\`)` },
       { name: 'Member ID', value: member.id },
@@ -74,6 +76,7 @@ const handlers = {
   },
 
   async guildMemberRemove(app, member) {
+    if (!member.user?.bot) recordLeave(app, member.guild.id);
     return sendLog(app, ROUTES.guildMemberRemove, {
       embeds: [
         logEmbed('Member Left', [
