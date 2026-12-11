@@ -1,10 +1,11 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { quick, success, scheduleDelete, timings } = require('../utils/reply');
+const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { resolveEmojiText } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
+const { countFor } = require('../systems/invites');
 
 // Working entries that are not registry commands (handled in messageCreate / levels).
 const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
@@ -233,7 +234,25 @@ const top = {
   },
 };
 
-module.exports = [help, avatar, say, embed, boost, top];
+// .i: how many members joined the server through this member's invites.
+// Rank-room only, like رانك and .top (silently ignored elsewhere).
+const invites = {
+  name: 'i',
+  category: 'General',
+  description: 'Show how many members joined through your invite.',
+  usage: 'i',
+  async run({ app, message }) {
+    if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
+    const count = countFor(app, message.author.id);
+    const text = count
+      ? `You invited **${count}** member(s) to Glory.`
+      : 'No members have joined through your invite yet.';
+    await adminReply(message, { embeds: [resultEmbed(message, text, 'i')] });
+    await success(app, message);
+  },
+};
+
+module.exports = [help, avatar, say, embed, boost, top, invites];
 module.exports.helpPages = helpPages;
 module.exports.helpPayload = helpPayload;
 module.exports.handleHelpInteraction = handleHelpInteraction;

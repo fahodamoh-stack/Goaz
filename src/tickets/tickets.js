@@ -219,12 +219,12 @@ class Tickets {
     if (record.status !== 'open') return null;
     const delay = (Number(record.createdAt) || Date.now()) + this.expireDelayMs() - Date.now();
     if (delay <= 0) {
-      void this.expireTicket(record.channelId);
+      this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
       return null;
     }
     const timer = setTimeout(() => {
       this.expireTimers.delete(record.channelId);
-      void this.expireTicket(record.channelId);
+      this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
     }, delay);
     if (typeof timer.unref === 'function') timer.unref();
     this.expireTimers.set(record.channelId, timer);
@@ -445,6 +445,9 @@ class Tickets {
     record.status = 'open';
     record.reopenedBy = byId;
     delete record.closedAt;
+    // A reopened ticket gets a fresh auto-delete window; otherwise the old
+    // createdAt would make scheduleExpiry fire immediately and close it again.
+    record.createdAt = Date.now();
     this.records.set(channel.id, record);
     this.scheduleExpiry(record);
     try {

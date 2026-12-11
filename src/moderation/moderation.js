@@ -88,16 +88,29 @@ function scheduleUnban(app, guildId, userId, untilMs) {
   const delay = Math.min(Math.max(untilMs - Date.now(), 0), 2 ** 31 - 1);
   const timer = setTimeout(async () => {
     banTimers.delete(key);
+    // The record is only dropped once the ban is actually over: a reschedule
+    // (clock skew / long delays) must keep meta.tempBans intact for restarts.
+    let finished = false;
     try {
       const guild = app.client.guilds.cache.get(guildId);
-      if (!guild) return;
-      if (untilMs > Date.now() + 1000) return scheduleUnban(app, guildId, userId, untilMs);
+      if (!guild) {
+        finished = true;
+        return;
+      }
+      if (untilMs > Date.now() + 1000) {
+        scheduleUnban(app, guildId, userId, untilMs);
+        return;
+      }
       await guild.members.unban(userId, 'Temporary ban expired');
+      finished = true;
     } catch (err) {
       warn('moderation', `temporary unban failed for ${userId}`, err);
+      finished = true;
     } finally {
-      const list = (app.store.getPath('meta.tempBans', []) || []).filter((b) => !(b.guildId === guildId && b.userId === userId));
-      app.store.setPath('meta.tempBans', list);
+      if (finished) {
+        const list = (app.store.getPath('meta.tempBans', []) || []).filter((b) => !(b.guildId === guildId && b.userId === userId));
+        app.store.setPath('meta.tempBans', list);
+      }
     }
   }, delay);
   if (typeof timer.unref === 'function') timer.unref();

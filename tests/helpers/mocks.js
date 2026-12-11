@@ -77,7 +77,10 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   for (const [lv, id] of Object.entries(config.levelSystem.levelRoles)) addRole(id, `Level ${lv}`, 10 + Number(lv) / 10);
   Object.keys(config.reactionRoles).forEach((id, i) => addRole(id, `Color ${i + 1}`, 30 + i));
   Object.keys(config.shop.items).forEach((id, i) => addRole(id, `Shop ${i + 1}`, 40 + i));
+  (config.games?.roles || []).forEach((e, i) => addRole(e.roleId, `Game ${i + 1}`, 50 + i));
   if (config.forum?.boosterRoleId) addRole(config.forum.boosterRoleId, 'Booster', 25);
+  if (config.botAutoroleId) addRole(config.botAutoroleId, 'BotAuto', 36);
+  if (config.allRoleId) addRole(config.allRoleId, 'AllMembers', 37);
   addRole('700000000000000001', 'Managed', 5, { managed: true });
   addRole('700000000000000002', 'TooHigh', 200);
   addRole('700000000000000003', 'Mod', 70);
@@ -87,6 +90,11 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   // ----- guild -----
   const guild = { id: GUILD_ID, name: 'Glory', ownerId: '100000000000000001', roles: { cache: roles, everyone: roles.get(GUILD_ID) }, channels: {}, members: {}, emojis: { cache: new Collection(), async fetch() { return null; } }, stickers: { async fetch(id) { if (world.stickerIds?.has(id)) return { id, name: 'stk' }; throw new Error('nope'); } }, commands: { async set(defs) { world.slashDefs = defs; return defs; } }, voiceAdapterCreator: () => ({}), voiceStates: { cache: new Collection() } };
   guild.roles.fetch = async () => roles;
+  // Invites mock: tests fill _list and bump `uses` to simulate a join through one.
+  guild.invites = {
+    _list: [],
+    async fetch() { return new Collection(guild.invites._list.map((inv) => [inv.code, { ...inv }])); },
+  };
   client.guilds.cache.set(GUILD_ID, guild);
   world.guild = guild;
 
@@ -130,6 +138,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     cache: members,
     me: null,
     async fetch(arg) {
+      if (arg === undefined || arg === null) return new Collection(members); // full roster, like the real API
       if (typeof arg === 'string') { const m = members.get(arg); if (!m) throw new Error('Unknown Member'); return m; }
       const q = String(arg.query).toLowerCase();
       return new Collection([...members].filter(([, m]) => m.user.username.toLowerCase().startsWith(q)).slice(0, arg.limit || 1));

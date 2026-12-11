@@ -1,7 +1,7 @@
 'use strict';
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder } = require('discord.js');
-const { botMember, topPosition } = require('../utils/permissions');
+const { botMember, isOwner, topPosition } = require('../utils/permissions');
 const { logRoleChange } = require('./moderation');
 const { scheduleDelete, timings } = require('../utils/reply');
 const { describeError, isIgnorableDiscordError, warn } = require('../utils/errors');
@@ -60,6 +60,14 @@ async function toggleRole(app, { guild, moderator, target, role, mode = 'toggle'
   if (role.managed) return { ok: false, reason: `${role.name} is managed by an integration and cannot be assigned manually.` };
   if (!bot || !bot.permissions.has('ManageRoles')) return { ok: false, reason: "I don't have the Manage Roles permission." };
   if (role.position >= topPosition(bot)) return { ok: false, reason: `${role.name} is higher than or equal to my highest role.` };
+  // Hierarchy: nobody may act on a member at or above their own rank. Members
+  // picking roles for themselves (self-service panels) are still allowed.
+  if (moderator && moderator.id !== target.id && !isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
+    return { ok: false, reason: `You cannot change the roles of ${target.displayName || target.id}: their roles are equal to or higher than yours.` };
+  }
+  if (bot && topPosition(bot) <= topPosition(target)) {
+    return { ok: false, reason: `I can't change ${target.displayName || target.id}'s roles: my highest role is not above them.` };
+  }
   const has = target.roles.cache.has(role.id);
   if (mode === 'remove' && !has) return { ok: false, reason: `${target.displayName || target.id} does not have ${role.name}.` };
   const action = mode === 'remove' || has ? 'remove' : 'add';

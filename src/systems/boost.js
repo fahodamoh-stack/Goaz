@@ -5,6 +5,14 @@
 async function claimBooster(app, guild, member) {
   const roleId = app.config.forum?.boosterRoleId || app.config.roles?.boosterReward;
   if (!roleId) return { ok: false, reason: 'Booster role is not configured.' };
+  // Real boosters only: Discord sets premiumSince on members who currently
+  // boost the server (the official boost role is the fallback for servers
+  // where premiumSince is not exposed on the cached member).
+  const officialRole = guild.roles?.premiumSubscriberRole;
+  const boosting = Boolean(member?.premiumSince) || Boolean(officialRole && member?.roles?.cache?.has?.(officialRole.id));
+  if (!boosting) {
+    return { ok: false, reason: 'Only server boosters can claim this role — boost the server first (Server Settings → Server Boost), then run the command again.' };
+  }
   const roleObj = guild.roles.cache.get(roleId);
   if (!roleObj) return { ok: false, reason: 'Booster role was not found in this server.' };
   if (roleObj.managed) {

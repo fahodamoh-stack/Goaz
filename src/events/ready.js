@@ -6,6 +6,7 @@ const { registerSlash } = require('../slash');
 const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
 const { startDailyStats } = require('../systems/stats');
+const { prime: primeInvites } = require('../systems/invites');
 const { warn } = require('../utils/errors');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
@@ -32,11 +33,26 @@ async function execute(app) {
     warn('ready', 'could not set presence', err);
   }
   await loadApplicationEmojis(client);
-  await app.tickets.refreshPanel();
-  await app.reactionRoles.refreshPanel();
-  if (guild) await app.shop.refreshPanel(guild);
+  // Every panel refresh is best-effort: one deleted message must never abort
+  // the rest of startup.
+  const step = async (label, fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      warn('ready', `${label} failed`, err);
+    }
+  };
+  await step('ticket panel refresh', () => app.tickets.refreshPanel());
+  await step('color panel refresh', () => app.reactionRoles.refreshPanel());
+  await step('games panel refresh', () => app.gamesPanel.refreshPanel());
+  if (guild) await step('shop panel refresh', () => app.shop.refreshPanel(guild));
 
   if (guild) {
+    try {
+      await primeInvites(guild);
+    } catch (err) {
+      warn('ready', 'invite snapshot failed', err);
+    }
     try {
       await registerSlash(app, guild);
     } catch (err) {
@@ -46,7 +62,7 @@ async function execute(app) {
     if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
     app.tickets.restoreExpiryTimers();
     app.levels.seedVoice(client);
-    await catchUpForumThanks(app);
+    await step('forum catch-up', () => catchUpForumThanks(app));
     startDailyStats(app);
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
@@ -55,7 +71,7 @@ async function execute(app) {
 
   app.voice.seedDefault();
   const target = app.settings.voiceChannel;
-  if (target) await app.voice.join(target);
+  if (target) await step('voice join', () => app.voice.join(target));
   app.voice.startWatchdog();
 
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);

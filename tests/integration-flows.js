@@ -34,7 +34,7 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules', 'bost', 'top'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'games', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules', 'bost', 'top', 'i'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
   const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], lvl: ['lv2'], joinvc: ['join'] };
@@ -169,11 +169,38 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   eq(u.calls.at(-1)[1], 30000);
   await cmd(w, w.mod, `.تايم <@${u.id}>`);
   eq(u.calls.at(-1)[1], 600000, 'default 10 minutes');
+  // Any normal duration: 10h / 10m / a bare number (= minutes) / composite.
+  await cmd(w, w.mod, `.تايم <@${u.id}> 10h hours`);
+  eq(u.calls.at(-1).slice(0, 2), ['timeout', 36000000], '10h works');
+  await cmd(w, w.mod, `.تايم <@${u.id}> 10m mins`);
+  eq(u.calls.at(-1)[1], 600000, '10m works');
+  await cmd(w, w.mod, `.تايم <@${u.id}> 45 bare`);
+  eq(u.calls.at(-1)[1], 2700000, 'a bare number means minutes');
+  await cmd(w, w.mod, `.تايم <@${u.id}> 1h30m combo`);
+  eq(u.calls.at(-1)[1], 5400000, 'composite 1h30m works');
   await cmd(w, w.mod, `.انتايم <@${u.id}>`);
   eq(u.calls.at(-1)[1], null);
   await cmd(w, w.mod, `.وارن <@${u.id}> first`);
   await cmd(w, w.mod, `.وارن <@${u.id}> second`);
   eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`).length, 2);
+  const manualTimeouts = u.calls.filter((c) => c[0] === 'timeout').length;
+  eq(manualTimeouts, 8, 'the earlier .تايم commands (incl. untimeout) are the only timeouts so far');
+  eq(u.calls.filter((c) => c[0] === 'timeout').length, manualTimeouts, 'two warnings never time out');
+  // Every 3rd warning (3, 6, ...) auto-times-out for one hour — checked on a
+  // separate member so the main warn flow below keeps its own counts.
+  const thrice = w.makeMember('100000000000000061', { name: 'Thrice' });
+  const timeouts = () => thrice.calls.filter((c) => c[0] === 'timeout').length;
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> a`);
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> b`);
+  eq(timeouts(), 0, 'two warnings never time out');
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> c`);
+  eq(timeouts(), 1, 'the 3rd warning auto-times-out for 1 hour');
+  eq(thrice.calls.at(-1)[1], 3600000, 'the auto timeout is exactly one hour');
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> d`);
+  eq(timeouts(), 1, 'the 4th warning does not time out again');
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> e`);
+  await cmd(w, w.mod, `.وارن <@${thrice.id}> f`);
+  eq(timeouts(), 2, 'the 6th warning times out again');
   await cmd(w, w.mod, `.ورنات <@${u.id}>`);
   assert(w.lastSent(w.chat.id).payload.embeds[0].data.description.includes('second'));
   await cmd(w, w.mod, `.انوارن <@${u.id}> 1`);
@@ -253,6 +280,12 @@ test('role commands: toggle, reasons, logging with dedupe, role-manager permissi
   assert(w.user2.roles.cache.has(role), 'config role manager allowed');
   await cmd(w, w.admin, `.شيل <@${w.user2.id}> <@&${role}>`);
   assert(!w.user2.roles.cache.has(role));
+  // Hierarchy: a role manager may not touch someone at or above their own rank.
+  const highTarget = w.makeMember('100000000000000023', { name: 'HighTarget', roleIds: [w.config.roles.admin] });
+  const lowManager = w.makeMember('100000000000000024', { name: 'LowMgr', roleIds: [w.config.roles.levelManager] });
+  await cmd(w, lowManager, `.رول <@${highTarget.id}> <@&${role}>`);
+  assert(/equal to or higher than yours/.test(lastText(w)), 'hierarchy explained instead of a silent failure');
+  assert(!highTarget.roles.cache.has(role), 'the higher member is untouched');
   w.cleanup();
 });
 
@@ -347,40 +380,99 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   w.cleanup();
 });
 
-test('welcome: .wlc test sends to both channels; join runs autorole + both welcome flows', async () => {
+test('welcome: .wlc sends ONE card to the welcome room; join runs autorole + the card', async () => {
   const w = await newWorld();
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
-  const first = w.sentTo(w.config.channels.firstWelcome);
-  eq(first.length, 3, 'sticker + text + glory banner (no gif in this room any more)');
-  eq(first[0].payload.content, `<@${w.admin.id}>`);
-  eq(first[0].payload.stickers, ['749054660769218631']);
-  assert(/^Welcome to Glory <@\d+>$/.test(first[1].payload.content), 'welcome text with no emoji');
-  assert(!first.some((m) => (m.payload.files || []).some((f) => f.name === 'welcome.gif')), 'no gif posted in the first welcome room');
-  eq(first[2].payload.files[0].name, 'welcome-after.png', 'glory banner posted under the welcome');
-  assert(first[2].payload.files[0].attachment.length > 100000, 'banner bytes attached');
+  // The old sticker + text pair in the plain room is gone for good.
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 0, 'the plain welcome room gets nothing any more');
   const gif = w.sentTo(w.config.channels.gifWelcome);
-  eq(gif.length, 2, 'gif welcome + glory banner');
-  assert(gif[0].payload.files.length === 1);
-  assert(gif[0].payload.files[0].name === 'welcome.gif', 'the gif room still gets the gif');
-  assert(gif[0].payload.content.includes('talk here') && gif[0].payload.content.includes('plz read the rules'), 'old gif welcome links restored');
-  eq(gif[0].payload.embeds[0].data.title, 'Welcome to Glory');
-  eq(gif[0].payload.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
-  eq(gif[1].payload.files[0].name, 'welcome-after.png', 'banner under the gif welcome too');
+  eq(gif.length, 1, 'one big welcome card in the welcome room');
+  const card = gif[0].payload;
+  assert(card.files.length === 1);
+  assert(card.files[0].name === 'welcome.gif', 'the card carries the gif');
+  assert(card.flags & 32768, 'the welcome is a Components V2 card');
+  assert(!card.content && (!card.embeds || !card.embeds.length), 'no classic content or embed');
+  const cardJson = JSON.stringify(card.components[0].toJSON());
+  assert(cardJson.includes('Welcome') && cardJson.includes(`<@${w.admin.id}>`), 'header greets the member');
+  assert(cardJson.includes('GLORY'), 'the header says GLORY (never Alpha)');
+  assert(cardJson.includes(`https://cdn.test/avatar.png`), "the member's avatar sits on the right of the text");
+  assert(cardJson.includes(`<#${w.config.channels.chat}>`), 'talk-here line uses the config chat channel');
+  assert(cardJson.includes(`<#${w.config.channels.rules}>`), 'rules line uses the config rules channel');
+  assert(cardJson.includes('members ·'), 'member count line');
+  assert(cardJson.includes('"type":14') || cardJson.includes('"type": 14'), 'a divider separates the text from the gif');
+  assert(cardJson.includes('attachment://welcome.gif'), 'the gif sits full width under the divider');
+  eq(card.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
+  assert(!gif.some((m) => (m.payload.files || []).some((f) => f.name === 'welcome-after.png')), 'no banner under the gif welcome');
   w.register();
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
-  eq(w.sentTo(w.config.channels.firstWelcome).length, 6);
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 4);
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 0, 'a join never posts in the plain room any more');
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'a join adds exactly one more card');
   // Same member leaving/rejoining inside the minute: no second welcome.
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(400);
-  eq(w.sentTo(w.config.channels.firstWelcome).length, 6, 'rejoin within a minute is not welcomed again');
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 4);
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   assert(w.sentTo(w.config.channels.logs).length >= 1, 'join log');
+  w.cleanup();
+});
+
+test('invites: join credited to the inviter, .i rank-room only, /all hands out roles', async () => {
+  const w = await newWorld();
+  w.register();
+  const { prime, countFor } = require('../src/systems/invites');
+  const inviter = w.user2;
+  // Snapshot an invite, then bump its uses as if someone joined through it.
+  w.guild.invites._list = [{ code: 'abc123', uses: 0, inviter: { id: inviter.id } }];
+  eq(await prime(w.guild), true);
+  w.guild.invites._list[0].uses = 1;
+  const joiner = w.makeMember('100000000000000050', { name: 'Invited' });
+  w.client.emit('guildMemberAdd', joiner);
+  await w.sleep(1500);
+  eq(countFor(w.app, inviter.id), 1, 'the join is credited to the inviter');
+  eq(countFor(w.app, w.user.id), 0, 'nobody else gets a count');
+  const gif = w.sentTo(w.config.channels.gifWelcome);
+  const inviteCard = gif[gif.length - 1].payload;
+  const inviteJson = JSON.stringify(inviteCard.components[0].toJSON());
+  assert(inviteJson.includes(`invite by <@${inviter.id}>`), 'welcome shows invite by with a real mention');
+  assert(inviteCard.allowedMentions.users.includes(inviter.id), 'the inviter is pinged');
+  const plainRoom = w.sentTo(w.config.channels.firstWelcome);
+  eq(plainRoom.length, 0, 'the plain welcome room stays empty — one card only');
+  assert(!JSON.stringify(gif[gif.length - 1].payload.components[0].toJSON()).includes('undefined'), 'the card never leaks undefined');
+
+  // .i works only inside the rank room.
+  await cmd(w, w.user, '.i');
+  assert(!w.lastSent(w.chat.id), '.i is ignored outside the rank room');
+  const room = w.ch('rankRoom');
+  await cmd(w, inviter, '.i', { channel: room });
+  const out = w.lastSent(room.id).payload;
+  assert(out.embeds[0].data.title.includes('Mission completed successfully!'), 'mission card');
+  assert(out.embeds[0].data.description.includes('**1** member'), 'the count in the card');
+  await cmd(w, w.user, '.i', { channel: room });
+  assert(w.lastSent(room.id).payload.embeds[0].data.description.includes('No members have joined'), 'zero state');
+
+  // /all: denied for a normal member, works for an admin.
+  let i = w.interaction('chat', { commandName: 'all', member: w.user, user: w.user.user, options: {}, channel: w.chat });
+  await act(w, i);
+  eq(i.last().content, "You don't have permission!");
+  const lateBot = w.makeMember('100000000000000051', { name: 'LateBot', bot: true });
+  i = w.interaction('chat', { commandName: 'all', member: w.admin, user: w.admin.user, options: {}, channel: w.chat });
+  await act(w, i);
+  assert(w.user.roles.cache.has(w.config.allRoleId), 'human got the /all role');
+  assert(w.user2.roles.cache.has(w.config.allRoleId));
+  assert(w.admin.roles.cache.has(w.config.allRoleId), 'the invoker too');
+  assert(lateBot.roles.cache.has(w.config.botAutoroleId), 'bots get the bot role from /all');
+  assert(i.last().content.startsWith('Done:'), i.last().content);
+
+  // A bot joining later receives its autorole automatically.
+  const freshBot = w.makeMember('100000000000000052', { name: 'FreshBot', bot: true });
+  w.client.emit('guildMemberAdd', freshBot);
+  await w.sleep(600);
+  assert(freshBot.roles.cache.has(w.config.botAutoroleId), 'bot autorole on join');
+  assert(!freshBot.roles.cache.has(w.config.allRoleId), 'bots never get the human /all role');
   w.cleanup();
 });
 
@@ -722,8 +814,15 @@ test('/off badwords pauses the whole filter, /on badwords brings it back (admin 
   w.cleanup();
 });
 
-test('bost command: grants the booster role with the x2 explanation, repeat says already owned', async () => {
+test('bost command: only real boosters, grants the role with the x2 explanation, repeat says already owned', async () => {
   const w = await newWorld();
+  // Discord marks real boosters with premiumSince — the claim requires it.
+  const fan = w.makeMember('100000000000000071', { name: 'NoBoost' });
+  await cmd(w, fan, '.bost');
+  assert(!fan.roles.cache.has(w.config.forum.boosterRoleId), 'a non-booster never gets the role');
+  assert(w.lastSent(w.chat.id).payload.content.includes('Only server boosters'), `reason: ${w.lastSent(w.chat.id).payload.content}`);
+  w.user.premiumSince = new Date();
+  w.user2.premiumSince = new Date();
   await cmd(w, w.user, '.bost');
   assert(w.user.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted');
   let sent = w.lastSent(w.chat.id).payload;
@@ -980,7 +1079,8 @@ test('panels: .tct and .clr send + save; startup refreshes only and never duplic
   await cmd(w, w.admin, '.clr');
   const colors = w.lastSent(w.chat.id);
   eq(w.store.getPath('colorsPanel.messageId'), colors.message.id);
-  eq(colors.message.reactionsAdded.length, 5);
+  eq(colors.payload.components.length, 6, 'V2 color panel: header + five rows');
+  assert(colors.payload.allowedMentions.roles?.length === undefined && colors.payload.allowedMentions.parse.length === 0, 'the color panel never pings its roles');
   await cmd(w, w.admin, '.color', { channel: chan2 });
   assert(colors.message.deleted, 'previous color panel removed');
   await cmd(w, w.user, '.tct');
@@ -1018,7 +1118,7 @@ test('reaction roles: one color per member, independent role ops, ignores bots/o
   assert(res.granted && w.user2.roles.cache.has(r3), 'chosen role granted first');
   assert(res.removed.includes(r2) && !res.removed.includes(r1), 'a failing removal does not stop the others');
   assert(w.user2.roles.cache.has(r1) && !w.user2.roles.cache.has(r2));
-  assert(panel.removedReactions.some(([e]) => e === emoji(r1)) || true);
+  assert(!panel.removedReactions || panel.removedReactions.some(([e]) => e === emoji(r1)), 'other reactions cleaned when present');
   eq(await w.app.reactionRoles.onAdd(react(r4, { id: 'b', bot: true }), { id: 'b', bot: true }), null);
   const other = w.say(w.user, chan2, 'not the panel');
   eq(await w.app.reactionRoles.onAdd({ emoji: { id: emoji(r4) }, message: other, partial: false }, w.user2.user), null);
@@ -1036,6 +1136,77 @@ test('reaction roles: one color per member, independent role ops, ignores bots/o
   w.cleanup();
 });
 
+test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle roles', async () => {
+  const w = await newWorld();
+  // Publishing is admin-only.
+  await cmd(w, w.user, '.games');
+  assert(/permission/.test(lastText(w)), 'non-admins cannot publish');
+  await cmd(w, w.admin, '.games');
+  const panel = w.lastSent(w.chat.id);
+  eq(w.store.getPath('gamesPanel.messageId'), panel.message.id);
+  eq(w.store.getPath('gamesPanel.channelId'), w.chat.id);
+  eq(panel.payload.components.length, 1, 'one container holds the whole games panel');
+  const gameJson = panel.payload.components[0].toJSON();
+  eq(gameJson.components.length, 3, 'header text + roles line + pill row');
+  eq(gameJson.components[2].components.length, 3, 'all three count pills sit in a single row');
+  eq(gameJson.components[1].content.includes('1563602392958898236'), true, 'roles are listed on one line');
+  eq(panel.payload.allowedMentions.roles?.length ?? 0, 0, 'the games panel never pings its roles');
+  eq(w.app.gamesPanel.entries.length, 3, 'seeded from config once');
+
+  // list / add / remove / emoji edits (all admin-only).
+  await cmd(w, w.admin, '.games list');
+  assert(lastText(w).includes('1563602392958898236'), `list: ${lastText(w)}`);
+  await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
+  eq(w.app.gamesPanel.entries.length, 4);
+  assert(lastText(w).includes('Added'), `add: ${lastText(w)}`);
+  eq(panel.message.edits.length, 1, 'the live panel re-rendered after the edit');
+  await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
+  assert(/already/.test(lastText(w)), 'duplicate add refused');
+  await cmd(w, w.admin, '.games remove <@&700000000000000004>');
+  eq(w.app.gamesPanel.entries.length, 3);
+  assert(lastText(w).includes('Removed'), `remove: ${lastText(w)}`);
+  await cmd(w, w.admin, `.games emoji <@&1563602392958898236> ${w.config.emojis.marker}`);
+  eq(w.app.gamesPanel.entries[0].emojiId, w.config.emojis.marker);
+  assert(lastText(w).includes('updated'), `emoji: ${lastText(w)}`);
+  await cmd(w, w.user, '.games list');
+  assert(/permission/.test(lastText(w)), 'edits are admin-only too');
+
+  // The pill button toggles the role and bumps its count.
+  const gameRole = w.app.gamesPanel.entries[0].roleId;
+  let i = w.interaction('button', { customId: `games:toggle:${gameRole}`, user: w.user.user, member: w.user, channel: w.chat });
+  await act(w, i);
+  assert(w.user.roles.cache.has(gameRole), 'button grants the game role');
+  eq(i.responses[0].type, 'update', 'panel re-rendered');
+  eq(i.responses[0].components[0].toJSON().components[2].components[0].label, '1', 'count pill bumped to 1');
+  assert(i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')), 'ephemeral confirmation');
+  // Game roles are independent — a second one does not drop the first.
+  const gameRole2 = w.app.gamesPanel.entries[1].roleId;
+  i = w.interaction('button', { customId: `games:toggle:${gameRole2}`, user: w.user.user, member: w.user, channel: w.chat });
+  await act(w, i);
+  assert(w.user.roles.cache.has(gameRole) && w.user.roles.cache.has(gameRole2), 'game roles stack');
+  // Press again -> removed.
+  i = w.interaction('button', { customId: `games:toggle:${gameRole}`, user: w.user.user, member: w.user, channel: w.chat });
+  await act(w, i);
+  assert(!w.user.roles.cache.has(gameRole), 'second press removes it');
+
+  // Color pills keep the one-color-at-a-time rule.
+  await cmd(w, w.admin, '.clr');
+  const [c1, c2] = Object.keys(w.config.reactionRoles);
+  i = w.interaction('button', { customId: `color:toggle:${c1}`, user: w.user2.user, member: w.user2, channel: w.chat });
+  await act(w, i);
+  assert(w.user2.roles.cache.has(c1), 'color pill grants');
+  i = w.interaction('button', { customId: `color:toggle:${c2}`, user: w.user2.user, member: w.user2, channel: w.chat });
+  await act(w, i);
+  assert(w.user2.roles.cache.has(c2) && !w.user2.roles.cache.has(c1), 'the previous color was swapped out');
+
+  // Re-publishing moves the panel and deletes the old one.
+  const chan2 = w.makeChannel('600000000000000003', { name: 'games2' });
+  await cmd(w, w.admin, '.games', { channel: chan2 });
+  assert(panel.message.deleted, 'previous games panel removed');
+  eq(w.store.getPath('gamesPanel.channelId'), chan2.id);
+  w.cleanup();
+});
+
 test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed retry, final failure, leavevc', async () => {
   const w = await newWorld();
   w.app.config.voice.retryMs = 20;
@@ -1046,7 +1217,7 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
   eq(w.app.settings.voiceChannel, w.config.channels.voice247);
   eq(await w.app.voice.join(w.app.settings.voiceChannel), true);
   eq([lib.joinCalls[0].selfMute, lib.joinCalls[0].selfDeaf, lib.joinCalls[0].channelId], [true, true, w.config.channels.voice247]);
-  assert(vc.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.Connect === null), 'Connect deny removed');
+  assert(!vc.overwriteEdits.some((e) => e.id === w.guild.id), 'the bot never edits the @everyone overwrite (M6)');
   eq(await w.app.voice.join(w.config.channels.voice247), true);
   eq(lib.joinCalls.length, 1, 'already connected: no reconnect');
   lib.getVoiceConnection(w.guild.id).state = { status: 'disconnected' };
@@ -1068,14 +1239,16 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
   lib.getVoiceConnection(w.guild.id).destroy();
   w.app.voice.stop();
   eq(await w.app.voice.join(vc.id), false);
-  eq(w.app.settings.voiceChannel, null, 'final failure clears the setting');
+  eq(w.app.settings.voiceChannel, vc.id, 'a transient failure keeps the saved channel so the watchdog can retry (M5)');
+  eq(await w.app.voice.join('1599999999999999999'), false, 'a channel that does not exist fails');
+  eq(w.app.settings.voiceChannel, null, 'only a channel that is really gone clears the setting');
   w.cleanup();
 });
 
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on']);
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all']);
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
   eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
   eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
@@ -1169,6 +1342,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   await act(w, buy2);
   assert(/already own/.test(buy2.last().content));
 
+  w.user2.premiumSince = new Date(); // real booster
   i = await slash('bost', w.user2, {});
   assert(i.last().embeds[0].data.description.includes('اتفضل'), 'slash /bost presents the role');
   assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'slash /bost grants the role');
@@ -1216,7 +1390,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 9);
+  eq(w.slashDefs.length, 10);
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 0, 'startup sends no panels');

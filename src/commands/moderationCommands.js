@@ -7,10 +7,28 @@ const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time'
 const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
 const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
+const { warn } = require('../utils/errors');
 
 const cat = 'Moderation';
 const reasonOf = (args, from) => args.slice(from).join(' ') || 'No reason provided';
 const audit = (message, reason) => `${message.author.id}: ${reason}`.slice(0, 500);
+
+// Owner rule: every 3rd warning (3, 6, 9, ...) auto-times the member out for
+// one hour. Failures (role hierarchy, missing perms) never break the warn flow.
+const WARN_TIMEOUT_MS = 60 * 60 * 1000;
+async function autoTimeoutOnWarn(app, { guild, member, total, moderator, channel }) {
+  if (!member || typeof member.timeout !== 'function' || total % 3 !== 0) return false;
+  try {
+    await member.timeout(WARN_TIMEOUT_MS, `Automatic: ${total} warnings`);
+  } catch (err) {
+    warn('moderation', `automatic timeout after ${total} warnings failed for ${member.id}`, err);
+    return false;
+  }
+  recordTimeout(app, guild.id, member.id);
+  await sendModerationDm(app, { guild, member, kind: 'timeout', reason: `Reached ${total} warnings`, durationMs: WARN_TIMEOUT_MS });
+  await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'تايم', reason: `Automatic: ${total} warnings (1 hour)`, channel });
+  return true;
+}
 
 const ban = {
   name: 'ban',
@@ -95,8 +113,8 @@ const kick = {
 const timeout = {
   name: 'تايم',
   category: cat,
-  description: 'Timeout a member (default 10 minutes). Units: s/sec/ثانية, m/min/دقيقة, h/ساعة, d/يوم.',
-  usage: 'تايم <member> [10m] [reason]',
+  description: 'Timeout a member (default 10 minutes). Duration: 30s, 10m, 10h, 2d, 1h30m — or a bare number = minutes (e.g. 10). Units: s/sec/ثانية, m/min/دقيقة, h/ساعة, d/يوم.',
+  usage: 'تايم <member> [10m|10h|10|1h30m] [reason]',
   userPerm: 'ModerateMembers',
   botPerms: ['ModerateMembers'],
   cooldown: 'moderation',
@@ -105,7 +123,8 @@ const timeout = {
     const t = await needTarget(ctx, { requireMember: true });
     if (!t || !(await guardHierarchy(ctx, t))) return;
     const rest = args.slice(t.consumed);
-    const { ms: given, consumed } = takeDuration(rest);
+    // Any normal duration works: 10m / 10h / 45 / 1.5h / 1h30m — a bare number means minutes.
+    const { ms: given, consumed } = takeDuration(rest, { defaultUnit: 'm' });
     const ms = given || 10 * 60 * 1000;
     if (ms > MAX_TIMEOUT_MS) return quick(message, 'The maximum timeout is 28 days.');
     const reason = reasonOf(rest, consumed);
@@ -157,7 +176,13 @@ const warnCmd = {
     const reason = reasonOf(args, t.consumed);
     const { total } = mod.addWarning(app, message.guild.id, t.id, message.author.id, reason);
     await sendModerationDm(app, { guild: message.guild, member: t.member, kind: 'warn', reason, total });
-    await finish(ctx, { text: `Warned <@${t.id}> — ${reason} (total warnings: ${total})`, target: t, command: 'وارن', reason });
+    const auto = await autoTimeoutOnWarn(app, { guild: message.guild, member: t.member, total, moderator: message.author, channel: message.channel });
+    await finish(ctx, {
+      text: `Warned <@${t.id}> — ${reason} (total warnings: ${total})${auto ? ' — timed out for 1 hour (3+ warnings)' : ''}`,
+      target: t,
+      command: 'وارن',
+      reason,
+    });
   },
 };
 
@@ -230,6 +255,8 @@ async function handleWarnPanelInteraction(app, interaction) {
     const reason = (interaction.fields.getTextInputValue('reason') || '').trim() || 'No reason provided';
     const { total } = mod.addWarning(app, guild.id, targetId, interaction.user.id, reason);
     await sendModerationDm(app, { guild, user: target, kind: 'warn', reason, total });
+    const member = guild.members.cache.get(targetId) || (await guild.members.fetch(targetId).catch(() => null));
+    await autoTimeoutOnWarn(app, { guild, member, total, moderator: interaction.user, channel: interaction.channel });
     await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'وارن', reason, channel: interaction.channel });
     return interaction.update(warningsPayload(app, guild, target, requesterId));
   }

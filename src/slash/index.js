@@ -120,6 +120,11 @@ function definitions() {
     .setName('bost')
     .setDescription('Get the booster role and double XP');
 
+  const all = new SlashCommandBuilder()
+    .setName('all')
+    .setDescription('Give a role to every member (bots get the bot role instead)')
+    .addRoleOption((o) => o.setName('role').setDescription('Role to give (defaults to the configured one)').setRequired(false));
+
   const off = new SlashCommandBuilder()
     .setName('off')
     .setDescription('Turn a bot system off')
@@ -130,7 +135,7 @@ function definitions() {
     .setDescription('Turn a bot system back on')
     .addSubcommand((s) => s.setName('badwords').setDescription('Start deleting messages that contain bad words again'));
 
-  return [vc, add, level, emoji, shop, badwords, bost, off, on].map((b) => b.toJSON());
+  return [vc, add, level, emoji, shop, badwords, bost, off, on, all].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -239,6 +244,42 @@ const handlers = {
         'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
       ].join('\n'));
     return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+  },
+
+  // /all — hand the role to every human member; bots receive the bot role
+  // (config.botAutoroleId) instead, which is also their autorole on join.
+  async all(app, i) {
+    if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    const picked = i.options.getRole('role') || null;
+    const roleId = picked?.id || app.config.allRoleId;
+    if (!roleId) return reply(i, 'No role is configured for /all.');
+    const botRoleId = app.config.botAutoroleId || null;
+    await i.deferReply({ flags: EPH });
+    try {
+      await i.guild.members.fetch(); // populate the full roster; a partial cache still works
+    } catch (_) { /* cache is good enough */ }
+    const members = [...i.guild.members.cache.values()];
+    let humans = 0;
+    let bots = 0;
+    let failed = 0;
+    for (const m of members) {
+      if (m.user?.bot) {
+        if (!botRoleId || m.roles.cache.has(botRoleId)) continue;
+        try {
+          await m.roles.add(botRoleId, '/all bot role');
+          bots += 1;
+        } catch (_) { failed += 1; }
+        continue;
+      }
+      if (m.roles.cache.has(roleId)) continue;
+      try {
+        await m.roles.add(roleId, '/all');
+        humans += 1;
+      } catch (_) { failed += 1; }
+    }
+    const botPart = botRoleId ? `, ${bots} bot(s) got <@&${botRoleId}>` : '';
+    const failPart = failed ? `, ${failed} failed (hierarchy/permissions)` : '';
+    return i.editReply({ content: `Done: ${humans} member(s) got <@&${roleId}>${botPart}${failPart}.`, allowedMentions: { parse: [] } });
   },
 
   async badwords(app, i) {
@@ -392,6 +433,10 @@ async function handleShopComponent(app, interaction) {
   }
   if (interaction.isStringSelectMenu?.() && interaction.customId === 'shop:select') {
     const member = await memberOf();
+    if (!member) {
+      await interaction.update({ content: 'Member not found.', components: [], allowedMentions: { parse: [] } });
+      return true;
+    }
     const r = await app.shop.buy(interaction.guild, member, interaction.values[0]);
     const text = r.ok ? `Purchased <@&${interaction.values[0]}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
     await interaction.update({ content: text, components: [], allowedMentions: { parse: [] } });

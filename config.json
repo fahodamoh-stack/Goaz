@@ -4,6 +4,8 @@
   "commandSuccessEmoji": "1570678793545322609",
   "buyBotId": "1563541870150164631",
   "autoroleId": "1579084157122781244",
+  "botAutoroleId": "1580710752464146552",
+  "allRoleId": "1567427149701451786",
   "channels": {
     "ticketPanel": "1560996880073363606",
     "ticketCategory": "1560996792202690680",
@@ -23,7 +25,9 @@
     "forumThanks": "1560996820212256789",
     "levelUpGif": "1579791885881581598",
     "levelUpEmbed": "1579791885881581598",
-    "rankRoom": "1579929924712669416"
+    "rankRoom": "1579929924712669416",
+    "rules": "1539365749418762311",
+    "chat": "1560996836808855593"
   },
   "badwordsExemptChannels": ["1579220964586295336"],
   "defaultBadwords": [
@@ -98,7 +102,10 @@
     "comment": "1580574982541418616",
     "check": "1580574980650041384",
     "caretRight": "1580574959858622494",
-    "caretLeft": "1580574956989714475"
+    "caretLeft": "1580574956989714475",
+    "gameRole1": "1580708558012420176",
+    "gameRole2": "1580708959223025796",
+    "gameRole3": "1580708365829410927"
   },
   "sticker": {
     "welcome": "749054660769218631"
@@ -118,6 +125,13 @@
     "1563110031870795860": "1570689981142274169",
     "1563110027781472266": "1570689991066132560",
     "1563119991644098664": "1570692858208460860"
+  },
+  "games": {
+    "roles": [
+      { "roleId": "1563602392958898236", "emojiId": "1580708558012420176" },
+      { "roleId": "1580706760900091984", "emojiId": "1580708959223025796" },
+      { "roleId": "1580706703614279901", "emojiId": "1580708365829410927" }
+    ]
   },
   "shop": {
     "items": {
@@ -149,17 +163,21 @@
     "enabled": true,
     "textXpPerMessage": 3,
     "textCooldownSeconds": 2,
+    "xpRules": {
+      "minChars": 3,
+      "dailyMessageCap": 300
+    },
     "voiceXpEnabled": true,
     "voiceXpPerMinute": 1,
     "maxLevel": 101,
     "milestones": [
-      [1, 17],
-      [10, 150],
-      [25, 417],
-      [50, 600],
-      [75, 1667],
-      [100, 2400],
-      [101, 4266]
+      [1, 100],
+      [10, 1500],
+      [25, 5000],
+      [50, 14000],
+      [75, 30000],
+      [100, 55000],
+      [101, 75000]
     ],
     "levelRoles": {
       "1": "1564951443696255167",
@@ -237,8 +255,7 @@
     "levelUpBackground": "lv1.gif",
     "shopBanner": "shp.gif",
     "ticketPanel": "tic.png",
-    "welcomeBackground": "wlc.png",
-    "welcomeAfter": "welcome-after.png"
+    "welcomeBackground": "wlc.png"
   },
   "forum": {
     "color": 2829617,

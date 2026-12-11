@@ -53,8 +53,8 @@ test('store: get/set/collection/debounce/flush/atomic save/reload', async () => 
   const dir = tmp();
   const file = path.join(dir, 'milan-db.json');
   const store = new Store(file, { debounceMs: 30 });
-  for (const k of ['settings', 'tickets', 'warnings', 'autoEmoji', 'messages', 'levels', 'coins', 'inventories', 'shopItems', 'colorsPanel', 'meta']) assert(k in store.data, `default key ${k}`);
-  eq(store.getPath('settings.levelSystem.textXpPerMessage'), 3);
+  for (const k of ['settings', 'tickets', 'warnings', 'autoEmoji', 'messages', 'levels', 'coins', 'inventories', 'shopItems', 'colorsPanel', 'gamesPanel', 'invites', 'meta']) assert(k in store.data, `default key ${k}`);
+  eq(store.getPath('settings.levelSystem.textXpPerMessage'), undefined, 'the DB never pins XP defaults over config.json (M8)');
   eq(store.getPath('nope.deep', 'fb'), 'fb');
   const before = store.saveCount;
   store.setPath('levels.g.u', { messages: 1 });
@@ -88,26 +88,52 @@ test('duration parsing: s/sec/ثانية m/min/دقيقة h/ساعة d/يوم', 
   eq(parseDuration('1d'), 86400000);
   eq(parseDuration('3يوم'), 259200000);
   eq(parseDuration('abc'), null);
+  eq(parseDuration('1.5h'), 5400000, 'decimal hours');
+  eq(parseDuration('0.5m'), 30000, 'decimal minutes');
+  eq(parseDuration('10h'), 36000000, 'plain hours as asked');
+  eq(parseDuration('-2h'), null, 'no negative durations');
   eq(takeDuration(['10', 'min', 'reason']), { ms: 600000, consumed: 2 });
+  eq(takeDuration(['1.5h', 'reason']), { ms: 5400000, consumed: 1 });
+  // Any normal number with a unit, as asked for .تايم:
+  eq(parseDuration('10m'), 600000, '10m');
+  eq(parseDuration('10H'), 36000000, 'uppercase unit');
+  eq(parseDuration('45m'), 2700000, '45m');
+  eq(parseDuration('5h'), 18000000, '5h');
+  eq(parseDuration('1h30m'), 5400000, 'composite 1h30m');
+  eq(parseDuration('2d3h'), 2 * 86400000 + 3 * 3600000, 'composite 2d3h');
+  eq(parseDuration('2w'), 14 * 86400000, 'weeks');
+  eq(parseDuration('٣ساعة'), 3 * 3600000, 'Arabic-Indic digits');
+  eq(takeDuration(['10h', 'spam']), { ms: 36000000, consumed: 1 });
+  eq(takeDuration(['10m', 'spam']), { ms: 600000, consumed: 1 });
+  eq(takeDuration(['1h', '30m', 'spam']), { ms: 5400000, consumed: 2 }, 'split composite');
+  // A bare normal number counts as minutes only where the caller says so (.تايم):
+  eq(takeDuration(['10'], { defaultUnit: 'm' }), { ms: 600000, consumed: 1 }, 'bare 10 = 10 minutes');
+  eq(takeDuration(['45', 'spam'], { defaultUnit: 'm' }), { ms: 2700000, consumed: 1 }, 'bare 45 with reason');
+  eq(takeDuration(['10']), { ms: null, consumed: 0 }, 'bare number alone is not a duration by default (softban-safe)');
 });
 
-test('level math: milestones, requiredMessages, inverse, progress', () => {
-  const table = { 1: 17, 10: 150, 25: 417, 50: 600, 75: 1667, 100: 2400, 101: 4266 };
+test('level math (Hard curve): milestones, requiredMessages, inverse, progress', () => {
+  const table = { 1: 100, 10: 1500, 25: 5000, 50: 14000, 75: 30000, 100: 55000, 101: 75000 };
   for (const [lv, req] of Object.entries(table)) eq(math.requiredMessages(Number(lv)), req, `level ${lv}`);
   eq(math.requiredMessages(0), 0);
-  eq(math.requiredMessages(500), 4266);
+  eq(math.requiredMessages(500), 75000);
   for (let lv = 1; lv <= 101; lv += 1) {
     eq(math.levelFromMessages(math.requiredMessages(lv)), lv, `inverse ${lv}`);
     assert(math.requiredMessages(lv) > math.requiredMessages(lv - 1), `strictly increasing at ${lv}`);
   }
-  eq(math.levelFromMessages(16), 0);
-  eq(math.levelFromMessages(17), 1);
-  eq(math.levelFromMessages(99999), 101);
-  const p = math.progress(55);
-  eq([p.level, p.next], [3, math.requiredMessages(4)]);
+  // Hard mode: the curve is far steeper than the old easy one (level 100 used
+  // to need 2400 messages, level 1 used to need 17).
+  assert(math.requiredMessages(100) >= 50000, 'level 100 is a long grind, not a weekend');
+  assert(math.requiredMessages(1) >= 50, 'level 1 is not free');
+  assert(math.requiredMessages(10) > 10 * math.requiredMessages(1), 'the early curve accelerates');
+  eq(math.levelFromMessages(99), 0);
+  eq(math.levelFromMessages(100), 1);
+  eq(math.levelFromMessages(999999), 101);
+  const p = math.progress(150);
+  eq([p.level, p.next], [1, math.requiredMessages(2)]);
   assert(p.pct >= 0 && p.pct <= 100);
-  eq(math.progress(5000).pct, 100);
-  eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 17, pct: 0, isMax: false });
+  eq(math.progress(999999).pct, 100);
+  eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 100, pct: 0, isMax: false });
 });
 
 test('rewards, status tiers and bar bands follow the decided boundaries', () => {
@@ -205,19 +231,20 @@ test('emoji resolve: cache <- application <- guild <- raw id; text never prints 
   w.cleanup();
 });
 
-test('text XP: +1 message, +3 XP, 2s cooldown; level comes from messages; rewards not repeated after restart', async () => {
+test('text XP (Hard mode): real messages only, +1 message, +3 XP, 2s cooldown; level comes from messages; rewards not repeated after restart', async () => {
   const w = createWorld();
   const { levels } = w.app;
-  const m = w.say(w.user, w.chat, 'x');
+  const m = w.say(w.user, w.chat, 'hello there');
   const t0 = 1_000_000;
   await levels.handleText(m, t0);
   eq(levels.user(w.guild.id, w.user.id).messages, 1);
   eq(levels.user(w.guild.id, w.user.id).xp, 3);
   await levels.handleText(m, t0 + 1000);
   eq(levels.user(w.guild.id, w.user.id).messages, 1, 'cooldown blocks');
-  for (let i = 1; i <= 16; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
+  // Hard curve: level 1 needs 100 counted messages now.
+  for (let i = 1; i <= 99; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
   const rec = levels.user(w.guild.id, w.user.id);
-  eq([rec.messages, rec.level], [17, 1]);
+  eq([rec.messages, rec.level], [100, 1]);
   eq(rec.rewardsGiven, ['level:1']);
   eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
   assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'level 1 role granted');
@@ -227,6 +254,45 @@ test('text XP: +1 message, +3 XP, 2s cooldown; level comes from messages; reward
   const r2 = await levels.applyLevelRewards(w.guild, w.user);
   eq(r2.coins, 0, 'no repeat reward');
   eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
+  w.cleanup();
+});
+
+test('XP rules (anti-exploit): emoji/link/mention spam, one-liners and commands never count', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  const { isXpWorthy, meaningfulText, dayKey } = require('../src/systems/xpRules');
+  // Pure rules.
+  assert(isXpWorthy('hello there'), 'normal chat counts');
+  assert(isXpWorthy('أهلاً بيك في سيرفر جلوري'), 'Arabic chat counts');
+  assert(!isXpWorthy(''), 'empty never counts');
+  assert(!isXpWorthy('   '), 'whitespace never counts');
+  assert(!isXpWorthy('a'), 'one character never counts');
+  assert(!isXpWorthy('ok'), 'two characters never counts');
+  assert(!isXpWorthy('🔥🔥🔥'), 'emoji-only spam never counts');
+  assert(!isXpWorthy('https://discord.gg/spam https://google.com'), 'link dumps never count');
+  assert(!isXpWorthy('<@123456789012345678> <@&1563602392958898236>'), 'mention spam never counts');
+  assert(!isXpWorthy('.help'), 'commands never count');
+  assert(!isXpWorthy('`.help'), 'backtick commands never count');
+  assert(meaningfulText('hi 😀 <@1> ok!').length >= 3, 'meaningfulText keeps only typed words');
+  eq(typeof dayKey(Date.now()), 'string');
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(dayKey(Date.now())), 'dayKey is a UTC date');
+
+  // Through handleText: the record must not move for worthless messages.
+  const t0 = 1_000_000;
+  for (const content of ['🔥', 'https://a.b/c', '<@123456789012345678>', 'ok', '.help']) {
+    await levels.handleText(w.say(w.user, w.chat, content), t0);
+  }
+  eq(levels.user(w.guild.id, w.user.id).messages, 0, 'spam never moves the counter');
+  eq(levels.user(w.guild.id, w.user.id).xp, 0, 'spam never grants XP');
+  // Daily cap: after dailyMessageCap counted messages the day, nothing more counts.
+  const cap = w.config.levelSystem.xpRules.dailyMessageCap;
+  for (let i = 0; i < cap + 5; i += 1) await levels.handleText(w.say(w.user, w.chat, 'real words here'), t0 + 3000 * (i + 1));
+  const rec = levels.user(w.guild.id, w.user.id);
+  eq(rec.messages, cap, `exactly ${cap} messages count per day`);
+  // Next UTC day: the cap resets.
+  const nextDay = t0 + 3000 * (cap + 10) + 24 * 60 * 60 * 1000;
+  await levels.handleText(w.say(w.user, w.chat, 'real words here'), nextDay);
+  eq(levels.user(w.guild.id, w.user.id).messages, cap + 1, 'a new day starts a fresh cap');
   w.cleanup();
 });
 
@@ -278,7 +344,7 @@ test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async 
   w.cleanup();
 });
 
-test('level-up announcement: one composite gif embed (artwork + info panel) + Add *photo* at 10', async () => {
+test('level-up announcement: one Components V2 card (greeting + avatar + banner gif + progress) + Add *photo* at 10', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
@@ -291,11 +357,19 @@ test('level-up announcement: one composite gif embed (artwork + info panel) + Ad
   eq(first.files[0].name, 'levelup.gif');
   eq(first.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
   eq(countGifFrames(first.files[0].attachment), w.config.levelUp.frames);
-  assert(first.content.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
+  assert(first.flags & 32768, 'the announcement is a Components V2 message');
+  assert(!first.embeds || !first.embeds.length, 'no classic embed');
+  assert(!first.content, 'the mention lives inside the card, not in content');
+  const json = JSON.stringify(first.components[0].toJSON());
+  assert(json.includes('attachment://levelup.gif'), 'banner gif media below the greeting');
+  assert(json.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
+  assert(json.includes('reached level **10**'), 'the greeting states the new level');
+  assert(json.includes('tier · **Yellow**'), 'the status tier line');
+  assert(json.includes('https://cdn.test/avatar.png'), "the member's avatar sits on the right of the greeting");
+  assert(/"type":\s*14/.test(json), 'a divider separates the greeting from the gif');
+  assert(!json.includes('levelup:noop:'), 'no buttons — the card is read-only');
+  assert(json.includes('to level 11'), `xp caption: ${json}`);
   eq(gifMsgs[1].payload.content, 'Add *photo*');
-  const e = first.embeds[0].data;
-  eq(e.image.url, 'attachment://levelup.gif', 'the single announcement embed carries the composite animated gif on top');
-  assert(!e.title && !e.description && !e.fields, 'info lives inside the gif panel, not as embed fields');
   w.cleanup();
 });
 
@@ -308,10 +382,10 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   rec.messages = levels.math.requiredMessages(1);
   await levels.applyLevelRewards(w.guild, w.user);
   const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
-  assert(gifMsgs.some((m) => m.payload.files?.[0]?.name === 'levelup.gif'), 'gif announcement sent');
-  const embedMsg = gifMsgs.find((m) => m.payload.files?.[0]?.name === 'levelup.gif');
-  assert(embedMsg, 'composite announcement fell back to the gif room');
-  eq(embedMsg.payload.content, `<@${w.user.id}>`, 'fallback embed mentions only the member');
+  const card = gifMsgs.find((m) => m.payload.files?.[0]?.name === 'levelup.gif');
+  assert(card, 'announcement fell back to the gif room');
+  assert(card.payload.flags & 32768, 'still a Components V2 card');
+  assert(JSON.stringify(card.payload.components[0].toJSON()).includes(`<@${w.user.id}>`), 'mentions only the member');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
 });
@@ -372,12 +446,12 @@ test('welcome cooldown: same member welcomed once per minute, force (.wlc) bypas
   const w = createWorld();
   await w.loadEmojis();
   const first = await sendWelcome(w.app, w.user);
-  assert(!first.skipped && first.first && first.gif, 'first welcome sends the embeds');
+  assert(!first.skipped && first.card && first.gif, 'the welcome card is sent with the gif');
   const second = await sendWelcome(w.app, w.user);
   eq(second.skipped, true);
   eq(second.cooldown, true, 'immediate rejoin is not welcomed again');
   const forced = await sendWelcome(w.app, w.user, { force: true });
-  assert(!forced.skipped && forced.first, 'force bypasses the cooldown');
+  assert(!forced.skipped && forced.card, 'force bypasses the cooldown');
   w.cleanup();
 });
 
@@ -437,7 +511,7 @@ test('forum booster role doubles text XP', async () => {
   const w = createWorld();
   const { levels } = w.app;
   w.user.roles.cache.set(w.config.forum.boosterRoleId, { id: w.config.forum.boosterRoleId });
-  const m = w.say(w.user, w.chat, 'x');
+  const m = w.say(w.user, w.chat, 'hello there');
   await levels.handleText(m, 1_000_000);
   eq(levels.user(w.guild.id, w.user.id).xp, 6, 'text XP doubled for booster role holders');
   w.cleanup();
@@ -563,19 +637,38 @@ test('tickets panel: select menu ticket:select with Support + Buy Bot options an
   w.cleanup();
 });
 
-test('color panel: one line per role (role mention + emoji), five roles, mentions limited', async () => {
+test('color panel: V2 rows — accent container, emoji + role mention, count pill button', async () => {
   const w = createWorld();
   await w.loadEmojis();
+  // The classic text renderer is kept for old saved panels.
   const content = await w.app.reactionRoles.panelContent(w.guild);
-  const lines = content.split('\n');
-  eq(lines.length, 5);
+  eq(content.split('\n').length, 5);
   for (const [role, emoji] of Object.entries(w.config.reactionRoles)) {
-    assert(lines.some((l) => l.startsWith(`❖│<@&${role}>˚₊⊹ <:`) && l.endsWith(`${emoji}>`)), `line for ${role}`);
+    assert(content.split('\n').some((l) => l.startsWith(`❖│<@&${role}>˚₊⊹ <:`) && l.endsWith(`${emoji}>`)), `line for ${role}`);
   }
+  const [firstRole] = Object.keys(w.config.reactionRoles);
+  w.user.roles.cache.set(firstRole, w.guild.roles.cache.get(firstRole)); // one wearer -> pill shows 1
+  const payload = await w.app.reactionRoles.panelPayload(w.guild);
+  eq(payload.flags, 1 << 15, 'IsComponentsV2');
+  eq(payload.allowedMentions.roles?.length || 0, 0, 'the panel never pings its roles');
+  eq(payload.allowedMentions.parse, []);
+  const json = payload.components.map((c) => c.toJSON());
+  eq(json.length, 6, 'header + five rows');
+  eq(json[0].type, 17, 'header container');
+  assert(!JSON.stringify(json).includes('اضغط على كبسولة'), 'the hint line is gone from the color banner');
+  eq(json[0].components[0].content.includes('\n'), false, 'the color banner header is the title only, no hint line under it');
+  const row = json[1];
+  eq(row.type, 17, 'one container (left accent bar) per row');
+  const section = row.components[0];
+  eq(section.type, 9, 'section = text left, button right');
+  assert(section.components[0].content.includes(`<@&${firstRole}>`), 'role mention in the row');
+  assert(section.components[0].content.startsWith('<:'), 'emoji leads the row');
+  eq(section.accessory.type, 2, 'the pill is a button');
+  eq(section.accessory.custom_id, `color:toggle:${firstRole}`);
+  eq(section.accessory.label, '1', 'pill label = members wearing the role');
   const sent = await w.app.reactionRoles.sendPanel(w.chat);
-  eq(sent.payload.allowedMentions.roles.length, 5);
-  eq(sent.payload.allowedMentions.parse, []);
-  eq(sent.reactionsAdded.length, 5);
+  eq(sent.payload.allowedMentions.roles?.length || 0, 0, 'sending the panel never pings roles');
+  eq(sent.payload.components.length, 6);
   w.cleanup();
 });
 

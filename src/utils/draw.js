@@ -99,6 +99,30 @@ function fitText(ctx, text, maxWidth) {
   return `${t}…`;
 }
 
+// Small "GIF" badge in the bottom-left corner of a rendered frame so people
+// know the image animates. Uses the bot font when it is loaded, otherwise the
+// browser default.
+function gifBadge(ctx, { width, height, app, label = 'GIF', corner = 'left' }) {
+  ctx.save();
+  try {
+    if (app?.assets?.font) ctx.font = app.assets.font(24, label, 'bold');
+  } catch (err) {
+    /* keep the previous font */
+  }
+  if (!/\d+px/.test(ctx.font)) ctx.font = 'bold 24px sans-serif';
+  const pad = 12;
+  const boxW = Math.ceil(ctx.measureText(label).width) + pad * 2;
+  const boxH = 36;
+  const boxX = corner === 'right' ? width - boxW - 16 : 16;
+  const boxY = height - boxH - 16;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  roundRectPath(ctx, boxX, boxY, boxW, boxH, 10);
+  ctx.fill();
+  ctx.fillStyle = '#f0b232';
+  ctx.fillText(label, boxX + pad, boxY + 26);
+  ctx.restore();
+}
+
 module.exports = {
   createCanvas,
   loadImage,
@@ -111,4 +135,5 @@ module.exports = {
   countGifFrames,
   hexToRgb,
   fitText,
+  gifBadge,
 };

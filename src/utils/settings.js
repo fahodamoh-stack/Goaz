@@ -63,7 +63,15 @@ class Settings {
   }
 
   get levelSystem() {
-    return { ...this.config.levelSystem, ...(this.store.getPath('settings.levelSystem') || {}) };
+    const stored = { ...(this.store.getPath('settings.levelSystem') || {}) };
+    // Legacy databases pinned these four values at startup; they were never
+    // user choices, so config.json wins over them (and a stored value that
+    // already matches changes nothing).
+    const legacySeeds = { enabled: true, textXpPerMessage: 3, textCooldownSeconds: 2, voiceXpEnabled: true };
+    for (const [key, value] of Object.entries(legacySeeds)) {
+      if (stored[key] === value) delete stored[key];
+    }
+    return { ...this.config.levelSystem, ...stored };
   }
 
   get shopSettings() {

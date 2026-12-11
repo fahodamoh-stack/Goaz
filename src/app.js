@@ -10,6 +10,7 @@ const { LevelUp } = require('./systems/levelUp');
 const { Shop } = require('./systems/shop');
 const { Tickets } = require('./tickets/tickets');
 const { ReactionRoles } = require('./reactionRoles/reactionRoles');
+const { GamesPanel } = require('./systems/gamesPanel');
 const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
 
@@ -39,6 +40,7 @@ function createApp({ client, config, store, rootDir = path.join(__dirname, '..')
   app.shop.seedDefaults();
   app.tickets = new Tickets(app);
   app.reactionRoles = new ReactionRoles(app);
+  app.gamesPanel = new GamesPanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
   app.registry = new Registry();
   return app;

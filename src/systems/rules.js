@@ -140,7 +140,9 @@ function buildRulesPayload(app, guild) {
     flags: MessageFlags.IsComponentsV2,
     // Containers go directly at the top level (they must NOT be wrapped in ActionRows).
     components: containers,
-    allowedMentions: { parse: [], roles: [guild.id] },
+    // No pings at all: the "@everyone" line is decorative text, and reposting
+    // the rules must never ping the whole server.
+    allowedMentions: { parse: [] },
   };
 }
 

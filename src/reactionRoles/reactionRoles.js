@@ -2,6 +2,9 @@
 
 const { resolveEmoji, resolveEmojiText } = require('../utils/emoji');
 const { describeError, warn } = require('../utils/errors');
+const { buildPanelPayload, handleToggle } = require('./panelView');
+
+const PANEL_TITLE = '🎨 Colors — الالوان';
 
 class ReactionRoles {
   constructor(app) {
@@ -16,10 +19,31 @@ class ReactionRoles {
     return Object.keys(this.map);
   }
 
+  entries() {
+    return Object.entries(this.map).map(([roleId, emojiId]) => ({ roleId, emojiId }));
+  }
+
   roleForEmoji(emojiId) {
     return Object.keys(this.map).find((r) => this.map[r] === String(emojiId)) || null;
   }
 
+  // Components V2 payload: gold header + one accent-bar row per color role,
+  // each row ending in a pill button whose label is the wearer count.
+  async panelPayload(guild) {
+    return buildPanelPayload(this.app, guild, { entries: this.entries(), prefix: 'color', title: PANEL_TITLE });
+  }
+
+  // Button presses on the panel: one color at a time (the classic behavior).
+  handleToggle(interaction) {
+    return handleToggle(this.app, interaction, {
+      entries: this.entries(),
+      prefix: 'color',
+      title: PANEL_TITLE,
+      exclusive: true,
+    });
+  }
+
+  // Legacy plain-text rendering — still used to keep old saved panels alive.
   async panelContent(guild) {
     const lines = [];
     for (const [roleId, emojiId] of Object.entries(this.map)) {
@@ -48,13 +72,12 @@ class ReactionRoles {
     };
   }
 
-  // Manual .color/.clr: send in the current channel, react, save, delete the previous panel.
+  // Manual .color/.clr: send the V2 panel in the current channel, save it,
+  // delete the previous panel. Buttons replace reactions on the new panel.
   async sendPanel(channel) {
     const { store, client } = this.app;
     const old = this.savedLocation();
-    const content = await this.panelContent(channel.guild);
-    const sent = await channel.send({ content, allowedMentions: { parse: [], roles: this.roleIds() } });
-    await this.addReactions(sent, channel.guild);
+    const sent = await channel.send(await this.panelPayload(channel.guild));
     if (old.messageId && old.channelId && !(old.messageId === sent.id)) {
       try {
         const ch = client.channels.cache.get(old.channelId) || (await client.channels.fetch(old.channelId));
@@ -78,19 +101,26 @@ class ReactionRoles {
     try {
       const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
       const message = await channel.messages.fetch(messageId);
-      const content = await this.panelContent(channel.guild);
-      if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [], roles: this.roleIds() } });
-      for (const emojiId of Object.values(this.map)) {
-        const has = message.reactions?.cache?.some?.((r) => r.emoji.id === emojiId && r.me);
-        if (!has) {
-          try {
-            await message.react(await resolveEmoji(client, emojiId, channel.guild));
-          } catch (err) {
-            warn('reactionRoles', `could not restore reaction ${emojiId}`, err);
+      try {
+        await message.edit(await this.panelPayload(channel.guild));
+        return 'updated';
+      } catch (v2err) {
+        // An old plain-text panel cannot always be converted to Components V2:
+        // keep it alive with the classic text lines and its reactions instead.
+        const content = await this.panelContent(channel.guild);
+        if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [] } });
+        for (const emojiId of Object.values(this.map)) {
+          const has = message.reactions?.cache?.some?.((r) => r.emoji.id === emojiId && r.me);
+          if (!has) {
+            try {
+              await message.react(await resolveEmoji(client, emojiId, channel.guild));
+            } catch (err) {
+              warn('reactionRoles', `could not restore reaction ${emojiId}`, err);
+            }
           }
         }
+        return 'updated';
       }
-      return 'updated';
     } catch (err) {
       warn('reactionRoles', `saved color panel ${messageId} could not be refreshed (it is not re-sent)`, err);
       return 'missing';

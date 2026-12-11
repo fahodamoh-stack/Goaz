@@ -1,10 +1,11 @@
 'use strict';
 
 const { makeMath } = require('./levelMath');
+const { isXpWorthy, dayKey } = require('./xpRules');
 const { warn } = require('../utils/errors');
 
 function newRecord() {
-  return { messages: 0, xp: 0, level: 0, lastTextXpAt: 0, voiceMs: 0, rewardsGiven: [] };
+  return { messages: 0, xp: 0, level: 0, lastTextXpAt: 0, voiceMs: 0, rewardsGiven: [], xpDay: '', xpDayCount: 0 };
 }
 
 class Levels {
@@ -125,11 +126,28 @@ class Levels {
   }
 
   // Text XP: +1 message and +textXpPerMessage XP, at most once per cooldown per user.
+  // Hard mode (xpRules): spam (short / emoji-only / link-only / command messages)
+  // never counts, and no more than `dailyMessageCap` messages count per UTC day,
+  // so nobody can farm the curve by grinding one-liners.
   async handleText(message, now = Date.now()) {
     const ls = this.ls;
-    if (!ls.enabled || !message.guild || !message.member || message.author?.bot) return null;
+    if (!ls.enabled || !message.guild || !message.member || message.author?.bot || message.webhookId) return null;
+    const rules = ls.xpRules || {};
+    const content = message.content ?? '';
+    if (!isXpWorthy(content, { prefix: this.app.settings.prefix, minChars: Number(rules.minChars) || 3 })) return null;
     const rec = this.user(message.guild.id, message.author.id);
     if (now - rec.lastTextXpAt < ls.textCooldownSeconds * 1000) return null;
+
+    // Daily cap: reset the counter whenever the UTC day rolls over.
+    const today = dayKey(now);
+    if (rec.xpDay !== today) {
+      rec.xpDay = today;
+      rec.xpDayCount = 0;
+    }
+    const cap = Number(rules.dailyMessageCap) || 0;
+    if (cap > 0 && rec.xpDayCount >= cap) return null;
+    rec.xpDayCount += 1;
+
     rec.lastTextXpAt = now;
     rec.messages += 1;
     rec.xp += ls.textXpPerMessage * this.xpMultiplier(message.guild, message.member);

@@ -27,26 +27,31 @@ class VoiceManager {
     }
   }
 
+  // Never edits the @everyone overwrite: changing a server-wide permission on
+  // startup is not the bot's business. If the channel denies Connect we only
+  // log a clear hint so an admin can open it manually.
   async openConnect(channel) {
     const everyone = channel.guild.roles.everyone || { id: channel.guild.id };
     const ow = channel.permissionOverwrites?.cache?.get(everyone.id);
     if (ow && ow.deny?.has?.('Connect')) {
-      try {
-        await channel.permissionOverwrites.edit(everyone.id, { Connect: null });
-      } catch (err) {
-        warn('voice', 'could not remove the Connect deny on @everyone', err);
-      }
+      warn('voice', `#${channel.name || channel.id} denies Connect for @everyone — open it manually in Server Settings if the bot should sit there`);
     }
   }
 
-  // Joins `channelId`. On final failure the setting is cleared. Returns true on success.
+  // Joins `channelId`. An explicit join (persist) or a channel that is really
+  // gone clears the saved setting; transient failures keep it so the watchdog
+  // can retry. Returns true on success.
   async join(channelId, { persist = false } = {}) {
     if (this.joining) return false;
     this.joining = true;
+    let permanent = false;
     try {
       const guild = this.guild;
       const channel = guild && (guild.channels.cache.get(channelId) || (await guild.channels.fetch(channelId).catch(() => null)));
-      if (!channel || !channel.isVoiceBased?.()) throw new Error(`channel ${channelId} is not a voice channel`);
+      if (!channel || !channel.isVoiceBased?.()) {
+        permanent = true;
+        throw new Error(`channel ${channelId} is not a voice channel`);
+      }
       await this.openConnect(channel);
       const existing = this.lib.getVoiceConnection(guild.id);
       if (existing && existing.joinConfig?.channelId === channelId && existing.state.status === this.lib.VoiceConnectionStatus.Ready) {
@@ -70,11 +75,13 @@ class VoiceManager {
       if (persist) this.app.store.setPath('settings.voiceChannel', channelId);
       return true;
     } catch (err) {
-      warn('voice', `could not join voice channel ${channelId}; clearing the voice setting`, err);
+      warn('voice', `could not join voice channel ${channelId}`, err);
       try {
         this.lib.getVoiceConnection(this.guild?.id)?.destroy();
       } catch (_) { /* ignore */ }
-      this.app.store.setPath('settings.voiceChannel', null);
+      // Keep the saved channel on transient failures (the watchdog retries);
+      // clear it only for an explicit join that failed or a channel that is gone.
+      if (persist || permanent) this.app.store.setPath('settings.voiceChannel', null);
       return false;
     } finally {
       this.joining = false;

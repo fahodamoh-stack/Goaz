@@ -13,6 +13,8 @@ async function execute(app, interaction) {
     if (interaction.isChatInputCommand?.()) return await handleSlash(app, interaction);
     const id = interaction.customId || '';
     if (id.startsWith('ticket:')) return await app.tickets.handleInteraction(interaction);
+    if (id.startsWith('color:')) return await app.reactionRoles.handleToggle(interaction);
+    if (id.startsWith('games:')) return await app.gamesPanel.handleToggle(interaction);
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);

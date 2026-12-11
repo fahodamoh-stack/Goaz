@@ -29,6 +29,9 @@ function roleCommand({ name, aliases, kind, description, usage }) {
       const { app, message, args } = ctx;
       const t = await needTarget(ctx, { requireMember: true });
       if (!t) return;
+      // Nobody may open this menu for a member at or above their own rank
+      // (self-service — targeting yourself — stays allowed).
+      if (t.id !== message.author.id && !(await guardHierarchy(ctx, t))) return;
       const rest = args.slice(t.consumed);
       if (rest.length) {
         const role = resolveRole(message.guild, rest);

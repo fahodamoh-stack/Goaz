@@ -2,6 +2,7 @@
 
 const { Events } = require('discord.js');
 const { sendWelcome, applyAutorole } = require('../welcome/welcome');
+const { recordJoin } = require('../systems/invites');
 const { handleThreadCreate } = require('../systems/forum');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
@@ -9,9 +10,21 @@ const { warn } = require('../utils/errors');
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
 async function onMemberAdd(app, member) {
-  await applyAutorole(app, member);
+  // Autorole is best-effort: a missing role / missing permission must never
+  // stop the invite credit or the welcome card.
   try {
-    await sendWelcome(app, member);
+    await applyAutorole(app, member);
+  } catch (err) {
+    warn('welcome', 'autorole step failed', err);
+  }
+  let inviterId = null;
+  try {
+    inviterId = await recordJoin(app, member);
+  } catch (err) {
+    warn('invites', 'invite credit failed', err);
+  }
+  try {
+    await sendWelcome(app, member, { inviterId });
   } catch (err) {
     warn('welcome', 'welcome flow failed', err);
   }

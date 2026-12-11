@@ -15,12 +15,9 @@ function defaultData() {
       welcomeEnabled: true,
       voiceChannel: null,
       roleManagers: [],
-      levelSystem: {
-        enabled: true,
-        textXpPerMessage: 3,
-        textCooldownSeconds: 2,
-        voiceXpEnabled: true,
-      },
+      // Never pin XP defaults here: config.json is the source of truth for the
+      // level system (only real overrides are ever written to this object).
+      levelSystem: {},
       shop: {},
     },
     tickets: {},
@@ -32,6 +29,8 @@ function defaultData() {
     inventories: {},
     shopItems: [],
     colorsPanel: { messageId: null, channelId: null, roles: [] },
+    gamesPanel: { messageId: null, channelId: null, entries: null },
+    invites: {},
     meta: {},
   };
 }

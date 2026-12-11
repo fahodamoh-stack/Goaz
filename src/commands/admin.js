@@ -9,6 +9,7 @@ const { LOG_KEYS } = require('../utils/settings');
 const { fail } = require('./helpers');
 const { resolveRole } = require('./roleCommands');
 const { buildRulesPayload } = require('../systems/rules');
+const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
 
 const cat = 'Admin';
 const channelFromToken = (guild, token) => {
@@ -66,6 +67,73 @@ const clr = {
   },
 };
 
+// .games — publish the games roles panel here, or edit its entries
+// (add / remove / change the emoji). Every change re-renders the live panel.
+const games = {
+  name: 'games',
+  aliases: ['العاب', 'ألعاب', 'لعب'],
+  category: 'Admin',
+  description: 'Publish or edit the games roles panel.',
+  usage: 'games [add <role> <emoji> | remove <role> | emoji <role> <emoji> | list]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run(ctx) {
+    const { app, message, args } = ctx;
+    const panel = app.gamesPanel;
+    const action = String(args[0] || '').toLowerCase();
+    const reply = (text) => adminReply(message, { embeds: [resultEmbed(message, text, 'games')] });
+
+    if (!action) {
+      try {
+        await panel.sendPanel(message.channel);
+      } catch (err) {
+        return fail(message, err, 'Games panel');
+      }
+      await success(app, message);
+      return;
+    }
+
+    if (action === 'list') {
+      const entries = panel.entries;
+      return reply(entries.length
+        ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> — \`${e.emojiId}\``).join('\n')
+        : 'The games panel is empty. Add an entry with `games add <role> <emoji>`.');
+    }
+
+    const rest = args.slice(1);
+    if (action === 'remove') {
+      const role = resolveRole(message.guild, rest);
+      if (!role) return quick(message, 'I could not find that role.');
+      if (!panel.remove(role.id)) return quick(message, `<@&${role.id}> is not in the games panel.`);
+      await panel.syncPanel();
+      return reply(`Removed <@&${role.id}> from the games panel.`);
+    }
+
+    if (action === 'add' || action === 'emoji') {
+      if (rest.length < 2) return quick(message, `Usage: \`games ${action} <role> <emoji>\``);
+      const role = resolveRole(message.guild, rest.slice(0, -1));
+      if (!role) return quick(message, 'I could not find that role.');
+      const parsed = parseEmojiInput(rest[rest.length - 1]);
+      if (!parsed) return quick(message, 'That is not a valid emoji.');
+      const emojiId = parsed.type === 'unicode' ? parsed.value : parsed.id || parsed.value;
+      if (parsed.type !== 'unicode') {
+        const resolved = await resolveEmoji(app.client, emojiId, message.guild);
+        if (isRawId(resolved)) return quick(message, 'I do not know that emoji — upload it as an application emoji first.');
+      }
+      if (action === 'add') {
+        if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> is already in the games panel.`);
+        await panel.syncPanel();
+        return reply(`Added <@&${role.id}> to the games panel.`);
+      }
+      if (!panel.setEmoji(role.id, emojiId)) return quick(message, `<@&${role.id}> is not in the games panel.`);
+      await panel.syncPanel();
+      return reply(`Emoji for <@&${role.id}> updated.`);
+    }
+
+    return quick(message, 'Unknown action. Try `games`, `games list`, `games add <role> <emoji>`, `games remove <role>` or `games emoji <role <emoji>`.');
+  },
+};
+
 // Text counterpart of /level add (same permission as coins management).
 const lvl = {
   name: 'lvl',
@@ -89,13 +157,13 @@ const lvl = {
 const wlc = {
   name: 'wlc',
   category: 'Welcome',
-  description: 'Send a test welcome to both welcome channels.',
+  description: 'Send a test welcome card to the welcome channel.',
   usage: 'wlc',
   access: 'admin',
   cooldown: 'setup',
   async run({ app, message }) {
     const r = await sendWelcome(app, message.member, { force: true });
-    if (!r.first && !r.gif) return quick(message, 'Could not send the welcome (check the welcome channels).');
+    if (!r.card) return quick(message, 'Could not send the welcome (check the welcome channel).');
     await success(app, message);
   },
 };
@@ -249,4 +317,4 @@ const logs = {
   },
 };
 
-module.exports = [reopen, tct, clr, lvl, wlc, joinvc, leavevc, setprefix, autorole, welcome, logs, rules];
+module.exports = [reopen, tct, clr, games, lvl, wlc, joinvc, leavevc, setprefix, autorole, welcome, logs, rules];
