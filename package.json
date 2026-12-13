@@ -19,6 +19,9 @@
     "@napi-rs/canvas": "^1.2.1",
     "discord.js": "^14.28.1",
     "dotenv": "^16.6.1",
-    "gif-encoder-2": "^1.0.3"
+    "gif-encoder-2": "^1.0.3",
+    "libsodium-wrappers": "^0.8.4",
+    "opusscript": "^0.0.8",
+    "shoukaku": "^4.3.0"
   }
 }

@@ -15,6 +15,7 @@ const {
 const { createCanvas, gifBadge, loadAvatar, renderGif, hexToRgb } = require('../utils/draw');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
+const roleImages = require('./roleImages');
 
 class LevelUp {
   constructor(app) {
@@ -135,8 +136,9 @@ class LevelUp {
 
   // Components V2 card in the same shape as the welcome card: a greeting block
   // with the member's avatar as the thumbnail on the RIGHT, a divider, the
-  // animated banner GIF full width (with its "GIF" corner badge), then the
-  // progress bar and the XP caption. No buttons — the whole card is read-only.
+  // animated banner GIF full width (with its "GIF" corner badge), the
+  // member's highest-role image, then the progress bar and the XP caption.
+  // No buttons — the whole card is read-only.
   async buildCard({ guild, member, level, result }) {
     const math = this.app.levels.math;
     const tier = math.statusTier(level);
@@ -148,8 +150,8 @@ class LevelUp {
     const filled = Math.round(pct / 5);
     const bar = '█'.repeat(filled) + '░'.repeat(20 - filled);
     const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} · ${pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} to level ${prog.level + 1} · ${pct}%`;
+      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${pct}%`;
     const username = member.displayName || member.user?.username || 'Member';
 
     const rewards = await this.buildRewardLines({ guild, level, result });
@@ -178,16 +180,33 @@ class LevelUp {
     } else {
       container.addTextDisplayComponents(text);
     }
+    const files = [new AttachmentBuilder(gif, { name: 'levelup.gif' })];
     container
       .addSeparatorComponents(sep())
-      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://levelup.gif')))
+      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://levelup.gif')));
+    // Highest-role image (special-person image wins) — the same pick as
+    // the rank card. Skipped silently when the member holds no mapped
+    // role or the picked file is missing/invalid.
+    const pick = roleImages.pickRoleImage(this.app, member);
+    if (pick) {
+      const data = this.app.assets.readImage(pick.file);
+      if (data) {
+        const ext = (pick.file.split('.').pop() || 'png').toLowerCase();
+        const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
+        files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
+        container
+          .addSeparatorComponents(sep())
+          .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
+      }
+    }
+    container
       .addSeparatorComponents(sep())
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(`\`${bar}\` **${pct}%**`))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(caption));
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
-      files: [new AttachmentBuilder(gif, { name: 'levelup.gif' })],
+      files,
       allowedMentions: { users: [member.id] },
     };
   }

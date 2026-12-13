@@ -15,10 +15,19 @@ async function execute(app, interaction) {
     if (id.startsWith('ticket:')) return await app.tickets.handleInteraction(interaction);
     if (id.startsWith('color:')) return await app.reactionRoles.handleToggle(interaction);
     if (id.startsWith('games:')) return await app.gamesPanel.handleToggle(interaction);
+    if (id.startsWith('picture:')) return await app.picturePanel.handleToggle(interaction);
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
+    if (
+      id.startsWith('music:') || id.startsWith('musicmodal:') || id.startsWith('musicselect:') ||
+      id.startsWith('musicset:') || id.startsWith('musicsetmodal:')
+    ) {
+      return await app.music.handleInteraction(interaction);
+    }
+    if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
+    if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:')) return await app.tempVoice.handleInteraction(interaction);
     return null;
   } catch (err) {
     if (!isIgnorableDiscordError(err)) warn('interaction', `interaction ${interaction.customId || interaction.commandName} failed`, err);

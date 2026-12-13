@@ -7,6 +7,7 @@ const { buildRankMessage } = require('../systems/rankCard');
 const autoEmoji = require('../systems/autoEmoji');
 const { handleAfkSet, checkWelcomeBack, notifyAfkMentions } = require('../systems/afk');
 const { handleBadWordMessage } = require('../systems/badwords');
+const { handleIdMentions } = require('../systems/idMentions');
 const { recordMessage } = require('../systems/stats');
 const { warn } = require('../utils/errors');
 
@@ -15,6 +16,7 @@ const RANK_WORD = 'رانك';
 // Order: badwords -> relay -> afk set -> welcome back -> afk mentions -> rank -> commands -> text XP -> auto emoji.
 async function execute(app, message) {
   if (!message.guild || message.author?.bot || message.webhookId || message.system) return;
+  if (app.isMusicWorker) return; // workers never answer commands or chat systems
 
   if (await handleBadWordMessage(app, message)) return; // filtered words: delete before anything relays/uses it
 
@@ -29,6 +31,7 @@ async function execute(app, message) {
   if (await handleAfkSet(app, message)) return; // "afk <reason>" marks the author AFK
   await checkWelcomeBack(app, message); // first message back clears AFK with a welcome embed
   await notifyAfkMentions(app, message); // mentions/replies to AFK members get the AFK embed
+  await handleIdMentions(app, message).catch((err) => warn('idMentions', 'id mention handling failed', err)); // raw role/room/category IDs become real mentions
 
   if ((message.content || '').trim() === RANK_WORD) {
     if (message.channelId !== app.settings.channel('rankRoom')) return; // ignored silently outside the rank room

@@ -3,7 +3,19 @@
 const { EmbedBuilder } = require('discord.js');
 const { warn } = require('../utils/errors');
 
-const ROUTE_KEYS = ['logs', 'moderationLogs', 'deletedMessages', 'editedMessages', 'serverLogs', 'ticketLogs'];
+const ROUTE_KEYS = [
+  'logs',
+  'moderationLogs',
+  'deletedMessages',
+  'editedMessages',
+  'serverLogs',
+  'ticketLogs',
+  'memberLogs',
+  'roleLogs',
+  'channelLogs',
+  'voiceLogs',
+  'protectionLogs',
+];
 
 // Every log goes to exactly one configured channel (DB override -> config.json).
 async function sendLog(app, key, payload) {

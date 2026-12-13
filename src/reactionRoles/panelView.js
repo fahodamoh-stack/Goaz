@@ -7,6 +7,7 @@ const {
   ContainerBuilder,
   MessageFlags,
   SectionBuilder,
+  SeparatorBuilder,
   TextDisplayBuilder,
 } = require('discord.js');
 const { resolveEmoji, resolveEmojiText } = require('../utils/emoji');
@@ -50,8 +51,9 @@ async function buildPanelPayload(app, guild, { entries, prefix, title }) {
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [header, ...rows],
-    // No role pings: refreshing the panel must never ping the role members.
-    allowedMentions: { parse: [] },
+    // Old colored role mentions restored (owner request): the panel roles
+    // are allow-listed so <@&…> renders as the colored mention pills again.
+    allowedMentions: { parse: [], roles: entries.map((e) => e.roleId) },
   };
 }
 
@@ -75,6 +77,7 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
       buttons.push(button);
     }
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(labels.join('   •   ')));
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
     for (let i = 0; i < buttons.length; i += 5) {
       container.addActionRowComponents(new ActionRowBuilder().addComponents(buttons.slice(i, i + 5)));
     }
@@ -82,8 +85,8 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
-    // No role pings on refresh (same rule as the stacked panel).
-    allowedMentions: { parse: [] },
+    // Colored role mentions like the stacked panel (owner request).
+    allowedMentions: { parse: [], roles: entries.map((e) => e.roleId) },
   };
 }
 

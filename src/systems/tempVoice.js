@@ -1,0 +1,773 @@
+'use strict';
+
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  ContainerBuilder,
+  MessageFlags,
+  ModalBuilder,
+  SeparatorBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
+  TextDisplayBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} = require('discord.js');
+const { warn } = require('../utils/errors');
+const { resolveVoiceCategory } = require('./voiceCategory');
+
+// Temporary voice channels ("TempVoice"):
+// - Joining the creator voice channel (config.channels.tempVoiceCreator)
+//   creates a personal voice room, moves the member into it and posts the
+//   control panel (gold V2 card + emoji buttons) there. Every voice room the
+//   bot creates (rooms, waiting rooms, test rooms) lives in the VV category
+//   1565806593726087300 and nowhere else.
+// - Empty rooms (and their waiting rooms) are deleted automatically.
+// - Records live in the dedicated `tempVoice` DB collection, keyed by
+//   channel ID: {channelId, guildId, ownerId, createdAt, locked, chatLocked,
+//   waiting, waitingRoomId, trusted[], blocked[], expiresAt, panelMessageId}.
+// - The room owner (or trusted members) controls it from the panel buttons:
+//   name/limit/privacy/waiting/chat/trust/untrust/invite/kick/region/block/
+//   unblock/claim/transfer/delete/time/edit/close. Delete/transfer/close are
+//   owner-only; claim works when the owner is not in the room.
+
+const COLLECTION = 'tempVoice';
+
+const ACTIONS = [
+  { action: 'name', label: 'NAME', emojiKey: 'tvName' },
+  { action: 'limit', label: 'LIMIT', emojiKey: 'tvLimit' },
+  { action: 'privacy', label: 'PRIVACY', emojiKey: 'tvPrivacy' },
+  { action: 'waiting', label: 'WAITING ROOM', emojiKey: 'tvWaiting' },
+  { action: 'chat', label: 'CHAT', emojiKey: 'tvChat' },
+  { action: 'trusted', label: 'TRUSTED', emojiKey: 'tvTrusted' },
+  { action: 'untrust', label: 'UNTRUST', emojiKey: 'tvUntrust' },
+  { action: 'invite', label: 'INVITE', emojiKey: 'tvInvite' },
+  { action: 'kick', label: 'KICK', emojiKey: 'tvKick' },
+  { action: 'region', label: 'REGION', emojiKey: 'tvRegion' },
+  { action: 'block', label: 'BLOCK', emojiKey: 'tvBlock' },
+  { action: 'unblock', label: 'UNBLOCK', emojiKey: 'tvUnblock' },
+  { action: 'claim', label: 'CLAIM', emojiKey: 'tvClaim' },
+  { action: 'transfer', label: 'TRANSFER', emojiKey: 'tvTransfer' },
+  { action: 'delete', label: 'DELETE', emojiKey: 'tvDelete' },
+  { action: 'time', label: 'TIME', emojiKey: 'tvTime' },
+  { action: 'edit', label: 'EDIT', emojiKey: 'tvEdit' },
+  { action: 'close', label: 'CLOSE', emojiKey: 'tvClose' },
+];
+
+const OWNER_ONLY = new Set(['delete', 'transfer', 'close']);
+const MODAL_ACTIONS = new Set(['name', 'limit', 'time', 'trusted', 'untrust', 'invite', 'kick', 'block', 'unblock', 'transfer', 'edit']);
+
+const REGIONS = [
+  ['US East (Virginia)', 'us-east'],
+  ['US West (Oregon)', 'us-west'],
+  ['EU West (London)', 'eu-west'],
+  ['EU Central (Frankfurt)', 'eu-central'],
+  ['Singapore', 'singapore'],
+  ['Sydney', 'sydney'],
+  ['Brazil (São Paulo)', 'brazil'],
+  ['Japan (Tokyo)', 'japan'],
+  ['Hong Kong', 'hong-kong'],
+  ['India (Mumbai)', 'india'],
+  ['South Africa (Johannesburg)', 'south-africa'],
+];
+
+const ephem = (interaction, content) =>
+  interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+
+class TempVoice {
+  constructor(app) {
+    this.app = app;
+    this.timers = new Map();
+  }
+
+  creatorId() {
+    return this.app.config.channels?.tempVoiceCreator || null;
+  }
+
+  table() {
+    return this.app.store.collection(COLLECTION);
+  }
+
+  getRecord(channelId) {
+    if (!channelId) return null;
+    return this.app.store.collection(COLLECTION).get(String(channelId)) || null;
+  }
+
+  saveRecord(rec) {
+    this.app.store.collection(COLLECTION).set(String(rec.channelId), { ...rec });
+    return rec;
+  }
+
+  deleteRecord(channelId) {
+    this.clearTimer(channelId);
+    return this.app.store.collection(COLLECTION).delete(String(channelId));
+  }
+
+  clearTimer(channelId) {
+    const timer = this.timers.get(String(channelId));
+    if (timer) {
+      clearTimeout(timer);
+      this.timers.delete(String(channelId));
+    }
+  }
+
+  scheduleExpiry(rec) {
+    this.clearTimer(rec.channelId);
+    if (!rec.expiresAt) return null;
+    const delay = Math.min(Math.max(Number(rec.expiresAt) - Date.now(), 0), 2 ** 31 - 1);
+    const timer = setTimeout(() => {
+      this.timers.delete(String(rec.channelId));
+      this.deleteChannel(rec.guildId, rec.channelId, 'Temporary voice channel expired (TIME)')
+        .catch((err) => warn('tempVoice', 'expiry delete failed', err));
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.timers.set(String(rec.channelId), timer);
+    return timer;
+  }
+
+  // Re-arms TIME expiries after a restart (and deletes already-expired rooms).
+  async restoreTimers() {
+    let restored = 0;
+    for (const rec of Object.values(this.table().all())) {
+      if (!rec?.channelId || !rec.expiresAt) continue;
+      if (Number(rec.expiresAt) <= Date.now()) {
+        await this.deleteChannel(rec.guildId, rec.channelId, 'Temporary voice channel expired (TIME)');
+      } else {
+        this.scheduleExpiry(rec);
+        restored += 1;
+      }
+    }
+    return restored;
+  }
+
+  channelOf(guild, id) {
+    if (!guild || !id) return null;
+    return guild.channels.cache.get(id) || null;
+  }
+
+  async fetchChannel(guild, id) {
+    const cached = this.channelOf(guild, id);
+    if (cached || typeof guild.channels.fetch !== 'function') return cached;
+    return guild.channels.fetch(id).catch(() => null);
+  }
+
+  async deleteChannel(guildId, channelId, reason = 'Temporary voice channel closed') {
+    const rec = this.getRecord(channelId);
+    this.clearTimer(channelId);
+    const guild = this.app.client.guilds.cache.get(guildId) || null;
+    if (rec?.waitingRoomId && guild) {
+      const waiting = await this.fetchChannel(guild, rec.waitingRoomId).catch(() => null);
+      if (waiting && typeof waiting.delete === 'function') await waiting.delete(reason).catch(() => {});
+    }
+    if (guild) {
+      const channel = await this.fetchChannel(guild, channelId).catch(() => null);
+      if (channel && typeof channel.delete === 'function') await channel.delete(reason).catch(() => {});
+    }
+    this.deleteRecord(channelId);
+    return true;
+  }
+
+  // The Components V2 control panel: gold title/text, a separator, then the
+  // buttons.
+  //   - Lobby variant (posted once in the panel text channel): nothing but
+  //     CREATE VOICE plus a 3-step how-to. The 18 control buttons are NOT
+  //     shown here — they only work inside a real room, so showing them in
+  //     the lobby just sends members into a dead end.
+  //   - Room variant (posted in the temp room's own chat): the 18 emoji
+  //     buttons in rows of five stacked under each other.
+  async buildPanel(channelId = null, { lobby = false } = {}) {
+    const files = [];
+    const container = new ContainerBuilder().setAccentColor(0xf0b232);
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        lobby
+          ? '# TempVoice\n**Get your own room in 3 steps**\n**1.** Join any voice channel\n**2.** Press **CREATE VOICE** below\n**3.** Your room is made in this category and its control panel is posted in its chat'
+          : `# TempVoice Controls\nYour room: <#${channelId}>\nOnly the owner (or trusted members) can use these buttons.`,
+      ),
+    );
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+    if (lobby) {
+      const createBtn = new ButtonBuilder()
+        .setCustomId('tvcreate')
+        .setLabel('CREATE VOICE')
+        .setStyle(ButtonStyle.Success);
+      const voiceEmoji = this.app.config.emojis?.voice;
+      if (voiceEmoji) createBtn.setEmoji({ id: voiceEmoji });
+      container.addActionRowComponents(new ActionRowBuilder().addComponents(createBtn));
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Copyright © فهد اسد السججون'));
+      return { flags: MessageFlags.IsComponentsV2, components: [container], files };
+    }
+    for (let i = 0; i < ACTIONS.length; i += 5) {
+      const row = new ActionRowBuilder();
+      for (const def of ACTIONS.slice(i, i + 5)) {
+        const btn = new ButtonBuilder()
+          .setCustomId(`tv:${def.action}:${channelId}`)
+          .setLabel(def.label)
+          .setStyle(def.action === 'delete' || def.action === 'close' ? ButtonStyle.Danger : ButtonStyle.Secondary);
+        const emojiId = this.app.config.emojis?.[def.emojiKey];
+        if (emojiId) btn.setEmoji({ id: emojiId });
+        row.addComponents(btn);
+      }
+      container.addActionRowComponents(row);
+    }
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Copyright © فهد اسد السججون'));
+    return { flags: MessageFlags.IsComponentsV2, components: [container], files };
+  }
+
+  async createForMember(guild, member) {
+    // Every temp room carries the stylized Glory name (owner can rename it
+    // later with the NAME / EDIT controls).
+    const name = '੭୧-𝙜֟𝗹𑄝ִ𝗼𝗿𝘆๋'.slice(0, 100);
+    const overwrites = [
+      { id: guild.id, allow: ['ViewChannel', 'Connect', 'Speak'] },
+      { id: member.id, allow: ['ViewChannel', 'Connect', 'Speak', 'Stream'] },
+    ];
+    if (this.app.client.user?.id) {
+      overwrites.push({ id: this.app.client.user.id, allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] });
+    }
+    // Every voice room lives in the VV category (1565806593726087300) only —
+    // resolveVoiceCategory never lets a new room land anywhere else.
+    const parentId = await resolveVoiceCategory(this.app, guild);
+    const channel = await guild.channels.create({
+      name,
+      type: ChannelType.GuildVoice,
+      ...(parentId ? { parent: parentId } : {}),
+      permissionOverwrites: overwrites,
+      reason: 'Temporary voice channel (TempVoice)',
+    });
+    const rec = {
+      channelId: channel.id,
+      guildId: guild.id,
+      ownerId: member.id,
+      createdAt: Date.now(),
+      locked: false,
+      chatLocked: false,
+      waiting: false,
+      waitingRoomId: null,
+      trusted: [],
+      blocked: [],
+      expiresAt: null,
+      panelMessageId: null,
+    };
+    this.saveRecord(rec);
+    try {
+      if (typeof member.voice?.setChannel === 'function') await member.voice.setChannel(channel);
+      else if (member.voice) member.voice.channelId = channel.id;
+    } catch (err) {
+      warn('tempVoice', `could not move ${member.id} into ${channel.id}`, err);
+    }
+    try {
+      const panel = await channel.send(await this.buildPanel(channel.id));
+      rec.panelMessageId = panel?.id || null;
+      this.saveRecord(rec);
+    } catch (err) {
+      warn('tempVoice', `could not post the panel in ${channel.id}`, err);
+    }
+    return rec;
+  }
+
+  // CREATE VOICE button on the lobby panel: the clicker must be sitting in
+  // any voice channel; they get their own temp room (with panel) regardless
+  // of which voice channel they clicked from.
+  async handleCreate(interaction) {
+    const guild = interaction.guild;
+    const userId = interaction.user?.id;
+    if (!guild || !userId) return ephem(interaction, 'This panel is no longer available.');
+    const member = interaction.member || null;
+    for (const rec of Object.values(this.table().all())) {
+      if (rec && rec.guildId === guild.id && rec.ownerId === userId) {
+        return ephem(interaction, `You already have a room: <#${rec.channelId}>. Its buttons are posted in that channel's chat — press **DELETE** there if you want a fresh one.`);
+      }
+    }
+    if (!member?.voice?.channelId) {
+      return ephem(interaction, 'Step 1 first: join any voice channel, then press **CREATE VOICE** again.');
+    }
+    let rec;
+    try {
+      rec = await this.createForMember(guild, member);
+    } catch (err) {
+      warn('tempVoice', 'CREATE VOICE failed', err);
+      return ephem(interaction, 'I could not create your voice room — check my Manage Channels permission and role position.');
+    }
+    return ephem(interaction, `Done! Your room <#${rec.channelId}> is ready and you have been moved into it — open its text chat to use the controls.`);
+  }
+
+  // Panel room visibility while the owner is still editing the setup:
+  // DB override (set by `.tvpanel hide|show`) wins over config default.
+  panelHidden() {
+    const stored = this.app.store.getPath('settings.tempVoicePanelHidden');
+    if (typeof stored === 'boolean') return stored;
+    return this.app.config.tempVoicePanelHidden === true;
+  }
+
+  // Puts the panel room first in its category and hides/shows it for
+  // regular members according to panelHidden() (staff + bot always see it).
+  async applyPanelRoomStyle(channel) {
+    if (!channel) return;
+    try {
+      if (typeof channel.setPosition === 'function') {
+        await channel.setPosition(0, { reason: 'Glory TempVoice panel room first' });
+      }
+    } catch (err) {
+      warn('tempVoice', `could not move panel room ${channel.id} to the top`, err);
+    }
+    if (typeof channel.permissionOverwrites?.edit !== 'function' || !channel.guild) return;
+    const hidden = this.panelHidden();
+    const guild = channel.guild;
+    const staffRole = this.app.config.permissions?.staffManagerRole;
+    const adminRole = this.app.config.roles?.admin;
+    const roleExists = (id) => Boolean(id && guild.roles?.cache?.has?.(id));
+    const edits = [
+      [guild.id, { ViewChannel: hidden ? false : null }],
+      ...(roleExists(staffRole) && staffRole !== guild.id ? [[staffRole, { ViewChannel: hidden ? true : null }]] : []),
+      ...(roleExists(adminRole) && adminRole !== guild.id && adminRole !== staffRole ? [[adminRole, { ViewChannel: hidden ? true : null }]] : []),
+      ...(this.app.client.user?.id ? [[this.app.client.user.id, { ViewChannel: true, SendMessages: true }]] : []),
+    ];
+    for (const [targetId, perms] of edits) {
+      try {
+        await channel.permissionOverwrites.edit(targetId, perms);
+      } catch (err) {
+        warn('tempVoice', `panel room overwrite for ${targetId} failed`, err);
+      }
+    }
+  }
+
+  // Resolves the configured panel destination to a messageable channel.
+  // The configured ID may be a category: then the panel goes into its
+  // `temp-voice-panel` text room (created inside the category when missing),
+  // since categories themselves cannot receive messages.
+  async resolvePanelChannel() {
+    const app = this.app;
+    const channelId = app.config.channels?.tempVoicePanel;
+    if (!channelId) return null;
+    let channel = app.client.channels.cache.get(channelId) || null;
+    if (!channel) {
+      try {
+        channel = await app.client.channels.fetch(channelId);
+      } catch (err) {
+        warn('tempVoice', `panel channel ${channelId} unavailable: ${err.message} (check the ID is in this server and the bot can see it)`);
+        return null;
+      }
+    }
+    if (!channel) return null;
+    if (channel.type === ChannelType.GuildCategory) {
+      const guild = channel.guild;
+      const existing = guild
+        ? [...guild.channels.cache.values()].find(
+            (ch) => ch.parentId === channel.id && ch.type === ChannelType.GuildText && ch.name === 'temp-voice-panel',
+          )
+        : null;
+      if (existing) return existing;
+      if (typeof channel.children?.create === 'function') {
+        return channel.children.create({
+          name: 'temp-voice-panel',
+          type: ChannelType.GuildText,
+          reason: 'Glory TempVoice lobby panel',
+        });
+      }
+      warn('tempVoice', `panel category ${channelId} has no temp-voice-panel room and cannot create one`);
+      return null;
+    }
+    if (typeof channel.send !== 'function') {
+      warn('tempVoice', `panel channel ${channelId} cannot receive messages (type=${channel.type})`);
+      return null;
+    }
+    return channel;
+  }
+
+  // Posts (or refreshes) the lobby panel in the configured panel text
+  // channel (config.channels.tempVoicePanel). The message ID is stored in
+  // the DB so restarts edit the same message instead of duplicating it.
+  async ensurePanelChannel() {
+    const app = this.app;
+    const channel = await this.resolvePanelChannel();
+    if (!channel) return null;
+    const channelId = channel.id;
+    await this.applyPanelRoomStyle(channel);
+    const stored = app.store.getPath('settings.tempVoicePanel') || {};
+    if (stored.channelId === channelId && stored.messageId && typeof channel.messages?.fetch === 'function') {
+      try {
+        const msg = await channel.messages.fetch(stored.messageId);
+        const payload = await this.buildPanel(null, { lobby: true });
+        delete payload.flags; // updates must not set flags on an already-V2 message
+        await msg.edit(payload);
+        return { channel, message: msg, created: false };
+      } catch (_) {
+        // Deleted message: fall through and post a fresh panel below.
+      }
+    }
+    const msg = await channel.send(await this.buildPanel(null, { lobby: true }));
+    app.store.setPath('settings.tempVoicePanel', { channelId, messageId: msg.id });
+    console.log(`[tempVoice] panel posted in <#${channelId}>`);
+    return { channel, message: msg, created: true };
+  }
+
+  async handleVoiceState(oldState, newState) {
+    const guild = (newState && newState.guild) || (oldState && oldState.guild);
+    const member = (newState && newState.member) || (oldState && oldState.member);
+    if (!guild || !member || member.user?.bot) return;
+    const fromId = oldState?.channelId || null;
+    const toId = newState?.channelId || null;
+    if (fromId === toId) return;
+    const creatorId = this.creatorId();
+
+    // Entering the creator room -> spin up a personal temp room.
+    if (creatorId && toId === creatorId && fromId !== creatorId) {
+      await this.createForMember(guild, member).catch((err) => warn('tempVoice', 'create failed', err));
+      return;
+    }
+
+    // Blocked / waiting-room handling for temp rooms.
+    const joinedRec = toId ? this.getRecord(toId) : null;
+    if (joinedRec && joinedRec.guildId === guild.id) {
+      const isOwner = joinedRec.ownerId === member.id;
+      const isTrusted = (joinedRec.trusted || []).includes(member.id);
+      if (!isOwner && (joinedRec.blocked || []).includes(member.id)) {
+        if (typeof member.voice?.disconnect === 'function') await member.voice.disconnect('Blocked from this temporary voice channel').catch(() => {});
+        return;
+      }
+      if (!isOwner && !isTrusted && joinedRec.waiting && joinedRec.waitingRoomId) {
+        const waiting = await this.fetchChannel(guild, joinedRec.waitingRoomId);
+        if (waiting && typeof member.voice?.setChannel === 'function') {
+          await member.voice.setChannel(waiting).catch(() => {});
+          return;
+        }
+      }
+    }
+
+    // The old temp room emptied out -> delete it (and its waiting room).
+    if (fromId) {
+      const oldRec = this.getRecord(fromId);
+      if (oldRec && oldRec.guildId === guild.id) {
+        const channel = this.channelOf(guild, fromId);
+        const size = channel?.members?.size;
+        if (size === 0) {
+          await this.deleteChannel(guild.id, fromId, 'Temporary voice channel closed (empty)').catch((err) => warn('tempVoice', 'empty-room delete failed', err));
+        }
+      }
+    }
+  }
+
+  // ----- panel interactions -----
+
+  canControl(rec, userId) {
+    return rec.ownerId === userId || (rec.trusted || []).includes(userId);
+  }
+
+  async targetMember(guild, raw) {
+    const text = String(raw || '').trim();
+    const m = text.match(/^<@!?(\d{17,20})>$/) || text.match(/^(\d{17,20})$/);
+    const id = m ? m[1] : null;
+    if (!id) return null;
+    return (guild.members.cache.get(id) || (await guild.members.fetch(id).catch(() => null)));
+  }
+
+  async setOverwrite(channel, targetId, perms) {
+    if (!channel || typeof channel.permissionOverwrites?.edit !== 'function') return false;
+    try {
+      await channel.permissionOverwrites.edit(targetId, perms);
+      return true;
+    } catch (err) {
+      warn('tempVoice', `overwrite ${targetId} on ${channel.id} failed`, err);
+      return false;
+    }
+  }
+
+  async renameChannel(channel, name) {
+    if (typeof channel.edit === 'function') await channel.edit({ name }, 'TempVoice rename');
+    else channel.name = name;
+  }
+
+  async setUserLimit(channel, limit) {
+    if (typeof channel.edit === 'function') await channel.edit({ userLimit: limit }, 'TempVoice limit');
+    else channel.userLimit = limit;
+  }
+
+  memberChannelId(member) {
+    return member?.voice?.channelId || null;
+  }
+
+  isOwnerHere(rec, channel) {
+    const members = channel?.members?.values ? [...channel.members.values()] : [];
+    return members.some((m) => m.id === rec.ownerId);
+  }
+
+  showModal(interaction, action, channelId, rec) {
+    const modal = new ModalBuilder().setCustomId(`tvmodal:${action}:${channelId}`).setTitle(`${action.toUpperCase()} — TempVoice`);
+    const input = (customId, label, opts = {}) => {
+      const field = new TextInputBuilder()
+        .setCustomId(customId)
+        .setLabel(label)
+        .setStyle(TextInputStyle.Short)
+        .setRequired(opts.required !== false);
+      if (opts.placeholder) field.setPlaceholder(opts.placeholder);
+      if (opts.maxLength) field.setMaxLength(opts.maxLength);
+      if (opts.value) field.setValue(opts.value);
+      return new ActionRowBuilder().addComponents(field);
+    };
+    if (action === 'name') {
+      modal.addComponents(input('value', 'Channel name', { maxLength: 100, placeholder: 'e.g. ੭୧-𝙜֟𝗹𑄝ִ𝗼𝗿𝘆๋' }));
+    } else if (action === 'edit') {
+      modal.addComponents(input('name', 'Name (blank = keep)', { required: false, maxLength: 100 }));
+      modal.addComponents(input('limit', 'User limit 0-99 (blank = keep)', { required: false, maxLength: 2, placeholder: '0 = no limit' }));
+    } else if (action === 'limit') {
+      modal.addComponents(input('value', 'User limit (0 = no limit)', { maxLength: 2, placeholder: '0' }));
+    } else if (action === 'time') {
+      modal.addComponents(input('value', 'Delete this room after X minutes (0 = off)', { maxLength: 5, placeholder: '60' }));
+    } else {
+      modal.addComponents(input('value', 'Member (ID or @mention)', { maxLength: 64, placeholder: '123456789012345678' }));
+    }
+    return interaction.showModal(modal);
+  }
+
+  async handleInteraction(interaction) {
+    const id = String(interaction.customId || '');
+    const isModal = id.startsWith('tvmodal:');
+    const isRegion = id.startsWith('tvregion:');
+    if (!id.startsWith('tv:') && !isModal && !isRegion) return false;
+    const parts = id.split(':');
+    const action = isRegion ? 'region' : parts[1];
+    const channelId = parts[2] || interaction.channelId || interaction.channel?.id;
+    const guild = interaction.guild;
+    const userId = interaction.user?.id;
+    if (!guild || !channelId || !userId) return ephem(interaction, 'This panel is no longer available.');
+
+    const rec = this.getRecord(channelId);
+    if (!rec || rec.guildId !== guild.id) {
+      // Lobby panels no longer carry control buttons, so this only happens
+      // for a stale/old message: point the clicker at CREATE VOICE.
+      if (!parts[2] && !isRegion) {
+        return ephem(interaction, 'That control belongs to a room, not the lobby. Press **CREATE VOICE** first — your room and its panel will be made for you.');
+      }
+      return ephem(interaction, 'This temporary voice channel no longer exists.');
+    }
+    const channel = await this.fetchChannel(guild, channelId);
+    if (!channel) return ephem(interaction, 'This temporary voice channel no longer exists.');
+
+    if (isRegion) {
+      if (!this.canControl(rec, userId)) return ephem(interaction, 'Only the channel owner (or trusted members) can change the region.');
+      const value = interaction.values?.[0];
+      if (!value) return true;
+      try {
+        if (typeof channel.edit === 'function') await channel.edit({ rtcRegion: value }, 'TempVoice region');
+        else channel.rtcRegion = value;
+        return ephem(interaction, `Region set to **${value}**.`);
+      } catch (err) {
+        warn('tempVoice', 'region change failed', err);
+        return ephem(interaction, 'That region is not available for this channel.');
+      }
+    }
+
+    if (isModal) return this.handleModal(interaction, action, rec, channel);
+
+    // Button press.
+    if (action === 'claim') {
+      if (rec.ownerId === userId) return ephem(interaction, 'You already own this channel.');
+      if (this.isOwnerHere(rec, channel)) return ephem(interaction, 'The owner is still here — claim is only available when they have left.');
+      const oldOwner = rec.ownerId;
+      rec.ownerId = userId;
+      if (oldOwner && oldOwner !== userId && !(rec.trusted || []).includes(oldOwner)) rec.trusted = [...(rec.trusted || []), oldOwner];
+      this.saveRecord(rec);
+      return ephem(interaction, 'You are now the owner of this channel.');
+    }
+
+    if (!this.canControl(rec, userId)) {
+      return ephem(interaction, 'Only the channel owner (or trusted members) can use these buttons.');
+    }
+    if (OWNER_ONLY.has(action) && rec.ownerId !== userId) {
+      return ephem(interaction, 'Only the channel owner can do that.');
+    }
+
+    if (MODAL_ACTIONS.has(action)) {
+      await this.showModal(interaction, action, channelId, rec);
+      return true;
+    }
+
+    switch (action) {
+      case 'privacy': {
+        rec.locked = !rec.locked;
+        this.saveRecord(rec);
+        await this.setOverwrite(channel, guild.id, { Connect: rec.locked ? false : null });
+        return ephem(interaction, rec.locked ? 'Channel is now **private** (locked).' : 'Channel is now **public**.');
+      }
+      case 'chat': {
+        rec.chatLocked = !rec.chatLocked;
+        this.saveRecord(rec);
+        await this.setOverwrite(channel, guild.id, { SendMessages: rec.chatLocked ? false : null });
+        return ephem(interaction, rec.chatLocked ? 'Text chat is now **locked** for everyone else.' : 'Text chat is open again.');
+      }
+      case 'waiting': {
+        if (rec.waiting) {
+          rec.waiting = false;
+          const waitingId = rec.waitingRoomId;
+          rec.waitingRoomId = null;
+          this.saveRecord(rec);
+          if (waitingId) {
+            const waiting = await this.fetchChannel(guild, waitingId);
+            if (waiting && typeof waiting.delete === 'function') await waiting.delete('Waiting room disabled').catch(() => {});
+          }
+          return ephem(interaction, 'Waiting room is **off** — people join the channel directly.');
+        }
+        // Waiting rooms sit in the same VV category as every other voice room.
+        const waitParent = (await resolveVoiceCategory(this.app, guild)) || channel.parentId || null;
+        const waiting = await guild.channels.create({
+          name: `${channel.name} waiting`.slice(0, 100),
+          type: ChannelType.GuildVoice,
+          ...(waitParent ? { parent: waitParent } : {}),
+          reason: 'TempVoice waiting room',
+        });
+        rec.waiting = true;
+        rec.waitingRoomId = waiting.id;
+        this.saveRecord(rec);
+        return ephem(interaction, `Waiting room is **on**: <#${waiting.id}>. Untrusted members wait there until you INVITE them in.`);
+      }
+      case 'region': {
+        const select = new StringSelectMenuBuilder()
+          .setCustomId(`tvregion:${channelId}`)
+          .setPlaceholder('Choose a voice region')
+          .addOptions(REGIONS.map(([label, value]) => new StringSelectMenuOptionBuilder().setLabel(label).setValue(value)));
+        return interaction.reply({
+          components: [new ActionRowBuilder().addComponents(select)],
+          flags: MessageFlags.Ephemeral,
+          allowedMentions: { parse: [] },
+        });
+      }
+      case 'delete': {
+        await ephem(interaction, 'Deleting this temporary voice channel…');
+        await this.deleteChannel(guild.id, channelId, `Deleted by owner ${userId} (TempVoice)`);
+        return true;
+      }
+      case 'close': {
+        const members = channel.members?.values ? [...channel.members.values()] : [];
+        for (const m of members) {
+          if (m.id !== rec.ownerId && typeof m.voice?.disconnect === 'function') {
+            await m.voice.disconnect('Channel closed by the owner (TempVoice)').catch(() => {});
+          }
+        }
+        rec.locked = true;
+        this.saveRecord(rec);
+        await this.setOverwrite(channel, guild.id, { Connect: false });
+        return ephem(interaction, 'Channel **closed**: everyone else was disconnected and the room is locked. Use PRIVACY to reopen.');
+      }
+      default:
+        return ephem(interaction, 'Unknown TempVoice action.');
+    }
+  }
+
+  async handleModal(interaction, action, rec, channel) {
+    const guild = interaction.guild;
+    const userId = interaction.user.id;
+    const field = (name) => (interaction.fields?.getTextInputValue ? interaction.fields.getTextInputValue(name) : '') || '';
+    const insufficient = () => ephem(interaction, 'Only the channel owner (or trusted members) can change these settings.');
+    if (action === 'claim') return ephem(interaction, 'Use the CLAIM button.');
+    if (!this.canControl(rec, userId)) return insufficient();
+    if (OWNER_ONLY.has(action) && rec.ownerId !== userId) return ephem(interaction, 'Only the channel owner can do that.');
+
+    const channelId = rec.channelId;
+    try {
+      switch (action) {
+        case 'name': {
+          const name = field('value').trim().slice(0, 100);
+          if (!name) return ephem(interaction, 'Give the channel a name.');
+          await this.renameChannel(channel, name);
+          return ephem(interaction, `Channel renamed to **${name}**.`);
+        }
+        case 'edit': {
+          const name = field('name').trim();
+          const limitText = field('limit').trim();
+          if (!name && !limitText) return ephem(interaction, 'Nothing to change — fill name and/or limit.');
+          if (name) await this.renameChannel(channel, name.slice(0, 100));
+          if (limitText) {
+            const limit = Number(limitText);
+            if (!Number.isInteger(limit) || limit < 0 || limit > 99) return ephem(interaction, 'Limit must be a number between 0 and 99.');
+            await this.setUserLimit(channel, limit);
+          }
+          return ephem(interaction, 'Channel updated.');
+        }
+        case 'limit': {
+          const limit = Number(field('value').trim());
+          if (!Number.isInteger(limit) || limit < 0 || limit > 99) return ephem(interaction, 'Limit must be a number between 0 and 99 (0 = no limit).');
+          await this.setUserLimit(channel, limit);
+          return ephem(interaction, limit === 0 ? 'User limit removed.' : `User limit set to **${limit}**.`);
+        }
+        case 'time': {
+          const minutes = Number(field('value').trim());
+          if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10080) return ephem(interaction, 'Minutes must be 0 (off) up to 10080 (7 days).');
+          rec.expiresAt = minutes === 0 ? null : Date.now() + minutes * 60000;
+          this.saveRecord(rec);
+          this.scheduleExpiry(rec);
+          return ephem(interaction, minutes === 0 ? 'Auto-delete timer is **off**.' : `This room will be deleted in **${minutes} minute(s)**.`);
+        }
+        case 'trusted':
+        case 'untrust':
+        case 'invite':
+        case 'kick':
+        case 'block':
+        case 'unblock':
+        case 'transfer': {
+          const target = await this.targetMember(guild, field('value'));
+          if (!target) return ephem(interaction, 'I could not find that member. Give a user ID or @mention.');
+          if (action === 'trusted') {
+            rec.trusted = [...new Set([...(rec.trusted || []), target.id])];
+            this.saveRecord(rec);
+            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true });
+            return ephem(interaction, `<@${target.id}> is now **trusted** in this channel.`);
+          }
+          if (action === 'untrust') {
+            rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
+            this.saveRecord(rec);
+            await this.setOverwrite(channel, target.id, { ViewChannel: null, Connect: null });
+            return ephem(interaction, `<@${target.id}> is no longer trusted.`);
+          }
+          if (action === 'invite') {
+            if (!rec.waiting || !rec.waitingRoomId) return ephem(interaction, 'The waiting room is off — they can join the channel directly.');
+            if (this.memberChannelId(target) !== rec.waitingRoomId) return ephem(interaction, `<@${target.id}> is not in the waiting room right now.`);
+            if (typeof target.voice?.setChannel === 'function') await target.voice.setChannel(channel);
+            return ephem(interaction, `<@${target.id}> was brought in from the waiting room.`);
+          }
+          if (action === 'kick') {
+            if (this.memberChannelId(target) !== channelId) return ephem(interaction, `<@${target.id}> is not in this channel.`);
+            if (typeof target.voice?.disconnect === 'function') await target.voice.disconnect(`Kicked by ${userId} (TempVoice)`);
+            return ephem(interaction, `<@${target.id}> was disconnected.`);
+          }
+          if (action === 'block') {
+            rec.blocked = [...new Set([...(rec.blocked || []), target.id])];
+            rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
+            this.saveRecord(rec);
+            await this.setOverwrite(channel, target.id, { Connect: false });
+            if (this.memberChannelId(target) === channelId && typeof target.voice?.disconnect === 'function') {
+              await target.voice.disconnect('Blocked from this temporary voice channel').catch(() => {});
+            }
+            return ephem(interaction, `<@${target.id}> is now **blocked** from this channel.`);
+          }
+          if (action === 'unblock') {
+            rec.blocked = (rec.blocked || []).filter((id) => id !== target.id);
+            this.saveRecord(rec);
+            await this.setOverwrite(channel, target.id, { Connect: null });
+            return ephem(interaction, `<@${target.id}> is no longer blocked.`);
+          }
+          // transfer
+          if (this.memberChannelId(target) !== channelId) return ephem(interaction, `<@${target.id}> must be in this channel to receive ownership.`);
+          const oldOwner = rec.ownerId;
+          rec.ownerId = target.id;
+          if (oldOwner !== target.id && !(rec.trusted || []).includes(oldOwner)) rec.trusted = [...(rec.trusted || []), oldOwner];
+          rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
+          this.saveRecord(rec);
+          await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true, Speak: true });
+          return ephem(interaction, `<@${target.id}> is now the channel owner.`);
+        }
+        default:
+          return ephem(interaction, 'Unknown TempVoice action.');
+      }
+    } catch (err) {
+      warn('tempVoice', `modal ${action} on ${channelId} failed`, err);
+      return ephem(interaction, 'Something went wrong while applying that change.');
+    }
+  }
+}
+
+module.exports = { TempVoice, ACTIONS, COLLECTION };

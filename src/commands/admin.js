@@ -1,15 +1,17 @@
 'use strict';
 
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, MessageFlags, SeparatorBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { isTicketStaff } = require('../utils/permissions');
 const { sendWelcome } = require('../welcome/welcome');
 const { LOG_KEYS } = require('../utils/settings');
 const { fail } = require('./helpers');
+const { warn } = require('../utils/errors');
 const { resolveRole } = require('./roleCommands');
 const { buildRulesPayload } = require('../systems/rules');
 const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
+const { ensureTestChannels, removeTestChannels, DEFAULT_COUNT, MAX_COUNT } = require('../systems/testChannels');
 
 const cat = 'Admin';
 const channelFromToken = (guild, token) => {
@@ -49,19 +51,101 @@ const tct = {
   },
 };
 
+// Sends every role panel into the current channel (color, games, picture),
+// optionally the ticket panel too (.panels), and refreshes the TempVoice
+// lobby panel in its own room. Each send replaces that panel's previous
+// message, so re-running never duplicates panels.
+async function sendAllPanels({ app, message }, { includeTickets = false } = {}) {
+  // Panels are stacked under each other with a divider message between
+  // every pair. Dividers from the previous run are deleted first (stored in
+  // the DB), and each panel's own sendPanel replaces its previous message.
+  const oldDividers = app.store.getPath('settings.panelDividers', []) || [];
+  for (const d of oldDividers) {
+    try {
+      const ch = app.client.channels.cache.get(d.channelId) || (await app.client.channels.fetch(d.channelId));
+      await (await ch.messages.fetch(d.messageId)).delete();
+    } catch (_) { /* divider already gone */ }
+  }
+  const jobs = [];
+  if (includeTickets) jobs.push(['Ticket panel', () => app.tickets.sendPanel(message.channel)]);
+  jobs.push(
+    ['Color panel', () => app.reactionRoles.sendPanel(message.channel)],
+    ['Games panel', () => app.gamesPanel.sendPanel(message.channel)],
+    ['Picture panel', () => app.picturePanel.sendPanel(message.channel)],
+  );
+  const failed = [];
+  const dividers = [];
+  for (let idx = 0; idx < jobs.length; idx += 1) {
+    const [label, fn] = jobs[idx];
+    try {
+      await fn();
+    } catch (err) {
+      failed.push(label);
+      warn('panels', `${label} failed`, err);
+    }
+    if (idx < jobs.length - 1) {
+      try {
+        const sent = await message.channel.send({
+          flags: MessageFlags.IsComponentsV2,
+          components: [new SeparatorBuilder().setDivider(true).setSpacing(2)],
+        });
+        dividers.push({ channelId: message.channel.id, messageId: sent.id });
+      } catch (err) {
+        warn('panels', 'divider between panels failed', err);
+      }
+    }
+  }
+  app.store.setPath('settings.panelDividers', dividers);
+  try {
+    await app.tempVoice.ensurePanelChannel();
+  } catch (err) {
+    failed.push('TempVoice lobby');
+    warn('panels', 'TempVoice lobby refresh failed', err);
+  }
+  if (failed.length) return quick(message, `Sent most panels, but failed: ${failed.join(', ')}.`);
+  await success(app, message);
+  return undefined;
+}
+
 const clr = {
   name: 'clr',
   aliases: ['color'],
   category: 'Tickets',
-  description: 'Send the color roles panel in this channel.',
+  description: 'Send the color, games and picture role panels in this channel.',
   usage: 'clr',
+  access: 'admin',
+  cooldown: 'setup',
+  async run(ctx) {
+    await sendAllPanels(ctx);
+  },
+};
+
+const panels = {
+  name: 'panels',
+  aliases: ['allpanels'],
+  category: 'Admin',
+  description: 'Send all panels (ticket, color, games, picture) in this channel and refresh the TempVoice lobby.',
+  usage: 'panels',
+  access: 'admin',
+  cooldown: 'setup',
+  async run(ctx) {
+    await sendAllPanels(ctx, { includeTickets: true });
+  },
+};
+
+const picture = {
+  name: 'p',
+  aliases: ['picture'],
+  category: 'Admin',
+  description: 'Send the Picture role panel in this channel.',
+  usage: 'p',
   access: 'admin',
   cooldown: 'setup',
   async run({ app, message }) {
     try {
-      await app.reactionRoles.sendPanel(message.channel);
+      await app.picturePanel.sendPanel(message.channel);
     } catch (err) {
-      return fail(message, err, 'Color panel');
+      return fail(message, err, 'Picture panel');
     }
     await success(app, message);
   },
@@ -185,6 +269,96 @@ const joinvc = {
   },
 };
 
+const tst = {
+  name: 'tst',
+  category: 'Voice',
+  description: `Create test voice channels tst1..tst${DEFAULT_COUNT} (missing ones only).`,
+  usage: `tst [count up to ${MAX_COUNT}]`,
+  access: 'admin',
+  botPerms: ['ManageChannels'],
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    let count = DEFAULT_COUNT;
+    if (args[0] !== undefined) {
+      count = Number(args[0]);
+      if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) {
+        return quick(message, `Give a count between 1 and ${MAX_COUNT} (default ${DEFAULT_COUNT}).`);
+      }
+    }
+    let r;
+    try {
+      r = await ensureTestChannels(app, message.guild, { count });
+    } catch (err) {
+      return fail(message, err, 'Test channels');
+    }
+    await adminReply(message, {
+      embeds: [resultEmbed(message, `Test voice channels ready: created ${r.created.length}, already existed ${r.existed.length} (tst1..tst${r.count}). Join one and run \`.joinvc\` to try the sound.`, 'tst')],
+    });
+    await success(app, message);
+  },
+};
+
+const tstdel = {
+  name: 'tstdel',
+  aliases: ['tstclear'],
+  category: 'Voice',
+  description: `Delete the test voice channels tst1..tst${DEFAULT_COUNT} (all of them).`,
+  usage: 'tstdel',
+  access: 'admin',
+  botPerms: ['ManageChannels'],
+  cooldown: 'setup',
+  async run({ app, message }) {
+    let r;
+    try {
+      r = await removeTestChannels(message.guild);
+    } catch (err) {
+      return fail(message, err, 'Test channels');
+    }
+    if (!r.deleted.length && !r.failed.length) {
+      return quick(message, 'No test voice channels (`tst*`) found — nothing to delete.');
+    }
+    if (!r.deleted.length) {
+      return quick(
+        message,
+        `Could not delete any of the ${r.failed.length} test channel(s) — check my **Manage Channels** permission.`,
+      );
+    }
+    const note = r.failed.length
+      ? ` ${r.failed.length} could not be deleted (check my **Manage Channels** permission).`
+      : ' Run `.tst` any time to bring them back.';
+    await adminReply(message, {
+      embeds: [resultEmbed(message, `Deleted **${r.deleted.length}** test voice channel(s) (${r.deleted.slice(0, 10).join(', ')}${r.deleted.length > 10 ? ', …' : ''}).${note}`, 'tstdel')],
+    });
+    await success(app, message);
+  },
+};
+
+const tvpanel = {
+  name: 'tvpanel',
+  category: 'Voice',
+  description: 'Post (or refresh) the TempVoice lobby panel in the configured panel channel.',
+  usage: 'tvpanel [hide|show]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const mode = String(args[0] || '').toLowerCase();
+    if (mode && mode !== 'hide' && mode !== 'show') return quick(message, 'Usage: `.tvpanel`, `.tvpanel hide`, or `.tvpanel show`.');
+    if (mode) app.store.setPath('settings.tempVoicePanelHidden', mode === 'hide');
+    let r = null;
+    try {
+      r = await app.tempVoice.ensurePanelChannel();
+    } catch (err) {
+      return fail(message, err, 'TempVoice panel');
+    }
+    if (!r) return quick(message, 'Could not post the panel (check the panel channel + my permissions).');
+    const visibility = app.tempVoice.panelHidden() ? ' The room is currently **hidden** from regular members.' : ' The room is currently **visible** to members.';
+    await adminReply(message, {
+      embeds: [resultEmbed(message, `TempVoice panel ${r.created ? 'posted' : 'refreshed'} in <#${r.channel.id}>.${visibility}`, 'tvpanel')],
+    });
+    await success(app, message);
+  },
+};
+
 const leavevc = {
   name: 'leavevc',
   category: 'Voice',
@@ -242,7 +416,7 @@ const autorole = {
 const welcome = {
   name: 'welcome',
   category: cat,
-  description: 'Welcome settings: on | off | first <#channel> | gif <#channel>.',
+  description: 'Welcome settings: on | off | first/gif <#channel> (the card room).',
   usage: 'welcome <on|off|first #channel|gif #channel>',
   access: 'admin',
   cooldown: 'setup',
@@ -250,7 +424,7 @@ const welcome = {
     const sub = (args[0] || '').toLowerCase();
     if (!sub) {
       const e = new EmbedBuilder().setColor(0x2b2d31).setTitle('Welcome settings').setDescription(
-        `Enabled: **${app.settings.welcomeEnabled}**\nFirst: <#${app.settings.welcomeChannel('firstWelcome')}>\nGIF: <#${app.settings.welcomeChannel('gifWelcome')}>`,
+        `Enabled: **${app.settings.welcomeEnabled}**\nCard room: <#${app.settings.welcomeChannel('firstWelcome')}>`,
       );
       return adminReply(message, { embeds: [e] });
     }
@@ -258,7 +432,8 @@ const welcome = {
     else if (sub === 'first' || sub === 'gif') {
       const ch = channelFromToken(message.guild, args[1]);
       if (!ch) return quick(message, 'Mention a channel.');
-      app.store.setPath(`settings.welcomeChannels.${sub === 'first' ? 'firstWelcome' : 'gifWelcome'}`, ch.id);
+      // 'gif' kept as an alias: both set the single welcome card room.
+      app.store.setPath('settings.welcomeChannels.firstWelcome', ch.id);
     } else return quick(message, 'Usage: welcome <on|off|first #channel|gif #channel>');
     await success(app, message);
   },
@@ -317,4 +492,4 @@ const logs = {
   },
 };
 
-module.exports = [reopen, tct, clr, games, lvl, wlc, joinvc, leavevc, setprefix, autorole, welcome, logs, rules];
+module.exports = [reopen, tct, clr, panels, games, picture, lvl, wlc, joinvc, tst, tstdel, tvpanel, leavevc, setprefix, autorole, welcome, logs, rules];

@@ -30,8 +30,14 @@ async function onMemberAdd(app, member) {
   }
 }
 
-function onVoiceState(app, oldState, newState) {
-  app.levels.handleVoiceState(oldState, newState);
+async function onVoiceState(app, oldState, newState) {
+  // Music workers only do music: no XP voice tracking, no temp rooms.
+  if (!app.isMusicWorker) {
+    app.levels.handleVoiceState(oldState, newState);
+    await app.tempVoice?.handleVoiceState(oldState, newState);
+  }
+  // Music panels follow members into rooms (TempVoice rooms included).
+  await app.music?.onVoiceState(oldState, newState);
 }
 
 async function onThreadCreate(app, thread, newlyCreated) {
@@ -50,6 +56,7 @@ const reactionRemove = (app, reaction, user) => app.reactionRoles.onRemove(react
 const entries = [
   [Events.GuildMemberAdd, logHandlers.guildMemberAdd],
   [Events.GuildMemberAdd, onMemberAdd],
+  [Events.VoiceStateUpdate, logHandlers.voiceStateUpdate],
   [Events.VoiceStateUpdate, onVoiceState],
   [Events.ThreadCreate, onThreadCreate],
   [Events.ChannelDelete, onChannelDelete],

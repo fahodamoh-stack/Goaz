@@ -47,6 +47,9 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     config.rankCard = { ...config.rankCard, width: 500, height: 260 };
   }
   config.tickets = { ...config.tickets, deleteDelaySeconds: 0.01 };
+  // Tests never talk to a real Lavalink server; music tests opt into the
+  // in-memory fake player with app.music.enableFake().
+  config.lavalink = { enabled: false, nodes: [], autoStart: false };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-test-'));
   const dbPath = path.join(dir, 'milan-db.json');
   const store = new Store(dbPath, { debounceMs });
@@ -278,7 +281,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
 
   world.reset = () => { emojiUtil._clear(); moderation._resetRoleDedupe(); moderation._clearBanTimers(); };
   world.reset();
-  world.cleanup = () => { app.voice.stop(); app.tickets.clearTimers(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  world.cleanup = () => { try { app.music?.stop(); } catch (_) { /* best-effort */ } app.voice.stop(); app.tickets.clearTimers(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); };
   world.sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   world.lastSent = (channelId) => [...world.sent].reverse().find((s) => s.channelId === channelId);
   world.sentTo = (channelId) => world.sent.filter((s) => s.channelId === channelId);

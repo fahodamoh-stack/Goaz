@@ -1,0 +1,61 @@
+# Glory Music - Lavalink v4 server configuration.
+# Run with:  java -jar Lavalink.jar   (from this folder, or scripts/start-lavalink.ps1)
+# The password below must match lavalink.nodes[0].auth in ../config.json.
+server:
+  port: 2333
+  address: 127.0.0.1
+  http2:
+    enabled: false
+
+lavalink:
+  plugins:
+    # Official YouTube source plugin (the built-in source is deprecated).
+    # Snapshot build of 7e11ffa (Dec 2026): restores Android VR playback +
+    # cipher fixes that 1.18.2 lacks. Fall back to 1.18.2 + snapshot:false
+    # if this build ever fails to download.
+    - dependency: "dev.lavalink.youtube:youtube-plugin:7e11ffa8e378047f92cf6f61306be769d3bddb80"
+      snapshot: true
+  server:
+    password: "glorymusic2333"
+    sources:
+      youtube: false # replaced by the youtube plugin below
+      bandcamp: true
+      soundcloud: true
+      twitch: true
+      vimeo: true
+      nico: true
+      http: true
+      local: false
+    filters:
+      volume: true
+      equalizer: true
+      karaoke: true
+      timescale: true
+      tremolo: true
+      vibrato: true
+      distortion: true
+      rotation: true
+      channelMix: true
+      lowPass: true
+    # Resume players for 60s if the bot disconnects from Lavalink.
+    resuming:
+      enabled: true
+      timeout: 60
+
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
+    # NB: the TV client is left out on purpose (known issue in 1.18.2);
+    # MUSIC/ANDROID_VR/WEB do not need a Google sign-in from most IPs.
+    clients:
+      - MUSIC
+      - ANDROID_VR
+      - WEB
+      - WEBEMBEDDED
+      - IOS
+      - ANDROID
+    oauth:
+      enabled: false

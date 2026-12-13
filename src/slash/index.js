@@ -1,9 +1,13 @@
 'use strict';
 
 const { ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
-const { isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
+const { hasRole, isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
+const { makeMath } = require('../systems/levelMath');
+const roleImages = require('../systems/roleImages');
+const { ensureLogChannels, LOG_CHANNELS, staffRoleId } = require('../logs/logChannels');
+const backup = require('../systems/backup');
 const autoEmoji = require('../systems/autoEmoji');
 const { listBadWords, addBadWords, removeBadWords, parseWordList } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
@@ -135,7 +139,63 @@ function definitions() {
     .setDescription('Turn a bot system back on')
     .addSubcommand((s) => s.setName('badwords').setDescription('Start deleting messages that contain bad words again'));
 
-  return [vc, add, level, emoji, shop, badwords, bost, off, on, all].map((b) => b.toJSON());
+  // /xp — one number (or a few) controls XP speed and level speed. No options
+  // just shows the current values. Level Managers only (the role
+  // 1561045275643215992 in config is the level-manager role).
+  const xp = new SlashCommandBuilder()
+    .setName('xp')
+    .setDescription('Show or change XP speed settings')
+    .addNumberOption((o) => o.setName('speed').setDescription('Level speed multiplier (1 = normal, 2 = twice as fast)').setMinValue(0.1).setMaxValue(10).setRequired(false))
+    .addIntegerOption((o) => o.setName('text_xp').setDescription('XP per text message').setMinValue(0).setMaxValue(100).setRequired(false))
+    .addIntegerOption((o) => o.setName('voice_xp').setDescription('XP per voice minute').setMinValue(0).setMaxValue(100).setRequired(false))
+    .addIntegerOption((o) => o.setName('cooldown').setDescription('Text XP cooldown in seconds').setMinValue(0).setMaxValue(300).setRequired(false));
+
+  // /lvl — role images shown on the level card. Add/edit/remove need the
+  // level-manager role (1561045275643215992) or Administrator.
+  const lvl = new SlashCommandBuilder()
+    .setName('lvl')
+    .setDescription('Manage the role images shown on level cards')
+    .addSubcommand((s) =>
+      s
+        .setName('add')
+        .setDescription('Add a role image (default fahd.png when no image is given)')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
+        .addAttachmentOption((o) => o.setName('image').setDescription('Image for the role (saved to assets)').setRequired(false))
+        .addStringOption((o) => o.setName('image_url').setDescription('Or an image URL').setRequired(false)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('edit')
+        .setDescription('Change an existing role image')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
+        .addAttachmentOption((o) => o.setName('image').setDescription('New image for the role').setRequired(false))
+        .addStringOption((o) => o.setName('image_url').setDescription('Or an image URL').setRequired(false)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('remove')
+        .setDescription('Remove a role image')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
+    )
+    .addSubcommand((s) => s.setName('list').setDescription('List the role images'));
+
+  // /logs — set up the split log rooms inside the logs category. Only the
+  // log-manager role (1561045275643215992) or the server owner may run it.
+  const logs = new SlashCommandBuilder()
+    .setName('logs')
+    .setDescription('Create/refresh the split log rooms in the logs category')
+    .addChannelOption((o) =>
+      o.setName('category').setDescription('Logs category (defaults to the configured one)').setRequired(false).addChannelTypes(ChannelType.GuildCategory),
+    );
+
+  // /rec — roles & channels backup recovery. Admin roles are never touched.
+  const rec = new SlashCommandBuilder()
+    .setName('rec')
+    .setDescription('Save or restore the roles/channels backup')
+    .addSubcommand((s) => s.setName('save').setDescription('Save a fresh roles + channels snapshot now'))
+    .addSubcommand((s) => s.setName('restore').setDescription('Restore roles (except admin roles) and channels from the latest snapshot'));
+
+  return [vc, add, level, emoji, shop, badwords, bost, off, on, all, xp, lvl, logs, rec].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -191,6 +251,152 @@ const handlers = {
     if (!member) return i.editReply({ content: 'Member not found.' });
     const r = await app.levels.addLevels(i.guild, member, amount);
     return i.editReply({ content: `<@${user.id}> is now level **${r.level}**.`, allowedMentions: { parse: [] } });
+  },
+
+  // /xp [speed] [text_xp] [voice_xp] [cooldown] — show current values, or
+  // change any of them. `speed` is one plain number scaling the whole level
+  // curve (2 = half the messages needed, 0.5 = double).
+  async xp(app, i) {
+    if (!isLevelManager(i.member, app)) return reply(i, DENIED);
+    const numOpt = (name) => {
+      if (typeof i.options.getNumber === 'function') {
+        const v = i.options.getNumber(name);
+        if (v !== null && v !== undefined) return v;
+      }
+      const v = typeof i.options.getInteger === 'function' ? i.options.getInteger(name) : null;
+      return v === undefined ? null : v;
+    };
+    const intOpt = (name) => {
+      const v = numOpt(name);
+      return v === null ? null : Math.floor(v);
+    };
+    const speed = numOpt('speed');
+    const textXp = intOpt('text_xp');
+    const voiceXp = intOpt('voice_xp');
+    const cooldown = intOpt('cooldown');
+
+    const current = app.settings.levelSystem;
+    const show = () =>
+      [
+        `XP speed: **${Number(current.xpSpeed) || 1}x** (level curve multiplier)`,
+        `Text XP per message: **${current.textXpPerMessage}** · cooldown **${current.textCooldownSeconds}s**`,
+        `Voice XP per minute: **${current.voiceXpPerMinute}**`,
+        'Change with `/xp speed:2 text_xp:5 voice_xp:1 cooldown:2`.',
+      ].join('\n');
+
+    if (speed === null && textXp === null && voiceXp === null && cooldown === null) return reply(i, show());
+    if (speed !== null && (!Number.isFinite(speed) || speed <= 0)) return reply(i, 'Speed must be a number above 0.');
+
+    const stored = { ...(app.store.getPath('settings.levelSystem') || {}) };
+    const changes = [];
+    if (speed !== null) { stored.xpSpeed = speed; changes.push(`speed **${speed}x**`); }
+    if (textXp !== null) { stored.textXpPerMessage = textXp; changes.push(`text XP **${textXp}**`); }
+    if (voiceXp !== null) { stored.voiceXpPerMinute = voiceXp; changes.push(`voice XP **${voiceXp}**`); }
+    if (cooldown !== null) { stored.textCooldownSeconds = cooldown; changes.push(`cooldown **${cooldown}s**`); }
+    app.store.setPath('settings.levelSystem', stored);
+    // Rebuild the curve immediately so the new speed applies to everyone now.
+    if (app.levels) app.levels.math = makeMath(app.settings.levelSystem);
+    return reply(i, `Updated ${changes.join(' · ')}.\n${show()}`);
+  },
+
+  // /lvl add|edit|remove|list — role images for the level card. Level
+  // Managers only (config.permissions.coinsManagerRole = 1561045275643215992)
+  // or Administrators; everybody else is denied. Spec section 5: edit is
+  // further restricted to that manager role ITSELF — editing any other
+  // role's image via /lvl edit is blocked (add still works for new roles).
+  async lvl(app, i) {
+    if (!isLevelManager(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub === 'list') {
+      const map = roleImages.roleImageMap(app);
+      const lines = Object.entries(map).map(([roleId, file]) => `<@&${roleId}> — \`${file}\``);
+      const special = Object.entries(roleImages.specialUsers(app)).map(([userId, file]) => `<@${userId}> — \`${file}\``);
+      const embed = new EmbedBuilder()
+        .setColor(0xf0b232)
+        .setTitle('Role images — صور الرتب')
+        .setDescription([...lines, ...special].join('\n').slice(0, 4000) || 'Nothing configured.');
+      return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+    }
+    const role = i.options.getRole('role', true);
+    if (sub === 'remove') {
+      roleImages.removeRoleImage(app, role.id);
+      return reply(i, `Removed the image of <@&${role.id}>.`);
+    }
+    if (sub === 'edit') {
+      const editableRoleId = app.config.permissions?.coinsManagerRole || '1561045275643215992';
+      if (role.id !== editableRoleId) {
+        return reply(i, `Only the <@&${editableRoleId}> role image can be edited. Use /lvl add to assign images to other roles.`);
+      }
+    }
+    const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
+    const imageUrl = typeof i.options.getString === 'function' ? i.options.getString('image_url') : null;
+    if (!attachment && !imageUrl) {
+      if (sub === 'edit') return reply(i, 'Give a new image (attachment or image_url) to change.');
+      const file = roleImages.defaultImage(app);
+      roleImages.setRoleImage(app, role.id, file);
+      return reply(i, `Added <@&${role.id}> with the default image \`${file}\`.`);
+    }
+    await i.deferReply({ flags: EPH });
+    const existed = Boolean(roleImages.imageForRole(app, role.id));
+    let file;
+    try {
+      const source = attachment || { url: imageUrl, name: String(imageUrl).split('/').pop() || '', contentType: '' };
+      file = await roleImages.saveUploadedImage(app, source, role.id);
+    } catch (err) {
+      return i.editReply({ content: err.message || 'I could not save that image.' });
+    }
+    roleImages.setRoleImage(app, role.id, file);
+    return i.editReply({
+      content: `${existed ? 'Updated' : 'Added'} <@&${role.id}> image: \`${file}\`.`,
+      allowedMentions: { parse: [] },
+    });
+  },
+
+  // /logs — create (or reuse) the split log rooms in the logs category and
+  // point every log route at its room. Only the log-manager role
+  // (1561045275643215992) or the server owner.
+  async logs(app, i) {
+    const allowed = i.member?.id === i.guild.ownerId || hasRole(i.member, staffRoleId(app));
+    if (!allowed) return reply(i, DENIED);
+    await i.deferReply({ flags: EPH });
+    const category = typeof i.options.getChannel === 'function' ? i.options.getChannel('category') : null;
+    let r;
+    try {
+      r = await ensureLogChannels(app, i.guild, { categoryId: category?.id || null });
+    } catch (err) {
+      return i.editReply({ content: err.message || 'I could not set up the log rooms.' });
+    }
+    const line = (entry) => `${entry.key}: <#${entry.channel.id}>`;
+    const text = [
+      `Log rooms ready in <#${r.category.id}>:`,
+      ...r.created.map((e) => `Created ${line(e)}`),
+      ...r.existed.map((e) => `Already there ${line(e)}`),
+      `${LOG_CHANNELS.length} log types covered.`,
+    ].join('\n');
+    return i.editReply({ content: text.slice(0, 1900), allowedMentions: { parse: [] } });
+  },
+
+  // /rec save|restore — roles & channels recovery. Log-manager role
+  // (1561045275643215992) or the server owner only; admin roles are excluded
+  // from restore (never edited, recreated or deleted).
+  async rec(app, i) {
+    const allowed = i.member?.id === i.guild.ownerId || hasRole(i.member, staffRoleId(app));
+    if (!allowed) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub === 'save') {
+      const snap = backup.takeSnapshot(app, i.guild);
+      return reply(i, `Snapshot saved: ${snap.roles.length} role(s), ${snap.channels.length} channel(s).`);
+    }
+    const snap = backup.getSnapshot(app, i.guild.id);
+    if (!snap) return reply(i, 'No snapshot yet — run `/rec save` first (snapshots also save automatically on startup and on role/channel changes).');
+    await i.deferReply({ flags: EPH });
+    const r = await backup.restore(app, i.guild, snap);
+    const text = [
+      'Snapshot restored:',
+      `Roles: recreated ${r.roles.recreated}, updated ${r.roles.updated}, deleted ${r.roles.deleted}, admin roles skipped ${r.roles.skippedAdmin}${r.roles.failed ? `, failed ${r.roles.failed}` : ''}.`,
+      `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
+    ].join('\n');
+    return i.editReply({ content: text, allowedMentions: { parse: [] } });
   },
 
   async emoji(app, i) {

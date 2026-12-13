@@ -7,6 +7,9 @@ const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
 const { startDailyStats } = require('../systems/stats');
 const { prime: primeInvites } = require('../systems/invites');
+const roleImages = require('../systems/roleImages');
+const { ensureLogChannels } = require('../logs/logChannels');
+const backup = require('../systems/backup');
 const { warn } = require('../utils/errors');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
@@ -42,9 +45,27 @@ async function execute(app) {
       warn('ready', `${label} failed`, err);
     }
   };
+  // Music-worker mode: skip every other system (no command panels, no
+  // slash registration, no 24/7 voice seat) — Lavalink + music only, so
+  // many worker bots can each own one voice room at a time.
+  if (app.isMusicWorker) {
+    await step('music setup', async () => {
+      await app.music.init();
+      if (guild) await app.music.refreshStoredPanels(guild);
+    });
+    console.log(`[ready] music worker ${app.workerTag || ''} online as ${client.user.tag}`);
+    return true;
+  }
+  // Role-image settings live in the DB collection and load automatically;
+  // first run seeds it from config.json (guarded, never re-seeds duplicates).
+  await step('role images database load', () => {
+    const map = roleImages.loadRoleImages(app);
+    console.log(`[roleImages] loaded ${Object.keys(map).length} role image record(s) from the database`);
+  });
   await step('ticket panel refresh', () => app.tickets.refreshPanel());
   await step('color panel refresh', () => app.reactionRoles.refreshPanel());
   await step('games panel refresh', () => app.gamesPanel.refreshPanel());
+  await step('picture panel refresh', () => app.picturePanel.refreshPanel());
   if (guild) await step('shop panel refresh', () => app.shop.refreshPanel(guild));
 
   if (guild) {
@@ -63,6 +84,24 @@ async function execute(app) {
     app.tickets.restoreExpiryTimers();
     app.levels.seedVoice(client);
     await step('forum catch-up', () => catchUpForumThanks(app));
+    // Split log rooms in the logs category (idempotent: missing ones only).
+    await step('log rooms setup', () => ensureLogChannels(app, guild));
+    // First roles/channels snapshot for /rec (only when none is stored yet,
+    // so a restart never overwrites the last known-good structure).
+    await step('temp voice timers', () => app.tempVoice.restoreTimers());
+    await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
+    // Music: autostart the local Lavalink when needed and refresh any
+    // stored music panels to the current format. Never blocks voice join.
+    await step('music setup', async () => {
+      await app.music.init();
+      await app.music.refreshStoredPanels(guild);
+    });
+    await step('backup snapshot', () => {
+      if (!backup.getSnapshot(app, guild.id)) {
+        backup.takeSnapshot(app, guild);
+        console.log('[backup] initial roles/channels snapshot saved');
+      }
+    });
     startDailyStats(app);
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
@@ -71,7 +110,13 @@ async function execute(app) {
 
   app.voice.seedDefault();
   const target = app.settings.voiceChannel;
-  if (target) await step('voice join', () => app.voice.join(target));
+  console.log(`[voice] startup target=${target || 'none'}`);
+  if (target) {
+    await step('voice join', async () => {
+      const joined = await app.voice.join(target);
+      console.log(`[voice] startup join result=${joined}`);
+    });
+  }
   app.voice.startWatchdog();
 
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);

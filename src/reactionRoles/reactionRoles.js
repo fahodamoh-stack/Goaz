@@ -108,7 +108,7 @@ class ReactionRoles {
         // An old plain-text panel cannot always be converted to Components V2:
         // keep it alive with the classic text lines and its reactions instead.
         const content = await this.panelContent(channel.guild);
-        if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [] } });
+        if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [], roles: this.roleIds() } });
         for (const emojiId of Object.values(this.map)) {
           const has = message.reactions?.cache?.some?.((r) => r.emoji.id === emojiId && r.me);
           if (!has) {

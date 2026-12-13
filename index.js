@@ -32,6 +32,7 @@ async function shutdown(app, client, reason = 'shutdown') {
   try {
     app.levels.flushVoice();
     app.tickets.clearTimers();
+    try { app.music?.stop(); } catch (_) { /* music shutdown is best-effort */ }
     app.voice.stop();
     for (const t of app.timers) clearInterval(t);
     app.store.flush();
@@ -51,13 +52,17 @@ async function main() {
     console.error(`[main] config.json is invalid:\n - ${problems.join('\n - ')}`);
     process.exit(1);
   }
-  const token = String(process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
   if (!isValidToken(token)) {
     console.error('[main] DISCORD_TOKEN is missing or malformed. Put it in .env (see .env.example).');
     process.exit(1);
   }
 
-  const store = new Store(path.join(ROOT, 'data', 'milan-db.json'));
+  const store = new Store(
+    process.env.GLORY_DATA_FILE
+      ? path.resolve(ROOT, process.env.GLORY_DATA_FILE)
+      : path.join(ROOT, 'data', 'milan-db.json'),
+  );
   const client = createClient();
   const app = createApp({ client, config, store, rootDir: ROOT });
   app.assets.registerFonts();

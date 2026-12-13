@@ -73,12 +73,13 @@ async function fetchChannel(app, id) {
   }
 }
 
-// ONE welcome message only: a Components V2 card in the gifWelcome room
-// (config channels.gifWelcome) — the old sticker + text pair in the plain
-// firstWelcome room was removed for good (the owner's call).
+// ONE welcome message only: a Components V2 card in the chat/firstWelcome
+// room (config channels.firstWelcome = 1560996836808855593 — the owner's
+// latest call; the old gifWelcome room no longer receives cards).
 //
 // Card layout (top to bottom):
-//   Section  : "Welcome @Member to GLORY!" + rules line + talk-here line +
+//   Section  : the stylized "⌗ ωᥱℓᥴ𐐫꧑ᥱ !" header first, then
+//              "Welcome @Member to GLORY!" + rules line + talk-here line +
 //              member count (+ invite credit), with the member's avatar as the
 //              thumbnail accessory on the RIGHT side of that text.
 //   Separator: a divider between the text block and the artwork.
@@ -95,7 +96,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     app.store.setPath(key, Date.now());
   }
 
-  const room = await fetchChannel(app, app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome);
+  const room = await fetchChannel(app, app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat);
   if (!room) return { skipped: true, card: false };
 
   let gifBuffer = null;
@@ -114,6 +115,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   const rulesId = app.config.channels.rules || '1539365749418762311';
   const chatId = app.config.channels.chat || '1560996836808855593';
   const lines = [
+    '## ⌗ ωᥱℓᥴ𐐫꧑ᥱ ! 🌈',
     `## Welcome ${mention} to GLORY!`,
     `### pls read the <#${rulesId}>`,
     `### talk with ppl here <#${chatId}>`,

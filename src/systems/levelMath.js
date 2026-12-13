@@ -1,12 +1,21 @@
 'use strict';
 
 // Pure level math. Source of truth is the message counter; level is derived from messages.
+// ls.xpSpeed (default 1, set with /xp) scales the whole curve: 2 = levels twice
+// as fast (half the messages), 0.5 = twice as slow. Clamped to a sane range.
+function xpSpeedOf(ls) {
+  const raw = Number(ls?.xpSpeed);
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  return Math.min(10, Math.max(0.1, raw));
+}
+
 function makeMath(ls) {
   const milestones = [...ls.milestones].sort((a, b) => a[0] - b[0]);
   const maxLevel = ls.maxLevel || milestones[milestones.length - 1][0];
   const last = milestones[milestones.length - 1];
+  const speed = xpSpeedOf(ls);
 
-  function requiredMessages(level) {
+  function baseRequired(level) {
     const lv = Math.floor(Number(level));
     if (!Number.isFinite(lv) || lv <= 0) return 0;
     if (lv >= last[0]) return last[1];
@@ -16,6 +25,12 @@ function makeMath(ls) {
       if (lv >= l1 && lv <= l2) return Math.round(m1 + ((m2 - m1) * (lv - l1)) / (l2 - l1));
     }
     return milestones[0][1];
+  }
+
+  function requiredMessages(level) {
+    const lv = Math.floor(Number(level));
+    if (!Number.isFinite(lv) || lv <= 0) return 0;
+    return Math.max(1, Math.round(baseRequired(lv) / speed));
   }
 
   function levelFromMessages(messages) {
@@ -68,7 +83,7 @@ function makeMath(ls) {
     return best;
   }
 
-  return { requiredMessages, levelFromMessages, progress, statusTier, rewardCoins, barBand, levelRoleFor, maxLevel };
+  return { requiredMessages, levelFromMessages, progress, statusTier, rewardCoins, barBand, levelRoleFor, maxLevel, xpSpeed: speed };
 }
 
-module.exports = { makeMath };
+module.exports = { makeMath, xpSpeedOf };

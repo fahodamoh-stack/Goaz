@@ -15,6 +15,7 @@ const {
 } = require('discord.js');
 const { createCanvas, roundRectPath, drawCircleImage, drawCover, loadImage, placeholderAvatar, loadAvatar, renderGif, hexToRgb, fitText } = require('../utils/draw');
 const { warn } = require('../utils/errors');
+const roleImages = require('./roleImages');
 
 const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
 const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
@@ -104,10 +105,11 @@ async function renderRankCard(app, member) {
 
   const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
   const avatar = await loadAvatar(app, member, 256, member.displayName);
-  const guildIcon = await loadGuildIcon(app, member.guild);
-  const iconImg = guildIcon || placeholderAvatar(128, member.guild?.name || 'Server');
   const sparkleImg = await loadEmojiImage(app, app.config.emojis?.sparkleHearts);
-  const boosterImg = await loadEmojiImage(app, app.config.emojis?.booster);
+  // Special image: the member's highest mapped role (or the special-person
+  // image) shown inside the banner. Null when the role has no picture.
+  const rolePick = await roleImages.loadRoleImage(app, member).catch(() => null);
+  const roleImg = rolePick?.image || null;
   const name = member.displayName || member.user?.username || 'Member';
   const username = member.user?.username || name;
 
@@ -144,16 +146,17 @@ async function renderRankCard(app, member) {
     ctx.fillRect(-pan, 0, B.w, B.h);
     ctx.restore();
 
-    // Tiny "GIF" tag in the banner's top-left corner.
-    ctx.font = fontOf(20, 'GIF');
-    const gifW = ctx.measureText('GIF').width + 22;
+    // White name tag in the banner's top-left corner (member name, Glory font).
+    ctx.font = fontOf(20, name);
+    const tagText = fitText(ctx, name, 360);
+    const gifW = ctx.measureText(tagText).width + 22;
     roundRectPath(ctx, B.x + 14, B.y + 14, gifW, 30, 8);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fill();
     ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.fillStyle = '#1e1f22';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('GIF', B.x + 14 + gifW / 2, B.y + 36);
+    ctx.fillText(tagText, B.x + 14 + gifW / 2, B.y + 36);
     ctx.textAlign = 'left';
 
     // Member avatar inside the banner (left), bouncing with the wave, colored ring.
@@ -164,13 +167,22 @@ async function renderRankCard(app, member) {
     ctx.fill();
     drawCircleImage(ctx, avatar, L.avatar.cx, avCy, L.avatar.d);
 
-    // Server icon inside the banner (top right) with colored ring.
-    ctx.beginPath();
-    ctx.arc(L.serverIcon.cx, L.serverIcon.cy, L.serverIcon.d / 2 + 5, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    drawCircleImage(ctx, iconImg, L.serverIcon.cx, L.serverIcon.cy, L.serverIcon.d);
-    if (boosterImg) ctx.drawImage(boosterImg, width - 196, 60, 52, 52);
+    // Highest-role image (or the special-person image) inside the banner.
+    if (roleImg) {
+      const rx = width - 330;
+      const ry = 104;
+      const rw = 184;
+      const rh = 104;
+      ctx.save();
+      roundRectPath(ctx, rx, ry, rw, rh, 14);
+      ctx.clip();
+      drawCover(ctx, roleImg, rw, rh);
+      ctx.restore();
+      roundRectPath(ctx, rx, ry, rw, rh, 14);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
 
     // Label left, value in a dark pill on the right.
     const pill = (text, cy, valueColor = '#ffffff') => {
@@ -218,8 +230,8 @@ async function renderRankCard(app, member) {
     ctx.fillStyle = '#b5bac1';
     ctx.font = fontOf(22, 'to level');
     const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} to level ${prog.level + 1} · ${prog.pct}%`;
+      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
     ctx.fillText(caption, L.left, L.smallTextY);
 
     // Rewards you earned: lifetime level coins + current level role in its own color.
@@ -260,11 +272,12 @@ async function renderRankCard(app, member) {
     layout: L,
     colorRgb: hexToRgb(color),
     earnedCoins,
+    roleImage: rolePick ? { file: rolePick.file, roleId: rolePick.roleId, special: rolePick.special } : null,
   };
 }
 
 // Banner-only animated GIF for the Components V2 rank message: our artwork with the
-// member avatar bouncing inside it (plus server icon and booster emoji), GIF tag on top.
+// member avatar bouncing inside it, GIF tag on top.
 async function renderBannerGif(app, member) {
   const width = Number(app.config.rankCard.width) || 1000;
   const height = 280;
@@ -277,12 +290,8 @@ async function renderBannerGif(app, member) {
   const color = tier.color;
   const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
   const avatar = await loadAvatar(app, member, 256, member.displayName);
-  const guildIcon = await loadGuildIcon(app, member.guild);
-  const iconImg = guildIcon || placeholderAvatar(128, member.guild?.name || 'Server');
-  const boosterImg = await loadEmojiImage(app, app.config.emojis?.booster);
   const fontOf = (size, text, weight = '') => app.assets.font(size, text, weight);
   const A = { cx: 150, cy: 150, d: 150 };
-  const S = { cx: width - 84, cy: 84, d: 76 };
 
   const buffer = await renderGif({ width, height, frames, delay, quality: 10 }, (ctx, i) => {
     const wave = Math.sin((i / frames) * Math.PI * 2);
@@ -303,15 +312,17 @@ async function renderBannerGif(app, member) {
     ctx.fillRect(-pan + 24, 0, width, height);
     ctx.restore();
 
-    ctx.font = fontOf(20, 'GIF');
-    const gifW = ctx.measureText('GIF').width + 22;
+    // White name tag in the banner's top-left corner (member name, Glory font).
+    ctx.font = fontOf(20, member.displayName || member.user?.username || 'Member');
+    const tagText = fitText(ctx, member.displayName || member.user?.username || 'Member', 360);
+    const gifW = ctx.measureText(tagText).width + 22;
     roundRectPath(ctx, 14, 14, gifW, 30, 8);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fill();
     ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.fillStyle = '#1e1f22';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('GIF', 14 + gifW / 2, 36);
+    ctx.fillText(tagText, 14 + gifW / 2, 36);
     ctx.textAlign = 'left';
 
     const avCy = A.cy + bounce;
@@ -321,12 +332,6 @@ async function renderBannerGif(app, member) {
     ctx.fill();
     drawCircleImage(ctx, avatar, A.cx, avCy, A.d);
 
-    ctx.beginPath();
-    ctx.arc(S.cx, S.cy, S.d / 2 + 5, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    drawCircleImage(ctx, iconImg, S.cx, S.cy, S.d);
-    if (boosterImg) ctx.drawImage(boosterImg, width - 196, 60, 52, 52);
   });
   return { buffer, progress: prog, tier };
 }
@@ -352,15 +357,34 @@ async function buildRankMessage(app, member) {
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
       .setButtonAccessory(accessory);
     const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} to level ${prog.level + 1} · ${prog.pct}%`;
+      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
     const container = new ContainerBuilder()
       .setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
-      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://rank-banner.gif')))
+      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://rank-banner.gif')));
+
+    // Highest-role image under the banner (special-person image wins). Skipped
+    // silently when the picked file is missing or not a valid image.
+    const files = [new AttachmentBuilder(banner.buffer, { name: 'rank-banner.gif' })];
+    const pick = roleImages.pickRoleImage(app, member);
+    if (pick) {
+      const data = app.assets.readImage(pick.file);
+      if (data) {
+        const ext = (pick.file.split('.').pop() || 'png').toLowerCase();
+        const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
+        files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
+        container
+          .addSeparatorComponents(sep())
+          .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
+      }
+    }
+
+    container
       .addSeparatorComponents(sep())
       .addSectionComponents(row(`**Name**\n<@${member.id}>`, pillButton('rank:noop:name', username, app.config.emojis?.member)))
       .addSeparatorComponents(sep())
-      .addSectionComponents(row('**Level**', pillButton('rank:noop:level', `📊 ${prog.level}`)))
+      // Plain normal number in the level pill (owner asked: just the number).
+      .addSectionComponents(row('**Level**', pillButton('rank:noop:level', `${prog.level}`)))
       .addSeparatorComponents(sep())
       .addSectionComponents(row('**Tier**', pillButton('rank:noop:tier', `○ ${tier.name}`)))
       .addSeparatorComponents(sep())
@@ -368,7 +392,7 @@ async function buildRankMessage(app, member) {
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
-      files: [new AttachmentBuilder(banner.buffer, { name: 'rank-banner.gif' })],
+      files,
       allowedMentions: { users: [member.id] },
       card: banner,
     };

@@ -34,10 +34,10 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'games', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'leavevc', 'rules', 'bost', 'top', 'i'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'panels', 'games', 'p', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
-  const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], lvl: ['lv2'], joinvc: ['join'] };
+  const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], panels: ['allpanels'], p: ['picture'], lvl: ['lv2'], joinvc: ['join'] };
   for (const [name, list] of Object.entries(aliases)) {
     for (const a of list) eq(r.get(a).name, name);
     eq(r.get(name).aliases, list, `aliases of ${name} are exactly the known ones`);
@@ -68,7 +68,7 @@ test('help: single categorized embed like the reference, details by name', async
   assert(sent.embeds[0].data.description.includes('**Moderation**'));
   assert(!sent.components, 'no pagination buttons on the single embed');
   eq(m.reactionsAdded.length, 1);
-  assert(m.reactionsAdded[0].includes('1570678793545322609'), 'success emoji');
+  assert(m.reactionsAdded[0].includes('1580923175489896448'), 'success emoji');
 
   await cmd(w, w.user, '.help ban');
   const detail = w.lastSent(w.chat.id).payload.embeds[0].data;
@@ -370,7 +370,7 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   await cmd(w, w.admin, '!welcome off');
   eq(w.app.settings.welcomeEnabled, false);
   await cmd(w, w.admin, `!welcome gif <#${w.chat.id}>`);
-  eq(w.app.settings.welcomeChannel('gifWelcome'), w.chat.id);
+  eq(w.app.settings.welcomeChannel('firstWelcome'), w.chat.id);
   await cmd(w, w.admin, `!logs serverLogs <#${w.chat.id}>`);
   eq(w.app.settings.logChannel('serverLogs'), w.chat.id);
   await cmd(w, w.admin, '!logs serverLogs reset');
@@ -384,16 +384,20 @@ test('welcome: .wlc sends ONE card to the welcome room; join runs autorole + the
   const w = await newWorld();
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
-  // The old sticker + text pair in the plain room is gone for good.
-  eq(w.sentTo(w.config.channels.firstWelcome).length, 0, 'the plain welcome room gets nothing any more');
-  const gif = w.sentTo(w.config.channels.gifWelcome);
-  eq(gif.length, 1, 'one big welcome card in the welcome room');
+  // The single card now lives in the chat/firstWelcome room (owner's latest
+  // call); the old gifWelcome room gets nothing any more.
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 0, 'the old gif welcome room gets nothing any more');
+  const gif = w.sentTo(w.config.channels.firstWelcome);
+  eq(gif.length, 1, 'one big welcome card in the chat room');
   const card = gif[0].payload;
   assert(card.files.length === 1);
   assert(card.files[0].name === 'welcome.gif', 'the card carries the gif');
   assert(card.flags & 32768, 'the welcome is a Components V2 card');
   assert(!card.content && (!card.embeds || !card.embeds.length), 'no classic content or embed');
   const cardJson = JSON.stringify(card.components[0].toJSON());
+  assert(cardJson.includes('ωᥱℓᥴ𐐫꧑ᥱ'), 'the stylized header leads the card');
+  assert(cardJson.includes('🌈'), 'the rainbow emoji follows the stylized header');
+  assert(cardJson.indexOf('ωᥱℓᥴ𐐫꧑ᥱ') < cardJson.indexOf('Welcome'), 'the rest of the card comes after the stylized header');
   assert(cardJson.includes('Welcome') && cardJson.includes(`<@${w.admin.id}>`), 'header greets the member');
   assert(cardJson.includes('GLORY'), 'the header says GLORY (never Alpha)');
   assert(cardJson.includes(`https://cdn.test/avatar.png`), "the member's avatar sits on the right of the text");
@@ -410,13 +414,13 @@ test('welcome: .wlc sends ONE card to the welcome room; join runs autorole + the
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
-  eq(w.sentTo(w.config.channels.firstWelcome).length, 0, 'a join never posts in the plain room any more');
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'a join adds exactly one more card');
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 0, 'a join never posts in the old gif room any more');
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'a join adds exactly one more card');
   // Same member leaving/rejoining inside the minute: no second welcome.
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(400);
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin within a minute is not welcomed again');
-  assert(w.sentTo(w.config.channels.logs).length >= 1, 'join log');
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
+  assert(w.sentTo(w.config.channels.memberLogs).length >= 1, 'join log');
   w.cleanup();
 });
 
@@ -434,13 +438,13 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   await w.sleep(1500);
   eq(countFor(w.app, inviter.id), 1, 'the join is credited to the inviter');
   eq(countFor(w.app, w.user.id), 0, 'nobody else gets a count');
-  const gif = w.sentTo(w.config.channels.gifWelcome);
+  const gif = w.sentTo(w.config.channels.firstWelcome);
   const inviteCard = gif[gif.length - 1].payload;
   const inviteJson = JSON.stringify(inviteCard.components[0].toJSON());
   assert(inviteJson.includes(`invite by <@${inviter.id}>`), 'welcome shows invite by with a real mention');
   assert(inviteCard.allowedMentions.users.includes(inviter.id), 'the inviter is pinged');
-  const plainRoom = w.sentTo(w.config.channels.firstWelcome);
-  eq(plainRoom.length, 0, 'the plain welcome room stays empty — one card only');
+  const plainRoom = w.sentTo(w.config.channels.gifWelcome);
+  eq(plainRoom.length, 0, 'the old gif welcome room stays empty — one card only');
   assert(!JSON.stringify(gif[gif.length - 1].payload.components[0].toJSON()).includes('undefined'), 'the card never leaks undefined');
 
   // .i works only inside the rank room.
@@ -1077,10 +1081,13 @@ test('panels: .tct and .clr send + save; startup refreshes only and never duplic
   await cmd(w, w.admin, '.tct', { channel: chan2 });
   assert(panel.message.deleted, 'previous ticket panel removed');
   await cmd(w, w.admin, '.clr');
-  const colors = w.lastSent(w.chat.id);
+  const colors = w.sent.find((s) => s.message.id === w.store.getPath('colorsPanel.messageId'));
+  assert(colors, '.clr also sent the games and picture panels after the colors');
+  eq(w.store.getPath('gamesPanel.channelId'), w.chat.id, '.clr sent the games panel here too');
+  eq(w.store.getPath('picturePanel.channelId'), w.chat.id, '.clr sent the picture panel here too');
   eq(w.store.getPath('colorsPanel.messageId'), colors.message.id);
   eq(colors.payload.components.length, 6, 'V2 color panel: header + five rows');
-  assert(colors.payload.allowedMentions.roles?.length === undefined && colors.payload.allowedMentions.parse.length === 0, 'the color panel never pings its roles');
+  assert(colors.payload.allowedMentions.roles.length === 5 && colors.payload.allowedMentions.parse.length === 0, 'the color panel mentions its roles (old style)');
   await cmd(w, w.admin, '.color', { channel: chan2 });
   assert(colors.message.deleted, 'previous color panel removed');
   await cmd(w, w.user, '.tct');
@@ -1107,7 +1114,8 @@ test('reaction roles: one color per member, independent role ops, ignores bots/o
   const chan2 = w.makeChannel('600000000000000002', { name: 'moved' });
   await cmd(w, w.admin, '.clr');
   await cmd(w, w.admin, '.clr', { channel: chan2 });
-  const panel = w.lastSent(chan2.id).message;
+  const panel = w.sent.find((s) => s.message.id === w.store.getPath('colorsPanel.messageId'))?.message;
+  assert(panel, 'color panel is the saved message in the new channel');
   const [r1, r2, r3, r4] = Object.keys(w.config.reactionRoles);
   const emoji = (role) => w.config.reactionRoles[role];
   const react = (role, user) => ({ emoji: { id: emoji(role) }, message: panel, partial: false, user });
@@ -1147,10 +1155,11 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   eq(w.store.getPath('gamesPanel.channelId'), w.chat.id);
   eq(panel.payload.components.length, 1, 'one container holds the whole games panel');
   const gameJson = panel.payload.components[0].toJSON();
-  eq(gameJson.components.length, 3, 'header text + roles line + pill row');
-  eq(gameJson.components[2].components.length, 3, 'all three count pills sit in a single row');
+  eq(gameJson.components.length, 4, 'header text + roles line + separator + pill row');
+  eq(gameJson.components[2].type, 14, 'a separator sits between the roles line and the pills');
+  eq(gameJson.components[3].components.length, 3, 'all three count pills sit in a single row');
   eq(gameJson.components[1].content.includes('1563602392958898236'), true, 'roles are listed on one line');
-  eq(panel.payload.allowedMentions.roles?.length ?? 0, 0, 'the games panel never pings its roles');
+  eq(panel.payload.allowedMentions.roles.length, 3, 'the games panel mentions its roles (old style)');
   eq(w.app.gamesPanel.entries.length, 3, 'seeded from config once');
 
   // list / add / remove / emoji edits (all admin-only).
@@ -1177,7 +1186,7 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   await act(w, i);
   assert(w.user.roles.cache.has(gameRole), 'button grants the game role');
   eq(i.responses[0].type, 'update', 'panel re-rendered');
-  eq(i.responses[0].components[0].toJSON().components[2].components[0].label, '1', 'count pill bumped to 1');
+  eq(i.responses[0].components[0].toJSON().components[3].components[0].label, '1', 'count pill bumped to 1');
   assert(i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')), 'ephemeral confirmation');
   // Game roles are independent — a second one does not drop the first.
   const gameRole2 = w.app.gamesPanel.entries[1].roleId;
@@ -1245,10 +1254,64 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
   w.cleanup();
 });
 
+test('.tst creates tst1..tst20 voice test channels, skips existing ones, admin only', async () => {
+  const w = await newWorld();
+  const tstVoice = () => [...w.guild.channels.cache.values()].filter((ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2));
+  w.makeChannel('160000000000000001', { name: 'tst1', voice: true }); // already there
+  await cmd(w, w.user, '.tst');
+  eq(lastText(w), "You don't have permission!");
+  eq(tstVoice().length, 1, 'non-admins cannot create test channels');
+  const voiceCat = w.makeChannel('1600000000000000099', { name: 'voice-cat' });
+  voiceCat.type = 4;
+  w.config.channels.tempVoicePanel = voiceCat.id;
+  await cmd(w, w.admin, '.tst');
+  eq(tstVoice().length, 20, 'tst1..tst20 all exist after one run');
+  eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 19, 'only the 19 missing voice channels were created');
+  assert((w.created || []).filter((ch) => ch.createOpts?.type === 2).every((ch) => ch.createOpts.parent === voiceCat.id), 'test rooms are created inside the panel category');
+  assert(lastText(w).includes('created 19'), 'reply reports how many were created');
+  await cmd(w, w.admin, '.tst');
+  eq(tstVoice().length, 20, 'a second run creates no duplicates');
+  await cmd(w, w.admin, '.tst 99');
+  assert(/between 1 and 50/.test(lastText(w)), 'count is capped');
+  w.cleanup();
+});
+
+test('.tstdel deletes the tst voice channels, admin only, and never touches other rooms', async () => {
+  const w = await newWorld();
+  const tstVoice = () => [...w.guild.channels.cache.values()].filter((ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2));
+  const voiceCat = w.makeChannel('1600000000000000097', { name: 'voice-cat' });
+  voiceCat.type = 4;
+  w.config.channels.tempVoicePanel = voiceCat.id;
+  await cmd(w, w.admin, '.tst 5');
+  eq(tstVoice().length, 5, 'five test rooms created');
+  // Rooms that only look similar are left alone: wrong separator and a
+  // text room that happens to be called tst1.
+  const decoy = w.makeChannel('1600000000000000096', { name: 'tst-party', voice: true });
+  const textOne = w.makeChannel('1600000000000000095', { name: 'tst1' });
+
+  await cmd(w, w.user, '.tstdel');
+  eq(lastText(w), "You don't have permission!");
+  eq(tstVoice().length, 5, 'non-admins cannot delete test channels');
+
+  await cmd(w, w.admin, '.tstdel');
+  eq(tstVoice().length, 0, 'every test voice room is gone');
+  assert(!(w.channelsDeleted || []).includes(decoy.id), 'a room merely named tst-party survives');
+  assert((w.channelsDeleted || []).length === 5, 'exactly the five tst rooms were deleted');
+  assert(lastText(w).includes('Deleted **5**'), 'reply reports how many were removed');
+  assert(w.lastSent(w.chat.id).payload.embeds[0].data.title.includes('Mission completed'), 'a successful delete gets the gold embed');
+  assert(w.guild.channels.cache.has(textOne.id), 'the text room called tst1 is never deleted');
+
+  await cmd(w, w.admin, '.tstdel');
+  assert(/No test voice channels/.test(lastText(w)), 'running it again is a friendly no-op');
+  w.cleanup();
+});
+
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all']);
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec']);
+  eq(defs[10].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
+  eq(defs[11].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
   eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
   eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
@@ -1352,6 +1415,625 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   w.cleanup();
 });
 
+test('/xp controls XP+level speed, /lvl manages role images (level managers only), raw IDs get mention replies', async () => {
+  const w = await newWorld();
+  const slash = async (name, member, options) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  const lm = w.makeMember('100000000000000041', { name: 'LvlMgr', roleIds: [w.config.roles.levelManager] });
+  // /xp: regular members are denied; level managers (1561045275643215992) set values.
+  let i = await slash('xp', w.user, { speed: 2 });
+  eq(i.last().content, "You don't have permission!");
+  eq(w.store.getPath('settings.levelSystem.xpSpeed'), undefined, 'denied /xp changes nothing');
+  i = await slash('xp', lm, {});
+  assert(i.last().content.includes('XP speed: **1x**'), 'no options shows current values');
+  i = await slash('xp', lm, { speed: 2, text_xp: 5 });
+  assert(i.last().content.includes('speed **2x**'), 'update is confirmed');
+  eq(w.store.getPath('settings.levelSystem.xpSpeed'), 2);
+  eq(w.store.getPath('settings.levelSystem.textXpPerMessage'), 5);
+  eq(w.app.levels.math.requiredMessages(1), 50, 'the rebuilt curve applies the new speed immediately');
+
+  // /lvl: add with the default image, edit with an upload, remove, list.
+  const plain = w.guild.roles.cache.get('700000000000000004');
+  i = await slash('lvl', w.user, { sub: 'add', role: plain });
+  eq(i.last().content, "You don't have permission!");
+  i = await slash('lvl', lm, { sub: 'add', role: plain });
+  assert(i.last().content.includes('fahd.png'), 'new role gets the default image');
+  eq(w.store.getPath(`roleImages.${plain.id}.file`), 'fahd.png', 'the record persists in the roleImages DB collection');
+  eq(w.store.getPath(`roleImages.${plain.id}.path`), 'assets/fahd.png', 'the record stores the image path too');
+  // Spec section 5: /lvl edit may ONLY change the manager role's own image
+  // (1561045275643215992); editing any other role is blocked.
+  i = await slash('lvl', lm, { sub: 'edit', role: plain, image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' } });
+  assert(i.last().content.includes('Only the'), 'edit on a non-manager role is blocked');
+  eq(w.store.getPath(`roleImages.${plain.id}.path`), 'assets/fahd.png', 'blocked edit leaves the record untouched');
+  const managerRole = w.guild.roles.cache.get(w.config.roles.levelManager);
+  const uploaded = `assets/role-images/${managerRole.id}.png`;
+  try {
+    i = await slash('lvl', lm, { sub: 'edit', role: managerRole, image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' } });
+    assert(i.last().content.includes(`role-images/${managerRole.id}.png`), 'edit on the manager role saves and links the upload');
+    assert(fs.existsSync(uploaded), 'uploaded image file was written to assets/role-images');
+    eq(w.store.getPath(`roleImages.${managerRole.id}.path`), `assets/role-images/${managerRole.id}.png`, 'edit updated the manager role record');
+  } finally {
+    fs.rmSync(uploaded, { force: true });
+    try { fs.rmdirSync('assets/role-images'); } catch (_) { /* not empty or already gone */ }
+  }
+  i = await slash('lvl', lm, { sub: 'remove', role: plain });
+  eq(w.store.getPath(`roleImages.${plain.id}`), undefined, 'remove deletes the DB record');
+  i = await slash('lvl', lm, { sub: 'list' });
+  assert(i.last().embeds[0].data.description.includes('admins.png'), 'list shows the configured role images');
+
+  // Raw IDs in chat: the bot replies with real mentions for role/room/category.
+  w.makeChannel('1581564564628185159', { name: 'logs-category' });
+  const rawRoom = w.ch('tempVoiceCreator').id;
+  const m = await cmd(w, w.user, `الروم دي ${rawRoom} والرول دي 1566541164138594324 والكاتيجوري دي 1581564564628185159`);
+  const sent = w.lastSent(w.chat.id);
+  assert(sent.payload.content.includes('<@&1566541164138594324>'), 'raw role ID becomes a role mention');
+  assert(sent.payload.content.includes(`<#${rawRoom}>`), 'raw room ID becomes a channel mention');
+  assert(sent.payload.content.includes('<#1581564564628185159>'), 'raw category ID becomes a channel mention');
+  eq(sent.payload.reply.messageReference, m.id, 'the bot reply quotes the original message');
+  eq(sent.payload.allowedMentions.roles, undefined, 'role mention never pings (parse stays empty)');
+  // Command messages and already-mentioned IDs do not trigger another reply.
+  const before = w.sentTo(w.chat.id).length;
+  await cmd(w, w.mod, `.رول <@${w.user2.id}> 1566541164138594324`);
+  eq(w.sentTo(w.chat.id).length, before + 1, 'only the command result embed was sent, no ID reply');
+  w.cleanup();
+});
+
+test('/logs creates split log rooms in the category (log-manager role only); voice + Administrator protection logs route there', async () => {
+  const w = await newWorld();
+  w.register();
+  const { handlers } = require('../src/logs/events');
+  const { LOG_CHANNELS } = require('../src/logs/logChannels');
+  const category = w.makeChannel('1581564564628185159', { name: 'logs-category' });
+  category.type = 4; // GuildCategory (the mock helper only makes text/voice)
+  const slash = async (name, member, options) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  const roomsInCategory = () => [...w.guild.channels.cache.values()].filter((ch) => ch.parentId === category.id);
+  let i = await slash('logs', w.user, { category });
+  eq(i.last().content, "You don't have permission!");
+  eq(roomsInCategory().length, 0, 'only the log-manager role may set up logs');
+
+  const logMgr = w.makeMember('100000000000000070', { name: 'LogMgr', roleIds: [w.config.permissions.staffManagerRole] });
+  i = await slash('logs', logMgr, { category });
+  assert(i.last().content.includes('Created'), 'setup reports the created rooms');
+  eq(roomsInCategory().length, LOG_CHANNELS.length, 'one room per log type');
+  for (const def of LOG_CHANNELS) {
+    const room = roomsInCategory().find((ch) => ch.name === def.name);
+    assert(room, `room ${def.name} created`);
+    eq(w.app.settings.logChannel(def.key), room.id, `${def.key} route points at its room`);
+  }
+  const voiceRoom = roomsInCategory().find((ch) => ch.name === 'voice-log');
+  const protectionRoom = roomsInCategory().find((ch) => ch.name === 'protection-log');
+  const deletedRoom = roomsInCategory().find((ch) => ch.name === 'message-delete-log');
+
+  i = await slash('logs', logMgr, { category });
+  assert(i.last().content.includes('Already there'), 'second run reuses the rooms');
+  eq(roomsInCategory().length, LOG_CHANNELS.length, 'no duplicated rooms');
+
+  // Logs now land in the split rooms.
+  const secret = w.say(w.user, w.chat, 'secret text');
+  await handlers.messageDelete(w.app, secret);
+  eq(w.lastSent(deletedRoom.id).payload.embeds[0].data.title, 'Message Deleted');
+  await handlers.voiceStateUpdate(w.app, { guild: w.guild, member: w.user, channelId: w.chat.id }, { guild: w.guild, member: w.user, channelId: w.voiceChannel.id });
+  eq(w.lastSent(voiceRoom.id).payload.embeds[0].data.title, 'Voice Moved');
+
+  // Administrator protection: granting the bit is logged + reverted.
+  let revertedTo = null;
+  const oldRole = { id: '700000000000000004', name: 'Plain', color: 0, permissions: { bitfield: 0n }, guild: w.guild };
+  const newRole = { ...oldRole, permissions: { bitfield: 8n }, setPermissions: async (bits) => { revertedTo = bits; } };
+  await handlers.roleUpdate(w.app, oldRole, newRole);
+  assert(revertedTo === 0n, 'the unauthorized Administrator grant was reverted to the old permissions');
+  const protection = w.lastSent(protectionRoom.id).payload.embeds[0].data;
+  eq(protection.title, 'Administrator Protection');
+  assert(protection.fields.some((f) => String(f.value).includes('منح صلاحية Administrator')), 'violation type recorded');
+  assert(protection.fields.some((f) => String(f.value).includes('إعادة صلاحيات')), 'action taken recorded');
+  w.cleanup();
+});
+
+test('temp voice: joining the creator room creates a room + panel + DB record; owner controls work; empty room is deleted', async () => {
+  const w = await newWorld();
+  w.register();
+  const creator = w.ch('tempVoiceCreator');
+  assert(creator, 'creator channel exists in config');
+  const owner = w.makeMember('100000000000000080', { name: 'RoomOwner' });
+  let movedTo = null;
+  owner.voice.setChannel = async (ch) => { movedTo = ch; owner.voice.channelId = ch.id; };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: owner, channelId: null },
+    { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  const created = (w.created || []).find((ch) => ch.createOpts?.type === 2);
+  assert(created, 'a voice channel was created');
+  eq(movedTo?.id, created.id, 'the member was moved into the new room');
+  const rec = w.app.tempVoice.getRecord(created.id);
+  eq(rec.ownerId, owner.id, 'record persisted in the tempVoice DB collection');
+  const panel = w.lastSent(created.id);
+  assert(panel.payload.flags & 32768, 'panel is a Components V2 card');
+  eq(panel.payload.files?.length || 0, 0, 'panel is clean: no header image, text + buttons only');
+  const panelJson = JSON.stringify(panel.payload.components[0].toJSON());
+  assert(panelJson.includes(`tv:name:${created.id}`), 'NAME button targets this room');
+  assert(panelJson.includes(w.config.emojis.tvName), 'NAME button uses its custom emoji');
+  assert(panelJson.includes(`tv:delete:${created.id}`), 'DELETE button present');
+
+  const press = async (action, member) => {
+    const i = w.interaction('button', { customId: `tv:${action}:${created.id}`, user: member.user, member, channel: created });
+    await act(w, i);
+    return i;
+  };
+  const stranger = w.makeMember('100000000000000081', { name: 'Stranger' });
+  let i = await press('privacy', stranger);
+  assert(i.last().content.includes('Only the channel owner'), 'strangers cannot control the room');
+  eq(w.app.tempVoice.getRecord(created.id).locked, false);
+  i = await press('privacy', owner);
+  assert(i.last().content.includes('private'), 'owner locks the room');
+  eq(w.app.tempVoice.getRecord(created.id).locked, true);
+
+  i = await press('limit', owner);
+  eq(i.last().type, 'modal', 'LIMIT opens a modal');
+  const submit = async (action, member, fields) => {
+    const m = w.interaction('modal', { customId: `tvmodal:${action}:${created.id}`, user: member.user, member, channel: created, fields });
+    await act(w, m);
+    return m;
+  };
+  i = await submit('limit', owner, { value: '5' });
+  eq(created.userLimit, 5, 'limit modal applied the user limit');
+  i = await submit('block', owner, { value: stranger.id });
+  assert(w.app.tempVoice.getRecord(created.id).blocked.includes(stranger.id), 'blocked member recorded');
+
+  created.members = new Map();
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: owner, channelId: created.id },
+    { guild: w.guild, member: owner, channelId: null },
+  );
+  eq(w.app.tempVoice.getRecord(created.id), null, 'record deleted when the room emptied');
+  assert(w.channelsDeleted.includes(created.id), 'empty room channel was deleted');
+  w.cleanup();
+});
+
+test('.panels sends ticket + color + games + picture panels in one go', async () => {
+  const w = await newWorld();
+  await cmd(w, w.user, '.panels');
+  eq(lastText(w), "You don't have permission!");
+  await cmd(w, w.admin, '.panels');
+  eq(w.store.getPath('messages.ticketPanelChannel'), w.chat.id, 'ticket panel sent here');
+  eq(w.store.getPath('colorsPanel.channelId'), w.chat.id, 'color panel sent here');
+  eq(w.store.getPath('gamesPanel.channelId'), w.chat.id, 'games panel sent here');
+  eq(w.store.getPath('picturePanel.channelId'), w.chat.id, 'picture panel sent here');
+  const inChat = w.sentTo(w.chat.id).map((s) => s.payload);
+  assert(inChat.some((p) => JSON.stringify(p).includes('ticket:select')), 'ticket panel payload present');
+  assert(inChat.some((p) => (p.components || []).length === 6), 'color panel (header + 5 rows) present');
+  assert(inChat.some((p) => JSON.stringify(p).includes('games:toggle:')), 'games panel present');
+  assert(inChat.some((p) => JSON.stringify(p).includes('picture:toggle:')), 'picture panel present');
+  const dividers1 = w.sentTo(w.chat.id).filter((s) => s.payload.components?.length === 1 && s.payload.components[0].toJSON?.().type === 14);
+  eq(dividers1.length, 3, 'a separator divider sits between ticket/color/games/picture');
+  await cmd(w, w.admin, '.panels');
+  assert(dividers1.every((s) => s.message.deleted), 're-running .panels deletes the old dividers instead of stacking duplicates');
+  w.cleanup();
+});
+
+test('.p picture panel: mentions the role, pill counts its members, click toggles the role', async () => {
+  const w = await newWorld();
+  const roleId = w.config.pictureRoleId;
+  eq(roleId, '1563058044856696932');
+  await cmd(w, w.user, '.p');
+  eq(lastText(w), "You don't have permission!");
+  await cmd(w, w.admin, '.p');
+  const panel = w.lastSent(w.chat.id);
+  assert(panel.payload.flags & 32768, 'picture panel is a Components V2 card');
+  assert(panel.payload.allowedMentions.roles.includes(roleId), 'panel mentions the picture role');
+  const json = JSON.stringify(panel.payload.components.map((c) => c.toJSON()));
+  assert(json.includes(`<@&${roleId}>`), 'row mentions the role');
+  assert(json.includes('Picture'), 'header says Picture');
+  assert(json.includes(`picture:toggle:${roleId}`), 'pill button targets the role');
+  assert(json.includes('"label":"0"'), 'pill shows the current member count');
+
+  // One member wears the role -> refresh updates the pill count to 1.
+  w.user2.roles.cache.set(roleId, w.guild.roles.cache.get(roleId));
+  eq(await w.app.picturePanel.refreshPanel(), 'updated');
+  const refreshed = JSON.stringify(panel.message.components.map((c) => c.toJSON()));
+  assert(refreshed.includes('"label":"1"'), 'pill count follows the role members');
+
+  const click = async (member) => {
+    const i = w.interaction('button', { customId: `picture:toggle:${roleId}`, user: member.user, member, channel: w.chat, message: panel.message });
+    await act(w, i);
+    return i;
+  };
+  let i = await click(w.user2);
+  assert(!w.user2.roles.cache.has(roleId), 'clicking with the role removes it');
+  assert(i.last().content.includes('Removed'), 'removal is confirmed');
+  i = await click(w.user2);
+  assert(w.user2.roles.cache.has(roleId), 'clicking without the role grants it');
+  assert(i.last().content.includes('Added'), 'grant is confirmed');
+  w.cleanup();
+});
+
+test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spins up a room, duplicates blocked', async () => {
+  const w = await newWorld();
+  w.register();
+  const panelCh = w.ch('tempVoicePanel');
+  assert(panelCh, 'panel channel exists in config');
+  let panelPosition = null;
+  panelCh.setPosition = async (pos) => { panelPosition = pos; };
+  const first = await w.app.tempVoice.ensurePanelChannel();
+  eq(panelPosition, 0, 'panel room is moved to the top of its category');
+  eq(w.app.tempVoice.panelHidden(), true, 'panel room starts hidden while the owner edits (config)');
+  assert(panelCh.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.ViewChannel === false), '@everyone cannot see the panel room while hidden');
+  eq(first.created, true, 'first ensure posts the panel');
+  const panel = w.lastSent(panelCh.id);
+  assert(panel.payload.flags & 32768, 'lobby panel is a Components V2 card');
+  eq(panel.payload.files?.length || 0, 0, 'lobby panel is clean: no header image');
+  const json = JSON.stringify(panel.payload.components[0].toJSON());
+  assert(json.includes('"custom_id":"tvcreate"') && json.includes('CREATE VOICE'), 'CREATE VOICE button present');
+  assert(!json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'), 'the lobby shows no control buttons that would dead-end there');
+  assert(json.includes('3 steps'), 'the lobby explains how it works');
+  assert(json.includes(w.config.emojis.voice), 'create button uses the voice emoji');
+  const again = await w.app.tempVoice.ensurePanelChannel();
+  eq(again.created, false, 'second ensure refreshes the same message');
+  eq(w.sentTo(panelCh.id).length, 1, 'no duplicate panel messages');
+
+  const click = async (member) => {
+    const i = w.interaction('button', { customId: 'tvcreate', user: member.user, member, channel: panelCh });
+    await act(w, i);
+    return i;
+  };
+  const stranger = w.makeMember('100000000000000082', { name: 'NoVoice' });
+  let i = await click(stranger);
+  assert(i.last().content.includes('join any voice channel'), 'must be in voice to create');
+
+  const owner = w.makeMember('100000000000000083', { name: 'Creator2' });
+  owner.voice.channelId = w.voiceChannel.id;
+  owner.voice.setChannel = async (ch) => { owner.voice.channelId = ch.id; };
+  const createdBefore = (w.created || []).length;
+  i = await click(owner);
+  assert(i.last().content.includes('is ready'), 'click creates the room');
+  eq((w.created || []).length, createdBefore + 1, 'exactly one room was created');
+  i = await click(owner);
+  assert(i.last().content.includes('already have a room'), 'second click is refused with the existing room');
+  eq((w.created || []).length, createdBefore + 1, 'no duplicate room');
+
+  await cmd(w, w.user, '.tvpanel');
+  eq(lastText(w), "You don't have permission!");
+  await cmd(w, w.admin, '.tvpanel');
+  eq(w.sentTo(panelCh.id).length, 1, '.tvpanel refreshes instead of reposting');
+  // Room-control buttons clicked in the lobby point back at CREATE VOICE.
+  const lobbyClick = w.interaction('button', { customId: 'tv:privacy', user: owner.user, member: owner, channel: panelCh });
+  await act(w, lobbyClick);
+  assert(lobbyClick.last().content.includes('CREATE VOICE'), 'lobby control buttons explain themselves');
+  // .tvpanel show/hide toggles member visibility (persisted in the DB).
+  await cmd(w, w.admin, '.tvpanel show');
+  eq(w.store.getPath('settings.tempVoicePanelHidden'), false);
+  eq(panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.ViewChannel, null, 'show removes the deny overwrite');
+  await cmd(w, w.admin, '.tvpanel hide');
+  eq(w.store.getPath('settings.tempVoicePanelHidden'), true);
+
+  // Category ID configured instead of a text room: the panel goes into a
+  // temp-voice-panel text room created inside that category.
+  const cat = w.makeChannel('160000000000000009', { name: 'tv-category' });
+  cat.type = 4;
+  cat.children = {
+    create: async (opts) => w.makeChannel('160000000000000010', { name: opts.name, parentId: cat.id }),
+  };
+  w.config.channels.tempVoicePanel = cat.id;
+  const inCategory = await w.app.tempVoice.ensurePanelChannel();
+  assert(inCategory, 'panel resolves through the category');
+  eq(inCategory.channel.name, 'temp-voice-panel', 'a text room was created inside the category');
+  eq(inCategory.channel.parentId, cat.id);
+  eq(w.sentTo(inCategory.channel.id).length, 1, 'panel posted in the category room');
+  // New temp voice rooms are created inside that category.
+  const joiner = w.makeMember('100000000000000084', { name: 'Joiner' });
+  joiner.voice.setChannel = async (ch) => { joiner.voice.channelId = ch.id; };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: joiner, channelId: null },
+    { guild: w.guild, member: joiner, channelId: w.ch('tempVoiceCreator').id },
+  );
+  assert((w.created || []).some((ch) => ch.createOpts?.type === 2 && ch.createOpts?.parent === cat.id), 'temp rooms are created inside the panel category');
+  w.cleanup();
+});
+
+const compJson = (payload) =>
+  JSON.stringify((payload?.components || []).map((c) => (c && typeof c.toJSON === 'function' ? c.toJSON() : c)));
+
+test('glory music (fake player): join posts help+panel once, search modal -> select -> play, controller-only pause, vote skip', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  music.enableFake();
+  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
+  const room = w.voiceChannel;
+  const member = w.makeMember('100000000000000090', { name: 'MusicFan' });
+  member.voice.channelId = room.id;
+
+  await music.onVoiceState(
+    { guild: w.guild, member, channelId: null },
+    { guild: w.guild, member, channelId: room.id },
+  );
+  eq(w.sentTo(w.chat.id).length, 2, 'joining posts exactly the help message and the panel');
+  const panelSent = w.sentTo(w.chat.id).at(-1);
+  assert(panelSent.payload.flags & 32768, 'music panel is a Components V2 card');
+  const panelJson = compJson(panelSent.payload);
+  assert(panelJson.includes('Glory Music'), 'panel carries the Glory header');
+  assert(panelJson.includes('Made by فهد اسد السججون'), 'panel carries the made-by signature');
+  assert(panelJson.includes('Copyright © فهد اسد السججون'), 'panel carries the copyright line');
+  assert(panelJson.includes(`music:play:${room.id}`), 'panel buttons target this voice channel');
+  const rec = music.getPanelRecord(room.id);
+  assert(rec && rec.panelMessageId, 'panel record persisted with its message id');
+
+  // Moving out and back in must not duplicate help/panel.
+  await music.onVoiceState(
+    { guild: w.guild, member, channelId: room.id },
+    { guild: w.guild, member, channelId: null },
+  );
+  member.voice.channelId = room.id;
+  await music.onVoiceState(
+    { guild: w.guild, member, channelId: null },
+    { guild: w.guild, member, channelId: room.id },
+  );
+  eq(w.sentTo(w.chat.id).length, 2, 'rejoining does not repost help or panel');
+
+  const clickBtn = async (customId, who) => {
+    const i = w.interaction('button', { customId, user: who.user, member: who, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+
+  // PLAY opens the search modal; submitting it returns a results select.
+  let i = await clickBtn(`music:play:${room.id}`, member);
+  eq(i.last().type, 'modal', 'PLAY opens a modal');
+  assert(compJson({ components: [i.last().modal] }).includes(`musicmodal:search:${room.id}`), 'search modal targets the room');
+  const submit = w.interaction('modal', {
+    customId: `musicmodal:search:${room.id}`,
+    user: member.user, member, channel: w.chat, fields: { query: 'الحبس واعر' },
+  });
+  await act(w, submit);
+  const edit = submit.responses.find((r) => r.type === 'edit');
+  assert(edit, 'search results are shown');
+  const editJson = compJson(edit);
+  assert(editJson.includes('musicselect:search:'), 'results use a select menu');
+  assert(editJson.includes('الحبس واعر'), 'results carry the searched song');
+  const token = editJson.match(/musicselect:search:([0-9a-f]+)/)[1];
+
+  const pick = w.interaction('select', {
+    customId: `musicselect:search:${token}`,
+    user: member.user, member, channel: w.chat, values: ['0'],
+  });
+  await act(w, pick);
+  eq(pick.responses[0].type, 'defer', 'song pick is acknowledged immediately (no Discord timeout)');
+  assert(pick.responses[1].content.includes('Loading'), 'pick shows Loading while the track loads');
+  assert(pick.last().content.includes('Now playing'), 'choosing a result starts playback and confirms');
+  const session = music.getSession(w.guild.id);
+  assert(session.current && session.current.title.includes('الحبس واعر'), 'picked song is current');
+  eq(session.current.requestedBy, member.id, 'requester recorded on the track');
+  const panelMsg = w.chat.messageStore.get(rec.panelMessageId);
+  assert(panelMsg && panelMsg.edits && panelMsg.edits.length > 0, 'panel was edited in place, not reposted');
+  assert(compJson(panelMsg.edits.at(-1)).includes('الحبس واعر'), 'panel now shows the playing song');
+  session.loading = true;
+  await music.updatePanel(rec, session);
+  assert(compJson(panelMsg.edits.at(-1)).includes('Loading'), 'panel shows Loading while a track is loading');
+  session.loading = false;
+  await music.updatePanel(rec, session);
+
+  // Pause is controller-only: a random listener is refused, TempVoice owner works.
+  const stranger = w.makeMember('100000000000000091', { name: 'Stranger' });
+  stranger.voice.channelId = room.id;
+  i = await clickBtn(`music:pause:${room.id}`, stranger);
+  assert(i.last().content.includes('cannot control'), 'non-controller pause refused ephemerally');
+  w.app.store.collection('tempVoice').set(room.id, { channelId: room.id, guildId: w.guild.id, ownerId: member.id, trusted: [] });
+  i = await clickBtn(`music:pause:${room.id}`, member);
+  assert(i.last().content.includes('Paused'), 'room owner pauses');
+  eq(session.paused, true, 'session is paused');
+  assert(session._progressTimer, 'panel keeps refreshing while paused');
+  i = await clickBtn(`music:resume:${room.id}`, member);
+  assert(i.last().content.includes('Resumed'), 'room owner resumes');
+
+  // Vote skip: 3 listeners -> 2 votes needed, duplicates refused.
+  music.saveSettings(w.guild.id, { voteSkip: true });
+  const member2 = w.makeMember('100000000000000092', { name: 'Listener2' });
+  member2.voice.channelId = room.id;
+  await music.enqueue(session, [{ title: 'Second Song', author: 'A', uri: 'https://x/2', durationMs: 60000, sourceName: 'youtube', identifier: 'x2', encoded: 'fake-track-2' }], { id: member.id, name: 'MusicFan' });
+  eq(session.queue.length, 1, 'second song queued');
+  i = await clickBtn(`music:skip:${room.id}`, stranger);
+  assert(i.last().content.includes('Vote registered'), `first vote registered (${i.last().content})`);
+  eq(session.current.title.includes('الحبس'), true, 'still on the first song after one vote');
+  i = await clickBtn(`music:skip:${room.id}`, stranger);
+  assert(i.last().content.includes('already voted'), 'duplicate vote refused');
+  i = await clickBtn(`music:skip:${room.id}`, member2);
+  assert(i.last().content.includes('Skipped'), 'second listener completes the vote');
+  eq(session.current.title, 'Second Song', 'skip advanced to the next song');
+  w.cleanup();
+});
+
+test('glory music (fake player): favorites toggle, queue pagination, filters, admin settings, stop', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  music.enableFake();
+  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
+  const room = w.voiceChannel;
+  const owner = w.makeMember('100000000000000093', { name: 'RoomBoss' });
+  owner.voice.channelId = room.id;
+  await music.onVoiceState(
+    { guild: w.guild, member: owner, channelId: null },
+    { guild: w.guild, member: owner, channelId: room.id },
+  );
+  const session = music.getSession(w.guild.id);
+  assert(session, 'session created on join');
+  const tracks = Array.from({ length: 12 }, (_, k) => ({
+    title: `Track ${k + 1}`, author: 'DJ', uri: `https://x/${k + 1}`, durationMs: 60000,
+    sourceName: 'youtube', identifier: `t${k + 1}`, encoded: `fake-track-${k + 1}`,
+  }));
+  await music.enqueue(session, tracks, { id: owner.id, name: 'RoomBoss' });
+  eq(session.current.title, 'Track 1', 'first track playing');
+  eq(session.queue.length, 11, 'eleven songs waiting');
+
+  const clickBtn = async (customId, who) => {
+    const i = w.interaction('button', { customId, user: who.user, member: who, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+
+  let i = await clickBtn(`music:queue:${room.id}`, owner);
+  let queueJson = compJson(i.last());
+  assert(queueJson.includes('Track 2') && queueJson.includes('Page 1/2'), 'queue page 1 lists upcoming songs');
+  i = await clickBtn(`music:queue:${room.id}:2`, owner);
+  eq(i.last().type, 'update', 'pagination updates the ephemeral queue message');
+  queueJson = compJson(i.last());
+  assert(queueJson.includes('Track 12') && queueJson.includes('Page 2/2'), 'queue page 2 shows the last song');
+
+  i = await clickBtn(`music:fav:${room.id}`, owner);
+  assert(i.last().content.includes('favorites'), 'favorite confirmed');
+  eq(music.isFavorite(owner.id, session.current), true, 'current song saved to favorites');
+  i = await clickBtn(`music:fav:${room.id}`, owner);
+  eq(music.isFavorite(owner.id, session.current), false, 'favorite toggles off');
+
+  const admin = w.admin;
+  admin.voice.channelId = room.id;
+  i = await clickBtn(`music:filters:${room.id}`, owner);
+  assert(i.last().content.includes('cannot control'), 'filters are controller-only');
+  i = await clickBtn(`music:filters:${room.id}`, admin);
+  assert(compJson(i.last()).includes(`musicselect:filter:${room.id}`), 'admin gets the filter select');
+  const filterPick = w.interaction('select', {
+    customId: `musicselect:filter:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['bassboost'],
+  });
+  await act(w, filterPick);
+  assert(filterPick.last().content.includes('Bass Boost'), 'filter applied and confirmed');
+  eq(session.filter, 'bassboost', 'session filter stored');
+  assert(session.adapter && Array.isArray(session.adapter.filters?.equalizer), 'equalizer bands sent to the player');
+
+  i = await clickBtn(`music:settings:${room.id}`, owner);
+  assert(i.last().content.includes('Only admins'), 'settings panel is admin-only');
+  i = await clickBtn(`music:settings:${room.id}`, admin);
+  const settingsJson = compJson(i.last());
+  assert(settingsJson.includes(`musicset:djrole:${room.id}`), 'settings panel has the DJ role picker');
+  assert(settingsJson.includes('Music Settings'), 'settings panel titled');
+
+  const djPick = w.interaction('select', {
+    customId: `musicset:djrole:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['1561045275643215992'],
+  });
+  await act(w, djPick);
+  eq(music.getSettings(w.guild.id).djRoleId, '1561045275643215992', 'DJ role saved');
+  const votePick = w.interaction('select', {
+    customId: `musicset:toggle:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['toggle:voteSkip'],
+  });
+  await act(w, votePick);
+  eq(music.getSettings(w.guild.id).voteSkip, true, 'vote skip toggled on');
+
+  i = await clickBtn(`musicset:volume:${room.id}`, admin);
+  eq(i.last().type, 'modal', 'default volume opens a modal');
+  const volSubmit = w.interaction('modal', {
+    customId: `musicsetmodal:defaultVolume:${room.id}`,
+    user: admin.user, member: admin, channel: w.chat, fields: { volume: '55' },
+  });
+  await act(w, volSubmit);
+  eq(music.getSettings(w.guild.id).defaultVolume, 55, 'default volume saved');
+
+  i = await clickBtn(`music:stop:${room.id}`, admin);
+  assert(i.last().content.includes('Stopped'), 'stop confirmed');
+  eq(session.current, null, 'stop clears the current track');
+  eq(session.queue.length, 0, 'stop clears the queue');
+  eq(session.connected, false, 'stop disconnects when not in 24/7 mode');
+
+  // A failed load shows INSIDE the panel (edited in place) — no new chat
+  // messages are posted for playback events.
+  session.lastFailed = { title: 'Broken Song', at: Date.now() };
+  const rec2 = music.getPanelRecord(room.id);
+  await music.updatePanel(rec2, session);
+  const panelMsg2 = w.chat.messageStore.get(rec2.panelMessageId);
+  assert(compJson(panelMsg2.edits.at(-1)).includes("Couldn't load"), 'failed track is shown inside the panel itself');
+  eq(
+    w.sentTo(w.chat.id).filter((s) => s.payload.content && String(s.payload.content).includes("Couldn't play")).length,
+    0,
+    'no extra failure messages are posted to the chat',
+  );
+  w.cleanup();
+});
+
+test('glory music: panels post while Lavalink is disabled, PLAY explains setup, and no music slash commands exist', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  eq(music.fake, false, 'fake player off by default');
+  eq(music.configured, false, 'lavalink disabled in the test world');
+  assert(!definitions().some((d) => /music|play|song|skip/i.test(d.name)), 'no music slash commands are registered');
+  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
+  const room = w.voiceChannel;
+  const member = w.makeMember('100000000000000094', { name: 'Hopeful' });
+  member.voice.channelId = room.id;
+  await music.onVoiceState(
+    { guild: w.guild, member, channelId: null },
+    { guild: w.guild, member, channelId: room.id },
+  );
+  eq(w.sentTo(w.chat.id).length, 2, 'help and panel still post without a backend');
+  assert(compJson(w.lastSent(w.chat.id).payload).includes('Idle'), 'panel shows the idle state');
+  const i = w.interaction('button', { customId: `music:play:${room.id}`, user: member.user, member, channel: w.chat });
+  await act(w, i);
+  assert(i.last().content.includes('not set up'), 'PLAY tells members music is not configured yet');
+  w.cleanup();
+});
+
+test('music worker mode: commands ignored, no 24/7 seat, panels still post, claimed rooms skipped', async () => {
+  process.env.GLORY_MUSIC_WORKER = '1';
+  try {
+    const w = await newWorld();
+    w.register();
+    eq(w.app.isMusicWorker, true, 'worker flag detected');
+    w.app.music.enableFake();
+    await cmd(w, w.admin, '.help');
+    eq(w.sentTo(w.chat.id).length, 0, 'workers never answer chat commands');
+    await ready.execute(w.app);
+    eq((w.voiceLib.joinCalls || []).length, 0, 'worker never joins the 24/7 voice seat');
+    w.app.music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
+    const member = w.makeMember('100000000000000095', { name: 'WorkerFan' });
+    const room = w.voiceChannel;
+    member.voice.channelId = room.id;
+    await w.app.music.onVoiceState(
+      { guild: w.guild, member, channelId: null },
+      { guild: w.guild, member, channelId: room.id },
+    );
+    eq(w.sentTo(w.chat.id).length, 2, 'worker posts its help+panel in a free room');
+    // A room where another bot already sits is claimed — no panel from us.
+    const room2 = w.makeChannel('160000000000000099', { name: 'claimed-room', voice: true });
+    const otherBot = w.makeMember('100000000000000096', { name: 'OtherMusicBot', bot: true });
+    otherBot.voice.channelId = room2.id;
+    member.voice.channelId = room2.id;
+    await w.app.music.onVoiceState(
+      { guild: w.guild, member, channelId: room.id },
+      { guild: w.guild, member, channelId: room2.id },
+    );
+    eq(w.sentTo(w.chat.id).length, 2, 'worker skips rooms another bot already claimed');
+    w.cleanup();
+  } finally {
+    delete process.env.GLORY_MUSIC_WORKER;
+  }
+});
+
+test('/rec saves a roles+channels snapshot to the DB; restore is log-manager only', async () => {
+  const w = await newWorld();
+  const slash = async (name, member, options) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  let i = await slash('rec', w.user, { sub: 'save' });
+  eq(i.last().content, "You don't have permission!");
+  eq(w.store.getPath(`backups.${w.guild.id}`), undefined, 'denied /rec saves nothing');
+  const logMgr = w.makeMember('100000000000000071', { name: 'RecMgr', roleIds: [w.config.permissions.staffManagerRole] });
+  i = await slash('rec', logMgr, { sub: 'save' });
+  assert(i.last().content.includes('Snapshot saved'), 'save is confirmed');
+  const current = w.store.getPath(`backups.${w.guild.id}.current`);
+  eq(current.roles.length, w.guild.roles.cache.size, 'every role was recorded');
+  eq(current.channels.length, w.guild.channels.cache.size, 'every room was recorded');
+  assert(JSON.stringify(current), 'the stored snapshot is JSON-safe');
+  i = await slash('rec', logMgr, { sub: 'restore' });
+  assert(i.last().content.includes('Snapshot restored'), 'restore runs against the just-saved snapshot');
+  assert(i.last().content.includes('admin roles skipped'), 'admin roles are reported as skipped, never touched');
+  w.cleanup();
+});
+
 test('expired interactions on deleted messages are ignored quietly', async () => {
   const w = await newWorld();
   const i = w.interaction('button', { customId: `roleclose:rolepick:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: { delete: async () => {} } });
@@ -1375,7 +2057,7 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('guildBanAdd', { user: w.user.user, reason: 'x' });
   w.client.emit('guildMemberRemove', w.user);
   await w.sleep(50);
-  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'logs']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'memberLogs']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
   eq(w.sentTo(w.config.channels.editedMessages).length, 2, 'edited + deleted share a room');
   w.cleanup();
 });
@@ -1390,10 +2072,12 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 10);
+  eq(w.slashDefs.length, 14, '10 original commands + /xp + /lvl + /logs + /rec');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
-  eq(w.sent.length, 0, 'startup sends no panels');
+  eq(w.sent.length, 1, 'startup posts only the TempVoice lobby panel (once)');
+  eq(w.sent[0].channelId, w.config.channels.tempVoicePanel, 'the lobby panel lands in the panel channel');
+  assert(JSON.stringify(w.sent[0].payload.components[0].toJSON()).includes('tvcreate'), 'the lobby panel carries CREATE VOICE');
   assert(w.app.timers.length >= 2, 'voice flusher + daily stats timers registered');
   w.app.levels.voiceJoin(w.guild.id, w.user.id, Date.now() - 120000);
   w.store.setPath('meta.shutdownProbe', 42);
