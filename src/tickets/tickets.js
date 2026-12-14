@@ -15,12 +15,12 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { sendLog, logEmbed } = require('../logs/logger');
-const { sendTicketDm } = require('../moderation/dmEmbeds');
+const { sendDm, sendTicketDm } = require('../moderation/dmEmbeds');
 const { resolveEmojiText } = require('../utils/emoji');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
 
-const TYPE_KEYS = { support: 'support', buy_bot: 'buyBot' };
+const TYPE_KEYS = { support: 'support', buy_bot: 'buyBot', partner: 'partner' };
 const TICKET_PERMS = ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'AttachFiles'];
 
 function slug(text) {
@@ -64,6 +64,7 @@ class Tickets {
       .addOptions(
         { label: o.support.label, value: 'support', emoji: { id: o.support.emoji } },
         { label: o.buyBot.label, value: 'buy_bot', emoji: { id: o.buyBot.emoji } },
+        { label: o.partner.label, value: 'partner', emoji: { id: o.partner.emoji } },
       );
     return [new ActionRowBuilder().addComponents(menu)];
   }
@@ -124,7 +125,9 @@ class Tickets {
 
   // ---------- ticket message ----------
   staffRoleFor(type) {
-    return type === 'support' ? this.app.settings.role('support') : this.app.config.buyBotId;
+    if (type === 'support') return this.app.settings.role('support');
+    if (type === 'partner') return this.app.config.ticketOptions?.partner?.roleId || null;
+    return this.app.config.buyBotId;
   }
 
   // The role shown (and pinged) as Support Team inside support tickets.
@@ -155,7 +158,7 @@ class Tickets {
 
   async ticketMessage(record) {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
-    const typeAr = record.type === 'support' ? 'مساعده' : 'شراء بوت';
+    const typeAr = record.type === 'support' ? 'مساعده' : record.type === 'partner' ? 'شراكة' : 'شراء بوت';
     const guild = this.app.client.guilds.cache.get(record.guildId);
     const heart = await resolveEmojiText(this.app.client, this.app.config.emojis?.pinkHeart, guild);
     const modEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis?.moderator, guild);
@@ -295,7 +298,7 @@ class Tickets {
     let channel;
     try {
       channel = await guild.channels.create({
-        name: `${type === 'support' ? 'support' : 'buy-bot'}-${slug(user.username)}`,
+        name: `${type === 'support' ? 'support' : type === 'partner' ? 'partner' : 'buy-bot'}-${slug(user.username)}`,
         type: ChannelType.GuildText,
         parent: this.app.settings.channel('ticketCategory') || undefined,
         topic: `ticket:${user.id}`,
@@ -335,7 +338,28 @@ class Tickets {
     }
     await this.log('Opened', record, user.id);
     await sendTicketDm(this.app, record, 'opened');
+    if (type === 'partner') await this.notifyOwner(guild, record);
     return interaction.editReply({ content: `Your ticket has been created: <#${channel.id}>` });
+  }
+
+  // Partner tickets ping the server owner the moment they open (DM first;
+  // if the owner blocks DMs the notice lands in the ticket log room).
+  async notifyOwner(guild, record) {
+    const ownerId = guild?.ownerId;
+    if (!ownerId) return false;
+    const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('🤝 تذكرة شراكة جديدة')
+      .setDescription(`اتفتحت تذكرة شراكة جديدة في السيرفر: <#${record.channelId}>\nالمتقدِّم: <@${record.userId}>`)
+      .addFields(
+        { name: 'عدد التذكرة', value: `#${num}` },
+        { name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
+      )
+      .setFooter({ text: 'Glory · Partner tickets' });
+    const dmed = await sendDm(this.app, ownerId, embed);
+    if (!dmed) await sendLog(this.app, 'ticketLogs', { embeds: [embed], allowedMentions: { parse: [] } });
+    return dmed;
   }
 
   async generateTranscript(channel) {

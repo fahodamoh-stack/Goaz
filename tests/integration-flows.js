@@ -602,6 +602,29 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   w.cleanup();
 });
 
+test('tickets: Partner type opens with the partner role, شراكة label and an owner notification', async () => {
+  const w = await newWorld();
+  const roleId = '1579914535022628955';
+  eq(w.config.ticketOptions.partner.roleId, roleId, 'partner role comes from config');
+  const ownerMember = w.makeMember(w.guild.ownerId, { name: 'ServerOwner' });
+  await ticketOpen(w, w.user2, 'partner');
+  const ch = w.created.at(-1);
+  assert(ch, 'partner ticket channel created');
+  assert(ch.createOpts.name.startsWith('partner-'), `channel is named partner-*: ${ch.createOpts.name}`);
+  assert(ch.createOpts.permissionOverwrites.some((o) => o.id === roleId), 'partner role can see the ticket');
+  const first = w.lastSent(ch.id).payload;
+  const emb = first.embeds[0].data;
+  assert(emb.fields.some((f) => f.name.includes('Type') && f.value === 'شراكة'), 'type label is شراكة');
+  assert(emb.fields.some((f) => f.value.includes(`<@&${roleId}>`)), 'support team field mentions the partner role');
+  assert(first.content.includes(`<@&${roleId}>`), 'partner role pinged on open');
+  const dm = w.sentTo(`dm:${ownerMember.id}`);
+  eq(dm.length, 1, 'the owner got exactly one DM');
+  assert(dm[0].payload.embeds[0].data.title.includes('تذكرة شراكة جديدة'), 'owner DM announces the partner ticket');
+  assert(dm[0].payload.embeds[0].data.description.includes(ch.id), 'owner DM links the ticket channel');
+  eq(w.store.getPath(`tickets.${ch.id}.type`), 'partner');
+  w.cleanup();
+});
+
 test('tickets: remove user, rename, transcript and close-cancel controls', async () => {
   const w = await newWorld();
   await ticketOpen(w, w.user, 'support');

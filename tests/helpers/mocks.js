@@ -274,7 +274,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   reply.timings.menuExpire = 60000;
 
   world.loadEmojis = async () => {
-    const ids = [...Object.values(config.emojis), config.commandSuccessEmoji, ...Object.values(config.reactionRoles), config.ticketOptions.support.emoji, config.ticketOptions.buyBot.emoji];
+    const ids = [...Object.values(config.emojis), config.commandSuccessEmoji, ...Object.values(config.reactionRoles), config.ticketOptions.support.emoji, config.ticketOptions.buyBot.emoji, config.ticketOptions.partner.emoji];
     for (const id of ids) client.application.emojis.cache.set(id, { id, name: `e${id.slice(-5)}`, animated: false });
     return emojiUtil.loadApplicationEmojis(client);
   };

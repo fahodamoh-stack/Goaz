@@ -765,12 +765,12 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: select menu ticket:select with Support + Buy Bot options and emoji ids', async () => {
+test('tickets panel: select menu ticket:select with Support + Buy Bot + Partner options and emoji ids', async () => {
   const w = createWorld();
   const payload = w.app.tickets.panelPayload();
   const menu = payload.components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Buy Bot', 'buy_bot', '1570690002839539742']]);
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Buy Bot', 'buy_bot', '1570690002839539742'], ['Partner', 'partner', '1581981736726695987']]);
   w.cleanup();
 });
 

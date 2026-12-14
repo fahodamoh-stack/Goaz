@@ -128,7 +128,7 @@ function formatOpenFor(ms) {
 }
 
 function typeLabel(app, type) {
-  return type === 'support' ? 'مساعده' : 'شراء بوت';
+  return type === 'support' ? 'مساعده' : type === 'partner' ? 'شراكة' : 'شراء بوت';
 }
 
 async function sendTicketDm(app, record, kind, { closedBy = null } = {}) {
