@@ -1283,6 +1283,87 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   w.cleanup();
 });
 
+test('music workers: seat at home, claim a temp room with both panels, owner controls via synthesized record, return home when empty', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  music.enableFake();
+  w.app.isMusicWorker = true;
+  const home = w.makeChannel('160000000000000021', { name: 'worker-home', voice: true });
+  w.app.workerHomeChannelId = home.id;
+  eq(await music.seatHome(w.guild), true, 'worker seats at home');
+  const session = music.getSession(w.guild.id);
+  assert(session && session.connected && session.voiceChannelId === home.id, 'worker sits idle in its home room');
+
+  // A temp room (VV category) created by the MAIN bot: this worker's DB has
+  // no record for it — the owner comes from the channel overwrites.
+  const temp = w.makeChannel('160000000000000022', { name: 'temp-room', voice: true, parentId: '1565806593726087300' });
+  const owner = w.makeMember('100000000000000098', { name: 'RoomBoss' });
+  temp.permissionOverwrites.cache.set(owner.id, { id: owner.id, type: 1 });
+  const guest = w.makeMember('100000000000000097', { name: 'Guest2' });
+  guest.voice.channelId = temp.id;
+  await music.onVoiceState(
+    { guild: w.guild, member: guest, channelId: null },
+    { guild: w.guild, member: guest, channelId: temp.id },
+  );
+  const panels = w.sentTo(temp.id).map((s) => JSON.stringify(s.payload));
+  assert(panels.some((p) => p.includes('TempVoice Controls')), 'worker posted the tempvoice control panel');
+  assert(panels.some((p) => p.includes('music:play:')), 'worker posted the music panel');
+  const rec = w.app.tempVoice.getRecord(temp.id);
+  assert(rec && rec.ownerId === owner.id, 'worker synthesized the room record (owner from overwrites)');
+
+  // The owner drives the room from the worker's panel (rename/privacy/etc).
+  const i = w.interaction('button', { customId: `tv:privacy:${temp.id}`, user: owner.user, member: owner, channel: temp });
+  await act(w, i);
+  eq(w.app.tempVoice.getRecord(temp.id).locked, true, 'owner controls work on the worker panel');
+
+  // Worker plays in the room, the last listener leaves: back home, still seated.
+  await music.connectSession(session, temp.id);
+  music.homeReturnMs = 10;
+  guest.voice.channelId = null;
+  await music.onVoiceState(
+    { guild: w.guild, member: guest, channelId: temp.id },
+    { guild: w.guild, member: guest, channelId: null },
+  );
+  await w.sleep(60);
+  eq(session.voiceChannelId, home.id, 'worker returned to its home room when the temp room emptied');
+  assert(session.connected, 'worker stays seated (idle) at home');
+  w.cleanup();
+});
+
+test('main bot with music disabled: no music panels, music buttons get the handoff notice, room creation posts no panels', async () => {
+  const w = await newWorld();
+  w.register();
+  const { MusicManager } = require('../src/music/manager');
+  w.app.config.music.enabled = false;
+  const m = new MusicManager(w.app);
+  assert(m.envDisabled, 'config music.enabled=false disables music on the main bot');
+  const room = w.voiceChannel;
+  const mem = w.makeMember('100000000000000096', { name: 'Joiner' });
+  mem.voice.channelId = room.id;
+  await m.onVoiceState(
+    { guild: w.guild, member: mem, channelId: null },
+    { guild: w.guild, member: mem, channelId: room.id },
+  );
+  eq(w.sentTo(room.id).length, 0, 'disabled main bot posts no music panel');
+  const i = w.interaction('button', { customId: `music:play:${room.id}`, user: mem.user, member: mem, channel: room });
+  await m.handleInteraction(i);
+  assert(i.responses.some((r) => String(r.content || '').includes('dedicated music bots')), 'old music buttons get the handoff notice');
+
+  // The main bot still CREATES temp rooms — it just leaves the panels to workers.
+  w.app.music.envDisabled = true;
+  const creator = w.ch('tempVoiceCreator');
+  const roomOwner = w.makeMember('100000000000000095', { name: 'Creator' });
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: roomOwner, channelId: null },
+    { guild: w.guild, member: roomOwner, channelId: creator.id },
+  );
+  const created = (w.created || []).find((ch) => ch.createOpts?.type === 2);
+  assert(created, 'main bot still creates the temp room');
+  eq(w.sentTo(created.id).length, 0, 'no panels posted by the main bot when handed off');
+  w.cleanup();
+});
+
 test('daily partner: opening once a day, links queue with positions, same link deduped; member leave logged by name', async () => {
   const w = await newWorld();
   w.register();

@@ -54,6 +54,8 @@ async function execute(app) {
       await app.music.init();
       if (guild) await app.music.refreshStoredPanels(guild);
     });
+    // Sit idle in the worker's own home room between jobs.
+    if (guild) await step('worker home seat', () => app.music.seatHome(guild));
     console.log(`[ready] music worker ${app.workerTag || ''} online as ${client.user.tag}`);
     return true;
   }

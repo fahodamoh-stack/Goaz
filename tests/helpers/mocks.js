@@ -50,6 +50,9 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   // Tests never talk to a real Lavalink server; music tests opt into the
   // in-memory fake player with app.music.enableFake().
   config.lavalink = { enabled: false, nodes: [], autoStart: false };
+  // The main config disables music (dedicated worker bots own it); tests run
+  // the full music system, so they opt back in here.
+  config.music = { ...(config.music || {}), enabled: true };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-test-'));
   const dbPath = path.join(dir, 'milan-db.json');
   const store = new Store(dbPath, { debounceMs });

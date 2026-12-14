@@ -16,7 +16,7 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { warn } = require('../utils/errors');
-const { resolveVoiceCategory } = require('./voiceCategory');
+const { resolveVoiceCategory, VOICE_CATEGORY_ID } = require('./voiceCategory');
 
 // Temporary voice channels ("TempVoice"):
 // - Joining the creator voice channel (config.channels.tempVoiceCreator)
@@ -260,16 +260,75 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not move ${member.id} into ${channel.id}`, err);
     }
+    // When music is handed off to worker bots, they post the room panels
+    // (control + music) when they claim the room — the main bot only creates
+    // the room itself. Otherwise post the control panel here as before.
+    const handedOff = Boolean(this.app.music && this.app.music.envDisabled);
+    if (!handedOff) {
+      try {
+        const panel = await channel.send(await this.buildPanel(channel.id));
+        rec.panelMessageId = panel?.id || null;
+        this.saveRecord(rec);
+      } catch (err) {
+        warn('tempVoice', `could not post the panel in ${channel.id}`, err);
+      }
+      // Two panels max per room: the control panel + the music panel.
+      await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
+    }
+    return rec;
+  }
+
+  // Worker bots never see the main bot's tempVoice DB: when one claims a room
+  // (VV category) it rebuilds a local record from the channel itself — the
+  // owner is the member permission overwrite the creator stamped on it.
+  synthesizeRecord(channel) {
+    const guild = channel?.guild;
+    if (!channel || !guild) return null;
+    const myId = this.app.client.user?.id;
+    let ownerId = null;
     try {
-      const panel = await channel.send(await this.buildPanel(channel.id));
+      const overwrites = [...(channel.permissionOverwrites?.cache?.values?.() || [])];
+      const isMemberOverwrite = (o) => o && String(o.id) !== String(guild.id) && String(o.id) !== String(myId);
+      const memberOwned = overwrites.find((o) => isMemberOverwrite(o) && o.type === 1);
+      const anyOwned = overwrites.find(isMemberOverwrite);
+      ownerId = (memberOwned || anyOwned)?.id || null;
+    } catch (_) { /* overwrites unreadable — owner stays unknown */ }
+    return {
+      channelId: channel.id,
+      guildId: guild.id,
+      ownerId,
+      createdAt: Date.now(),
+      locked: false,
+      chatLocked: false,
+      waiting: false,
+      waitingRoomId: null,
+      trusted: [],
+      blocked: [],
+      expiresAt: null,
+      panelMessageId: null,
+    };
+  }
+
+  // Posts (once) this bot's TempVoice control panel into a claimed room and
+  // sweeps any extra cards of ours, keeping the two-panel rule.
+  async ensureRoomPanel(channel) {
+    if (!channel || typeof channel.send !== 'function') return null;
+    let rec = this.getRecord(channel.id);
+    if (!rec) {
+      rec = this.synthesizeRecord(channel);
+      if (rec) this.saveRecord(rec);
+    }
+    if (rec?.panelMessageId && typeof channel.messages?.fetch === 'function') {
+      const existing = await channel.messages.fetch(rec.panelMessageId).catch(() => null);
+      if (existing) return existing;
+    }
+    const panel = await channel.send(await this.buildPanel(channel.id));
+    if (rec) {
       rec.panelMessageId = panel?.id || null;
       this.saveRecord(rec);
-    } catch (err) {
-      warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
-    // Two panels max per room: the control panel + the music panel.
-    await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
-    return rec;
+    await this.enforceRoomPanels(channel).catch(() => {});
+    return panel;
   }
 
   // Every temp room keeps exactly two cards in its chat — the TempVoice
@@ -572,7 +631,16 @@ class TempVoice {
     const userId = interaction.user?.id;
     if (!guild || !channelId || !userId) return ephem(interaction, 'This panel is no longer available.');
 
-    const rec = this.getRecord(channelId);
+    let rec = this.getRecord(channelId);
+    if (!rec && this.app.isMusicWorker) {
+      // Workers operate rooms the main bot created: rebuild a local record
+      // from the VV-category channel (owner from its permission overwrites).
+      const ch = await this.fetchChannel(guild, channelId);
+      if (ch && String(ch.parentId || '') === VOICE_CATEGORY_ID) {
+        rec = this.synthesizeRecord(ch);
+        if (rec) this.saveRecord(rec);
+      }
+    }
     if (!rec || rec.guildId !== guild.id) {
       // Lobby panels no longer carry control buttons, so this only happens
       // for a stale/old message: point the clicker at CREATE VOICE.

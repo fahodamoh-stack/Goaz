@@ -13,6 +13,7 @@ const { normalizeTrack, planQuery, truncate } = require('./search');
 const { buildHelpPayload, buildPanelPayload } = require('./panel');
 const { ShoukakuAdapter, FakeAdapter } = require('./adapters');
 const { NativeAdapter, searchNative, resolveNative } = require('./nativeAdapter');
+const { VOICE_CATEGORY_ID } = require('../systems/voiceCategory');
 
 const SESSIONS = 'musicSessions';
 const PANELS = 'musicPanels';
@@ -38,8 +39,13 @@ class MusicManager {
     this.fake = false;
     // Grace before an empty music room sends the bot back to voice247.
     this.homeReturnMs = HOME_RETURN_MS;
-    // GLORY_DISABLE_MUSIC=1 on the MAIN bot hands music over to worker bots.
-    this.envDisabled = process.env.GLORY_DISABLE_MUSIC === '1' && process.env.GLORY_MUSIC_WORKER !== '1';
+    // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
+    // config music.enabled=false on the main branch's config). Workers with
+    // GLORY_MUSIC_WORKER=1 are never disabled by config.
+    this.envDisabled =
+      (process.env.GLORY_DISABLE_MUSIC === '1' || (app.config && app.config.music && app.config.music.enabled === false)) &&
+      process.env.GLORY_MUSIC_WORKER !== '1' &&
+      !app.isMusicWorker;
     // Engine: 'lavalink' (only), 'native' (only), or 'auto' (Lavalink first,
     // native @discordjs/voice fallback so hosts without Java still play).
     const cfgEngine = ((app.config && app.config.lavalink) || {}).engine;
@@ -381,13 +387,41 @@ class MusicManager {
 
   // ----- channel resolution -----
 
+  // A temp room is one with a local TempVoice record — or, for worker bots
+  // (whose own DB never saw the room created by the main bot), any voice room
+  // sitting in the VV category.
+  _isTempVoiceRoom(voiceChannel) {
+    if (!voiceChannel) return false;
+    const tv = this.app.tempVoice;
+    if (tv && typeof tv.getRecord === 'function' && tv.getRecord(voiceChannel.id)) return true;
+    return String(voiceChannel.parentId || '') === VOICE_CATEGORY_ID;
+  }
+
+  // A worker's idle home seat: its env override wins, then the configured
+  // voice247 channel (each worker branch pins its own room there).
+  homeChannelId() {
+    return (
+      this.app.workerHomeChannelId ||
+      (this.app.settings && this.app.settings.channel && this.app.settings.channel('voice247')) ||
+      (this.app.config && this.app.config.channels && this.app.config.channels.voice247) ||
+      null
+    );
+  }
+
+  // Worker startup: sit idle (connected, nothing playing) in the home room.
+  async seatHome(guild) {
+    if (!this.app.isMusicWorker || this.envDisabled || !guild) return false;
+    const home = this.homeChannelId();
+    if (!home) return false;
+    const session = this.getOrCreateSession(guild.id, home, home);
+    if (session.connected && session.voiceChannelId === home) return true;
+    return this.connectSession(session, home);
+  }
+
   resolveTextChannel(guild, voiceChannel, settings) {
     const sendable = (ch) => Boolean(ch && typeof ch.send === 'function');
     // TempVoice rooms carry their panel in their own text chat.
-    const tv = this.app.tempVoice && typeof this.app.tempVoice.getRecord === 'function'
-      ? this.app.tempVoice.getRecord(voiceChannel.id)
-      : null;
-    if (tv) return voiceChannel;
+    if (this._isTempVoiceRoom(voiceChannel)) return voiceChannel;
     if (settings.textChannelId) {
       const configured = guild.channels.cache.get(settings.textChannelId);
       if (sendable(configured)) return configured;
@@ -564,9 +598,7 @@ class MusicManager {
     // TempVoice rooms keep exactly two cards in their chat: their control
     // panel + this music panel. The help card is never posted there, and an
     // old one is removed so no third card can pile up.
-    const isTempRoom = Boolean(
-      this.app.tempVoice && typeof this.app.tempVoice.getRecord === 'function' && this.app.tempVoice.getRecord(voiceChannel.id),
-    );
+    const isTempRoom = this._isTempVoiceRoom(voiceChannel);
     if (isTempRoom) {
       if (rec.helpMessageId) {
         const oldHelp = await this._fetchMessageStrict(textChannel, rec.helpMessageId);
@@ -639,6 +671,7 @@ class MusicManager {
   }
 
   async refreshStoredPanels(guild) {
+    if (this.envDisabled) return 0;
     const records = Object.values(this.panelsTable().all()).filter((r) => r && r.guildId === guild.id);
     for (const rec of records) {
       const session = this.getOrCreateSession(guild.id, rec.voiceChannelId, rec.textChannelId);
@@ -665,8 +698,17 @@ class MusicManager {
           this._clearIdleTimer(session);
           this._clearHomeTimer(session); // someone is back: the bot stays
         }
-        if (!(this.app.isMusicWorker && this._channelHasOtherBot(guild, toId))) {
+        const claimedByOther = this.app.isMusicWorker && this._channelHasOtherBot(guild, toId);
+        if (!claimedByOther) {
           await this.ensurePanelForVoice(guild, toId).catch((err) => warn('music', 'panel ensure failed', err));
+          // Workers also run the room they claimed: the full TempVoice control
+          // panel (rename/limit/privacy/…) lives next to the music panel.
+          if (this.app.isMusicWorker) {
+            const ch = guild.channels.cache.get(toId);
+            if (ch && this._isTempVoiceRoom(ch) && typeof this.app.tempVoice?.ensureRoomPanel === 'function') {
+              await this.app.tempVoice.ensureRoomPanel(ch).catch((err) => warn('music', 'room control panel ensure failed', err));
+            }
+          }
         }
       }
       if (fromId) {
@@ -717,6 +759,18 @@ class MusicManager {
       session.current = null;
       session.votes = [];
       session.paused = false;
+    }
+    // Workers don't disconnect: they glide straight back to their idle home
+    // seat (and stay connected there, ready for the next room).
+    if (this.app.isMusicWorker) {
+      const home = this.homeChannelId();
+      if (!home || home === session.voiceChannelId) return;
+      session.loading = false;
+      this._clearLoadTimer(session);
+      await this.connectSession(session, home);
+      this.persist(session);
+      await this.updateSessionPanel(session).catch(() => {});
+      return;
     }
     // disconnectSession releases the music hold and ticks the voice manager,
     // which rejoins the home seat (voice247 by default).

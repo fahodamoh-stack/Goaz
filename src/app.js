@@ -31,6 +31,9 @@ function createApp({ client, config, store, rootDir = path.join(__dirname, '..')
     // music bot — music only, no commands/panels/levels (MUSIC-WORKERS.md).
     isMusicWorker: process.env.GLORY_MUSIC_WORKER === '1',
     workerTag: process.env.GLORY_WORKER_TAG || null,
+    // A worker's idle home voice room (it sits there between jobs and returns
+    // there when a temp room empties). Falls back to channels.voice247.
+    workerHomeChannelId: process.env.GLORY_WORKER_HOME_CHANNEL_ID || null,
   };
   Object.defineProperty(app, 'guildId', {
     get() {

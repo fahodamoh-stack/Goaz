@@ -65,6 +65,7 @@
       "1560996729141071993": "s1.jpg"
     }
   },
+  "music": { "enabled": false },
   "lavalink": {
     "enabled": true,
     "autoStart": true,
