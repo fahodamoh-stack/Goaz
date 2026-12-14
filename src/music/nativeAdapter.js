@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { PassThrough } = require('stream');
 const {
   joinVoiceChannel,
   createAudioPlayer,
@@ -173,6 +174,8 @@ class NativeAdapter {
     this._started = false;
     this._stopping = false;
     this._readStream = null;
+    this._live = null;
+    this._currentCacheFile = null;
     // Prune stale cached tracks (bot keeps replays instant + smooth).
     try {
       fs.mkdirSync(this._cacheDir(), { recursive: true });
@@ -196,56 +199,95 @@ class NativeAdapter {
     return path.join(this._cacheDir(), `${hash}.opus`);
   }
 
-  // Downloads the full track (yt-dlp -> ffmpeg -> local opus file) first.
-  // Playing from disk afterwards makes mid-song network jitter (the usual
-  // cause of cuts/stutter) irrelevant — only the initial load waits.
-  async _downloadToCache(record, dest) {
+  // Starts a live yt-dlp -> ffmpeg pipeline and tees its opus output to
+  // both the player and a cache temp file. Playback starts immediately
+  // (no waiting for a full download on slow links); if the track plays
+  // to the end, the finished file becomes the cache copy so replays are
+  // instant and perfectly smooth. Skipped/errored tracks discard it.
+  async _openLiveSource(record, tmpDest) {
     const bin = await ensureYtDlp(this.app);
-    await new Promise((resolve, reject) => {
-      let settled = false;
-      let errText = '';
-      const fail = (err) => {
-        if (settled) return;
-        settled = true;
-        try { fs.unlinkSync(dest); } catch (_) { /* partial file cleanup */ }
-        const detail = errText.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
-        reject(new Error(detail ? `${err.message} — ${detail}` : err.message));
-      };
-      const yt = spawn(
-        bin,
-        ['-q', '--no-warnings', '-o', '-', '--extract-audio', '--audio-format', 'opus', record.uri],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-      const ff = spawn(ffmpegPath || 'ffmpeg', ['-i', 'pipe:0', '-f', 'opus', 'pipe:1'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      const ws = fs.createWriteStream(dest);
-      yt.on('error', fail);
-      ff.on('error', fail);
-      ws.on('error', fail);
-      yt.stderr.on('data', (d) => {
-        errText = (errText + d.toString()).slice(-1200);
-      });
-      ff.stderr.on('data', (d) => {
-        errText = (errText + d.toString()).slice(-1200);
-      });
-      yt.stdout.on('error', fail);
-      ff.stdout.on('error', fail);
-      yt.stdout.pipe(ff.stdin);
-      ff.stdout.pipe(ws);
-      yt.on('close', (code) => {
-        if (code !== 0) fail(new Error(`yt-dlp exited with code ${code}`));
-      });
-      ff.on('close', (code) => {
-        if (code !== 0) fail(new Error(`ffmpeg exited with code ${code}`));
-      });
-      ws.on('finish', () => {
-        if (!settled) {
-          settled = true;
+    const yt = spawn(
+      bin,
+      ['-q', '--no-warnings', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '-o', '-', '--extract-audio', '--audio-format', 'opus', record.uri],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const ff = spawn(ffmpegPath || 'ffmpeg', ['-i', 'pipe:0', '-f', 'opus', 'pipe:1'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const ws = fs.createWriteStream(tmpDest);
+    const tee = new PassThrough();
+    const live = { yt, ff, ws, tmp: tmpDest, ok: false, error: null, done: null };
+    let errText = '';
+    const noteErr = (d) => {
+      errText = (errText + d.toString()).slice(-1200);
+    };
+    yt.stderr.on('data', noteErr);
+    ff.stderr.on('data', noteErr);
+    ws.on('error', () => {});
+    live.done = new Promise((resolve) => {
+      let ytClosed = false;
+      let ffClosed = false;
+      const maybeDone = () => {
+        if (ytClosed && ffClosed) {
+          if (!live.error) live.ok = true;
           resolve();
         }
+      };
+      yt.on('close', (code) => {
+        if (code !== 0 && !live.error) {
+          live.error = `yt-dlp exited with code ${code}`;
+        }
+        ytClosed = true;
+        maybeDone();
+      });
+      ff.on('close', (code) => {
+        if (code !== 0 && !live.error) {
+          live.error = `ffmpeg exited with code ${code}`;
+        }
+        ffClosed = true;
+        maybeDone();
+      });
+      yt.on('error', (err) => {
+        if (!live.error) live.error = err.message;
+        ytClosed = true;
+        maybeDone();
+      });
+      ff.on('error', (err) => {
+        if (!live.error) live.error = err.message;
+        ffClosed = true;
+        maybeDone();
       });
     });
+    live.done.then(() => {
+      if (live.error) {
+        const detail = errText.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
+        live.error = detail ? `${live.error} — ${detail}` : live.error;
+      }
+    });
+    yt.stdout.pipe(ff.stdin);
+    ff.stdout.pipe(tee);
+    tee.pipe(ws);
+    this._live = live;
+    return { stream: tee, live };
+  }
+
+  _cleanupLive(discard = true) {
+    const live = this._live;
+    if (!live) return;
+    this._live = null;
+    try { live.yt?.kill(); } catch (_) { /* already gone */ }
+    try { live.ff?.kill(); } catch (_) { /* already gone */ }
+    try { live.ws?.destroy(); } catch (_) { /* already closed */ }
+    if (discard) {
+      try { fs.unlinkSync(live.tmp); } catch (_) { /* already renamed/removed */ }
+    }
+  }
+
+  _signalLive(signal) {
+    const live = this._live;
+    if (!live) return;
+    try { live.yt?.kill(signal); } catch (_) { /* unsupported signal here */ }
+    try { live.ff?.kill(signal); } catch (_) { /* unsupported signal here */ }
   }
 
   isConnected() {
@@ -285,11 +327,36 @@ class NativeAdapter {
       }
       if (newState.status === AudioPlayerStatus.Idle && this.current) {
         const record = this.current;
-        const reason = this._stopping ? 'stopped' : 'finished';
+        const live = this._live;
+        const wasStopping = this._stopping;
         this._stopping = false;
         this.current = null;
         this.resource = null;
-        if (this.callbacks.onEnd) this.callbacks.onEnd(reason, record);
+        this._live = null;
+        if (live && live.error && !wasStopping) {
+          try { live.ws?.destroy(); } catch (_) { /* already closed */ }
+          try { fs.unlinkSync(live.tmp); } catch (_) { /* already removed */ }
+          if (this.callbacks.onException) this.callbacks.onException(new Error(live.error), record);
+          return;
+        }
+        if (live) {
+          if (!wasStopping && live.ok) {
+            // Full playthrough: promote the temp file to the cache copy.
+            try {
+              if (this._currentCacheFile && !fs.existsSync(this._currentCacheFile)) {
+                fs.renameSync(live.tmp, this._currentCacheFile);
+              } else {
+                fs.unlinkSync(live.tmp);
+              }
+            } catch (_) { /* cache is best-effort */ }
+          } else {
+            try { live.yt?.kill(); } catch (_) { /* already gone */ }
+            try { live.ff?.kill(); } catch (_) { /* already gone */ }
+            try { live.ws?.destroy(); } catch (_) { /* already closed */ }
+            try { fs.unlinkSync(live.tmp); } catch (_) { /* already removed */ }
+          }
+        }
+        if (this.callbacks.onEnd) this.callbacks.onEnd(wasStopping ? 'stopped' : 'finished', record);
       }
     });
     this.player.on('error', (err) => {
@@ -307,15 +374,34 @@ class NativeAdapter {
     this.current = record;
     this._started = false;
     this._stopping = false;
-    const cacheFile = this._cachePath(record);
-    if (!fs.existsSync(cacheFile)) {
-      await this._downloadToCache(record, cacheFile);
+    this._currentCacheFile = this._cachePath(record);
+    let input;
+    if (fs.existsSync(this._currentCacheFile)) {
+      this._readStream = fs.createReadStream(this._currentCacheFile);
+      input = this._readStream;
+    } else {
+      // Live pipeline (starts in ~seconds) teeing into the cache temp file;
+      // the temp file becomes the cache copy only on a full playthrough.
+      const tmp = `${this._currentCacheFile}.part`;
+      const opened = await this._openLiveSource(record, tmp);
+      if (this._stopping || this.current !== record) {
+        this._cleanupLive(true);
+        return; // stopped while opening the source
+      }
+      opened.live.done.then(() => {
+        if (opened.live.ok) {
+          try {
+            if (!fs.existsSync(this._currentCacheFile)) fs.renameSync(tmp, this._currentCacheFile);
+          } catch (_) { /* cache is best-effort */ }
+        }
+      });
+      input = opened.stream;
     }
-    if (this._stopping || this.current !== record) return; // stopped while downloading
-    this._readStream = fs.createReadStream(cacheFile);
-    this.resource = createAudioResource(this._readStream, {
+    // NOTE: no inlineVolume here — volume transformers expect PCM frames
+    // and crash ("offset is out of bounds") on Opus packets, silently
+    // killing playback. Native volume is therefore store-only.
+    this.resource = createAudioResource(input, {
       inputType: StreamType.Opus,
-      inlineVolume: true,
       metadata: record,
     });
     if (this.resource.volume) this.resource.volume.setVolume(Math.max(0, this.volumePct / 100));
@@ -325,6 +411,7 @@ class NativeAdapter {
   async stopTrack() {
     if (!this.player) return;
     this._stopping = true;
+    this._cleanupLive(true);
     try {
       this.player.stop(true);
     } catch (_) { /* already idle */ }
@@ -332,8 +419,13 @@ class NativeAdapter {
 
   async setPaused(paused) {
     if (!this.player) return;
-    if (paused) this.player.pause();
-    else this.player.unpause();
+    if (paused) {
+      this.player.pause();
+      this._signalLive('SIGSTOP');
+    } else {
+      this.player.unpause();
+      this._signalLive('SIGCONT');
+    }
   }
 
   async setVolume(percent) {
@@ -355,6 +447,7 @@ class NativeAdapter {
   async destroy() {
     this.current = null;
     this.resource = null;
+    this._cleanupLive(true);
     try {
       if (this._readStream) this._readStream.destroy();
     } catch (_) { /* already closed */ }

@@ -856,12 +856,21 @@ class MusicManager {
         } catch (err) {
           warn('music', `could not play "${next.title}"`, err);
           session._endedUid = next.uid;
+          // One automatic retry for transient native extraction failures
+          // (YouTube 403s come and go; a second attempt often succeeds).
+          if (session.adapter?.isNative && !next._nativeRetried) {
+            next._nativeRetried = true;
+            session._endedUid = null;
+            prev = next;
+            activeReason = 'start';
+            continue;
+          }
           session.loading = false;
           this._clearLoadTimer(session);
           this._resolveStartWaiters(session, next.uid, false);
           this._markFailed(session, next);
           prev = next;
-          activeReason = 'skip'; // a failed track never loops/replays
+          activeReason = 'skip'; // a failed track never loops/replays past one retry
         }
       }
     } finally {
@@ -992,6 +1001,18 @@ class MusicManager {
     if (session._stopping) return;
     session.loading = false;
     this._clearLoadTimer(session);
+    // One automatic retry for transient native extraction failures (403s).
+    if (session.adapter?.isNative && record && !record._nativeRetried) {
+      record._nativeRetried = true;
+      const retryTimer = setTimeout(() => {
+        if (session.current && session.current.uid === uid) {
+          session._endedUid = null;
+          this.playNext(session, { reason: 'start' }).catch(() => {});
+        }
+      }, 800);
+      if (typeof retryTimer.unref === 'function') retryTimer.unref();
+      return;
+    }
     this._resolveStartWaiters(session, uid, false);
     if (session.current) this._markFailed(session, session.current);
     this.playNext(session, { reason: 'skip' }).catch((e) => warn('music', 'advance after exception failed', e));
