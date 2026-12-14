@@ -1283,55 +1283,46 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   w.cleanup();
 });
 
-test('music workers: seat at home, claim a temp room with both panels, owner controls via synthesized record, return home when empty', async () => {
+test('music split: main owns panels/queue (remote mode), worker node does the audio and reports back', async () => {
   const w = await newWorld();
   w.register();
   const music = w.app.music;
-  music.enableFake();
-  w.app.isMusicWorker = true;
-  const home = w.makeChannel('160000000000000021', { name: 'worker-home', voice: true });
-  w.app.workerHomeChannelId = home.id;
-  eq(await music.seatHome(w.guild), true, 'worker seats at home');
-  const session = music.getSession(w.guild.id);
-  assert(session && session.connected && session.voiceChannelId === home.id, 'worker sits idle in its home room');
+  music.mode = 'remote';
+  const { WorkerNode } = require('../src/music/workerNode');
+  const room = w.voiceChannel;
+  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
+  const sent = [];
+  const node = new WorkerNode(w.app, {
+    fake: true,
+    sendStatus: async (obj) => { if (session.adapter) session.adapter.handleStatus(obj); },
+  });
+  // Stand-in for the control channel: main's commands go straight to the node.
+  music._sendControl = async (obj) => { sent.push(obj); await node.handleCommand(obj); };
+  w.app.workerHomeChannelId = room.id;
+  eq(await node.seatHome(w.guild), true, 'worker node seats at home');
+  assert(node.homeAdapter && node.homeAdapter.isConnected(), 'worker idle-connected at home');
 
-  // A temp room (VV category) created by the MAIN bot: this worker's DB has
-  // no record for it — the owner comes from the channel overwrites.
-  const temp = w.makeChannel('160000000000000022', { name: 'temp-room', voice: true, parentId: '1565806593726087300' });
-  const owner = w.makeMember('100000000000000098', { name: 'RoomBoss' });
-  temp.permissionOverwrites.cache.set(owner.id, { id: owner.id, type: 1 });
-  const guest = w.makeMember('100000000000000097', { name: 'Guest2' });
-  guest.voice.channelId = temp.id;
-  await music.onVoiceState(
-    { guild: w.guild, member: guest, channelId: null },
-    { guild: w.guild, member: guest, channelId: temp.id },
-  );
-  const panels = w.sentTo(temp.id).map((s) => JSON.stringify(s.payload));
-  assert(panels.some((p) => p.includes('TempVoice Controls')), 'worker posted the tempvoice control panel');
-  assert(panels.some((p) => p.includes('music:play:')), 'worker posted the music panel');
-  const rec = w.app.tempVoice.getRecord(temp.id);
-  assert(rec && rec.ownerId === owner.id, 'worker synthesized the room record (owner from overwrites)');
+  eq(await music.connectSession(session, room.id), true, 'remote connect');
+  const track = { uid: 't1', uri: 'https://example.test/song', title: 'Test Song', author: 'Tester', durationMs: 60000 };
+  session.current = track; // playNext does this before adapter.play in the real flow
+  await session.adapter.play(track);
+  await w.sleep(40);
+  assert(sent.some((o) => o.type === 'play'), 'main sent the play command to the worker');
+  eq(session.current?.title, 'Test Song', 'worker started -> main session is playing');
+  assert(node.homeAdapter === null, 'worker left its home seat to play');
+  session.adapter.handleStatus({ type: 'status', room: room.id, event: 'position', positionMs: 1234 });
+  eq(session.adapter.getPosition(), 1234, 'position reports flow back to the main panel');
 
-  // The owner drives the room from the worker's panel (rename/privacy/etc).
-  const i = w.interaction('button', { customId: `tv:privacy:${temp.id}`, user: owner.user, member: owner, channel: temp });
-  await act(w, i);
-  eq(w.app.tempVoice.getRecord(temp.id).locked, true, 'owner controls work on the worker panel');
-
-  // Worker plays in the room, the last listener leaves: back home, still seated.
-  await music.connectSession(session, temp.id);
-  music.homeReturnMs = 10;
-  guest.voice.channelId = null;
-  await music.onVoiceState(
-    { guild: w.guild, member: guest, channelId: temp.id },
-    { guild: w.guild, member: guest, channelId: null },
-  );
-  await w.sleep(60);
-  eq(session.voiceChannelId, home.id, 'worker returned to its home room when the temp room emptied');
-  assert(session.connected, 'worker stays seated (idle) at home');
+  const workerAdapter = node.rooms.get(room.id);
+  assert(workerAdapter, 'worker owns the room adapter');
+  workerAdapter.finishCurrent();
+  await w.sleep(40);
+  assert(!session.adapter.current, 'ended report clears the main side');
   w.cleanup();
 });
 
-test('main bot with music disabled: no music panels, music buttons get the handoff notice, room creation posts no panels', async () => {
+
+test('main bot with music disabled: no music panels and music buttons get the handoff notice; room creation still posts its control panel', async () => {
   const w = await newWorld();
   w.register();
   const { MusicManager } = require('../src/music/manager');
@@ -1350,8 +1341,8 @@ test('main bot with music disabled: no music panels, music buttons get the hando
   await m.handleInteraction(i);
   assert(i.responses.some((r) => String(r.content || '').includes('dedicated music bots')), 'old music buttons get the handoff notice');
 
-  // The main bot still CREATES temp rooms — it just leaves the panels to workers.
-  w.app.music.envDisabled = true;
+  // The main bot creates temp rooms AND posts their control panel (all
+  // panels belong to the main bot — its application emojis render).
   const creator = w.ch('tempVoiceCreator');
   const roomOwner = w.makeMember('100000000000000095', { name: 'Creator' });
   await w.app.tempVoice.handleVoiceState(
@@ -1360,7 +1351,7 @@ test('main bot with music disabled: no music panels, music buttons get the hando
   );
   const created = (w.created || []).find((ch) => ch.createOpts?.type === 2);
   assert(created, 'main bot still creates the temp room');
-  eq(w.sentTo(created.id).length, 0, 'no panels posted by the main bot when handed off');
+  assert(w.sentTo(created.id).some((s) => JSON.stringify(s.payload).includes('TempVoice Controls')), 'main bot posts the room control panel');
   w.cleanup();
 });
 
@@ -2236,14 +2227,14 @@ test('glory music: panels post while Lavalink is disabled, PLAY explains setup, 
   w.cleanup();
 });
 
-test('music worker mode: commands ignored, no 24/7 seat, panels still post, claimed rooms skipped', async () => {
+test('music worker mode: commands ignored, no chat replies, no panels (audio node only)', async () => {
   process.env.GLORY_MUSIC_WORKER = '1';
   try {
     const w = await newWorld();
     w.register();
     eq(w.app.isMusicWorker, true, 'worker flag detected');
     w.app.music.enableFake();
-    eq(w.app.music.nativeEnabled(), true, 'native fallback engine is on by default');
+    eq(w.app.music.mode, 'worker', 'worker mode is the dumb audio node');
     await cmd(w, w.admin, '.help');
     eq(w.sentTo(w.chat.id).length, 0, 'workers never answer chat commands');
     await ready.execute(w.app);
@@ -2256,17 +2247,7 @@ test('music worker mode: commands ignored, no 24/7 seat, panels still post, clai
       { guild: w.guild, member, channelId: null },
       { guild: w.guild, member, channelId: room.id },
     );
-    eq(w.sentTo(w.chat.id).length, 2, 'worker posts its help+panel in a free room');
-    // A room where another bot already sits is claimed — no panel from us.
-    const room2 = w.makeChannel('160000000000000099', { name: 'claimed-room', voice: true });
-    const otherBot = w.makeMember('100000000000000096', { name: 'OtherMusicBot', bot: true });
-    otherBot.voice.channelId = room2.id;
-    member.voice.channelId = room2.id;
-    await w.app.music.onVoiceState(
-      { guild: w.guild, member, channelId: room.id },
-      { guild: w.guild, member, channelId: room2.id },
-    );
-    eq(w.sentTo(w.chat.id).length, 2, 'worker skips rooms another bot already claimed');
+    eq(w.sentTo(w.chat.id).length, 0, 'workers post no panels (all panels belong to the main bot)');
     w.cleanup();
   } finally {
     delete process.env.GLORY_MUSIC_WORKER;

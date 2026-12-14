@@ -13,6 +13,8 @@ const { normalizeTrack, planQuery, truncate } = require('./search');
 const { buildHelpPayload, buildPanelPayload } = require('./panel');
 const { ShoukakuAdapter, FakeAdapter } = require('./adapters');
 const { NativeAdapter, searchNative, resolveNative } = require('./nativeAdapter');
+const { RemoteAdapter, encodeControl, decodeControl } = require('./remoteAdapter');
+const { WorkerNode } = require('./workerNode');
 const { VOICE_CATEGORY_ID } = require('../systems/voiceCategory');
 
 const SESSIONS = 'musicSessions';
@@ -39,12 +41,16 @@ class MusicManager {
     this.fake = false;
     // Grace before an empty music room sends the bot back to voice247.
     this.homeReturnMs = HOME_RETURN_MS;
+    // Modes: 'local' = this process plays (native/Lavalink); 'remote' = main
+    // bot owns panels/queue/search and worker bots do the audio via the
+    // control channel; 'worker' = dumb audio node (no panels at all).
+    this.mode = app.isMusicWorker ? 'worker' : (((app.config || {}).music || {}).mode === 'workers' ? 'remote' : 'local');
+    this._workerNode = null;
+    this._controlChannel = null;
     // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
-    // config music.enabled=false on the main branch's config). Workers with
-    // GLORY_MUSIC_WORKER=1 are never disabled by config.
+    // config music.enabled=false). Workers are never disabled by config.
     this.envDisabled =
       (process.env.GLORY_DISABLE_MUSIC === '1' || (app.config && app.config.music && app.config.music.enabled === false)) &&
-      process.env.GLORY_MUSIC_WORKER !== '1' &&
       !app.isMusicWorker;
     // Engine: 'lavalink' (only), 'native' (only), or 'auto' (Lavalink first,
     // native @discordjs/voice fallback so hosts without Java still play).
@@ -62,7 +68,7 @@ class MusicManager {
     this._javaMissing = false;
     const cfg = (app.config && app.config.lavalink) || {};
     this.configured = Boolean(cfg.enabled && Array.isArray(cfg.nodes) && cfg.nodes.length) && !this.envDisabled;
-    if (this.configured) this._startShoukaku(cfg);
+    if (this.configured && this.mode === 'local') this._startShoukaku(cfg);
   }
 
   // ----- backend lifecycle -----
@@ -151,11 +157,12 @@ class MusicManager {
   }
 
   hasBackend() {
-    return this.fake || Boolean(this.shoukaku) || this.nativeEnabled();
+    return this.fake || this.mode === 'remote' || this.mode === 'worker' || Boolean(this.shoukaku) || this.nativeEnabled();
   }
 
   nativeEnabled() {
     if (this.envDisabled) return false;
+    if (this.mode !== 'local') return false;
     if (this.engine === 'lavalink') return false;
     return process.env.GLORY_NATIVE_FALLBACK !== '0';
   }
@@ -167,7 +174,7 @@ class MusicManager {
   }
 
   nodeConnected() {
-    return this.fake || Boolean(this.idealNode()) || this.nativeEnabled();
+    return this.fake || this.mode === 'remote' || Boolean(this.idealNode()) || this.nativeEnabled();
   }
 
   // Called from ready.js. Starts the local Lavalink jar when configured
@@ -410,6 +417,7 @@ class MusicManager {
 
   // Worker startup: sit idle (connected, nothing playing) in the home room.
   async seatHome(guild) {
+    if (this.mode === 'worker') return this.workerNode().seatHome(guild);
     if (!this.app.isMusicWorker || this.envDisabled || !guild) return false;
     const home = this.homeChannelId();
     if (!home) return false;
@@ -671,7 +679,7 @@ class MusicManager {
   }
 
   async refreshStoredPanels(guild) {
-    if (this.envDisabled) return 0;
+    if (this.envDisabled || this.mode === 'worker') return 0;
     const records = Object.values(this.panelsTable().all()).filter((r) => r && r.guildId === guild.id);
     for (const rec of records) {
       const session = this.getOrCreateSession(guild.id, rec.voiceChannelId, rec.textChannelId);
@@ -698,17 +706,10 @@ class MusicManager {
           this._clearIdleTimer(session);
           this._clearHomeTimer(session); // someone is back: the bot stays
         }
-        const claimedByOther = this.app.isMusicWorker && this._channelHasOtherBot(guild, toId);
-        if (!claimedByOther) {
+        // Workers post NO panels (all panels belong to the main bot, whose
+        // application emojis render everywhere); they only do audio.
+        if (this.mode !== 'worker' && !(this.app.isMusicWorker && this._channelHasOtherBot(guild, toId))) {
           await this.ensurePanelForVoice(guild, toId).catch((err) => warn('music', 'panel ensure failed', err));
-          // Workers also run the room they claimed: the full TempVoice control
-          // panel (rename/limit/privacy/…) lives next to the music panel.
-          if (this.app.isMusicWorker) {
-            const ch = guild.channels.cache.get(toId);
-            if (ch && this._isTempVoiceRoom(ch) && typeof this.app.tempVoice?.ensureRoomPanel === 'function') {
-              await this.app.tempVoice.ensureRoomPanel(ch).catch((err) => warn('music', 'room control panel ensure failed', err));
-            }
-          }
         }
       }
       if (fromId) {
@@ -851,6 +852,12 @@ class MusicManager {
     if (this.fake) {
       if (!(session.adapter instanceof FakeAdapter)) {
         session.adapter = new FakeAdapter(this._callbacksFor(session));
+      }
+      return session.adapter;
+    }
+    if (this.mode === 'remote') {
+      if (!(session.adapter instanceof RemoteAdapter)) {
+        session.adapter = new RemoteAdapter(this.app, session, this._callbacksFor(session), (obj) => this._sendControl(obj));
       }
       return session.adapter;
     }
@@ -1615,6 +1622,53 @@ class MusicManager {
       if (!session.voiceChannelId) continue;
       await this.playNext(session, { reason: 'start' }).catch((err) => warn('music', 'queued session resume failed', err));
     }
+  }
+
+  // ----- remote worker link (control channel) -----
+
+  controlChannelId() {
+    return process.env.GLORY_MUSIC_CONTROL_CHANNEL_ID || ((this.app.config || {}).music || {}).controlChannelId || null;
+  }
+
+  async _controlChannel() {
+    const id = this.controlChannelId();
+    if (!id) return null;
+    if (this._controlChannel && this._controlChannel.id === id) return this._controlChannel;
+    const ch = this.app.client.channels.cache.get(id) || (await this.app.client.channels.fetch(id).catch(() => null));
+    this._controlChannel = ch || null;
+    return this._controlChannel;
+  }
+
+  async _sendControl(obj) {
+    const ch = await this._controlChannel();
+    if (!ch || typeof ch.send !== 'function') throw new Error('music control channel is not configured');
+    await ch.send({ content: encodeControl(obj), allowedMentions: { parse: [] } });
+  }
+
+  workerNode() {
+    if (!this._workerNode) {
+      this._workerNode = new WorkerNode(this.app, { sendStatus: (obj) => this._sendControl(obj), fake: this.fake });
+    }
+    return this._workerNode;
+  }
+
+  // Worker side: a control line from the main bot.
+  async handleRemoteCommand(message) {
+    const obj = decodeControl(message.content);
+    if (!obj) return false;
+    return this.workerNode().handleCommand(obj);
+  }
+
+  // Main side: a status line from a worker for the remote session.
+  async handleRemoteStatus(message) {
+    const obj = decodeControl(message.content);
+    if (!obj || obj.type !== 'status') return false;
+    const guildId = obj.guildId || message.guild?.id;
+    const session = guildId ? this.getSession(guildId) : null;
+    if (session && session.adapter && typeof session.adapter.handleStatus === 'function') {
+      return session.adapter.handleStatus(obj);
+    }
+    return false;
   }
 
   // ----- interactions (delegated to keep this file focused) -----

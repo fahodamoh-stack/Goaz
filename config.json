@@ -65,7 +65,7 @@
       "1560996729141071993": "s1.jpg"
     }
   },
-  "music": { "enabled": false },
+  "music": { "enabled": true, "mode": "workers", "controlChannelId": null, "mainBotId": "1570678137702977567" },
   "lavalink": {
     "enabled": true,
     "autoStart": true,

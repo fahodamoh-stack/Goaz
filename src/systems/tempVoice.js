@@ -260,21 +260,15 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not move ${member.id} into ${channel.id}`, err);
     }
-    // When music is handed off to worker bots, they post the room panels
-    // (control + music) when they claim the room — the main bot only creates
-    // the room itself. Otherwise post the control panel here as before.
-    const handedOff = Boolean(this.app.music && this.app.music.envDisabled);
-    if (!handedOff) {
-      try {
-        const panel = await channel.send(await this.buildPanel(channel.id));
-        rec.panelMessageId = panel?.id || null;
-        this.saveRecord(rec);
-      } catch (err) {
-        warn('tempVoice', `could not post the panel in ${channel.id}`, err);
-      }
-      // Two panels max per room: the control panel + the music panel.
-      await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
+    try {
+      const panel = await channel.send(await this.buildPanel(channel.id));
+      rec.panelMessageId = panel?.id || null;
+      this.saveRecord(rec);
+    } catch (err) {
+      warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
+    // Two panels max per room: the control panel + the music panel.
+    await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
     return rec;
   }
 
