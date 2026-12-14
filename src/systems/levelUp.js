@@ -63,8 +63,8 @@ class LevelUp {
 
   // Components V2 card in three parts separated by dividers: the welcome
   // greeting with the member's avatar as the thumbnail on the RIGHT, the
-  // level/tier/rewards block, and the progress block (the bar.1-4.png asset
-  // for the current percent + the XP caption). The member's highest-role
+  // level/tier/rewards block, and the progress caption block (no bar image —
+  // the owner dropped the bar from the level-up card). The member's highest-role
   // image sits at the bottom and the member's name is the last line, right
   // under that image. No buttons — the whole card is read-only.
   async buildCard({ guild, member, level, result }) {
@@ -111,18 +111,8 @@ class LevelUp {
         new TextDisplayBuilder().setContent([`tier · **${tier.name}**`, ...rewards].join('\n')),
       );
 
-    // Part 3 — progress: the bar asset PNG matching the current percent,
-    // then the XP caption. barBands pick bar.1-4.png from config; a missing
-    // asset file simply skips the image and keeps the caption.
+    // Part 3 — progress: caption only (the bar image was removed on request).
     container.addSeparatorComponents(sep());
-    const band = math.barBand(pct);
-    const barData = this.app.assets.readImage(band.file);
-    if (barData) {
-      files.push(new AttachmentBuilder(barData.buffer, { name: band.file }));
-      container.addMediaGalleryComponents(
-        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${band.file}`)),
-      );
-    }
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${pct}%**\n${caption}`));
 
     // Bottom image — the member's highest-role image (the special-person

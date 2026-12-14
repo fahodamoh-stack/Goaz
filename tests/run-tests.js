@@ -471,7 +471,7 @@ test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async 
   w.cleanup();
 });
 
-test('level-up announcement: one Components V2 card (greeting + avatar + level block + bar png + role image + name) + Add *photo* at 10', async () => {
+test('level-up announcement: one Components V2 card (greeting + avatar + level block + caption + role image + name, no bar) + Add *photo* at 10', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
@@ -487,15 +487,15 @@ test('level-up announcement: one Components V2 card (greeting + avatar + level b
   eq(cardMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
   const first = cardMsgs[0].payload;
   assert(!first.files.some((f) => f.name.endsWith('.gif')), 'no animated gif on the card anymore');
-  eq(first.files[0].name, 'bar.1.png', 'progress bar uses the bar.1-4.png asset for the percent');
-  eq(detectImageType(first.files[0].attachment), 'png', 'the bar asset is a real png');
+  assert(!first.files.some((f) => /^bar\.\d\.png$/.test(f.name)), 'the bar image is gone from the level-up card');
+  assert(['png', 'jpeg'].includes(detectImageType(first.files[0].attachment)), 'the role image asset is a real image');
   assert(first.flags & 32768, 'the announcement is a Components V2 message');
   assert(!first.embeds || !first.embeds.length, 'no classic embed');
   assert(!first.content, 'the mention lives inside the card, not in content');
   const json = JSON.stringify(first.components[0].toJSON());
-  assert(json.includes('attachment://bar.1.png'), 'bar asset media sits in the progress part');
-  eq(first.files.length, 2, 'bar asset + the highest mapped role image attached');
-  eq(first.files[1].name, 'role-image.png', 'role image attached with its real extension');
+  assert(!json.includes('attachment://bar.'), 'no bar media in the progress part');
+  eq(first.files.length, 1, 'only the highest mapped role image attached (no bar)');
+  eq(first.files[0].name, 'role-image.png', 'role image attached with its real extension');
   assert(json.includes('attachment://role-image.png'), 'role image gallery sits in the card');
   assert(json.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
   assert(json.includes('reached level **10**'), 'the greeting states the new level');
@@ -519,7 +519,7 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   rec.messages = levels.math.requiredMessages(1);
   await levels.applyLevelRewards(w.guild, w.user);
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
-  const card = cardMsgs.find((m) => m.payload.files?.[0]?.name === 'bar.1.png');
+  const card = cardMsgs.find((m) => m.payload.flags & 32768);
   assert(card, 'announcement fell back to the gif room');
   assert(card.payload.flags & 32768, 'still a Components V2 card');
   assert(JSON.stringify(card.payload.components[0].toJSON()).includes(`<@${w.user.id}>`), 'mentions only the member');
@@ -549,10 +549,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   rec.messages = 140;
   w.app.coins.add(w.guild.id, w.user.id, 77);
   const card = await renderRankCard(w.app, w.user);
-  eq(detectImageType(card.buffer), 'gif');
+  eq(detectImageType(card.buffer), 'png', 'rank card renders a static png (no gif)');
   eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
   const msg = await buildRankMessage(w.app, w.user);
-  eq(msg.files[0].name, 'rank-banner.gif');
+  eq(msg.files[0].name, 'rank-banner.png');
   assert(!msg.embeds, 'cv2 message has no classic embeds');
   assert(msg.flags & 32768, 'components v2 flag set');
   assert(JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`), 'the rank container mentions the member');
@@ -814,7 +814,7 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq(payload.files.map((f) => f.name), ['rank-banner.gif', 'role-image.png'], 'banner gif + role image attached');
+  eq(payload.files.map((f) => f.name), ['rank-banner.png', 'role-image.png'], 'banner png + role image attached');
   const json = JSON.stringify(payload.components[0].toJSON());
   assert(json.includes('attachment://role-image.png'), 'role image shows under the banner');
   assert(json.includes('XP to level 1'), 'caption writes the XP line with a plain format');

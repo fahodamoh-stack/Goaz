@@ -164,20 +164,52 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
     }
   }
 
-  try {
-    const payload = await build(app, guild, { entries, prefix, title });
-    delete payload.flags; // the panel message is already V2; updates must not set flags
-    await interaction.update(payload);
-  } catch (err) {
-    warn('panelView', `could not refresh the ${prefix} panel after a toggle`, err);
-  }
   const text = !ok
     ? `I couldn't change <@&${roleId}> — my role is probably below it.`
     : had
       ? `Removed <@&${roleId}>.`
       : `Added <@&${roleId}>.`;
-  await interaction.followUp({ content: text, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  const confirm = { content: text, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
+  try {
+    const payload = await build(app, guild, { entries, prefix, title });
+    delete payload.flags; // the panel message is already V2; updates must not set flags
+    await interaction.update(payload);
+    // Happy path (unchanged): the panel re-rendered in place, confirm alongside.
+    await interaction.followUp(confirm).catch(() => {});
+  } catch (err) {
+    // The panel message is gone (Unknown Message 10008) — the update never
+    // reached Discord, so the interaction is still unacknowledged: confirm
+    // first (reply, not followUp), then repost a fresh panel and remember it.
+    warn('panelView', `could not refresh the ${prefix} panel after a toggle`, err);
+    await interaction.reply(confirm).catch(() => {});
+    try {
+      const channel = interaction.channel || interaction.message?.channel;
+      if (channel && typeof channel.send === 'function') {
+        const sent = await channel.send(await build(app, guild, { entries, prefix, title }));
+        persistRepostedPanel(app, prefix, sent, channel.id);
+      }
+    } catch (repostErr) {
+      warn('panelView', `could not repost the ${prefix} panel after a toggle`, repostErr);
+    }
+  }
   return true;
+}
+
+// Where a reposted panel lives after its old message was deleted, per panel kind.
+function persistRepostedPanel(app, prefix, sent, channelId) {
+  const store = app.store;
+  if (prefix === 'color') {
+    store.setPath('colorsPanel.messageId', sent.id);
+    store.setPath('colorsPanel.channelId', channelId);
+    store.setPath('messages.reactionRoles', sent.id);
+    store.setPath('messages.reactionRolesChannel', channelId);
+  } else if (prefix === 'games') {
+    store.setPath('gamesPanel.messageId', sent.id);
+    store.setPath('gamesPanel.channelId', channelId);
+  } else if (prefix === 'picture') {
+    store.setPath('picturePanel.messageId', sent.id);
+    store.setPath('picturePanel.channelId', channelId);
+  }
 }
 
 module.exports = { buildPanelPayload, buildInlinePayload, handleToggle, memberCount, roleCounts };

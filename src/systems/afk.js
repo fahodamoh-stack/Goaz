@@ -235,16 +235,17 @@ async function notifyAfkMentions(app, message) {
 
   const ghost = await resolveEmojiText(message.client || app.client, app.config.emojis?.ghostBunny, message.guild);
   const head = ghost ? `${ghost} ` : '';
+  const forHowLong = (rec) => formatAfkDuration(Date.now() - (Number(rec.since) || Date.now()));
   let title;
   let description;
   if (entries.length === 1) {
     const e = entries[0];
     title = `${head}${e.name} is AFK`;
-    description = `${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)}`;
+    description = `${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`;
   } else {
     title = `${head}${entries.length} members are AFK`;
     description = entries
-      .map((e) => `• **${e.name}** — ${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)}`)
+      .map((e) => `• **${e.name}** — ${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`)
       .join('\n');
   }
   await safeSend(message, afkEmbed(title, description));

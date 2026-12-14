@@ -506,7 +506,7 @@ test('rank: only the word رانك, only in the rank room, one png without text,
   const m = await cmd(w, w.user, 'رانك', { channel: room });
   const out = w.lastSent(room.id).payload;
   eq(out.files.length, 1);
-  eq(out.files[0].name, 'rank-banner.gif');
+  eq(out.files[0].name, 'rank-banner.png');
   assert(!out.embeds && JSON.stringify(out.components[0].toJSON()).includes(`<@${w.user.id}>`), 'rank mentions the member inside the cv2 container');
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
@@ -1033,6 +1033,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   let e = lastEmbed();
   assert(e.title.includes('is AFK') && e.description.includes('chilling'));
   assert(e.description.includes('mentioned 1 time'), `first notice: ${e.description}`);
+  assert(e.description.includes('AFK for'), `notice counts the afk time (hours): ${e.description}`);
 
   await cmd(w, w.admin, `again <@${w.user2.id}>`);
   assert(lastEmbed().description.includes('mentioned 2 times'));
@@ -1254,6 +1255,16 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   i = w.interaction('button', { customId: `color:toggle:${c2}`, user: w.user2.user, member: w.user2, channel: w.chat });
   await act(w, i);
   assert(w.user2.roles.cache.has(c2) && !w.user2.roles.cache.has(c1), 'the previous color was swapped out');
+
+  // A deleted panel message (10008) must not swallow the confirmation: the
+  // role still toggles, the user still gets told, and a fresh panel is posted.
+  const stale = w.lastSent(w.chat.id).message;
+  const j = w.interaction('button', { customId: `color:toggle:${c1}`, user: w.user2.user, member: w.user2, channel: w.chat, message: stale });
+  j.update = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+  await act(w, j);
+  assert(w.user2.roles.cache.has(c1), 'stale panel: the role still toggles');
+  assert(j.responses.some((r) => r.type === 'reply' && String(r.content).includes('Added')), 'stale panel: the confirmation still reaches the user');
+  eq(w.store.getPath('colorsPanel.messageId'), w.lastSent(w.chat.id).message.id, 'stale panel: a fresh panel was reposted and remembered');
 
   // Re-publishing moves the panel and deletes the old one.
   const chan2 = w.makeChannel('600000000000000003', { name: 'games2' });
