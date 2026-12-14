@@ -18,7 +18,7 @@
     "deletedMessages": "1560996906686091284",
     "editedMessages": "1560996906686091284",
     "serverLogs": "1560996912256131132",
-    "voice247": "1571189604155924542",
+    "voice247": "1579724580375756893",
     "badwordLogs": "1580189037069869177",
     "dailyPartner": "1581981736726695987",
     "leaveLog": "1582111845676748921",
@@ -65,9 +65,9 @@
       "1560996729141071993": "s1.jpg"
     }
   },
-  "music": { "enabled": true, "mode": "workers", "controlChannelId": null, "mainBotId": "1570678137702977567" },
+  "music": { "enabled": true, "mode": "worker", "controlChannelId": null, "mainBotId": "1570678137702977567" },
   "lavalink": {
-    "enabled": true,
+    "enabled": false,
     "autoStart": true,
     "jarUrl": "https://github.com/lavalink-devs/Lavalink/releases/download/4.3.0/Lavalink.jar",
     "engine": "auto",
