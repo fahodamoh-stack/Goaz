@@ -871,4 +871,61 @@ test('forum thanks embed for threads under the forum channel only', async () => 
   w.cleanup();
 });
 
+function storedZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    const nameBuf = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+test('start.js self-update: zip parser + preserved paths (.env/data/jar never overwritten)', () => {
+  const { parseZip, isPreservedPath } = require('../start');
+  const zip = storedZip([
+    ['Goaz-main/index.js', 'console.log(1)'],
+    ['Goaz-main/src/music/manager.js', 'code'],
+    ['Goaz-main/assets/voice.png', Buffer.from([0x89, 0x50])],
+  ]);
+  const entries = parseZip(zip);
+  eq(entries.length, 3);
+  eq(entries[0].name, 'Goaz-main/index.js');
+  eq(entries[0].data.toString(), 'console.log(1)');
+  eq(isPreservedPath('.env'), true);
+  eq(isPreservedPath('data/milan-db.json'), true);
+  eq(isPreservedPath('lavalink/Lavalink.jar'), true);
+  eq(isPreservedPath('lavalink/plugins/youtube.jar'), true);
+  eq(isPreservedPath('node_modules/discord.js/package.json'), true);
+  eq(isPreservedPath('src/music/manager.js'), false);
+  eq(isPreservedPath('config.json'), false);
+});
+
 run('unit tests');
