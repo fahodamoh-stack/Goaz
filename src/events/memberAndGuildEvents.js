@@ -4,6 +4,7 @@ const { Events } = require('discord.js');
 const { sendWelcome, applyAutorole } = require('../welcome/welcome');
 const { recordJoin } = require('../systems/invites');
 const { handleThreadCreate } = require('../systems/forum');
+const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
 
@@ -35,6 +36,8 @@ async function onVoiceState(app, oldState, newState) {
   if (!app.isMusicWorker) {
     app.levels.handleVoiceState(oldState, newState);
     await app.tempVoice?.handleVoiceState(oldState, newState);
+    // Voice activity ends an AFK session (welcome-back posted where it was set).
+    await handleAfkVoice(app, oldState, newState).catch((err) => warn('afk', 'voice hook failed', err));
   }
   // Music panels follow members into rooms (TempVoice rooms included).
   await app.music?.onVoiceState(oldState, newState);

@@ -11,6 +11,7 @@ const { helpPages } = require('../src/commands/general');
 const { definitions } = require('../src/slash');
 const { shutdown } = require('../index');
 const { NOT_OWNER_TEXT } = require('../src/moderation/roleMenu');
+const afk = require('../src/systems/afk');
 
 const cmd = async (w, member, content, opts = {}) => {
   w.app.cooldowns.clear();
@@ -996,14 +997,14 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   w.cleanup();
 });
 
-test('afk: set with reason, mention/reply notices with count, welcome back clears', async () => {
+test('afk: gold set card, mid-message trigger, combined notices, welcome back clears (message or voice)', async () => {
   const w = await newWorld();
   const lastEmbed = () => w.sentTo(w.chat.id).at(-1).payload.embeds[0].data;
 
   const setMsg = await cmd(w, w.user2, 'afk chilling');
   eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'chilling');
-  assert(lastEmbed().title.includes('is AFK'), `set embed title: ${lastEmbed().title}`);
-  assert(lastEmbed().description.includes('chilling'));
+  assert(lastEmbed().title.includes('Mission completed'), `set card title: ${lastEmbed().title}`);
+  assert(lastEmbed().description.includes('is AFK') && lastEmbed().description.includes('chilling'), `set card: ${lastEmbed().description}`);
 
   await cmd(w, w.admin, `hey <@${w.user2.id}>`);
   let e = lastEmbed();
@@ -1039,6 +1040,28 @@ test('afk: set with reason, mention/reply notices with count, welcome back clear
   // The dotted form works too, and re-setting starts a fresh record.
   await cmd(w, w.user2, '.afk gone');
   eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'gone');
+
+  // afk anywhere in a normal message also sets it (reason = the rest of the text).
+  await cmd(w, w.user2, 'انا afk شوية');
+  eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'انا شوية');
+
+  // Command text never triggers the mid-message scan.
+  await cmd(w, w.admin, '.zzz afk');
+  assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.admin.id}`), 'command text never sets afk');
+
+  // Several AFK members mentioned at once → ONE combined notice.
+  await cmd(w, w.admin, 'afk two');
+  const beforeCombo = w.sentTo(w.chat.id).length;
+  await cmd(w, w.user, `hi <@${w.user2.id}> <@${w.admin.id}>`);
+  eq(w.sentTo(w.chat.id).length, beforeCombo + 1, 'one combined notice for every afk member mentioned');
+  const combo = lastEmbed();
+  assert(combo.title.includes('2 members'), `combined title: ${combo.title}`);
+  assert(combo.description.includes('شوية') && combo.description.includes('two'), `combined body: ${combo.description}`);
+
+  // Voice activity ends the session and posts the welcome-back where it was set.
+  await afk.handleVoiceState(w.app, { member: w.admin, guild: w.guild }, { member: w.admin, guild: w.guild });
+  assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.admin.id}`), 'voice activity clears afk');
+  assert(lastEmbed().title.includes('Welcome back!'), `voice welcome back: ${lastEmbed().title}`);
   w.cleanup();
 });
 
