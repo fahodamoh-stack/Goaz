@@ -1322,6 +1322,34 @@ test('music split: main owns panels/queue (remote mode), worker node does the au
 });
 
 
+test('music workers are optional extras: a claimed or busy room is skipped by other nodes', async () => {
+  const w = await newWorld();
+  w.register();
+  const { WorkerNode } = require('../src/music/workerNode');
+  const reports = [];
+  const mkNode = () => new WorkerNode(w.app, { fake: true, sendStatus: async (obj) => { reports.push(obj); } });
+  const a = mkNode();
+  const b = mkNode();
+  const room = '160000000000000031';
+  const room2 = '160000000000000032';
+
+  await a.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
+  await w.sleep(20);
+  const claim = reports.find((o) => o.event === 'claimed');
+  assert(claim && claim.room === room, 'the first worker announces its claim');
+  // Another worker hears the claim (different bot id in production) and stands down.
+  await b.handleCommand({ ...claim, by: '999999999999999999' });
+  await b.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
+  assert(!b.rooms.has(room), 'second worker stands down on a claimed room');
+  // The busy worker ignores a brand-new room too (one room at a time per bot).
+  await a.handleCommand({ type: 'play', room: room2, guildId: w.guild.id, track: { uri: 'https://x.test/2', title: 'Two' } });
+  assert(!a.rooms.get(room2)?.current, 'busy worker does not start a second room');
+  // Once the claim is released (left), the room is free again.
+  await b.handleCommand({ type: 'status', room, event: 'left', by: '999999999999999999' });
+  assert(!b.claimedByOthers.has(room), 'left announcement frees the room for others');
+  w.cleanup();
+});
+
 test('main bot with music disabled: no music panels and music buttons get the handoff notice; room creation still posts its control panel', async () => {
   const w = await newWorld();
   w.register();
