@@ -397,11 +397,18 @@ class NativeAdapter {
       });
       input = opened.stream;
     }
-    // NOTE: no inlineVolume here — volume transformers expect PCM frames
-    // and crash ("offset is out of bounds") on Opus packets, silently
-    // killing playback. Native volume is therefore store-only.
+    // yt-dlp (and the cache file it writes) emit an Ogg Opus CONTAINER
+    // (starts with "OggS"), not raw packets. Declaring StreamType.Opus here
+    // made the player treat container bytes as opus packets: the resource
+    // "ended" instantly, the panel jumped to Now playing, and Discord heard
+    // nothing. OggOpus runs the built-in demuxer, which extracts real opus
+    // packets — and the player stays in Buffering (panel: "Loading...")
+    // until audio actually flows.
+    // NOTE: no inlineVolume either — volume transformers expect PCM frames
+    // and crash ("offset is out of bounds") on opus packets. Native volume
+    // is therefore store-only.
     this.resource = createAudioResource(input, {
-      inputType: StreamType.Opus,
+      inputType: StreamType.OggOpus,
       metadata: record,
     });
     if (this.resource.volume) this.resource.volume.setVolume(Math.max(0, this.volumePct / 100));
