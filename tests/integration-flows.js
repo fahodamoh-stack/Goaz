@@ -370,7 +370,7 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   await cmd(w, w.admin, '!welcome off');
   eq(w.app.settings.welcomeEnabled, false);
   await cmd(w, w.admin, `!welcome gif <#${w.chat.id}>`);
-  eq(w.app.settings.welcomeChannel('firstWelcome'), w.chat.id);
+  eq(w.app.settings.welcomeChannel('gifWelcome'), w.chat.id);
   await cmd(w, w.admin, `!logs serverLogs <#${w.chat.id}>`);
   eq(w.app.settings.logChannel('serverLogs'), w.chat.id);
   await cmd(w, w.admin, '!logs serverLogs reset');
@@ -380,13 +380,12 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   w.cleanup();
 });
 
-test('welcome: .wlc sends ONE card to the welcome room; join runs autorole + the card', async () => {
+test('welcome: .wlc sends the card to BOTH welcome rooms; join runs autorole + the card', async () => {
   const w = await newWorld();
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
-  // The single card now lives in the chat/firstWelcome room (owner's latest
-  // call); the old gifWelcome room gets nothing any more.
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 0, 'the old gif welcome room gets nothing any more');
+  // The same card goes to BOTH rooms: chat/firstWelcome (primary) and gifWelcome.
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 1, 'the same card also lands in the gif welcome room');
   const gif = w.sentTo(w.config.channels.firstWelcome);
   eq(gif.length, 1, 'one big welcome card in the chat room');
   const card = gif[0].payload;
@@ -414,12 +413,13 @@ test('welcome: .wlc sends ONE card to the welcome room; join runs autorole + the
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 0, 'a join never posts in the old gif room any more');
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'a join adds one more card to the gif room too');
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'a join adds exactly one more card');
   // Same member leaving/rejoining inside the minute: no second welcome.
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(400);
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
+  eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
   assert(w.sentTo(w.config.channels.memberLogs).length >= 1, 'join log');
   w.cleanup();
 });
@@ -444,7 +444,7 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   assert(inviteJson.includes(`invite by <@${inviter.id}>`), 'welcome shows invite by with a real mention');
   assert(inviteCard.allowedMentions.users.includes(inviter.id), 'the inviter is pinged');
   const plainRoom = w.sentTo(w.config.channels.gifWelcome);
-  eq(plainRoom.length, 0, 'the old gif welcome room stays empty — one card only');
+  eq(plainRoom.length, 1, 'the gif welcome room gets the same single card too');
   assert(!JSON.stringify(gif[gif.length - 1].payload.components[0].toJSON()).includes('undefined'), 'the card never leaks undefined');
 
   // .i works only inside the rank room.
@@ -1982,6 +1982,7 @@ test('music worker mode: commands ignored, no 24/7 seat, panels still post, clai
     w.register();
     eq(w.app.isMusicWorker, true, 'worker flag detected');
     w.app.music.enableFake();
+    eq(w.app.music.nativeEnabled(), true, 'native fallback engine is on by default');
     await cmd(w, w.admin, '.help');
     eq(w.sentTo(w.chat.id).length, 0, 'workers never answer chat commands');
     await ready.execute(w.app);

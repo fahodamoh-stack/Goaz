@@ -26,14 +26,58 @@ function memberCount(guild, roleId) {
   return n;
 }
 
-async function rowContainer(app, guild, entry, prefix) {
+function countFromMembers(members, wanted) {
+  const map = new Map(wanted.map((id) => [id, 0]));
+  if (!members || typeof members.values !== 'function') return map;
+  for (const m of members.values()) {
+    const roles = m?.roles?.cache;
+    if (!roles || typeof roles.has !== 'function') continue;
+    for (const id of wanted) if (roles.has(id)) map.set(id, map.get(id) + 1);
+  }
+  return map;
+}
+
+// Accurate per-role member counts. Primary source: Discord's role member
+// counts API (the local member cache only holds a subset of the guild, so
+// cache counting under-reports). Falls back to fetching the full member
+// roster (cached briefly) when the API call is unavailable (tests/native).
+async function roleCounts(app, guild, roleIds) {
+  const wanted = [...new Set((roleIds || []).map(String))];
+  const rest = app?.client?.rest;
+  if (rest && typeof rest.get === 'function') {
+    try {
+      const res = await rest.get(`/guilds/${guild.id}/roles/member-counts`, {
+        query: { with_roles: wanted.join(',') },
+      });
+      const source = res && typeof res === 'object'
+        ? (res.counts && typeof res.counts === 'object' ? res.counts : res)
+        : {};
+      const map = new Map();
+      for (const id of wanted) {
+        const n = Number(source[id]);
+        map.set(id, Number.isFinite(n) ? n : 0);
+      }
+      return map;
+    } catch (_) { /* fall through to the roster count below */ }
+  }
+  let members = guild.members?.cache;
+  try {
+    if (typeof guild.members?.fetch === 'function') {
+      const fetched = await guild.members.fetch();
+      if (fetched && typeof fetched.values === 'function') members = fetched;
+    }
+  } catch (_) { /* keep the cache snapshot */ }
+  return countFromMembers(members, wanted);
+}
+
+async function rowContainer(app, guild, entry, prefix, count = 0) {
   const role = guild.roles.cache.get(entry.roleId);
   const textEmoji = await resolveEmojiText(app.client, entry.emojiId, guild);
   const buttonEmoji = await resolveEmoji(app.client, entry.emojiId, guild);
   const button = new ButtonBuilder()
     .setCustomId(`${prefix}:toggle:${entry.roleId}`)
     .setStyle(ButtonStyle.Secondary)
-    .setLabel(String(memberCount(guild, entry.roleId)));
+    .setLabel(String(count));
   if (buttonEmoji) button.setEmoji(buttonEmoji);
   const section = new SectionBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${textEmoji ? `${textEmoji} ` : ''}— <@&${entry.roleId}>`))
@@ -46,8 +90,11 @@ async function rowContainer(app, guild, entry, prefix) {
 async function buildPanelPayload(app, guild, { entries, prefix, title }) {
   const header = new ContainerBuilder().setAccentColor(0xf0b232);
   header.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
+  const counts = await roleCounts(app, guild, entries.map((e) => e.roleId));
   const rows = [];
-  for (const entry of entries) rows.push(await rowContainer(app, guild, entry, prefix));
+  for (const entry of entries) {
+    rows.push(await rowContainer(app, guild, entry, prefix, counts.get(String(entry.roleId)) || 0));
+  }
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [header, ...rows],
@@ -63,6 +110,7 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
   const container = new ContainerBuilder().setAccentColor(0xf0b232);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
   if (entries.length) {
+    const counts = await roleCounts(app, guild, entries.map((e) => e.roleId));
     const labels = [];
     const buttons = [];
     for (const entry of entries) {
@@ -72,7 +120,7 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
       const button = new ButtonBuilder()
         .setCustomId(`${prefix}:toggle:${entry.roleId}`)
         .setStyle(ButtonStyle.Secondary)
-        .setLabel(String(memberCount(guild, entry.roleId)));
+        .setLabel(String(counts.get(String(entry.roleId)) || 0));
       if (buttonEmoji) button.setEmoji(buttonEmoji);
       buttons.push(button);
     }
@@ -132,4 +180,4 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
   return true;
 }
 
-module.exports = { buildPanelPayload, buildInlinePayload, handleToggle, memberCount };
+module.exports = { buildPanelPayload, buildInlinePayload, handleToggle, memberCount, roleCounts };

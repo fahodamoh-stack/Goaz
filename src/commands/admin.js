@@ -416,7 +416,7 @@ const autorole = {
 const welcome = {
   name: 'welcome',
   category: cat,
-  description: 'Welcome settings: on | off | first/gif <#channel> (the card room).',
+  description: 'Welcome settings: on | off | first <#channel> | gif <#channel>.',
   usage: 'welcome <on|off|first #channel|gif #channel>',
   access: 'admin',
   cooldown: 'setup',
@@ -424,7 +424,7 @@ const welcome = {
     const sub = (args[0] || '').toLowerCase();
     if (!sub) {
       const e = new EmbedBuilder().setColor(0x2b2d31).setTitle('Welcome settings').setDescription(
-        `Enabled: **${app.settings.welcomeEnabled}**\nCard room: <#${app.settings.welcomeChannel('firstWelcome')}>`,
+        `Enabled: **${app.settings.welcomeEnabled}**\nChat: <#${app.settings.welcomeChannel('firstWelcome')}>\nGIF: <#${app.settings.welcomeChannel('gifWelcome')}>`,
       );
       return adminReply(message, { embeds: [e] });
     }
@@ -432,8 +432,7 @@ const welcome = {
     else if (sub === 'first' || sub === 'gif') {
       const ch = channelFromToken(message.guild, args[1]);
       if (!ch) return quick(message, 'Mention a channel.');
-      // 'gif' kept as an alias: both set the single welcome card room.
-      app.store.setPath('settings.welcomeChannels.firstWelcome', ch.id);
+      app.store.setPath(`settings.welcomeChannels.${sub === 'first' ? 'firstWelcome' : 'gifWelcome'}`, ch.id);
     } else return quick(message, 'Usage: welcome <on|off|first #channel|gif #channel>');
     await success(app, message);
   },

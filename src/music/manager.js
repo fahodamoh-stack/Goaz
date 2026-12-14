@@ -12,6 +12,14 @@ const { filterOptionsFor, presetFor } = require('./filters');
 const { normalizeTrack, planQuery, truncate } = require('./search');
 const { buildHelpPayload, buildPanelPayload } = require('./panel');
 const { ShoukakuAdapter, FakeAdapter } = require('./adapters');
+const { NativeAdapter } = require('./nativeAdapter');
+
+let playdl = null;
+try {
+  playdl = require('play-dl');
+} catch (_) {
+  playdl = null;
+}
 
 const SESSIONS = 'musicSessions';
 const PANELS = 'musicPanels';
@@ -34,6 +42,10 @@ class MusicManager {
     this.fake = false;
     // GLORY_DISABLE_MUSIC=1 on the MAIN bot hands music over to worker bots.
     this.envDisabled = process.env.GLORY_DISABLE_MUSIC === '1' && process.env.GLORY_MUSIC_WORKER !== '1';
+    // Engine: 'lavalink' (only), 'native' (only), or 'auto' (Lavalink first,
+    // native @discordjs/voice fallback so hosts without Java still play).
+    const cfgEngine = ((app.config && app.config.lavalink) || {}).engine;
+    this.engine = cfgEngine === 'native' || cfgEngine === 'lavalink' ? cfgEngine : 'auto';
     this.shoukaku = null;
     this._restored = false;
     this._uidSeq = 0;
@@ -134,7 +146,13 @@ class MusicManager {
   }
 
   hasBackend() {
-    return this.fake || Boolean(this.shoukaku);
+    return this.fake || Boolean(this.shoukaku) || this.nativeEnabled();
+  }
+
+  nativeEnabled() {
+    if (this.envDisabled || !playdl) return false;
+    if (this.engine === 'lavalink') return false;
+    return process.env.GLORY_NATIVE_FALLBACK !== '0';
   }
 
   idealNode() {
@@ -144,13 +162,13 @@ class MusicManager {
   }
 
   nodeConnected() {
-    return this.fake || Boolean(this.idealNode());
+    return this.fake || Boolean(this.idealNode()) || this.nativeEnabled();
   }
 
   // Called from ready.js. Starts the local Lavalink jar when configured
   // (autoStart) and the port is not already serving.
   async init() {
-    if (!this.configured && !this.fake) {
+    if (!this.configured && !this.fake && !this.nativeEnabled()) {
       console.log('[music] lavalink is disabled in config — music panels will report "not set up"');
       return false;
     }
@@ -187,8 +205,23 @@ class MusicManager {
     const dir = path.join(this.app.rootDir, 'lavalink');
     const jar = path.join(dir, 'Lavalink.jar');
     if (!fs.existsSync(jar)) {
-      console.log('[music] lavalink/Lavalink.jar not found — run scripts/setup-lavalink.ps1 to install the music server');
-      return false;
+      // Self-install: download the server jar on first run (hosting panels
+      // often have no shell access while the bot is running).
+      const jarUrl = cfg.jarUrl || 'https://github.com/lavalink-devs/Lavalink/releases/download/4.3.0/Lavalink.jar';
+      try {
+        console.log(`[music] Lavalink.jar missing — downloading it now (about 96 MB, one time only)...`);
+        const res = await fetch(jarUrl, { redirect: 'follow' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        fs.mkdirSync(dir, { recursive: true });
+        const tmp = `${jar}.download`;
+        fs.writeFileSync(tmp, buf);
+        fs.renameSync(tmp, jar);
+        console.log(`[music] Lavalink.jar downloaded (${Math.round(buf.length / 1024 / 1024)} MB)`);
+      } catch (err) {
+        warn('music', 'could not download Lavalink.jar (run scripts/setup-lavalink.ps1 manually)', err);
+        return false;
+      }
     }
     const node = (cfg.nodes && cfg.nodes[0]) || { url: '127.0.0.1:2333', auth: '' };
     const base = String(node.url).startsWith('http') ? node.url : `http://${node.url}`;
@@ -214,7 +247,9 @@ class MusicManager {
     if (logFd !== null) {
       try { fs.closeSync(logFd); } catch (_) { /* the child owns its dup now */ }
     }
-    child.on('error', (err) => warn('music', 'lavalink autostart spawn failed', err));
+    child.on('error', (err) =>
+      warn('music', `lavalink autostart spawn failed — is Java 21 installed on this host? (${err.message})`),
+    );
     if (typeof child.unref === 'function') child.unref();
     this._autostartChild = child;
     console.log(`[music] lavalink autostarted (pid ${child.pid}) — logs in lavalink/autostart.log`);
@@ -694,9 +729,28 @@ class MusicManager {
   }
 
   _ensureAdapter(session) {
-    if (session.adapter) return session.adapter;
-    if (this.fake) session.adapter = new FakeAdapter(this._callbacksFor(session));
-    else if (this.shoukaku) session.adapter = new ShoukakuAdapter(this.shoukaku, session.guildId, this._callbacksFor(session));
+    if (this.fake) {
+      if (!(session.adapter instanceof FakeAdapter)) {
+        session.adapter = new FakeAdapter(this._callbacksFor(session));
+      }
+      return session.adapter;
+    }
+    if (session.adapter) {
+      // Upgrade a native session to Lavalink once a node is available and
+      // this session is disconnected (e.g. Lavalink finished booting).
+      if (session.adapter.isNative && this.idealNode() && !session.connected && this.engine !== 'native') {
+        session.adapter = null;
+      } else {
+        return session.adapter;
+      }
+    }
+    if (this.idealNode()) {
+      session.adapter = new ShoukakuAdapter(this.shoukaku, session.guildId, this._callbacksFor(session));
+    } else if (this.nativeEnabled()) {
+      session.adapter = new NativeAdapter(session.guildId, this.app, this._callbacksFor(session));
+    } else if (this.shoukaku) {
+      session.adapter = new ShoukakuAdapter(this.shoukaku, session.guildId, this._callbacksFor(session));
+    }
     return session.adapter;
   }
 
@@ -800,6 +854,10 @@ class MusicManager {
         } catch (err) {
           warn('music', `could not play "${next.title}"`, err);
           session._endedUid = next.uid;
+          session.loading = false;
+          this._clearLoadTimer(session);
+          this._resolveStartWaiters(session, next.uid, false);
+          this._markFailed(session, next);
           prev = next;
           activeReason = 'skip'; // a failed track never loops/replays
         }
@@ -1137,10 +1195,56 @@ class MusicManager {
     )[0];
   }
 
+  _playdlRecord(v) {
+    if (!v) return null;
+    return normalizeTrack(
+      {
+        title: v.title,
+        author: (v.channel && v.channel.name) || (v.author && v.author.name) || 'Unknown',
+        uri: v.url,
+        artworkUrl: v.thumbnail || (v.thumbnails && v.thumbnails[0] && v.thumbnails[0].url) || null,
+        durationMs: (Number(v.durationInSec) || 0) * 1000,
+        sourceName: 'youtube',
+        identifier: v.id || null,
+      },
+      null,
+    );
+  }
+
+  async searchTracksNative(query) {
+    if (!playdl) return [];
+    try {
+      const results = await playdl.search(query, { limit: 10, source: { youtube: 'video' } });
+      return (results || []).map((v) => this._playdlRecord(v)).filter(Boolean).slice(0, 10);
+    } catch (err) {
+      warn('music', 'native search failed', err);
+      return [];
+    }
+  }
+
+  async resolveIdentifierNative(identifier) {
+    if (!playdl) return [];
+    try {
+      if (typeof playdl.yt_validate === 'function' && playdl.yt_validate(identifier) === 'playlist') {
+        const pl = await playdl.playlist_info(identifier, { complete: true });
+        return ((pl && pl.videos) || []).map((v) => this._playdlRecord(v)).filter(Boolean);
+      }
+      const info = await playdl.video_info(identifier);
+      const rec = this._playdlRecord(info && info.video_details);
+      return rec ? [rec] : [];
+    } catch (err) {
+      warn('music', 'native resolve failed', err);
+      return [];
+    }
+  }
+
   async resolveIdentifier(identifier) {
     if (this.fake) return [this._fakeTrack(identifier, 0, null)];
     const node = this.idealNode();
-    if (!node) throw new Error('noNode');
+    if (!node) {
+      if (this.nativeEnabled()) return this.resolveIdentifierNative(identifier);
+      throw new Error('noNode');
+    }
     const res = await node.rest.resolve(identifier);
     if (!res) return [];
     if (res.loadType === 'track') return [res.data];
@@ -1154,6 +1258,7 @@ class MusicManager {
     if (this.fake) {
       return [0, 1, 2, 3, 4].map((i) => this._fakeTrack(query, i, null));
     }
+    if (!this.idealNode() && this.nativeEnabled()) return this.searchTracksNative(query);
     const identifiers = [`ytsearch:${query}`, `ytmsearch:${query}`, `scsearch:${query}`];
     const settled = await Promise.allSettled(identifiers.map((id) => this.resolveIdentifier(id)));
     const seen = new Set();

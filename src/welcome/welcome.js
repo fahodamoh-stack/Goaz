@@ -73,9 +73,9 @@ async function fetchChannel(app, id) {
   }
 }
 
-// ONE welcome message only: a Components V2 card in the chat/firstWelcome
-// room (config channels.firstWelcome = 1560996836808855593 — the owner's
-// latest call; the old gifWelcome room no longer receives cards).
+// The same Components V2 card is sent to BOTH welcome rooms: the chat/
+// firstWelcome room (1560996836808855593, primary) and the gifWelcome room
+// (1567429021707538562) — the owner's latest call.
 //
 // Card layout (top to bottom):
 //   Section  : the stylized "⌗ ωᥱℓᥴ𐐫꧑ᥱ !" header first, then
@@ -96,8 +96,17 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     app.store.setPath(key, Date.now());
   }
 
-  const room = await fetchChannel(app, app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat);
-  if (!room) return { skipped: true, card: false };
+  // Same card to both welcome rooms (deduped if they ever point at one).
+  const roomIds = [
+    app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
+    app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome,
+  ].filter(Boolean);
+  const rooms = [];
+  for (const id of [...new Set(roomIds)]) {
+    const ch = await fetchChannel(app, id);
+    if (ch && !rooms.some((r) => r.id === ch.id)) rooms.push(ch);
+  }
+  if (!rooms.length) return { skipped: true, card: false };
 
   let gifBuffer = null;
   try {
@@ -148,18 +157,23 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     );
   }
 
-  try {
-    await room.send({
-      flags: MessageFlags.IsComponentsV2,
-      components: [container],
-      files: gifBuffer ? [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })] : [],
-      allowedMentions: allowed,
-    });
-  } catch (err) {
-    warn('welcome', 'welcome card failed', err);
-    return { skipped: true, card: false, gifBuffer };
+  const payload = {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    files: gifBuffer ? [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })] : [],
+    allowedMentions: allowed,
+  };
+  let delivered = 0;
+  for (const room of rooms) {
+    try {
+      await room.send(payload);
+      delivered += 1;
+    } catch (err) {
+      warn('welcome', `welcome card failed in ${room.id}`, err);
+    }
   }
-  return { card: true, gif: Boolean(gifBuffer), gifBuffer };
+  if (!delivered) return { skipped: true, card: false, gifBuffer };
+  return { card: true, gif: Boolean(gifBuffer), gifBuffer, rooms: delivered };
 }
 
 // Humans get the configured autorole; every bot that joins gets the bot role.
