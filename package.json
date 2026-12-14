@@ -23,7 +23,6 @@
     "gif-encoder-2": "^1.0.3",
     "libsodium-wrappers": "^0.8.4",
     "opusscript": "^0.0.8",
-    "play-dl": "^1.9.7",
     "shoukaku": "^4.3.0"
   }
 }

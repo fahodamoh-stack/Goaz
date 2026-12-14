@@ -12,14 +12,7 @@ const { filterOptionsFor, presetFor } = require('./filters');
 const { normalizeTrack, planQuery, truncate } = require('./search');
 const { buildHelpPayload, buildPanelPayload } = require('./panel');
 const { ShoukakuAdapter, FakeAdapter } = require('./adapters');
-const { NativeAdapter } = require('./nativeAdapter');
-
-let playdl = null;
-try {
-  playdl = require('play-dl');
-} catch (_) {
-  playdl = null;
-}
+const { NativeAdapter, searchNative, resolveNative } = require('./nativeAdapter');
 
 const SESSIONS = 'musicSessions';
 const PANELS = 'musicPanels';
@@ -151,7 +144,7 @@ class MusicManager {
   }
 
   nativeEnabled() {
-    if (this.envDisabled || !playdl) return false;
+    if (this.envDisabled) return false;
     if (this.engine === 'lavalink') return false;
     return process.env.GLORY_NATIVE_FALLBACK !== '0';
   }
@@ -700,11 +693,15 @@ class MusicManager {
       const failedRecent = session.lastFailed && Date.now() - session.lastFailed.at < 90000;
       if (!session.current && !session.loading && !failedRecent) {
         this._stopProgressTimer(session);
+        // One final refresh so every room's panel clears its last state
+        // (e.g. the failure line) instead of freezing on it.
+        this.updateSessionPanel(session).catch(() => {});
         return;
       }
       if (!session.connected && !session.current) return;
-      const rec = this.getPanelRecord(session.voiceChannelId);
-      if (rec) this.updatePanel(rec, session).catch(() => {});
+      // Refresh EVERY room's panel, not just the playing room's — all
+      // panels are the same message edited in place, never reposted.
+      this.updateSessionPanel(session).catch(() => {});
     }, PROGRESS_MS);
     if (typeof timer.unref === 'function') timer.unref();
     session._progressTimer = timer;
@@ -1200,47 +1197,12 @@ class MusicManager {
     )[0];
   }
 
-  _playdlRecord(v) {
-    if (!v) return null;
-    return normalizeTrack(
-      {
-        title: v.title,
-        author: (v.channel && v.channel.name) || (v.author && v.author.name) || 'Unknown',
-        uri: v.url,
-        artworkUrl: v.thumbnail || (v.thumbnails && v.thumbnails[0] && v.thumbnails[0].url) || null,
-        durationMs: (Number(v.durationInSec) || 0) * 1000,
-        sourceName: 'youtube',
-        identifier: v.id || null,
-      },
-      null,
-    );
-  }
-
   async searchTracksNative(query) {
-    if (!playdl) return [];
-    try {
-      const results = await playdl.search(query, { limit: 10, source: { youtube: 'video' } });
-      return (results || []).map((v) => this._playdlRecord(v)).filter(Boolean).slice(0, 10);
-    } catch (err) {
-      warn('music', 'native search failed', err);
-      return [];
-    }
+    return searchNative(this.app, query);
   }
 
   async resolveIdentifierNative(identifier) {
-    if (!playdl) return [];
-    try {
-      if (typeof playdl.yt_validate === 'function' && playdl.yt_validate(identifier) === 'playlist') {
-        const pl = await playdl.playlist_info(identifier, { complete: true });
-        return ((pl && pl.videos) || []).map((v) => this._playdlRecord(v)).filter(Boolean);
-      }
-      const info = await playdl.video_info(identifier);
-      const rec = this._playdlRecord(info && info.video_details);
-      return rec ? [rec] : [];
-    } catch (err) {
-      warn('music', 'native resolve failed', err);
-      return [];
-    }
+    return resolveNative(this.app, identifier);
   }
 
   async resolveIdentifier(identifier) {

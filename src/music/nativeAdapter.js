@@ -15,31 +15,146 @@ const {
 } = require('@discordjs/voice');
 const { warn } = require('../utils/errors');
 
-// Make play-dl's ffmpeg lookups find the npm-shipped static binary even on
-// hosts without ffmpeg installed (e.g. Pterodactyl Node containers).
+// Native engine audio source: yt-dlp (auto-downloaded binary, actively
+// maintained against YouTube changes — play-dl/youtubei.js both broke in
+// 2026) transcoded with the npm-shipped static ffmpeg. No Java, no system
+// ffmpeg, and no postinstall luck needed on locked-down hosts.
+const { spawn, execFile } = require('child_process');
+const { normalizeTrack } = require('./search');
+
+let ffmpegPath = null;
 try {
   const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
   if (ffmpegInstaller && ffmpegInstaller.path) {
+    ffmpegPath = ffmpegInstaller.path;
     // Some hosts (Pterodactyl npm policies) block the installer's chmod
     // postinstall — make the binary executable ourselves, best-effort.
     try {
-      fs.chmodSync(ffmpegInstaller.path, 0o755);
+      fs.chmodSync(ffmpegPath, 0o755);
     } catch (_) { /* already executable or read-only filesystem */ }
-    const dir = path.dirname(ffmpegInstaller.path);
+    const dir = path.dirname(ffmpegPath);
     if (!(process.env.PATH || '').split(path.delimiter).includes(dir)) {
       process.env.PATH = `${dir}${path.delimiter}${process.env.PATH || ''}`;
     }
   }
-} catch (_) { /* play-dl will fall back to a system ffmpeg if present */ }
+} catch (_) { /* falls back to a system ffmpeg on PATH */ }
 
-let playdl = null;
-try {
-  playdl = require('play-dl');
-} catch (_) {
-  playdl = null;
+function ytDlpAssetName() {
+  if (process.platform === 'win32') return 'yt-dlp.exe';
+  if (process.platform === 'darwin') return 'yt-dlp_macos';
+  return 'yt-dlp_linux';
 }
 
-// Native (Lavalink-free) adapter: @discordjs/voice + play-dl streams.
+function ytDlpPath(app) {
+  return path.join(app.rootDir, 'data', 'bin', ytDlpAssetName());
+}
+
+let ytDlpDownload = null;
+async function ensureYtDlp(app) {
+  const dest = ytDlpPath(app);
+  if (fs.existsSync(dest)) return dest;
+  if (!ytDlpDownload) {
+    ytDlpDownload = (async () => {
+      const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${ytDlpAssetName()}`;
+      console.log(`[music] downloading yt-dlp audio extractor (one time) from ${url}`);
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok) throw new Error(`yt-dlp download HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const tmp = `${dest}.download`;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, dest);
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(dest, 0o755); } catch (_) { /* best-effort */ }
+      }
+      console.log(`[music] yt-dlp ready (${Math.round(buf.length / 1024 / 1024)} MB)`);
+      return dest;
+    })().catch((err) => {
+      ytDlpDownload = null;
+      throw err;
+    });
+  }
+  return ytDlpDownload;
+}
+
+function ytDlpRecord(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const thumbs = Array.isArray(entry.thumbnails) ? entry.thumbnails : [];
+  return normalizeTrack(
+    {
+      title: entry.title,
+      author: entry.uploader || entry.channel || 'Unknown',
+      uri: entry.webpage_url || (entry.id ? `https://www.youtube.com/watch?v=${entry.id}` : null),
+      artworkUrl: (thumbs.length && thumbs[thumbs.length - 1].url) || entry.thumbnail || null,
+      durationMs: (Number(entry.duration) || 0) * 1000,
+      sourceName: 'youtube',
+      identifier: entry.id || null,
+    },
+    null,
+  );
+}
+
+function runYtDlpJson(app, args) {
+  return ensureYtDlp(app).then(
+    (bin) =>
+      new Promise((resolve, reject) => {
+        execFile(bin, args, { timeout: 60000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
+          if (err) return reject(err);
+          try {
+            resolve(JSON.parse(stdout));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }),
+  );
+}
+
+async function searchNative(app, query) {
+  try {
+    const [yt, ytm] = await Promise.allSettled([
+      runYtDlpJson(app, ['--flat-playlist', '-J', `ytsearch10:${query}`]),
+      runYtDlpJson(app, ['--flat-playlist', '-J', `ytmsearch5:${query}`]),
+    ]);
+    const seen = new Set();
+    const out = [];
+    for (const settled of [yt, ytm]) {
+      if (settled.status !== 'fulfilled') continue;
+      for (const entry of (settled.value && settled.value.entries) || []) {
+        const rec = ytDlpRecord(entry);
+        if (!rec) continue;
+        const key = rec.identifier || rec.uri || rec.title;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(rec);
+        if (out.length >= 10) return out;
+      }
+    }
+    return out;
+  } catch (err) {
+    warn('music', 'native search failed', err);
+    return [];
+  }
+}
+
+async function resolveNative(app, identifier) {
+  try {
+    const text = String(identifier || '');
+    const isPlaylist = /[?&]list=/.test(text) && !/[?&]v=/.test(text);
+    if (isPlaylist) {
+      const data = await runYtDlpJson(app, ['--flat-playlist', '-J', identifier]);
+      return ((data && data.entries) || []).map(ytDlpRecord).filter(Boolean);
+    }
+    const data = await runYtDlpJson(app, ['-J', '--no-playlist', identifier]);
+    const rec = ytDlpRecord(data);
+    return rec ? [rec] : [];
+  } catch (err) {
+    warn('music', 'native resolve failed', err);
+    return [];
+  }
+}
+
+// Native (Lavalink-free) adapter: @discordjs/voice + yt-dlp audio.
 // Implements the same surface as ShoukakuAdapter so the MusicManager can
 // fall back to it on hosts without Java/Lavalink (e.g. Pterodactyl Node
 // eggs). Filters are not supported by this engine (volume still works).
@@ -81,33 +196,55 @@ class NativeAdapter {
     return path.join(this._cacheDir(), `${hash}.opus`);
   }
 
-  // Downloads the full transcoded track to a local file first. Playing
-  // from disk afterwards makes mid-song network jitter (the usual cause
-  // of cuts/stutter) irrelevant — only the initial load waits.
-  _downloadToCache(record, dest) {
-    return new Promise((resolve, reject) => {
+  // Downloads the full track (yt-dlp -> ffmpeg -> local opus file) first.
+  // Playing from disk afterwards makes mid-song network jitter (the usual
+  // cause of cuts/stutter) irrelevant — only the initial load waits.
+  async _downloadToCache(record, dest) {
+    const bin = await ensureYtDlp(this.app);
+    await new Promise((resolve, reject) => {
       let settled = false;
+      let errText = '';
       const fail = (err) => {
         if (settled) return;
         settled = true;
         try { fs.unlinkSync(dest); } catch (_) { /* partial file cleanup */ }
-        reject(err);
+        const detail = errText.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
+        reject(new Error(detail ? `${err.message} — ${detail}` : err.message));
       };
-      playdl
-        .stream(record.uri, { discordPlayer: true, quality: 2 })
-        .then((streamed) => {
-          const ws = fs.createWriteStream(dest);
-          ws.on('error', fail);
-          ws.on('finish', () => {
-            if (!settled) {
-              settled = true;
-              resolve();
-            }
-          });
-          streamed.stream.on('error', fail);
-          streamed.stream.pipe(ws);
-        })
-        .catch(fail);
+      const yt = spawn(
+        bin,
+        ['-q', '--no-warnings', '-o', '-', '--extract-audio', '--audio-format', 'opus', record.uri],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const ff = spawn(ffmpegPath || 'ffmpeg', ['-i', 'pipe:0', '-f', 'opus', 'pipe:1'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const ws = fs.createWriteStream(dest);
+      yt.on('error', fail);
+      ff.on('error', fail);
+      ws.on('error', fail);
+      yt.stderr.on('data', (d) => {
+        errText = (errText + d.toString()).slice(-1200);
+      });
+      ff.stderr.on('data', (d) => {
+        errText = (errText + d.toString()).slice(-1200);
+      });
+      yt.stdout.on('error', fail);
+      ff.stdout.on('error', fail);
+      yt.stdout.pipe(ff.stdin);
+      ff.stdout.pipe(ws);
+      yt.on('close', (code) => {
+        if (code !== 0) fail(new Error(`yt-dlp exited with code ${code}`));
+      });
+      ff.on('close', (code) => {
+        if (code !== 0) fail(new Error(`ffmpeg exited with code ${code}`));
+      });
+      ws.on('finish', () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      });
     });
   }
 
@@ -117,7 +254,7 @@ class NativeAdapter {
 
   async connect(channelId) {
     if (this.connection && this.channelId === channelId && this.player) return this.connection;
-    if (!playdl) throw new Error('native music engine unavailable (play-dl not installed)');
+    await ensureYtDlp(this.app).catch(() => {}); // warm the download; play() surfaces real errors
     const guild = this.app.client.guilds.cache.get(this.guildId);
     if (!guild) throw new Error('guild not found');
     if (this.connection) {
@@ -234,4 +371,4 @@ class NativeAdapter {
   }
 }
 
-module.exports = { NativeAdapter, hasPlaydl: () => Boolean(playdl) };
+module.exports = { NativeAdapter, searchNative, resolveNative, ensureYtDlp, ytDlpPath };
