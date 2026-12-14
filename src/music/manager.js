@@ -55,6 +55,7 @@ class MusicManager {
     this._nodeOptions = [];
     this._ensureTimer = null;
     this._shuttingDown = false;
+    this._javaMissing = false;
     const cfg = (app.config && app.config.lavalink) || {};
     this.configured = Boolean(cfg.enabled && Array.isArray(cfg.nodes) && cfg.nodes.length) && !this.envDisabled;
     if (this.configured) this._startShoukaku(cfg);
@@ -118,7 +119,7 @@ class MusicManager {
   // DISCONNECTED with the node removed. Re-adding the node (it then
   // connects on the first try because Lavalink is up) self-heals this.
   _scheduleNodeReadd(name) {
-    if (this._shuttingDown || this.fake || !this.shoukaku) return;
+    if (this._shuttingDown || this.fake || !this.shoukaku || this._javaMissing) return;
     const opts = this._nodeOptions.find((n) => n.name === name);
     if (!opts) return;
     const timer = setTimeout(() => {
@@ -134,7 +135,7 @@ class MusicManager {
   }
 
   ensureNodes() {
-    if (!this.shoukaku || this.fake || this._shuttingDown) return;
+    if (!this.shoukaku || this.fake || this._shuttingDown || this._javaMissing) return;
     for (const opts of this._nodeOptions) {
       if (!this.shoukaku.nodes.has(opts.name)) this._scheduleNodeReadd(opts.name);
     }
@@ -247,12 +248,15 @@ class MusicManager {
     if (logFd !== null) {
       try { fs.closeSync(logFd); } catch (_) { /* the child owns its dup now */ }
     }
-    child.on('error', (err) =>
-      warn('music', `lavalink autostart spawn failed — is Java 21 installed on this host? (${err.message})`),
-    );
+    child.on('error', (err) => {
+      if (err && err.code === 'ENOENT') this._javaMissing = true;
+      warn('music', `lavalink autostart spawn failed — is Java 21 installed on this host? (${err.message})`);
+    });
+    child.on('spawn', () => {
+      console.log(`[music] lavalink autostarted (pid ${child.pid}) — logs in lavalink/autostart.log`);
+    });
     if (typeof child.unref === 'function') child.unref();
     this._autostartChild = child;
-    console.log(`[music] lavalink autostarted (pid ${child.pid}) — logs in lavalink/autostart.log`);
     return true;
   }
 
