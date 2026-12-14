@@ -40,7 +40,7 @@ async function confirmStarted(manager, interaction, session, res, settings, { mu
   const first = res && res.first;
   if (!first) return editEphem(interaction, t(settings, 'queueEmpty'));
   await editEphem(interaction, `⏳ Loading **${truncate(first.title, 90)}**…`);
-  const ok = await manager.waitForStart(session, first.uid, 30000);
+  const ok = await manager.waitForStart(session, first.uid, 60000);
   if (!ok) return editEphem(interaction, '⚠️ Could not load that track — it was skipped. Try another result.');
   // A deafened member hears nothing even when playback is perfect — say so.
   const deafNote = interaction.member?.voice?.deaf

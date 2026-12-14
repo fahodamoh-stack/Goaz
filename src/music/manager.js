@@ -29,7 +29,7 @@ const PROGRESS_MS = 5000;
 // A track normally starts within a few seconds. If Lavalink hasn't fired
 // TrackStartEvent after this long, the load has failed — tell the room
 // and move on instead of sitting on "Loading..." forever.
-const LOAD_TIMEOUT_MS = 30000;
+const LOAD_TIMEOUT_MS = 60000;
 
 // One session per guild (a bot sits in a single voice channel per guild),
 // but one panel record per voice channel. Panels in every room show the
