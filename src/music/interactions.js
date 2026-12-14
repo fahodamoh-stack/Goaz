@@ -407,6 +407,9 @@ async function onSearchModal(manager, interaction, vcId) {
     query,
     tracks: resolved.tracks,
   });
+  // Start pulling the top result right now: extraction happens while the
+  // user reads the results, so picking it plays almost immediately.
+  manager.preflight(session, resolved.tracks[0]);
   const options = resolved.tracks.slice(0, 25).map((track, i) => {
     const opt = new StringSelectMenuOptionBuilder()
       .setLabel(truncate(`${i + 1}. ${track.title}`, 100))
@@ -504,6 +507,8 @@ async function onSearchSelect(manager, interaction, token) {
   const index = Number(interaction.values?.[0]);
   const record = entry.tracks[index];
   if (!record) return ephem(interaction, t(ctx.settings, 'searchExpired'));
+  // Another result picked: drop the speculative download of the first one.
+  if (index !== 0) manager.cancelPreflight(ctx.session);
   moveSessionToPanel(ctx.session, ctx.panelRecord);
   await deferEphem(interaction);
   const res = await manager.enqueue(ctx.session, [record], requesterOf(interaction));

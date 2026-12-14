@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { PassThrough } = require('stream');
+const { Readable } = require('stream');
 const {
   joinVoiceChannel,
   createAudioPlayer,
@@ -176,6 +176,8 @@ class NativeAdapter {
     this._readStream = null;
     this._live = null;
     this._currentCacheFile = null;
+    // Shared background pipelines (preflight/prefetch/play), keyed by cache path.
+    this._bg = new Map();
     // Prune stale cached tracks (bot keeps replays instant + smooth).
     try {
       fs.mkdirSync(this._cacheDir(), { recursive: true });
@@ -199,23 +201,23 @@ class NativeAdapter {
     return path.join(this._cacheDir(), `${hash}.opus`);
   }
 
-  // Starts a live yt-dlp -> ffmpeg pipeline and tees its opus output to
-  // both the player and a cache temp file. Playback starts immediately
-  // (no waiting for a full download on slow links); if the track plays
-  // to the end, the finished file becomes the cache copy so replays are
-  // instant and perfectly smooth. Skipped/errored tracks discard it.
+  // Starts a live yt-dlp -> ffmpeg pipeline writing an Ogg Opus temp file.
+  // The output streams progressively (first audio in seconds, not after a
+  // full download); when the pipeline finishes the file becomes the cache
+  // copy. Single transcode only: yt-dlp streams the raw bestaudio and our
+  // ffmpeg does the opus encode once (the old --extract-audio path encoded
+  // twice).
   async _openLiveSource(record, tmpDest) {
     const bin = await ensureYtDlp(this.app);
     const yt = spawn(
       bin,
-      ['-q', '--no-warnings', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '-o', '-', '--extract-audio', '--audio-format', 'opus', record.uri],
+      ['-q', '--no-warnings', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '--concurrent-fragments', '4', '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', '-', record.uri],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    const ff = spawn(ffmpegPath || 'ffmpeg', ['-i', 'pipe:0', '-f', 'opus', 'pipe:1'], {
+    const ff = spawn(ffmpegPath || 'ffmpeg', ['-analyzeduration', '0', '-loglevel', '0', '-i', 'pipe:0', '-vn', '-ar', '48000', '-ac', '2', '-f', 'opus', 'pipe:1'], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const ws = fs.createWriteStream(tmpDest);
-    const tee = new PassThrough();
     const live = { yt, ff, ws, tmp: tmpDest, ok: false, error: null, done: null };
     let errText = '';
     const noteErr = (d) => {
@@ -265,22 +267,162 @@ class NativeAdapter {
       }
     });
     yt.stdout.pipe(ff.stdin);
-    ff.stdout.pipe(tee);
-    tee.pipe(ws);
-    this._live = live;
-    return { stream: tee, live };
+    ff.stdout.pipe(ws);
+    return { live };
   }
 
-  _cleanupLive(discard = true) {
-    const live = this._live;
+  _killLive(live, discard = true) {
     if (!live) return;
-    this._live = null;
     try { live.yt?.kill(); } catch (_) { /* already gone */ }
     try { live.ff?.kill(); } catch (_) { /* already gone */ }
     try { live.ws?.destroy(); } catch (_) { /* already closed */ }
     if (discard) {
       try { fs.unlinkSync(live.tmp); } catch (_) { /* already renamed/removed */ }
     }
+  }
+
+  _cleanupLive(discard = true) {
+    const live = this._live;
+    this._live = null;
+    this._killLive(live, discard);
+  }
+
+  // Shared background pipelines, one per cache path. play() adopts whatever
+  // is already running (preflight from the search-results window, prefetch
+  // of the next queue track) instead of spawning a second yt-dlp — so the
+  // download that started earlier is reused and playback begins at once.
+  async _openShared(record, origin = 'play') {
+    const key = this._cachePath(record);
+    let entry = this._bg.get(key);
+    if (entry) {
+      if (origin === 'play') entry.origin = 'play'; // play owns it: never cancelled as a preflight
+      return entry.promise;
+    }
+    const tmp = `${key}.part`;
+    const e = { key, tmp, origin, live: null, promise: null };
+    e.promise = this._openLiveSource(record, tmp)
+      .then(({ live }) => {
+        e.live = live;
+        live.done.then(() => {
+          if (live.ok) {
+            try {
+              if (!fs.existsSync(key)) fs.renameSync(tmp, key);
+            } catch (_) { /* cache is best-effort */ }
+          } else {
+            try { fs.unlinkSync(tmp); } catch (_) { /* partial cleanup */ }
+          }
+          if (this._bg.get(key) === e) this._bg.delete(key);
+        });
+        return e;
+      })
+      .catch((err) => {
+        if (this._bg.get(key) === e) this._bg.delete(key);
+        throw err;
+      });
+    this._bg.set(key, e);
+    return e.promise;
+  }
+
+  // Kicks off a download while the user is still looking at the search
+  // results (or otherwise idling). Best-effort: never throws, one
+  // background job at a time, skipped entirely when already cached.
+  preflight(record) {
+    if (!record?.uri) return;
+    if (this._bg.size > 0) return;
+    if (fs.existsSync(this._cachePath(record))) return;
+    this._openShared(record, 'preflight').catch(() => {});
+  }
+
+  // The user picked a different result — free the bandwidth.
+  cancelPreflight() {
+    for (const [key, entry] of [...this._bg.entries()]) {
+      if (entry.origin !== 'preflight') continue;
+      this._bg.delete(key);
+      if (entry.live) this._killLive(entry.live, true);
+      else entry.promise.then((e) => this._killLive(e.live, true)).catch(() => {});
+    }
+  }
+
+  // Fully downloads the next queue track into the cache in the background
+  // so it starts instantly when its turn comes. Returns when done.
+  async prefetchToCache(record) {
+    if (!record?.uri) return false;
+    if (fs.existsSync(this._cachePath(record))) return true;
+    if (this._bg.size > 0) return false;
+    try {
+      const entry = await this._openShared(record, 'prefetch');
+      await entry.live.done;
+      return fs.existsSync(this._cachePath(record));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Reads a temp file WHILE the pipeline writes it: playback starts from
+  // byte 0 (the Ogg header is already on disk) and the reader waits at the
+  // current end-of-file until more data lands, so audio never stutters as
+  // long as the download keeps up with playback. Ends quietly when the
+  // pipeline fails — the player goes Idle and the Idle handler reports
+  // live.error (with the usual retry).
+  _growingReadStream(file, live) {
+    let fd = null;
+    let pos = 0;
+    let closed = false;
+    let pending = false;
+    let settled = false;
+    let timer = null;
+    live.done.then(
+      () => { settled = true; },
+      () => { settled = true; },
+    );
+    const closeFd = () => {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch (_) { /* already closed */ }
+        fd = null;
+      }
+    };
+    const stream = new Readable({
+      read() { tryPull(); },
+      destroy(err, cb) {
+        closed = true;
+        if (timer) clearTimeout(timer);
+        closeFd();
+        cb(err);
+      },
+    });
+    const tryPull = () => {
+      if (pending || closed) return;
+      pending = true;
+      try {
+        if (fd === null) fd = fs.openSync(file, 'r');
+        const buf = Buffer.allocUnsafe(65536);
+        const n = fs.readSync(fd, buf, 0, buf.length, pos);
+        if (n > 0) {
+          pos += n;
+          pending = false;
+          stream.push(buf.subarray(0, n));
+          return;
+        }
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          pending = false; // writer has not created the file yet
+          timer = setTimeout(tryPull, 150);
+          return;
+        }
+        pending = false;
+        if (!closed) stream.destroy(err);
+        return;
+      }
+      if (settled) {
+        pending = false;
+        stream.push(null);
+        closeFd();
+        return;
+      }
+      pending = false;
+      timer = setTimeout(tryPull, 150);
+    };
+    return stream;
   }
 
   _signalLive(signal) {
@@ -380,22 +522,18 @@ class NativeAdapter {
       this._readStream = fs.createReadStream(this._currentCacheFile);
       input = this._readStream;
     } else {
-      // Live pipeline (starts in ~seconds) teeing into the cache temp file;
-      // the temp file becomes the cache copy only on a full playthrough.
-      const tmp = `${this._currentCacheFile}.part`;
-      const opened = await this._openLiveSource(record, tmp);
+      // Adopt an already-running pipeline (preflight from the search
+      // results, prefetch of this very track) or start a new one. Playback
+      // reads the temp file as it grows: the first audio lands as soon as
+      // extraction + the first fragments finish, and anything already
+      // downloaded is playable from byte 0 immediately.
+      const entry = await this._openShared(record, 'play');
       if (this._stopping || this.current !== record) {
-        this._cleanupLive(true);
+        if (entry.origin === 'play') this._killLive(entry.live, true);
         return; // stopped while opening the source
       }
-      opened.live.done.then(() => {
-        if (opened.live.ok) {
-          try {
-            if (!fs.existsSync(this._currentCacheFile)) fs.renameSync(tmp, this._currentCacheFile);
-          } catch (_) { /* cache is best-effort */ }
-        }
-      });
-      input = opened.stream;
+      this._live = entry.live;
+      input = this._growingReadStream(entry.tmp, entry.live);
     }
     // yt-dlp (and the cache file it writes) emit an Ogg Opus CONTAINER
     // (starts with "OggS"), not raw packets. Declaring StreamType.Opus here
@@ -455,6 +593,12 @@ class NativeAdapter {
     this.current = null;
     this.resource = null;
     this._cleanupLive(true);
+    // Kill any background downloads (preflight/prefetch) this adapter owns.
+    for (const [key, entry] of [...this._bg.entries()]) {
+      this._bg.delete(key);
+      if (entry.live) this._killLive(entry.live, true);
+      else entry.promise.then((e) => this._killLive(e.live, true)).catch(() => {});
+    }
     try {
       if (this._readStream) this._readStream.destroy();
     } catch (_) { /* already closed */ }

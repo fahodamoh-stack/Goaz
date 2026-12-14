@@ -979,6 +979,58 @@ class MusicManager {
     this._startProgressTimer(session);
     this.persist(session);
     this.updateSessionPanel(session).catch((err) => warn('music', 'panel update on start failed', err));
+    this._schedulePrefetch(session);
+  }
+
+  // ----- speed: background downloads (native engine) -----
+
+  // A few seconds after a track starts, pull the next queued track into
+  // the cache in the background so the transition is instant. Delayed
+  // briefly so it never competes with the current track's first buffer.
+  _schedulePrefetch(session) {
+    if (!session.adapter?.isNative) return;
+    if (session._prefetchTimer || session._prefetching) return;
+    if (!session.queue[0]) return;
+    const timer = setTimeout(() => {
+      session._prefetchTimer = null;
+      this._prefetchNext(session).catch(() => {});
+    }, 5000);
+    if (typeof timer.unref === 'function') timer.unref();
+    session._prefetchTimer = timer;
+  }
+
+  async _prefetchNext(session) {
+    const adapter = session.adapter;
+    if (!adapter?.isNative || typeof adapter.prefetchToCache !== 'function') return;
+    if (session._prefetching) return;
+    const next = session.queue[0];
+    if (!next?.uri) return;
+    session._prefetching = true;
+    try {
+      await adapter.prefetchToCache(next);
+    } catch (_) { /* best-effort: play() falls back to a live open */ }
+    session._prefetching = false;
+  }
+
+  // The search results are on screen: start pulling the first (most
+  // likely) result now so picking it starts almost immediately — the
+  // extraction time hides behind the user's browsing time.
+  preflight(session, record) {
+    try {
+      if (!record?.uri) return;
+      const adapter = this._ensureAdapter(session);
+      if (adapter && adapter.isNative && typeof adapter.preflight === 'function') {
+        adapter.preflight(record);
+      }
+    } catch (_) { /* preflight is best-effort */ }
+  }
+
+  // A different result was picked — drop the speculative download.
+  cancelPreflight(session) {
+    try {
+      const adapter = session && session.adapter;
+      if (adapter && typeof adapter.cancelPreflight === 'function') adapter.cancelPreflight();
+    } catch (_) { /* best-effort */ }
   }
 
   _onTrackEnd(session, reason, record) {
@@ -1064,6 +1116,7 @@ class MusicManager {
       return { added: fresh.length, started: Boolean(session.current), first: fresh[0] };
     }
     await this.updateSessionPanel(session);
+    this._schedulePrefetch(session);
     return { added: fresh.length, started: false, first: fresh[0] };
   }
 
