@@ -8,12 +8,13 @@ const autoEmoji = require('../systems/autoEmoji');
 const { handleAfkSet, checkWelcomeBack, notifyAfkMentions } = require('../systems/afk');
 const { handleBadWordMessage } = require('../systems/badwords');
 const { handleIdMentions } = require('../systems/idMentions');
+const { handleMessage: handleDailyPartnerMessage } = require('../systems/dailyPartner');
 const { recordMessage } = require('../systems/stats');
 const { warn } = require('../utils/errors');
 
 const RANK_WORD = 'رانك';
 
-// Order: badwords -> relay -> afk set -> welcome back -> afk mentions -> rank -> commands -> text XP -> auto emoji.
+// Order: badwords -> relay -> daily partner -> afk set -> welcome back -> afk mentions -> rank -> commands -> text XP -> auto emoji.
 async function execute(app, message) {
   if (!message.guild || message.author?.bot || message.webhookId || message.system) return;
   if (app.isMusicWorker) return; // workers never answer commands or chat systems
@@ -27,6 +28,8 @@ async function execute(app, message) {
   }
 
   recordMessage(app, message.guild.id, message.author.id); // daily statistics: activity counting
+
+  await handleDailyPartnerMessage(app, message).catch((err) => warn('dailyPartner', 'daily partner hook failed', err)); // invite links in the partner room join today's queue
 
   if (await handleAfkSet(app, message)) return; // "afk <reason>" marks the author AFK
   await checkWelcomeBack(app, message); // first message back clears AFK with a welcome embed

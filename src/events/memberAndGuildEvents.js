@@ -48,6 +48,26 @@ async function onThreadCreate(app, thread, newlyCreated) {
   await handleThreadCreate(app, thread);
 }
 
+// Any member leaving the server gets their name posted in the leave-log room.
+async function onMemberRemove(app, member) {
+  if (app.isMusicWorker || !member) return;
+  try {
+    const channelId = (app.settings && app.settings.channel && app.settings.channel('leaveLog')) || app.config.channels?.leaveLog;
+    if (!channelId) return;
+    const channel =
+      app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
+    if (!channel || typeof channel.send !== 'function') return;
+    const name = member.displayName || member.user?.username || member.id;
+    const username = member.user?.username || member.id;
+    await channel.send({
+      content: `🚪 **${name}** (${username}) خرج من السيرفر`,
+      allowedMentions: { parse: [] },
+    });
+  } catch (err) {
+    warn('leaveLog', 'leave log post failed', err);
+  }
+}
+
 function onChannelDelete(app, channel) {
   app.tickets.onChannelDelete(channel);
 }
@@ -68,6 +88,7 @@ const entries = [
   [Events.MessageDelete, logHandlers.messageDelete],
   [Events.MessageUpdate, logHandlers.messageUpdate],
   [Events.GuildMemberRemove, logHandlers.guildMemberRemove],
+  [Events.GuildMemberRemove, onMemberRemove],
   [Events.GuildMemberUpdate, logHandlers.guildMemberUpdate],
   [Events.GuildRoleCreate, logHandlers.roleCreate],
   [Events.GuildRoleDelete, logHandlers.roleDelete],
@@ -80,4 +101,4 @@ const entries = [
   [Events.GuildBanRemove, logHandlers.guildBanRemove],
 ];
 
-module.exports = { entries, onMemberAdd, onVoiceState, onThreadCreate, onChannelDelete };
+module.exports = { entries, onMemberAdd, onMemberRemove, onVoiceState, onThreadCreate, onChannelDelete };

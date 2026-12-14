@@ -7,6 +7,7 @@ const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
 const { startDailyStats } = require('../systems/stats');
 const { prime: primeInvites } = require('../systems/invites');
+const { ensureOpen: ensureDailyPartnerOpen } = require('../systems/dailyPartner');
 const roleImages = require('../systems/roleImages');
 const { ensureLogChannels } = require('../logs/logChannels');
 const backup = require('../systems/backup');
@@ -92,6 +93,7 @@ async function execute(app) {
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
     // Music: autostart the local Lavalink when needed and refresh any
     // stored music panels to the current format. Never blocks voice join.
+    await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
     await step('music setup', async () => {
       await app.music.init();
       await app.music.refreshStoredPanels(guild);

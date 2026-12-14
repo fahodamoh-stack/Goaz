@@ -60,9 +60,24 @@ async function recordJoin(app, member) {
   return inviterId;
 }
 
-// How many members joined through this user's invites.
+// How many members joined through this user's invites since the bot started
+// counting (fallback number when Discord's invite list is unavailable).
 function countFor(app, userId) {
   return Number(app.store.getPath(`invites.${userId}`)) || 0;
 }
 
-module.exports = { prime, recordJoin, countFor };
+// The REAL lifetime number of joins through this user's invites, straight
+// from Discord: the sum of `uses` over every invite they own right now —
+// including joins that happened long before the bot ever joined the server.
+// Returns null when the invite list cannot be fetched (caller falls back).
+async function realCountFor(app, guild, userId) {
+  const list = await fetchInvites(guild);
+  if (!list) return null;
+  let total = 0;
+  for (const inv of list.values()) {
+    if (String(inv.inviter?.id || '') === String(userId)) total += Number(inv.uses) || 0;
+  }
+  return total;
+}
+
+module.exports = { prime, recordJoin, countFor, realCountFor };

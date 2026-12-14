@@ -459,6 +459,15 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   assert(out.embeds[0].data.description.includes('**1** member'), 'the count in the card');
   await cmd(w, w.user, '.i', { channel: room });
   assert(w.lastSent(room.id).payload.embeds[0].data.description.includes('No members have joined'), 'zero state');
+  // Real lifetime total: invites used 7 times BEFORE the bot ever counted must
+  // still show 7 (the stored since-bot count stays 0 — Discord is the truth).
+  w.guild.invites._list.push(
+    { code: 'pre1', uses: 5, inviter: { id: w.user.id } },
+    { code: 'pre2', uses: 2, inviter: { id: w.user.id } },
+  );
+  eq(countFor(w.app, w.user.id), 0, 'store still knows nothing about the pre-bot joins');
+  await cmd(w, w.user, '.i', { channel: room });
+  assert(w.lastSent(room.id).payload.embeds[0].data.description.includes('**7** member'), 'real lifetime invite total from Discord');
 
   // /all: denied for a normal member, works for an admin.
   let i = w.interaction('chat', { commandName: 'all', member: w.user, user: w.user.user, options: {}, channel: w.chat });
@@ -1271,6 +1280,43 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   await cmd(w, w.admin, '.games', { channel: chan2 });
   assert(panel.message.deleted, 'previous games panel removed');
   eq(w.store.getPath('gamesPanel.channelId'), chan2.id);
+  w.cleanup();
+});
+
+test('daily partner: opening once a day, links queue with positions, same link deduped; member leave logged by name', async () => {
+  const w = await newWorld();
+  w.register();
+  const room = w.ch('dailyPartner');
+  assert(room, 'daily partner room exists in config');
+  const sentRoom = () => w.sentTo(room.id).map((s) => s.payload);
+  const { dayKey } = require('../src/systems/dailyPartner');
+
+  await cmd(w, w.user2, 'يلا https://discord.gg/abc123', { channel: room });
+  assert(sentRoom().some((p) => String(p.content || '').includes('افتتاح يومي جديد')), 'daily opening posted');
+  assert(sentRoom().some((p) => String(p.content || '').includes('صف شركاء اليوم') && p.content.includes('discord.gg/abc123')), 'queue post with the first link');
+  assert(sentRoom().some((p) => String(p.content || '').includes('انت رقم **1**')), 'first link gets position 1');
+  eq(w.sentTo(room.id).filter((s) => String(s.payload.content || '').includes('افتتاح يومي جديد')).length, 1, 'opening posted exactly once');
+
+  await cmd(w, w.user, 'discord.com/invite/xyz789', { channel: room });
+  const rec = w.store.getPath(`dailyPartner.${dayKey()}`);
+  eq(rec.entries.length, 2, 'second link queued');
+  eq(rec.entries[0].userId, w.user2.id, 'the first link of the day is partner #1');
+  assert(sentRoom().some((p) => String(p.content || '').includes('انت رقم **2**')), 'second link gets position 2');
+
+  await cmd(w, w.admin, 'https://discord.gg/ABC123', { channel: room });
+  eq(w.store.getPath(`dailyPartner.${dayKey()}`).entries.length, 2, 'the same link (any case) is deduped same day');
+  assert(sentRoom().some((p) => String(p.content || '').includes('موجود أصلاً')), 'duplicate link is answered');
+
+  await cmd(w, w.user, 'https://discord.gg/nope99');
+  eq(w.store.getPath(`dailyPartner.${dayKey()}`).entries.length, 2, 'links outside the partner room are ignored');
+
+  // Any member leaving the server gets their name posted in the leave room.
+  const leaver = w.makeMember('100000000000000099', { name: 'LeavingLarry' });
+  const logRoom = w.ch('leaveLog');
+  assert(logRoom, 'leave log room exists in config');
+  w.client.emit('guildMemberRemove', leaver);
+  await w.sleep(150);
+  assert(w.sentTo(logRoom.id).some((s) => String(s.payload.content || '').includes('LeavingLarry')), 'leaver name posted in the leave room');
   w.cleanup();
 });
 
@@ -2210,9 +2256,11 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.slashDefs.length, 14, '10 original commands + /xp + /lvl + /logs + /rec');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
-  eq(w.sent.length, 1, 'startup posts only the TempVoice lobby panel (once)');
-  eq(w.sent[0].channelId, w.config.channels.tempVoicePanel, 'the lobby panel lands in the panel channel');
-  assert(JSON.stringify(w.sent[0].payload.components[0].toJSON()).includes('tvcreate'), 'the lobby panel carries CREATE VOICE');
+  eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
+  const lobbyPost = w.sent.find((s) => s.channelId === w.config.channels.tempVoicePanel);
+  assert(lobbyPost, 'the lobby panel lands in the panel channel');
+  assert(JSON.stringify(lobbyPost.payload.components[0].toJSON()).includes('tvcreate'), 'the lobby panel carries CREATE VOICE');
+  assert(w.sent.some((s) => s.channelId === w.config.channels.dailyPartner && String(s.payload.content || '').includes('افتتاح يومي')), 'the daily partner opening lands in its room');
   assert(w.app.timers.length >= 2, 'voice flusher + daily stats timers registered');
   w.app.levels.voiceJoin(w.guild.id, w.user.id, Date.now() - 120000);
   w.store.setPath('meta.shutdownProbe', 42);

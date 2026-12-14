@@ -5,7 +5,7 @@ const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = req
 const { resolveTarget } = require('../utils/resolveTarget');
 const { resolveEmojiText } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
-const { countFor } = require('../systems/invites');
+const { countFor, realCountFor } = require('../systems/invites');
 
 // Working entries that are not registry commands (handled in messageCreate / levels).
 const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
@@ -243,7 +243,10 @@ const invites = {
   usage: 'i',
   async run({ app, message }) {
     if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
-    const count = countFor(app, message.author.id);
+    // The REAL lifetime total from Discord (includes joins from before the
+    // bot arrived); the stored since-bot count is only the fallback.
+    const real = await realCountFor(app, message.guild, message.author.id).catch(() => null);
+    const count = real === null ? countFor(app, message.author.id) : real;
     const text = count
       ? `You invited **${count}** member(s) to Glory.`
       : 'No members have joined through your invite yet.';
