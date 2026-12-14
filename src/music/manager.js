@@ -23,6 +23,9 @@ const PROGRESS_MS = 5000;
 // TrackStartEvent after this long, the load has failed — tell the room
 // and move on instead of sitting on "Loading..." forever.
 const LOAD_TIMEOUT_MS = 60000;
+// The last listener left the music room: this long later the bot heads back
+// to its 24/7 seat (voice247) — mode247/autoDisconnect never block it.
+const HOME_RETURN_MS = 10000;
 
 // One session per guild (a bot sits in a single voice channel per guild),
 // but one panel record per voice channel. Panels in every room show the
@@ -33,6 +36,8 @@ class MusicManager {
     this.sessions = new Map(); // guildId -> session
     this.searches = new Map(); // token -> pending search results
     this.fake = false;
+    // Grace before an empty music room sends the bot back to voice247.
+    this.homeReturnMs = HOME_RETURN_MS;
     // GLORY_DISABLE_MUSIC=1 on the MAIN bot hands music over to worker bots.
     this.envDisabled = process.env.GLORY_DISABLE_MUSIC === '1' && process.env.GLORY_MUSIC_WORKER !== '1';
     // Engine: 'lavalink' (only), 'native' (only), or 'auto' (Lavalink first,
@@ -636,7 +641,10 @@ class MusicManager {
 
       if (toId) {
         const session = this.getSession(guild.id);
-        if (session && session.voiceChannelId === toId) this._clearIdleTimer(session);
+        if (session && session.voiceChannelId === toId) {
+          this._clearIdleTimer(session);
+          this._clearHomeTimer(session); // someone is back: the bot stays
+        }
         if (!(this.app.isMusicWorker && this._channelHasOtherBot(guild, toId))) {
           await this.ensurePanelForVoice(guild, toId).catch((err) => warn('music', 'panel ensure failed', err));
         }
@@ -644,7 +652,9 @@ class MusicManager {
       if (fromId) {
         const session = this.getSession(guild.id);
         if (session && session.voiceChannelId === fromId && session.connected) {
-          if (this.countHumans(guild, fromId) === 0) this._scheduleIdleCheck(session);
+          // Last listener left: after a short grace the bot returns to the
+          // voice247 seat (queue kept) — even with mode247/autoDisconnect on.
+          if (this.countHumans(guild, fromId) === 0) this._scheduleHomeReturn(session);
         }
       }
     } catch (err) {
@@ -657,6 +667,40 @@ class MusicManager {
       clearTimeout(session._idleTimer);
       session._idleTimer = null;
     }
+  }
+
+  _clearHomeTimer(session) {
+    if (session._homeTimer) {
+      clearTimeout(session._homeTimer);
+      session._homeTimer = null;
+    }
+  }
+
+  // The music room emptied: after homeReturnMs (10s) the bot goes back to its
+  // 24/7 seat. Rejoining the room or connecting again cancels the pending move.
+  _scheduleHomeReturn(session) {
+    this._clearHomeTimer(session);
+    const timer = setTimeout(() => {
+      session._homeTimer = null;
+      this._returnHome(session).catch((err) => warn('music', 'return home failed', err));
+    }, Math.max(0, Number(this.homeReturnMs) || 0));
+    if (typeof timer.unref === 'function') timer.unref();
+    session._homeTimer = timer;
+  }
+
+  async _returnHome(session) {
+    if (!session.connected) return;
+    const guild = this.app.client.guilds.cache.get(session.guildId);
+    if (guild && this.countHumans(guild, session.voiceChannelId) > 0) return; // someone came back
+    if (session.current) {
+      session.queue.unshift(session.current);
+      session.current = null;
+      session.votes = [];
+      session.paused = false;
+    }
+    // disconnectSession releases the music hold and ticks the voice manager,
+    // which rejoins the home seat (voice247 by default).
+    await this.disconnectSession(session);
   }
 
   _scheduleIdleCheck(session) {
@@ -759,6 +803,7 @@ class MusicManager {
   async connectSession(session, voiceChannelId = session.voiceChannelId) {
     const adapter = this._ensureAdapter(session);
     if (!adapter || !voiceChannelId) return false;
+    this._clearHomeTimer(session); // reconnecting cancels a pending return home
     // Tell the 24/7 watchdog to stand down while music owns the voice slot.
     if (this.app.voice && typeof this.app.voice.setMusicHold === 'function') this.app.voice.setMusicHold(true);
     await adapter.connect(voiceChannelId);

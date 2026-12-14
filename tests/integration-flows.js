@@ -1976,6 +1976,51 @@ test('glory music (fake player): favorites toggle, queue pagination, filters, ad
   w.cleanup();
 });
 
+test('music: last listener leaves the room -> bot returns to the voice247 seat after the grace', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  music.enableFake();
+  music.homeReturnMs = 10; // test-friendly grace (product value: 10s)
+  w.app.voice.seedDefault();
+  // The owner wants the return even when24/7 mode is on and auto-disconnect is off.
+  music.saveSettings(w.guild.id, { textChannelId: w.chat.id, mode247: true, autoDisconnect: false });
+  const room = w.makeChannel('160000000000000011', { name: 'music-room', voice: true });
+  const listener = w.makeMember('100000000000000097', { name: 'Listener' });
+  listener.voice.channelId = room.id;
+
+  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
+  await music.connectSession(session);
+  assert(session.connected, 'session connected in the music room');
+
+  // The last listener leaves: after the grace the bot must go back home.
+  listener.voice.channelId = null;
+  await music.onVoiceState(
+    { guild: w.guild, member: listener, channelId: room.id },
+    { guild: w.guild, member: listener, channelId: null },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert(!session.connected, 'the emptied room is left after the grace period');
+  eq((w.voiceLib.joinCalls || []).at(-1)?.channelId, w.config.channels.voice247, 'the bot is back in the voice247 seat');
+
+  // A listener coming back inside the window cancels the move.
+  await music.connectSession(session);
+  assert(session.connected, 'reconnected for the returning listener');
+  listener.voice.channelId = null;
+  await music.onVoiceState(
+    { guild: w.guild, member: listener, channelId: room.id },
+    { guild: w.guild, member: listener, channelId: null },
+  );
+  listener.voice.channelId = room.id;
+  await music.onVoiceState(
+    { guild: w.guild, member: listener, channelId: null },
+    { guild: w.guild, member: listener, channelId: room.id },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert(session.connected, 'a listener back inside the grace window keeps the bot in the room');
+  w.cleanup();
+});
+
 test('glory music: panels post while Lavalink is disabled, PLAY explains setup, and no music slash commands exist', async () => {
   const w = await newWorld();
   w.register();

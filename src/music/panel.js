@@ -260,7 +260,7 @@ function buildSettingsPayload(app, settings, panelRecord) {
     new TextDisplayBuilder().setContent([
       `# ⚙️ ${t(settings, 'settingsTitle')}`,
       `🎧 DJ Role: ${settings.djRoleId ? `<@&${settings.djRoleId}>` : '—'} · 💬 Music channel: ${settings.textChannelId ? `<#${settings.textChannelId}>` : '— (auto)'}`,
-      `🔊 Default volume: **${settings.defaultVolume}%** · 🗳️ Vote Skip: **${onOff(settings.voteSkip)}** · 🚪 Auto disconnect: **${onOff(settings.autoDisconnect)}** (${settings.idleSeconds}s)`,
+      `🔊 Default volume: **${settings.defaultVolume}%** · 🗳️ Vote Skip: **${onOff(settings.voteSkip)}** · 🚪 Auto disconnect: **${onOff(settings.autoDisconnect)}** (${settings.idleSeconds}s) · 🏠 Empty room → voice247 in **10s**`,
       `♾️ 24/7 mode: **${onOff(settings.mode247)}** · 🌐 Language: **${settings.language === 'ar' ? 'العربية' : 'English'}**`,
     ].join('\n')),
   );
