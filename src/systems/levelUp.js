@@ -12,7 +12,7 @@ const {
   TextDisplayBuilder,
   ThumbnailBuilder,
 } = require('discord.js');
-const { createCanvas, gifBadge, loadAvatar, renderGif, hexToRgb } = require('../utils/draw');
+const { createCanvas, hexToRgb } = require('../utils/draw');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const roleImages = require('./roleImages');
@@ -31,79 +31,6 @@ class LevelUp {
       warn('levelup', `channel ${id} (${key}) unavailable`, err);
       return null;
     }
-  }
-
-  // Animated level-up banner GIF: the bouncing artwork only (background,
-  // avatar, "Level up", level and name). The stats live in the V2 card below.
-  async renderGif(member, level) {
-    const cfg = this.app.config.levelUp;
-    const bg = await this.app.assets.loadImage(this.app.config.assets.levelUpBackground);
-    const avatar = await loadAvatar(this.app, member, 256, member.displayName);
-    const name = member.displayName || member.user?.username || 'Member';
-    const assets = this.app.assets;
-
-    const width = bg ? bg.width : cfg.width;
-    const artH = bg ? bg.height : cfg.height;
-    const height = artH;
-    const size = Math.min(width, artH) * 0.34;
-    const cx = width * 0.22;
-    const baseCy = artH * 0.56;
-    const shown = name.length > 18 ? `${name.slice(0, 17)}…` : name;
-    return renderGif(
-      { width, height, frames: cfg.frames, delay: cfg.delayMs, quality: cfg.quality },
-      (ctx, i) => {
-        ctx.clearRect(0, 0, width, height);
-
-        // --- animated artwork (top) ---
-        if (bg) ctx.drawImage(bg, 0, 0, width, artH);
-        else {
-          const g = ctx.createLinearGradient(0, 0, width, artH);
-          g.addColorStop(0, '#1e1f22');
-          g.addColorStop(1, '#5865f2');
-          ctx.fillStyle = g;
-          ctx.fillRect(0, 0, width, artH);
-        }
-        const bounce = Math.round(Math.sin((i / cfg.frames) * Math.PI * 2) * cfg.waveAmplitude);
-        const cy = baseCy + bounce;
-        const r = size / 2;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(avatar, cx - r, cy - r, size, size);
-        ctx.restore();
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 3, 0, Math.PI * 2);
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.save();
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-        ctx.lineWidth = 6;
-        ctx.font = assets.font(42, 'Level up');
-        ctx.strokeText('Level up', 40, 72 + bounce);
-        ctx.fillText('Level up', 40, 72 + bounce);
-        ctx.font = assets.font(28, `Level ${level}`);
-        ctx.strokeText(`Level ${level}`, 40, 112 + bounce);
-        ctx.fillText(`Level ${level}`, 40, 112 + bounce);
-        ctx.font = assets.font(24, shown);
-        ctx.strokeText(shown, 40, artH - 40 + bounce);
-        ctx.fillText(shown, 40, artH - 40 + bounce);
-        ctx.restore();
-
-        // Small "GIF" badge, bottom-right (the member name owns the left side).
-        gifBadge(ctx, { width, height, app: this.app, corner: 'right' });
-      },
-    );
   }
 
   async buildRewardLines({ guild, level, result }) {
@@ -134,33 +61,25 @@ class LevelUp {
       );
   }
 
-  // Components V2 card in the same shape as the welcome card: a greeting block
-  // with the member's avatar as the thumbnail on the RIGHT, a divider, the
-  // animated banner GIF full width (with its "GIF" corner badge), the
-  // member's highest-role image, then the progress bar and the XP caption.
-  // No buttons — the whole card is read-only.
+  // Components V2 card in three parts separated by dividers: the welcome
+  // greeting with the member's avatar as the thumbnail on the RIGHT, the
+  // level/tier/rewards block, and the progress block (the bar.1-4.png asset
+  // for the current percent + the XP caption). The member's highest-role
+  // image sits at the bottom and the member's name is the last line, right
+  // under that image. No buttons — the whole card is read-only.
   async buildCard({ guild, member, level, result }) {
     const math = this.app.levels.math;
     const tier = math.statusTier(level);
     const rec = this.app.levels.user(guild.id, member.id);
     const prog = math.progress(Number(rec?.messages) || 0);
-    const gif = await this.renderGif(member, level);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
-    const filled = Math.round(pct / 5);
-    const bar = '█'.repeat(filled) + '░'.repeat(20 - filled);
     const caption = prog.isMax
       ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`
       : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${pct}%`;
     const username = member.displayName || member.user?.username || 'Member';
 
     const rewards = await this.buildRewardLines({ guild, level, result });
-    const lines = [
-      `## Level up, ${username}!`,
-      `### <@${member.id}> reached level **${level}**`,
-      `tier · **${tier.name}**`,
-      ...rewards,
-    ];
 
     const avatarUrl =
       (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
@@ -169,24 +88,46 @@ class LevelUp {
 
     const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
     const container = new ContainerBuilder().setAccentColor(0xf0b232);
-    const text = new TextDisplayBuilder().setContent(lines.join('\n'));
+    const files = [];
+
+    // Part 1 — welcome: the greeting with the member's avatar on the right.
+    const welcome = new TextDisplayBuilder().setContent(
+      [`## Level up, ${username}!`, `### <@${member.id}> reached level **${level}**`].join('\n'),
+    );
     if (avatarUrl) {
-      // Section thumbnail = the member's avatar, top-right of the greeting.
       container.addSectionComponents(
-        new SectionBuilder().addTextDisplayComponents(text).setThumbnailAccessory(
+        new SectionBuilder().addTextDisplayComponents(welcome).setThumbnailAccessory(
           new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false),
         ),
       );
     } else {
-      container.addTextDisplayComponents(text);
+      container.addTextDisplayComponents(welcome);
     }
-    const files = [new AttachmentBuilder(gif, { name: 'levelup.gif' })];
+
+    // Part 2 — level: status tier + the rewards this level granted.
     container
       .addSeparatorComponents(sep())
-      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://levelup.gif')));
-    // Highest-role image (special-person image wins) — the same pick as
-    // the rank card. Skipped silently when the member holds no mapped
-    // role or the picked file is missing/invalid.
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent([`tier · **${tier.name}**`, ...rewards].join('\n')),
+      );
+
+    // Part 3 — progress: the bar asset PNG matching the current percent,
+    // then the XP caption. barBands pick bar.1-4.png from config; a missing
+    // asset file simply skips the image and keeps the caption.
+    container.addSeparatorComponents(sep());
+    const band = math.barBand(pct);
+    const barData = this.app.assets.readImage(band.file);
+    if (barData) {
+      files.push(new AttachmentBuilder(barData.buffer, { name: band.file }));
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${band.file}`)),
+      );
+    }
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${pct}%**\n${caption}`));
+
+    // Bottom image — the member's highest-role image (the special-person
+    // image wins), the same pick as the rank card — then the member's name
+    // as the final line, right under that image.
     const pick = roleImages.pickRoleImage(this.app, member);
     if (pick) {
       const data = this.app.assets.readImage(pick.file);
@@ -199,10 +140,8 @@ class LevelUp {
           .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
       }
     }
-    container
-      .addSeparatorComponents(sep())
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`\`${bar}\` **${pct}%**`))
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(caption));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(username));
+
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
@@ -211,8 +150,8 @@ class LevelUp {
     };
   }
 
-  // One announcement per level-up: a single Components V2 card whose media is
-  // the animated banner GIF, mentioning only the member.
+  // One announcement per level-up: a single Components V2 card, mentioning
+  // only the member.
   async announce({ guild, member, level, prev, result }) {
     const gifChannel = await this.getChannel('levelUpGif');
     const embedChannel = await this.getChannel('levelUpEmbed');
@@ -223,7 +162,7 @@ class LevelUp {
     try {
       payload = await this.buildCard({ guild, member, level, result });
     } catch (err) {
-      // Fallback: fields-only embed (title + three fields) if the GIF render fails.
+      // Fallback: fields-only embed (title + three fields) if the card render fails.
       warn('levelup', 'level-up card render failed, sending fields only', err);
       const embed = await this.buildEmbedAnnouncement({ guild, member, level, result });
       embed.setTitle('Level up').setDescription(`Level ${level}\n<@${member.id}>`);

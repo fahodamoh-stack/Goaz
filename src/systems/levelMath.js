@@ -49,8 +49,12 @@ function makeMath(ls) {
     }
     const base = requiredMessages(level);
     const next = requiredMessages(level + 1);
-    const pct = Math.max(0, Math.min(100, Math.floor(((m - base) / (next - base)) * 100)));
-    return { level, messages: m, current: m, next, pct, isMax: false };
+    // current/next are counted INSIDE the current level (messages since the
+    // last level-up / messages still needed), so the caption and the percent
+    // always agree: 0 / 156 XP to level 2 · 0% — never "100 / 256 · 0%".
+    const span = Math.max(1, next - base);
+    const pct = Math.max(0, Math.min(100, Math.floor(((m - base) / span) * 100)));
+    return { level, messages: m, current: Math.max(0, m - base), next: span, pct, isMax: false };
   }
 
   // Status tier (display only). Below 1 -> first tier; above the last tier -> stays on the last one.

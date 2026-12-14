@@ -144,8 +144,11 @@ test('level math (Hard curve): milestones, requiredMessages, inverse, progress',
   eq(math.levelFromMessages(100), 1);
   eq(math.levelFromMessages(999999), 101);
   const p = math.progress(150);
-  eq([p.level, p.next], [1, math.requiredMessages(2)]);
+  eq([p.level, p.next], [1, math.requiredMessages(2) - math.requiredMessages(1)], 'next counts inside the current level');
   assert(p.pct >= 0 && p.pct <= 100);
+  eq([p.current, p.pct], [50, Math.floor((50 / (math.requiredMessages(2) - math.requiredMessages(1))) * 100)], 'current/pct agree with each other');
+  const edge = math.progress(100); // exactly level 1
+  eq([edge.current, edge.next, edge.pct], [0, math.requiredMessages(2) - math.requiredMessages(1), 0], 'level-up caption starts at 0 / 156 · 0%, never 100 / 256 · 0%');
   eq(math.progress(999999).pct, 100);
   eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 100, pct: 0, isMax: false });
 });
@@ -468,7 +471,7 @@ test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async 
   w.cleanup();
 });
 
-test('level-up announcement: one Components V2 card (greeting + avatar + banner gif + role image + progress) + Add *photo* at 10', async () => {
+test('level-up announcement: one Components V2 card (greeting + avatar + level block + bar png + role image + name) + Add *photo* at 10', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
@@ -480,28 +483,30 @@ test('level-up announcement: one Components V2 card (greeting + avatar + banner 
   const rec = levels.user(w.guild.id, w.user.id);
   rec.messages = levels.math.requiredMessages(10);
   await levels.applyLevelRewards(w.guild, w.user);
-  const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
-  eq(gifMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
-  const first = gifMsgs[0].payload;
-  eq(first.files[0].name, 'levelup.gif');
-  eq(first.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
-  eq(countGifFrames(first.files[0].attachment), w.config.levelUp.frames);
+  const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
+  eq(cardMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
+  const first = cardMsgs[0].payload;
+  assert(!first.files.some((f) => f.name.endsWith('.gif')), 'no animated gif on the card anymore');
+  eq(first.files[0].name, 'bar.1.png', 'progress bar uses the bar.1-4.png asset for the percent');
+  eq(detectImageType(first.files[0].attachment), 'png', 'the bar asset is a real png');
   assert(first.flags & 32768, 'the announcement is a Components V2 message');
   assert(!first.embeds || !first.embeds.length, 'no classic embed');
   assert(!first.content, 'the mention lives inside the card, not in content');
   const json = JSON.stringify(first.components[0].toJSON());
-  assert(json.includes('attachment://levelup.gif'), 'banner gif media below the greeting');
-  eq(first.files.length, 2, 'banner gif + the highest mapped role image attached');
+  assert(json.includes('attachment://bar.1.png'), 'bar asset media sits in the progress part');
+  eq(first.files.length, 2, 'bar asset + the highest mapped role image attached');
   eq(first.files[1].name, 'role-image.png', 'role image attached with its real extension');
   assert(json.includes('attachment://role-image.png'), 'role image gallery sits in the card');
   assert(json.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
   assert(json.includes('reached level **10**'), 'the greeting states the new level');
   assert(json.includes('tier · **Yellow**'), 'the status tier line');
   assert(json.includes('https://cdn.test/avatar.png'), "the member's avatar sits on the right of the greeting");
-  assert(/"type":\s*14/.test(json), 'a divider separates the greeting from the gif');
+  eq((json.match(/"type":\s*14/g) || []).length, 3, 'three dividers separate welcome | level | progress');
   assert(!json.includes('levelup:noop:'), 'no buttons — the card is read-only');
   assert(json.includes('to level 11'), `xp caption: ${json}`);
-  eq(gifMsgs[1].payload.content, 'Add *photo*');
+  const username = w.user.displayName || w.user.user?.username || 'Member';
+  assert(json.indexOf('attachment://role-image.png') < json.lastIndexOf(username), 'the member name is the last line, under the bottom image');
+  eq(cardMsgs[1].payload.content, 'Add *photo*');
   w.cleanup();
 });
 
@@ -513,8 +518,8 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   const rec = levels.user(w.guild.id, w.user.id);
   rec.messages = levels.math.requiredMessages(1);
   await levels.applyLevelRewards(w.guild, w.user);
-  const gifMsgs = w.sentTo(w.config.channels.levelUpGif);
-  const card = gifMsgs.find((m) => m.payload.files?.[0]?.name === 'levelup.gif');
+  const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
+  const card = cardMsgs.find((m) => m.payload.files?.[0]?.name === 'bar.1.png');
   assert(card, 'announcement fell back to the gif room');
   assert(card.payload.flags & 32768, 'still a Components V2 card');
   assert(JSON.stringify(card.payload.components[0].toJSON()).includes(`<@${w.user.id}>`), 'mentions only the member');
