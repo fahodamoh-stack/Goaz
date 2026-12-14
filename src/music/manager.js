@@ -747,6 +747,7 @@ class MusicManager {
     if (this.idealNode()) {
       session.adapter = new ShoukakuAdapter(this.shoukaku, session.guildId, this._callbacksFor(session));
     } else if (this.nativeEnabled()) {
+      console.log('[music] Lavalink unavailable — using the native fallback engine for this session');
       session.adapter = new NativeAdapter(session.guildId, this.app, this._callbacksFor(session));
     } else if (this.shoukaku) {
       session.adapter = new ShoukakuAdapter(this.shoukaku, session.guildId, this._callbacksFor(session));

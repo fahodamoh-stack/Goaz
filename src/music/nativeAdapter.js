@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const {
   joinVoiceChannel,
@@ -16,9 +17,16 @@ const { warn } = require('../utils/errors');
 // hosts without ffmpeg installed (e.g. Pterodactyl Node containers).
 try {
   const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
-  const dir = ffmpegInstaller && ffmpegInstaller.path ? path.dirname(ffmpegInstaller.path) : null;
-  if (dir && !(process.env.PATH || '').split(path.delimiter).includes(dir)) {
-    process.env.PATH = `${dir}${path.delimiter}${process.env.PATH || ''}`;
+  if (ffmpegInstaller && ffmpegInstaller.path) {
+    // Some hosts (Pterodactyl npm policies) block the installer's chmod
+    // postinstall — make the binary executable ourselves, best-effort.
+    try {
+      fs.chmodSync(ffmpegInstaller.path, 0o755);
+    } catch (_) { /* already executable or read-only filesystem */ }
+    const dir = path.dirname(ffmpegInstaller.path);
+    if (!(process.env.PATH || '').split(path.delimiter).includes(dir)) {
+      process.env.PATH = `${dir}${path.delimiter}${process.env.PATH || ''}`;
+    }
   }
 } catch (_) { /* play-dl will fall back to a system ffmpeg if present */ }
 
