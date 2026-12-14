@@ -56,7 +56,8 @@ const clear = {
     if (!Number.isInteger(n) || n < 1 || n > 100) return quick(message, 'Give a number between 1 and 100.');
     let deleted;
     try {
-      // `before` keeps the command message itself: user command messages are never deleted.
+      // `before` keeps the command message out of the count — it is removed
+      // explicitly after the confirmation goes out (see below).
       const msgs = await message.channel.messages.fetch({ limit: n, before: message.id });
       deleted = await message.channel.bulkDelete(msgs, true);
     } catch (err) {
@@ -64,6 +65,9 @@ const clear = {
     }
     const count = deleted?.size ?? 0;
     await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared`, quickReply: true });
+    // مسح cleans up after itself: the command message goes too, so a cleared
+    // channel is left with nothing but the 5-second confirmation.
+    await message.delete().catch(() => {});
   },
 };
 

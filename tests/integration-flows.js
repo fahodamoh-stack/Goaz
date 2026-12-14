@@ -227,12 +227,13 @@ test('target resolution through reply, ID and name in real commands', async () =
   w.cleanup();
 });
 
-test('channel commands: مسح ق ف سلو اخفي اظهر keep the command message', async () => {
+test('channel commands: مسح removes its own command message; ق ف سلو اخفي اظهر keep theirs', async () => {
   const w = await newWorld();
   for (let i = 0; i < 5; i += 1) w.say(w.user, w.chat, `m${i}`);
   const m = await cmd(w, w.mod, '.مسح 3');
-  eq(w.deleted.length, 3);
-  assert(!m.deleted && m.reactionsAdded.length === 1);
+  eq(w.deleted.length, 4); // 3 target messages + مسح's own command message
+  assert(m.deleted, 'مسح deletes its own command message too');
+  assert(m.reactionsAdded.length === 1, 'success reaction still lands before the delete');
   assert(lastText(w) === 'Deleted 3 message(s).');
   await cmd(w, w.mod, '.مسح 500');
   assert(/between 1 and 100/.test(lastText(w)));
