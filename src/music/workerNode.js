@@ -19,6 +19,14 @@ class WorkerNode {
     this.homeRoomId = null;
     this.homeAdapter = null;
     this._statusTimer = null;
+    // Rooms other workers have claimed (from their claim announcements):
+    // workers are optional extras — any subset online keeps the music going,
+    // and nobody double-joins a room another worker already owns.
+    this.claimedByOthers = new Map(); // roomId -> bot userId
+  }
+
+  _ownId() {
+    return this.app.client?.user?.id || null;
   }
 
   async _report(obj) {
@@ -55,6 +63,8 @@ class WorkerNode {
   async seatHome(guild) {
     const home = this.homeChannel();
     if (!home || !guild) return false;
+    // Busy playing somewhere else: stay there (one room at a time per bot).
+    if ([...this.rooms.values()].some((a) => a.current)) return false;
     this.homeRoomId = home;
     if (this.homeAdapter && this.homeAdapter.isConnected && this.homeAdapter.isConnected()) return true;
     if (this.homeAdapter && this.homeAdapter.channelId === home && this.homeAdapter.connected) return true;
@@ -124,6 +134,24 @@ class WorkerNode {
   async handleCommand(msg) {
     if (!msg || typeof msg !== 'object' || !msg.type) return false;
     const room = msg.room ? String(msg.room) : null;
+    // Claim bookkeeping from other workers (status lines ride the same channel).
+    if (msg.type === 'status') {
+      const by = msg.by ? String(msg.by) : null;
+      if (msg.event === 'claimed' && room && by && by !== String(this._ownId())) this.claimedByOthers.set(room, by);
+      if (msg.event === 'left' && room) this.claimedByOthers.delete(room);
+      return true;
+    }
+    // Stand down politely: claimed room, or busy playing in another room.
+    // Any subset of workers may be offline — the rest simply take the work.
+    if (msg.type === 'join' || msg.type === 'play') {
+      if (room && this.claimedByOthers.has(room)) return true;
+      const mine = room ? this.rooms.get(room) : null;
+      if (!mine && [...this.rooms.values()].some((a) => a.current)) return true;
+      if (room) {
+        this.claimedByOthers.delete(room);
+        await this._report({ type: 'status', room, event: 'claimed', by: this._ownId() });
+      }
+    }
     try {
       if (msg.type === 'join') {
         const adapter = this._adapterFor(msg.guildId, room);
@@ -154,6 +182,8 @@ class WorkerNode {
           this.rooms.delete(room);
           await adapter.destroy().catch(() => {});
         }
+        this.claimedByOthers.delete(room);
+        await this._report({ type: 'status', room, event: 'left', by: this._ownId() });
         await this._seatHomeSoon();
       } else {
         return false;
