@@ -1559,7 +1559,7 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   w.cleanup();
 });
 
-test('temp voice: joining the creator room creates a room + panel + DB record; owner controls work; empty room is deleted', async () => {
+test('temp voice: creator room + panel + record; owner controls; waiting room; two-panel rule; owner leaving deletes the suite', async () => {
   const w = await newWorld();
   w.register();
   const creator = w.ch('tempVoiceCreator');
@@ -1609,13 +1609,44 @@ test('temp voice: joining the creator room creates a room + panel + DB record; o
   i = await submit('block', owner, { value: stranger.id });
   assert(w.app.tempVoice.getRecord(created.id).blocked.includes(stranger.id), 'blocked member recorded');
 
-  created.members = new Map();
+  // Waiting room: switch it on, then an untrusted member gets parked there.
+  i = await press('waiting', owner);
+  assert(i.last().content.includes('Waiting room is **on**'), 'waiting room created from the panel');
+  const waitingId = w.app.tempVoice.getRecord(created.id).waitingRoomId;
+  assert(waitingId, 'waiting room id recorded');
+  const guest = w.makeMember('100000000000000082', { name: 'Guest' });
+  guest.voice.setChannel = async (ch) => { guest.voice.channelId = ch.id; };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: guest, channelId: null },
+    { guild: w.guild, member: guest, channelId: created.id },
+  );
+  eq(guest.voice.channelId, waitingId, 'an untrusted member is parked in the waiting room');
+
+  // Two panels max per room: control panel + music panel, everything else swept.
+  const stray = await created.send({ components: [{ type: 1, components: [{ type: 2, label: 'STRAY', style: 1, customId: 'stray' }] }] });
+  const musicPanel = await created.send({ components: [{ type: 1, components: [{ type: 2, label: 'MUSIC', style: 1, customId: 'music:x' }] }] });
+  const realGetPanel = w.app.music.getPanelRecord;
+  w.app.music.getPanelRecord = (id) => (id === created.id ? { panelMessageId: musicPanel.id } : null);
+  await w.app.tempVoice.enforceRoomPanels(created);
+  w.app.music.getPanelRecord = realGetPanel;
+  assert(stray.deleted, 'a third component message is swept out of the room');
+  assert(!musicPanel.deleted, 'the music panel survives the sweep (two-panel rule)');
+  assert(!panel.message.deleted, 'the control panel survives the sweep');
+
+  // Owner leaves -> the whole suite goes (room + waiting room + record).
+  owner.voice.channelId = null;
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: created.id },
     { guild: w.guild, member: owner, channelId: null },
   );
-  eq(w.app.tempVoice.getRecord(created.id), null, 'record deleted when the room emptied');
-  assert(w.channelsDeleted.includes(created.id), 'empty room channel was deleted');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  eq(w.app.tempVoice.getRecord(created.id), null, 'record deleted when the owner left');
+  assert(w.channelsDeleted.includes(created.id), 'the room was deleted with its owner');
+  assert(w.channelsDeleted.includes(waitingId), 'the waiting room went with it');
+
+  // A stale press on the dead panel answers politely.
+  i = await press('name', owner);
+  assert(i.last().content.includes('no longer exists'), 'stale panel press explains the room is gone');
   w.cleanup();
 });
 

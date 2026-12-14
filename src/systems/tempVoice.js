@@ -267,7 +267,36 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
+    // Two panels max per room: the control panel + the music panel.
+    await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
     return rec;
+  }
+
+  // Every temp room keeps exactly two cards in its chat — the TempVoice
+  // control panel and the music panel. Any other bot card (a stray help
+  // message, a duplicate panel) is swept away.
+  async enforceRoomPanels(channel) {
+    try {
+      if (!channel || typeof channel.messages?.fetch !== 'function') return;
+      const keep = new Set();
+      const rec = this.getRecord(channel.id);
+      if (rec?.panelMessageId) keep.add(String(rec.panelMessageId));
+      const musicRec = this.app.music && typeof this.app.music.getPanelRecord === 'function'
+        ? this.app.music.getPanelRecord(channel.id)
+        : null;
+      if (musicRec?.panelMessageId) keep.add(String(musicRec.panelMessageId));
+      const me = this.app.client.user?.id;
+      const msgs = await channel.messages.fetch({ limit: 50 });
+      for (const msg of msgs.values()) {
+        if (msg.deleted) continue;
+        if (me && msg.author?.id && String(msg.author.id) !== String(me)) continue;
+        if (!Array.isArray(msg.components) || msg.components.length === 0) continue;
+        if (keep.has(String(msg.id))) continue;
+        if (typeof msg.delete === 'function') await msg.delete().catch(() => {});
+      }
+    } catch (err) {
+      warn('tempVoice', 'room panel sweep failed', err);
+    }
   }
 
   // CREATE VOICE button on the lobby panel: the clicker must be sitting in
@@ -415,6 +444,25 @@ class TempVoice {
     if (fromId === toId) return;
     const creatorId = this.creatorId();
 
+    // Leaving a temp room: the owner's departure takes the whole suite with
+    // them (room + waiting room + record), and an empty room still goes too.
+    if (fromId) {
+      const oldRec = this.getRecord(fromId);
+      if (oldRec && oldRec.guildId === guild.id) {
+        // Stepping into the suite's own waiting room is not a departure.
+        const ownerLeft = oldRec.ownerId === member.id && (!toId || toId !== oldRec.waitingRoomId);
+        const channel = this.channelOf(guild, fromId);
+        const size = channel?.members?.size;
+        if (ownerLeft || size === 0) {
+          await this.deleteChannel(
+            guild.id,
+            fromId,
+            ownerLeft ? 'Temporary voice channel closed (owner left)' : 'Temporary voice channel closed (empty)',
+          ).catch((err) => warn('tempVoice', 'room delete failed', err));
+        }
+      }
+    }
+
     // Entering the creator room -> spin up a personal temp room.
     if (creatorId && toId === creatorId && fromId !== creatorId) {
       await this.createForMember(guild, member).catch((err) => warn('tempVoice', 'create failed', err));
@@ -435,18 +483,6 @@ class TempVoice {
         if (waiting && typeof member.voice?.setChannel === 'function') {
           await member.voice.setChannel(waiting).catch(() => {});
           return;
-        }
-      }
-    }
-
-    // The old temp room emptied out -> delete it (and its waiting room).
-    if (fromId) {
-      const oldRec = this.getRecord(fromId);
-      if (oldRec && oldRec.guildId === guild.id) {
-        const channel = this.channelOf(guild, fromId);
-        const size = channel?.members?.size;
-        if (size === 0) {
-          await this.deleteChannel(guild.id, fromId, 'Temporary voice channel closed (empty)').catch((err) => warn('tempVoice', 'empty-room delete failed', err));
         }
       }
     }

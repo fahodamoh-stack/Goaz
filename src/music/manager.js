@@ -561,23 +561,38 @@ class MusicManager {
     const session = this.getOrCreateSession(guild.id, voiceChannel.id, textChannel.id);
     if (!session.textChannelId) session.textChannelId = textChannel.id;
 
-    let helpOk = false;
-    if (rec.helpMessageId) {
-      const fetched = await this._fetchMessageStrict(textChannel, rec.helpMessageId);
-      helpOk = Boolean(fetched.msg);
-      if (!fetched.msg && !fetched.deleted) {
-        warn('music', `help fetch failed in ${textChannel.id} (keeping the existing help)`, fetched.error);
-        helpOk = true; // skip posting this time; retried on the next join
-      }
-    }
-    if (!helpOk) {
-      try {
-        const help = await textChannel.send(await buildHelpPayload(this.app, settings, guild));
-        rec.helpMessageId = help.id;
+    // TempVoice rooms keep exactly two cards in their chat: their control
+    // panel + this music panel. The help card is never posted there, and an
+    // old one is removed so no third card can pile up.
+    const isTempRoom = Boolean(
+      this.app.tempVoice && typeof this.app.tempVoice.getRecord === 'function' && this.app.tempVoice.getRecord(voiceChannel.id),
+    );
+    if (isTempRoom) {
+      if (rec.helpMessageId) {
+        const oldHelp = await this._fetchMessageStrict(textChannel, rec.helpMessageId);
+        if (oldHelp.msg && typeof oldHelp.msg.delete === 'function') await oldHelp.msg.delete().catch(() => {});
+        rec.helpMessageId = null;
         this.savePanelRecord(rec);
-        this._msgCache.set(String(help.id), help);
-      } catch (err) {
-        warn('music', `help post failed in ${textChannel.id}`, err);
+      }
+    } else {
+      let helpOk = false;
+      if (rec.helpMessageId) {
+        const fetched = await this._fetchMessageStrict(textChannel, rec.helpMessageId);
+        helpOk = Boolean(fetched.msg);
+        if (!fetched.msg && !fetched.deleted) {
+          warn('music', `help fetch failed in ${textChannel.id} (keeping the existing help)`, fetched.error);
+          helpOk = true; // skip posting this time; retried on the next join
+        }
+      }
+      if (!helpOk) {
+        try {
+          const help = await textChannel.send(await buildHelpPayload(this.app, settings, guild));
+          rec.helpMessageId = help.id;
+          this.savePanelRecord(rec);
+          this._msgCache.set(String(help.id), help);
+        } catch (err) {
+          warn('music', `help post failed in ${textChannel.id}`, err);
+        }
       }
     }
 
@@ -606,6 +621,11 @@ class MusicManager {
       } catch (err) {
         warn('music', `panel post failed in ${textChannel.id}`, err);
       }
+    }
+    // Two-panel rule: a temp room's chat keeps only its control panel and
+    // this music panel — anything else the bot posted there is swept.
+    if (isTempRoom && typeof this.app.tempVoice?.enforceRoomPanels === 'function') {
+      await this.app.tempVoice.enforceRoomPanels(voiceChannel).catch(() => {});
     }
     return { panelRecord: rec, session, textChannel };
   }
