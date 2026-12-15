@@ -1353,6 +1353,67 @@ test('music workers are optional extras: a claimed or busy room is skipped by ot
   w.cleanup();
 });
 
+test('one audio node per room: the main bot addresses a single worker and re-hands the job when it stands down', async () => {
+  const w = await newWorld();
+  w.register();
+  const music = w.app.music;
+  music.mode = 'remote';
+  const { WorkerNode } = require('../src/music/workerNode');
+  const W1 = '159999999999999001';
+  const W2 = '159999999999999002';
+  const mk = (id) => {
+    const node = new WorkerNode(w.app, {
+      fake: true,
+      // Status lines travel back through the control channel to the main bot.
+      sendStatus: async (obj) => {
+        await music.handleRemoteStatus({ content: encodeControl(obj), author: { id }, guild: w.guild });
+      },
+    });
+    node._ownId = () => id;
+    return node;
+  };
+  const n1 = mk(W1);
+  const n2 = mk(W2);
+  const nodes = { [W1]: n1, [W2]: n2 };
+  const hello = (id) =>
+    music.handleRemoteStatus({ content: encodeControl({ type: 'status', event: 'hello', by: id }), author: { id }, guild: w.guild });
+  await hello(W1);
+  await hello(W2);
+  eq(music._aliveWorkers.size, 2, 'both nodes announced themselves');
+
+  const sent = [];
+  music._sendControl = async (obj) => {
+    sent.push(obj);
+    const targets = obj.to ? [nodes[obj.to]] : [n1, n2];
+    for (const t of targets) if (t) await t.handleCommand(obj);
+  };
+
+  // W1 is busy playing somewhere else — the scheduler's view is stale.
+  n1.rooms.set('160000000000000099', { current: { title: 'Elsewhere' }, isConnected: () => true });
+  await n1.handleCommand({ type: 'join', room: '160000000000000098', guildId: w.guild.id, to: W2 });
+  assert(!n1.rooms.has('160000000000000098'), 'a line addressed to another node is ignored');
+
+  const room = w.voiceChannel;
+  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
+  await music.connectSession(session, room.id);
+  await w.sleep(40);
+  const join = sent.find((o) => o.type === 'join');
+  assert(join && join.to, 'the join command is addressed to a single node');
+  const inRoom = [n1, n2].filter((n) => n.rooms.has(room.id));
+  eq(inRoom.length, 1, 'exactly one node entered the room');
+  eq(inRoom[0] === n2, true, 'the busy node stood down and the free one took the job');
+  eq(music._roomClaims.get(room.id), W2, 'the scheduler knows who owns the room');
+
+  session.current = { uid: 't1', uri: 'https://example.test/song', title: 'Test Song', author: 'Tester', durationMs: 60000 };
+  await session.adapter.play(session.current);
+  await w.sleep(40);
+  const play = sent.filter((o) => o.type === 'play').pop();
+  assert(play && play.to === W2, 'play goes straight to the node that took the job');
+  assert(n2.rooms.get(room.id)?.current, 'that single node is playing');
+  assert(!n1.rooms.has(room.id), 'the busy node never entered the room');
+  w.cleanup();
+});
+
 test('main bot with music disabled: no music panels and music buttons get the handoff notice; room creation still posts its control panel', async () => {
   const w = await newWorld();
   w.register();
