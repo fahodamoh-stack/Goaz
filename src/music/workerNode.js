@@ -23,6 +23,7 @@ class WorkerNode {
     // workers are optional extras — any subset online keeps the music going,
     // and nobody double-joins a room another worker already owns.
     this.claimedByOthers = new Map(); // roomId -> bot userId
+    this._chains = new Map(); // roomId -> promise chain (serializes commands per room)
   }
 
   _ownId() {
@@ -131,7 +132,19 @@ class WorkerNode {
     });
   }
 
-  async handleCommand(msg) {
+  // Commands for one room run strictly in order (join finishes before play
+  // starts — the main bot fires them back-to-back).
+  handleCommand(msg) {
+    if (!msg || typeof msg !== 'object' || !msg.type) return Promise.resolve(false);
+    if (msg.type === 'status') return this._handleCommand(msg); // claim bookkeeping is instant
+    const room = msg.room ? String(msg.room) : '__none';
+    const prev = this._chains.get(room) || Promise.resolve();
+    const run = prev.then(() => this._handleCommand(msg));
+    this._chains.set(room, run.catch(() => {}));
+    return run;
+  }
+
+  async _handleCommand(msg) {
     if (!msg || typeof msg !== 'object' || !msg.type) return false;
     const room = msg.room ? String(msg.room) : null;
     // Claim bookkeeping from other workers (status lines ride the same channel).
