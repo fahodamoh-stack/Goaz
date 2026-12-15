@@ -63,6 +63,7 @@ class MusicManager {
     this._roomClaims = new Map(); // voice room id -> worker bot id
     this._pendingRoom = new Map(); // room -> { obj, tried } job awaiting a node
     this._roomPick = new Map(); // room -> { to, at } recent node choice
+    this._workerRoom = new Map(); // worker id -> room it currently sits in (job or home seat)
     this._workerRR = 0;
     this._pingTimer = null;
     // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
@@ -1758,12 +1759,22 @@ class MusicManager {
     const obj = decodeControl(message.content);
     if (!obj || obj.type !== 'status') return false;
     const by = String(obj.by || message.author?.id || '');
-    if (by) this._aliveWorkers.set(by, Date.now());
+    if (by) {
+      this._aliveWorkers.set(by, Date.now());
+      // Nodes attach their current room to every status line: a node already
+      // sitting in the target room (job or home seat) is the one to command.
+      if (Object.prototype.hasOwnProperty.call(obj, 'at')) {
+        this._workerRoom.set(by, obj.at ? String(obj.at) : null);
+      }
+    }
     const room = obj.room ? String(obj.room) : null;
     if (room && by) {
-      if (obj.event === 'claimed') this._roomClaims.set(room, by);
-      else if (obj.event === 'left') {
+      if (obj.event === 'claimed') {
+        this._roomClaims.set(room, by);
+        this._workerRoom.set(by, room);
+      } else if (obj.event === 'left') {
         if (this._roomClaims.get(room) === by) this._roomClaims.delete(room);
+        if (this._workerRoom.get(by) === room) this._workerRoom.set(by, null);
       } else if (obj.event === 'busy') {
         if (this._roomClaims.get(room) === by) this._roomClaims.delete(room);
         await this._retryPending(room, by);
@@ -1801,13 +1812,21 @@ class MusicManager {
     for (const [id, at] of this._aliveWorkers) if (now - at > 60000) this._aliveWorkers.delete(id);
     for (const [room, id] of this._roomClaims) if (!this._aliveWorkers.has(id)) this._roomClaims.delete(room);
     for (const [room, pick] of this._roomPick) if (now - pick.at > 60000) this._roomPick.delete(room);
+    for (const [id] of this._workerRoom) if (!this._aliveWorkers.has(id)) this._workerRoom.delete(id);
   }
 
   // The node that owns this room, else an idle node round-robin. Null when
   // nothing is known yet — the caller then broadcasts (the old behaviour).
   _pickWorker(room, exclude) {
     const skip = exclude instanceof Set ? exclude : new Set(exclude || []);
-    const owner = this._roomClaims.get(String(room));
+    const key = String(room);
+    // Somebody already sitting in this room — job or idle home seat — is the
+    // obvious choice: it does not have to move at all, so the room keeps
+    // exactly one bot in it.
+    for (const [id, at] of this._workerRoom) {
+      if (at === key && this._aliveWorkers.has(id) && !skip.has(id)) return id;
+    }
+    const owner = this._roomClaims.get(key);
     if (owner && this._aliveWorkers.has(owner) && !skip.has(owner)) return owner;
     const busy = new Set(this._roomClaims.values());
     const free = [...this._aliveWorkers.keys()].filter((id) => !busy.has(id) && !skip.has(id));
