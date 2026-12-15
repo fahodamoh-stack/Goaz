@@ -27,9 +27,11 @@ async function defaultFetchBuffer(url) {
 function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib }) {
   const app = {
     client, config, store, rootDir, _guildId: null, readyDone: false, timers: [],
-    // Music-worker mode (GLORY_MUSIC_WORKER=1): this process is a spare
-    // music bot — music only, no commands/panels/levels (MUSIC-WORKERS.md).
-    isMusicWorker: process.env.GLORY_MUSIC_WORKER === '1',
+    // Music-worker mode: this process is a spare music bot — audio only, no
+    // commands/panels/levels/welcome/logs (MUSIC-WORKERS.md). Triggered by
+    // GLORY_MUSIC_WORKER=1 OR by the branch config (music.mode === 'worker'),
+    // so a plain Restart after a GitHub update is enough — no .env edit needed.
+    isMusicWorker: process.env.GLORY_MUSIC_WORKER === '1' || (config && config.music && config.music.mode === 'worker'),
     workerTag: process.env.GLORY_WORKER_TAG || null,
     // A worker's idle home voice room (it sits there between jobs and returns
     // there when a temp room empties). Falls back to channels.voice247.
