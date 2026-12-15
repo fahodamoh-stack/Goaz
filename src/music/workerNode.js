@@ -24,6 +24,36 @@ class WorkerNode {
     // and nobody double-joins a room another worker already owns.
     this.claimedByOthers = new Map(); // roomId -> bot userId
     this._chains = new Map(); // roomId -> promise chain (serializes commands per room)
+    this._heartbeat = null;
+  }
+
+  // Presence: the main bot addresses every command to exactly one node, so it
+  // must know who is online. Announced at startup and every 20 seconds.
+  startHeartbeat() {
+    if (this._heartbeat) return;
+    const say = () => this._report({ type: 'status', event: 'hello', by: this._ownId() }).catch(() => {});
+    say();
+    this._heartbeat = setInterval(say, 20000);
+    if (typeof this._heartbeat.unref === 'function') this._heartbeat.unref();
+  }
+
+  // One bot per room: if another bot (the main bot excluded — it may be
+  // seated in the room without playing) is already in there, stand down and
+  // let the main bot hand the job to somebody else.
+  async _roomTaken(guildId, roomId) {
+    try {
+      const guild = this.app.client?.guilds?.cache?.get(String(guildId));
+      const channel = guild && guild.channels?.cache?.get(String(roomId));
+      const members = channel && channel.members;
+      if (!members || typeof members.some !== 'function') return false;
+      const me = String(this._ownId() || '');
+      const mainId = String(
+        process.env.GLORY_MAIN_BOT_ID || (this.app.config && this.app.config.music && this.app.config.music.mainBotId) || '',
+      );
+      return members.some((m) => m && m.user?.bot && String(m.id) !== me && String(m.id) !== mainId);
+    } catch (_) {
+      return false; // no view of the room — assume it is free
+    }
   }
 
   _ownId() {
@@ -136,12 +166,20 @@ class WorkerNode {
   // starts — the main bot fires them back-to-back).
   handleCommand(msg) {
     if (!msg || typeof msg !== 'object' || !msg.type) return Promise.resolve(false);
+    // Addressed to another node: absorb silently. The main bot picks exactly
+    // one worker per room, so nobody else may move.
+    if (msg.to && String(msg.to) !== String(this._ownId())) return Promise.resolve(true);
     if (msg.type === 'status') return this._handleCommand(msg); // claim bookkeeping is instant
     const room = msg.room ? String(msg.room) : '__none';
     const prev = this._chains.get(room) || Promise.resolve();
     const run = prev.then(() => this._handleCommand(msg));
     this._chains.set(room, run.catch(() => {}));
     return run;
+  }
+
+  async _standDown(room, why) {
+    await this._report({ type: 'status', room, event: 'busy', by: this._ownId(), why: why || 'busy' });
+    return true;
   }
 
   async _handleCommand(msg) {
@@ -154,12 +192,19 @@ class WorkerNode {
       if (msg.event === 'left' && room) this.claimedByOthers.delete(room);
       return true;
     }
-    // Stand down politely: claimed room, or busy playing in another room.
-    // Any subset of workers may be offline — the rest simply take the work.
+    // Discovery: the main bot asks who is online, every node answers.
+    if (msg.type === 'ping') {
+      await this._report({ type: 'status', event: 'hello', by: this._ownId() });
+      return true;
+    }
+    // Stand down politely: claimed room, busy in another room, or another bot
+    // already sitting in the target room. Any subset of workers may be
+    // offline — the rest simply take the work.
     if (msg.type === 'join' || msg.type === 'play') {
-      if (room && this.claimedByOthers.has(room)) return true;
+      if (room && this.claimedByOthers.has(room)) return this._standDown(room, 'claimed');
       const mine = room ? this.rooms.get(room) : null;
-      if (!mine && [...this.rooms.values()].some((a) => a.current)) return true;
+      if (!mine && [...this.rooms.values()].some((a) => a.current)) return this._standDown(room, 'busy');
+      if (room && (await this._roomTaken(msg.guildId, room))) return this._standDown(room, 'taken');
       if (room) {
         this.claimedByOthers.delete(room);
         await this._report({ type: 'status', room, event: 'claimed', by: this._ownId() });
@@ -180,11 +225,13 @@ class WorkerNode {
         if (adapter) await adapter.stopTrack();
       } else if (msg.type === 'pause') {
         const adapter = this.rooms.get(room);
-        if (adapter) await adapter.setPaused(true);
+        if (!adapter) return true; // not our room — report nothing
+        await adapter.setPaused(true);
         await this._reportPosition(room, adapter);
       } else if (msg.type === 'resume') {
         const adapter = this.rooms.get(room);
-        if (adapter) await adapter.setPaused(false);
+        if (!adapter) return true;
+        await adapter.setPaused(false);
         await this._reportPosition(room, adapter);
       } else if (msg.type === 'volume') {
         const adapter = this.rooms.get(room);
