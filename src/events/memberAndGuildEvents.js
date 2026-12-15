@@ -8,9 +8,20 @@ const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
 
+// Worker bots are audio-only: they never welcome, log, or moderate — the main
+// bot owns every chat-facing system (its logs would duplicate otherwise).
+for (const key of Object.keys(logHandlers)) {
+  const fn = logHandlers[key];
+  logHandlers[key] = async (app, ...args) => {
+    if (app.isMusicWorker) return;
+    return fn(app, ...args);
+  };
+}
+
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
 async function onMemberAdd(app, member) {
+  if (app.isMusicWorker) return; // audio nodes never welcome/autorole
   // Autorole is best-effort: a missing role / missing permission must never
   // stop the invite credit or the welcome card.
   try {
