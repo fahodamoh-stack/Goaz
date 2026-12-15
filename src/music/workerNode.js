@@ -39,18 +39,33 @@ class WorkerNode {
 
   // One bot per room: if another bot (the main bot excluded — it may be
   // seated in the room without playing) is already in there, stand down and
-  // let the main bot hand the job to somebody else.
+  // let the main bot hand the job to somebody else. Checked against the
+  // channel members first, then the raw voice states, because the member
+  // cache can be cold on a freshly started bot.
   async _roomTaken(guildId, roomId) {
     try {
       const guild = this.app.client?.guilds?.cache?.get(String(guildId));
-      const channel = guild && guild.channels?.cache?.get(String(roomId));
-      const members = channel && channel.members;
-      if (!members || typeof members.some !== 'function') return false;
+      if (!guild) return false;
+      const room = String(roomId);
       const me = String(this._ownId() || '');
       const mainId = String(
         process.env.GLORY_MAIN_BOT_ID || (this.app.config && this.app.config.music && this.app.config.music.mainBotId) || '',
       );
-      return members.some((m) => m && m.user?.bot && String(m.id) !== me && String(m.id) !== mainId);
+      // Unknown occupants are never treated as blockers: humans must not be
+      // able to keep the music out of their own room.
+      const blocks = (id, member) => String(id) !== me && String(id) !== mainId && Boolean(member && member.user?.bot);
+      const channel = guild.channels?.cache?.get(room);
+      const members = channel && channel.members;
+      if (members && typeof members.some === 'function' && members.size > 0) {
+        if (members.some((m) => m && blocks(m.id, m))) return true;
+      }
+      const states = guild.voiceStates && guild.voiceStates.cache;
+      if (states && typeof states.some === 'function') {
+        return states.some(
+          (s) => s && String(s.channelId) === room && blocks(s.id, s.member || guild.members?.cache?.get(s.id)),
+        );
+      }
+      return false;
     } catch (_) {
       return false; // no view of the room — assume it is free
     }
@@ -61,7 +76,19 @@ class WorkerNode {
   }
 
   async _report(obj) {
-    if (this.sendStatus) await this.sendStatus(obj).catch(() => {});
+    if (!obj || typeof obj !== 'object') return;
+    // Every status line carries where this node currently sits (job room or
+    // home seat) — the main bot uses it to pick the node that is already there.
+    const payload = { ...obj, at: this.currentRoom() };
+    if (this.sendStatus) await this.sendStatus(payload).catch(() => {});
+  }
+
+  // The voice room this node is connected to right now, if any.
+  currentRoom() {
+    const connected = (a) => Boolean(a && (typeof a.isConnected === 'function' ? a.isConnected() : a.connected));
+    for (const [room, adapter] of this.rooms) if (connected(adapter)) return room;
+    if (connected(this.homeAdapter)) return this.homeRoomId || null;
+    return null;
   }
 
   _callbacksFor(room) {
