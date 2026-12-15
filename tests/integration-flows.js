@@ -2278,6 +2278,14 @@ test('music worker mode: commands ignored, no chat replies, no panels (audio nod
       { guild: w.guild, member, channelId: room.id },
     );
     eq(w.sentTo(w.chat.id).length, 0, 'workers post no panels (all panels belong to the main bot)');
+    // Nor do workers welcome or log joins — audio only.
+    const joiner = w.makeMember('100000000000000094', { name: 'JoinerGuy' });
+    const beforeWelcome = w.sentTo(w.config.channels.firstWelcome).length;
+    const beforeLogs = w.sentTo(w.config.channels.memberLogs).length;
+    w.client.emit('guildMemberAdd', joiner);
+    await w.sleep(60);
+    eq(w.sentTo(w.config.channels.firstWelcome).length, beforeWelcome, 'workers never send welcome cards');
+    eq(w.sentTo(w.config.channels.memberLogs).length, beforeLogs, 'workers never post join logs');
     w.cleanup();
   } finally {
     delete process.env.GLORY_MUSIC_WORKER;
