@@ -578,7 +578,11 @@ class MusicManager {
 
   async updateGuildPanels(guildId) {
     const records = Object.values(this.panelsTable().all()).filter((r) => r && r.guildId === String(guildId));
-    await Promise.allSettled(records.map((rec) => this.updatePanel(rec)));
+    // Sequential edits: firing every panel edit in parallel is a request
+    // burst that trips host rate limits (shared node IP).
+    for (const rec of records) {
+      await this.updatePanel(rec).catch(() => {});
+    }
   }
 
   async updateSessionPanel(session) {
