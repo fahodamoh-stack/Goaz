@@ -2432,6 +2432,17 @@ test('expired interactions on deleted messages are ignored quietly', async () =>
   w.cleanup();
 });
 
+test('workers mode startup: panels and slash still set up, but the main bot never takes the 24/7 voice seat', async () => {
+  const w = await newWorld();
+  w.register();
+  eq(w.config.music.mode, 'workers', 'the repo config runs the main bot in workers mode');
+  assert(await ready.execute(w.app));
+  eq(w.voiceLib.joinCalls.length, 0, 'the main bot stays out of voice — audio nodes own the rooms');
+  assert(w.slashDefs.length > 0, 'slash commands still register');
+  assert(w.sent.some((s) => s.channelId === w.config.channels.tempVoicePanel), 'panels still post');
+  w.cleanup();
+});
+
 test('event logs: registered events route to their channels', async () => {
   const w = await newWorld();
   w.register();
@@ -2450,6 +2461,9 @@ test('event logs: registered events route to their channels', async () => {
 
 test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown flushes data', async () => {
   const w = await newWorld();
+  // This world stands for a standalone main bot: in workers mode the startup
+  // seat is skipped on purpose (covered by the dedicated test below).
+  w.config.music.mode = 'local';
   eq(w.register() > 5, true);
   eq(w.register(), 0, 'second registration is a no-op');
   eq(w.client.listenerCount('messageCreate'), 1);
