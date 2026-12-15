@@ -1763,60 +1763,88 @@ class MusicManager {
   // jobs used to vanish — the room then sat silent and the panel reported a
   // bogus "skip". Every line carries a delivery id (`did`): the node echoes
   // it back the moment the message lands, and until it does the line is
-  // re-sent every 1.5s (re-addressed each try, in case the room moved to
-  // another node). After ~21s of silence the queue is told the truth and
+  // re-sent every 2.5s (re-addressed each try, in case the room moved to
+  // another node; the previous copy is deleted first so the channel never
+  // shows repeats). After ~22s of silence the queue is told the truth and
   // moves on instead of waiting for the 60s load timeout.
   async _deliver(obj) {
     const room = typeof obj.room === 'string' ? obj.room : null;
     this._didSeq = (this._didSeq || 0) + 1;
     const line = { ...obj, did: `${Date.now().toString(36)}-${this._didSeq}` };
-    let addressed;
+    let sent;
     try {
-      addressed = this._addressCommand(line);
-      await this._sendControl(addressed);
+      const addressed = this._addressCommand(line);
+      sent = await this._sendControl(addressed);
     } catch (err) {
       console.error('[music] control delivery failed:', err.message);
       return;
     }
-    this._awaitAck(line, room);
+    this._awaitAck(line, room, sent);
   }
 
   // Re-sends `line` until the node echoes its `did` back (or the attempts
   // run out). One waiter per delivery id — a duplicate send of the same id
-  // is absorbed by the node, so retries are idempotent.
-  _awaitAck(line, room) {
+  // is absorbed by the node, so retries are idempotent. The previous copy
+  // is deleted before each re-send (and the delivered copy once acked), so
+  // the control channel never fills with repeats of the same line.
+  _awaitAck(line, room, initialSent = null) {
     const did = String(line.did || '');
     if (!did || !room) return;
     if (this._acks.has(did)) {
       this._acks.delete(did); // receipt beat registration — already delivered
+      Promise.resolve(initialSent?.delete?.()).catch(() => {});
       return;
     }
     if (this._awaiting.has(did)) return;
     let tries = 0;
+    let inFlight = false;
+    let lastSent = initialSent || null;
+    const tidy = () => {
+      const m = lastSent;
+      lastSent = null;
+      if (m) Promise.resolve(m.delete?.()).catch(() => {});
+    };
     const stop = () => {
-      const iv = this._awaiting.get(did);
-      if (iv) clearInterval(iv);
+      const w = this._awaiting.get(did);
+      if (w && w.iv) clearInterval(w.iv);
       this._awaiting.delete(did);
+      tidy();
     };
     const tick = async () => {
-      tries += 1;
-      if (this._acks.has(did)) {
-        this._acks.delete(did);
-        stop();
-        return;
-      }
-      if (tries >= 14) {
-        stop();
-        this._reportUndeliverable(line, room);
-        return;
-      }
+      if (inFlight) return; // a slow send must not stack overlapping retries
+      inFlight = true;
       try {
-        await this._sendControl(this._addressCommand(line));
-      } catch (_) { /* channel hiccup — the next tick retries */ }
+        tries += 1;
+        if (this._acks.has(did)) {
+          this._acks.delete(did);
+          stop();
+          return;
+        }
+        if (tries >= 9) { // ~22s without a receipt: give up loudly
+          stop();
+          this._reportUndeliverable(line, room);
+          return;
+        }
+        tidy(); // remove the previous copy before sending the next one
+        try {
+          lastSent = (await this._sendControl(this._addressCommand(line))) || null;
+        } catch (_) { /* channel hiccup — the next tick retries */ }
+      } finally {
+        inFlight = false;
+      }
     };
-    const iv = setInterval(tick, 1500);
+    const iv = setInterval(tick, 2500);
     if (typeof iv.unref === 'function') iv.unref();
-    this._awaiting.set(did, iv);
+    this._awaiting.set(did, { iv, cancel: stop });
+  }
+
+  // The node stood down and the job was re-handed elsewhere: stop resending
+  // this delivery id (the fresh waiter for the new owner takes over).
+  _cancelAck(did) {
+    const w = this._awaiting.get(did);
+    if (!w) return;
+    if (typeof w === 'object' && w.cancel) w.cancel();
+    else { clearInterval(w); this._awaiting.delete(did); }
   }
 
   // Nothing in the room ever heard the command: say so and, for a play that
@@ -1866,7 +1894,12 @@ class MusicManager {
     // — needs Manage Messages; a failed delete just leaves the line).
     if (obj.event === 'hello') {
       const t = setTimeout(() => {
-        Promise.resolve(message.delete?.()).catch(() => {});
+        Promise.resolve(message.delete?.()).catch(() => {
+          if (!this._helloDeleteWarned) {
+            this._helloDeleteWarned = true;
+            warn('music', 'cannot tidy worker hello lines in the control channel (grant me Manage Messages there) — workers also clean their own previous hello');
+          }
+        });
       }, 300);
       if (typeof t.unref === 'function') t.unref();
     }
@@ -1886,6 +1919,10 @@ class MusicManager {
         if (this._workerRoom.get(by) === room) this._workerRoom.set(by, null);
       } else if (obj.event === 'busy') {
         if (this._roomClaims.get(room) === by) this._roomClaims.delete(room);
+        // Stop hammering the node that just stood down: cancel its delivery
+        // waiter, then hand the job to the next free node (fresh waiter).
+        const pend0 = this._pendingRoom.get(room);
+        if (pend0 && pend0.obj && pend0.obj.did) this._cancelAck(String(pend0.obj.did));
         await this._retryPending(room, by);
       }
     }
@@ -1965,11 +2002,24 @@ class MusicManager {
         ? recent.to
         : this._pickWorker(room);
       if (to) this._roomPick.set(room, { to, at: Date.now() });
-      this._pendingRoom.set(room, { obj, tried: new Set(to ? [to] : []) });
+      // Keep the tried-set across re-sends of the same delivery: resetting
+      // it every retry made the scheduler re-pick a node that already
+      // stood down and resend to it forever.
+      const prevPend = this._pendingRoom.get(room);
+      const sameLine = prevPend && prevPend.obj && obj.did && prevPend.obj.did === obj.did;
+      const tried = sameLine ? prevPend.tried : new Set();
+      if (to) tried.add(to);
+      this._pendingRoom.set(room, { obj, tried });
       return to ? { ...obj, to } : obj;
     }
     const owner = this._roomClaims.get(room);
-    const to = owner && this._aliveWorkers.has(owner) ? owner : null;
+    let to = owner && this._aliveWorkers.has(owner) ? owner : null;
+    if (!to) {
+      // No claim yet (e.g. volume right after join): address the node just
+      // picked for this room instead of broadcasting to every worker.
+      const recent = this._roomPick.get(room);
+      if (recent && Date.now() - recent.at < 10000 && this._aliveWorkers.has(recent.to)) to = recent.to;
+    }
     if (obj.type === 'leave' || obj.type === 'stop') {
       this._pendingRoom.delete(room);
       if (obj.type === 'leave') this._roomPick.delete(room);
@@ -1995,11 +2045,10 @@ class MusicManager {
     // goes straight to the node that actually took the job.
     this._roomPick.set(key, { to: next, at: Date.now() });
     try {
-      await this._sendControl({ ...pend.obj, to: next });
-      // Same delivery id: the original waiter (if still running) now
-      // re-addresses to `next`, and if it already stopped on the standing
-      // node's receipt, arm a fresh one — this re-send must not vanish.
-      this._awaitAck(pend.obj, key);
+      const sent = await this._sendControl({ ...pend.obj, to: next });
+      // The standing node's waiter was cancelled on its `busy` line; arm a
+      // fresh one for this re-send so it cannot vanish either.
+      this._awaitAck(pend.obj, key, sent);
     } catch (_) { /* control channel unreachable — nothing more to do */ }
   }
 
