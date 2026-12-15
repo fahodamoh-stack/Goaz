@@ -40,7 +40,10 @@ function countFromMembers(members, wanted) {
 // Accurate per-role member counts. Primary source: Discord's role member
 // counts API (the local member cache only holds a subset of the guild, so
 // cache counting under-reports). Falls back to fetching the full member
-// roster (cached briefly) when the API call is unavailable (tests/native).
+// roster, cached for a minute — refetching the whole roster on every panel
+// render is exactly the kind of request burst hosts rate-limit.
+const rosterCache = new Map(); // guildId -> { at, members }
+const ROSTER_TTL_MS = 60000;
 async function roleCounts(app, guild, roleIds) {
   const wanted = [...new Set((roleIds || []).map(String))];
   const rest = app?.client?.rest;
@@ -61,12 +64,22 @@ async function roleCounts(app, guild, roleIds) {
     } catch (_) { /* fall through to the roster count below */ }
   }
   let members = guild.members?.cache;
-  try {
-    if (typeof guild.members?.fetch === 'function') {
-      const fetched = await guild.members.fetch();
-      if (fetched && typeof fetched.values === 'function') members = fetched;
-    }
-  } catch (_) { /* keep the cache snapshot */ }
+  const cached = rosterCache.get(guild.id);
+  // Keyed to the live member-cache object: a fresh cache (new world/process)
+  // never inherits another roster's snapshot.
+  if (cached && cached.roster === guild.members?.cache && Date.now() - cached.at < ROSTER_TTL_MS) {
+    members = cached.members;
+  } else {
+    try {
+      if (typeof guild.members?.fetch === 'function') {
+        const fetched = await guild.members.fetch();
+        if (fetched && typeof fetched.values === 'function') {
+          members = fetched;
+          rosterCache.set(guild.id, { at: Date.now(), members: fetched, roster: guild.members?.cache });
+        }
+      }
+    } catch (_) { /* keep the cache snapshot */ }
+  }
   return countFromMembers(members, wanted);
 }
 
