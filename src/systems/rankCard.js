@@ -334,15 +334,18 @@ async function renderBannerImage(app, member) {
   return { buffer, progress: prog, tier };
 }
 
-// Final rank message: Components V2 container — banner GIF media on top, then
-// Name/Level/Tier/progress sections with disabled pill buttons on the right,
-// mentioning only the member. Safe fallback = classic embed with the bar image.
+// Final rank message: Components V2 container — stat sections with disabled
+// pill buttons on the right, mentioning only the member. (The banner image
+// on top was removed at the owner's request: it rendered as an empty black
+// box because its background asset is not in the repo.) Safe fallback =
+// classic embed with the bar image.
 
 async function buildRankMessage(app, member) {
   const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id] } };
   try {
-    const banner = await renderBannerImage(app, member);
-    const { tier, progress: prog } = banner;
+    const rec = app.levels.user(member.guild.id, member.id);
+    const prog = app.levels.math.progress(rec.messages);
+    const tier = app.levels.math.statusTier(prog.level);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const username = member.user?.username || member.displayName || member.id;
     const pillButton = (customId, label, emojiId) => {
@@ -358,12 +361,11 @@ async function buildRankMessage(app, member) {
       ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
       : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
     const container = new ContainerBuilder()
-      .setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
-      .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://rank-banner.png')));
+      .setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0));
 
-    // Highest-role image under the banner (special-person image wins). Skipped
+    // Highest-role image at the top (special-person image wins). Skipped
     // silently when the picked file is missing or not a valid image.
-    const files = [new AttachmentBuilder(banner.buffer, { name: 'rank-banner.png' })];
+    const files = [];
     const pick = roleImages.pickRoleImage(app, member);
     if (pick) {
       const data = app.assets.readImage(pick.file);
@@ -372,27 +374,29 @@ async function buildRankMessage(app, member) {
         const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
         files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
         container
-          .addSeparatorComponents(sep())
           .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
       }
     }
 
-    container
-      .addSeparatorComponents(sep())
-      .addSectionComponents(row(`**Name**\n<@${member.id}>`, pillButton('rank:noop:name', username, app.config.emojis?.member)))
-      .addSeparatorComponents(sep())
+    // Stat sections; a divider precedes each (except a leading one when
+    // there is no role image above).
+    const sections = [
+      row(`**Name**\n<@${member.id}>`, pillButton('rank:noop:name', username, app.config.emojis?.member)),
       // Plain normal number in the level pill (owner asked: just the number).
-      .addSectionComponents(row('**Level**', pillButton('rank:noop:level', `${prog.level}`)))
-      .addSeparatorComponents(sep())
-      .addSectionComponents(row('**Tier**', pillButton('rank:noop:tier', `○ ${tier.name}`)))
-      .addSeparatorComponents(sep())
-      .addSectionComponents(row(caption, pillButton('rank:noop:pct', `☆ ${prog.pct}%`)));
+      row('**Level**', pillButton('rank:noop:level', `${prog.level}`)),
+      row('**Tier**', pillButton('rank:noop:tier', `○ ${tier.name}`)),
+      row(caption, pillButton('rank:noop:pct', `☆ ${prog.pct}%`)),
+    ];
+    sections.forEach((section, idx) => {
+      if (idx > 0 || files.length) container.addSeparatorComponents(sep());
+      container.addSectionComponents(section);
+    });
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
       files,
       allowedMentions: { users: [member.id] },
-      card: banner,
+      card: { progress: prog, tier },
     };
   } catch (err) {
     warn('rank', 'rank-card render failed, using bar fallback', err);
