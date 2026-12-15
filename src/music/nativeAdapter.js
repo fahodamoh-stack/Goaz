@@ -95,20 +95,53 @@ function ytDlpRecord(entry) {
   );
 }
 
-function runYtDlpJson(app, args) {
-  return ensureYtDlp(app).then(
-    (bin) =>
-      new Promise((resolve, reject) => {
-        execFile(bin, args, { timeout: 60000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
-          if (err) return reject(err);
-          try {
-            resolve(JSON.parse(stdout));
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }),
-  );
+// YouTube now guards every player response behind a JavaScript challenge and
+// yt-dlp only enables deno by default — this host has neither deno nor a
+// system node on PATH, so every request died with "No supported JavaScript
+// runtime" and then "Sign in to confirm you're not a bot". Point yt-dlp at
+// the node binary already running the bot: the challenge gets solved and the
+// sign-in wall goes away.
+function ytDlpJsArgs() {
+  return ['--js-runtimes', `node:${process.execPath}`];
+}
+
+// The wall also hits flagged IPs (datacenter/shared hosts) on the default
+// web client. Other player clients are served without it, so a blocked run
+// retries on them instead of failing the song.
+const YT_BOT_BLOCK = /sign in to confirm|not a bot|confirm you'?re (a )?bot|too many requests/i;
+const YT_CLIENTS = ['', 'youtube:player_client=android', 'youtube:player_client=tv_embedded'];
+let ytClientGood = ''; // client that last worked — live downloads reuse it
+
+function ytDlpArgs(rest, client = ytClientGood) {
+  return [...ytDlpJsArgs(), ...(client ? ['--extractor-args', client] : []), ...rest];
+}
+
+async function runYtDlpJson(app, args) {
+  const bin = await ensureYtDlp(app);
+  const start = Math.max(0, YT_CLIENTS.indexOf(ytClientGood));
+  let lastErr = null;
+  for (let i = 0; i < YT_CLIENTS.length; i++) {
+    const client = YT_CLIENTS[(start + i) % YT_CLIENTS.length];
+    const data = await new Promise((resolve, reject) => {
+      execFile(bin, ytDlpArgs(args, client), { timeout: 60000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
+        if (err) return reject(err);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (e) {
+          reject(e);
+        }
+      });
+    }).catch((err) => {
+      lastErr = err;
+      if (!YT_BOT_BLOCK.test(String((err && err.message) || ''))) throw err;
+      return null; // bot wall: try the next player client
+    });
+    if (data) {
+      ytClientGood = client;
+      return data;
+    }
+  }
+  throw lastErr || new Error('yt-dlp failed');
 }
 
 async function searchNative(app, query) {
@@ -211,7 +244,7 @@ class NativeAdapter {
     const bin = await ensureYtDlp(this.app);
     const yt = spawn(
       bin,
-      ['-q', '--no-warnings', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '--concurrent-fragments', '4', '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', '-', record.uri],
+      ytDlpArgs(['-q', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '--concurrent-fragments', '4', '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', '-', record.uri]),
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const ff = spawn(ffmpegPath || 'ffmpeg', ['-analyzeduration', '0', '-loglevel', '0', '-i', 'pipe:0', '-vn', '-ar', '48000', '-ac', '2', '-f', 'opus', 'pipe:1'], {
@@ -615,4 +648,4 @@ class NativeAdapter {
   }
 }
 
-module.exports = { NativeAdapter, searchNative, resolveNative, ensureYtDlp, ytDlpPath };
+module.exports = { NativeAdapter, searchNative, resolveNative, ensureYtDlp, ytDlpPath, ytDlpArgs };

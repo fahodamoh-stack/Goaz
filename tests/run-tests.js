@@ -933,4 +933,16 @@ test('start.js self-update: zip parser + preserved paths (.env/data/jar never ov
   eq(isPreservedPath('config.json'), false);
 });
 
+test('native engine: every yt-dlp call runs with the bot node as the JS runtime, and a client fallback exists for the YouTube sign-in wall', () => {
+  const { ytDlpArgs } = require('../src/music/nativeAdapter');
+  const args = ytDlpArgs(['-J', '--no-playlist', 'https://www.youtube.com/watch?v=x']);
+  eq(args[0], '--js-runtimes', 'the JS challenge runtime comes first');
+  eq(args[1], `node:${process.execPath}`, 'the runtime is the node already running the bot');
+  eq(args.includes('-J'), true, 'the original arguments survive');
+  const blocked = ytDlpArgs(['-J'], 'youtube:player_client=android');
+  eq(blocked.includes('--extractor-args'), true, 'a fallback player client can be attached');
+  eq(blocked[blocked.indexOf('--extractor-args') + 1], 'youtube:player_client=android');
+  eq(ytDlpArgs(['-J']).includes('--extractor-args'), false, 'the default run uses no override');
+});
+
 run('unit tests');
