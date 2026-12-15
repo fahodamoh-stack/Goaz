@@ -56,6 +56,15 @@ class MusicManager {
     this._controlSeen = new Set(); // control message id -> true
     this._controlPoll = null;
     this._controlEpoch = 0; // worker start time; old lines are never replayed
+    // One audio node per room: this process is the scheduler. Nodes announce
+    // themselves (hello), claim rooms, and every command carries `to` so only
+    // the chosen node moves — a room never fills up with bots.
+    this._aliveWorkers = new Map(); // worker bot id -> last seen (ms)
+    this._roomClaims = new Map(); // voice room id -> worker bot id
+    this._pendingRoom = new Map(); // room -> { obj, tried } job awaiting a node
+    this._roomPick = new Map(); // room -> { to, at } recent node choice
+    this._workerRR = 0;
+    this._pingTimer = null;
     // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
     // config music.enabled=false). Workers are never disabled by config.
     this.envDisabled =
@@ -196,8 +205,11 @@ class MusicManager {
     // but the control listener must be up: it is how the main bot drives them.
     if (this.mode === 'worker') {
       this._startControlPoll();
+      this.workerNode().startHeartbeat(); // tell the main bot "I am here"
       return true;
     }
+    // Main bot in workers mode: discover the audio nodes it will command.
+    if (this.mode === 'remote') this._startWorkerDiscovery();
     if (!this.configured && !this.fake && !this.nativeEnabled()) {
       console.log('[music] lavalink is disabled in config — music panels will report "not set up"');
       return false;
@@ -882,7 +894,12 @@ class MusicManager {
     }
     if (this.mode === 'remote') {
       if (!(session.adapter instanceof RemoteAdapter)) {
-        session.adapter = new RemoteAdapter(this.app, session, this._callbacksFor(session), (obj) => this._sendControl(obj));
+        session.adapter = new RemoteAdapter(
+          this.app,
+          session,
+          this._callbacksFor(session),
+          (obj) => this._sendControl(this._addressCommand(obj)), // one node per room
+        );
       }
       return session.adapter;
     }
@@ -1734,16 +1751,116 @@ class MusicManager {
     if (typeof this._controlPoll.unref === 'function') this._controlPoll.unref();
   }
 
-  // Main side: a status line from a worker for the remote session.
+  // Main side: a status line from a worker for the remote session. Also the
+  // scheduler's view of the world: who is alive, which node owns which room,
+  // and who just stood down (that job goes to the next free node).
   async handleRemoteStatus(message) {
     const obj = decodeControl(message.content);
     if (!obj || obj.type !== 'status') return false;
+    const by = String(obj.by || message.author?.id || '');
+    if (by) this._aliveWorkers.set(by, Date.now());
+    const room = obj.room ? String(obj.room) : null;
+    if (room && by) {
+      if (obj.event === 'claimed') this._roomClaims.set(room, by);
+      else if (obj.event === 'left') {
+        if (this._roomClaims.get(room) === by) this._roomClaims.delete(room);
+      } else if (obj.event === 'busy') {
+        if (this._roomClaims.get(room) === by) this._roomClaims.delete(room);
+        await this._retryPending(room, by);
+      }
+    }
     const guildId = obj.guildId || message.guild?.id;
     const session = guildId ? this.getSession(guildId) : null;
     if (session && session.adapter && typeof session.adapter.handleStatus === 'function') {
       return session.adapter.handleStatus(obj);
     }
     return false;
+  }
+
+  // ----- scheduler: exactly one audio node per room -----
+
+  // Keeps the roster of online nodes fresh: the first ping answers "who is
+  // here" right after startup, the interval covers nodes that restart later.
+  _startWorkerDiscovery() {
+    if (this._pingTimer) return;
+    const ping = () => this._pingWorkers().catch(() => {});
+    const first = setTimeout(ping, 2000);
+    if (typeof first.unref === 'function') first.unref();
+    this._pingTimer = setInterval(ping, 30000);
+    if (typeof this._pingTimer.unref === 'function') this._pingTimer.unref();
+  }
+
+  async _pingWorkers() {
+    try {
+      await this._sendControl({ type: 'ping' });
+    } catch (_) { /* control channel unreachable — the next ping retries */ }
+  }
+
+  _pruneWorkers() {
+    const now = Date.now();
+    for (const [id, at] of this._aliveWorkers) if (now - at > 60000) this._aliveWorkers.delete(id);
+    for (const [room, id] of this._roomClaims) if (!this._aliveWorkers.has(id)) this._roomClaims.delete(room);
+    for (const [room, pick] of this._roomPick) if (now - pick.at > 60000) this._roomPick.delete(room);
+  }
+
+  // The node that owns this room, else an idle node round-robin. Null when
+  // nothing is known yet — the caller then broadcasts (the old behaviour).
+  _pickWorker(room, exclude) {
+    const skip = exclude instanceof Set ? exclude : new Set(exclude || []);
+    const owner = this._roomClaims.get(String(room));
+    if (owner && this._aliveWorkers.has(owner) && !skip.has(owner)) return owner;
+    const busy = new Set(this._roomClaims.values());
+    const free = [...this._aliveWorkers.keys()].filter((id) => !busy.has(id) && !skip.has(id));
+    if (!free.length) return null;
+    return free[this._workerRR++ % free.length];
+  }
+
+  // Tags every outgoing command with the single node allowed to execute it.
+  // join and play for one room reuse the same pick, so the two back-to-back
+  // lines never land on different bots.
+  _addressCommand(obj) {
+    if (!obj || typeof obj !== 'object' || !obj.room) return obj;
+    this._pruneWorkers();
+    const room = String(obj.room);
+    const job = obj.type === 'join' || obj.type === 'play';
+    if (job) {
+      const recent = this._roomPick.get(room);
+      let to = recent && Date.now() - recent.at < 10000 && this._aliveWorkers.has(recent.to)
+        ? recent.to
+        : this._pickWorker(room);
+      if (to) this._roomPick.set(room, { to, at: Date.now() });
+      this._pendingRoom.set(room, { obj, tried: new Set(to ? [to] : []) });
+      return to ? { ...obj, to } : obj;
+    }
+    const owner = this._roomClaims.get(room);
+    const to = owner && this._aliveWorkers.has(owner) ? owner : null;
+    if (obj.type === 'leave' || obj.type === 'stop') {
+      this._pendingRoom.delete(room);
+      if (obj.type === 'leave') this._roomPick.delete(room);
+    }
+    return to ? { ...obj, to } : obj;
+  }
+
+  // A node stood down (busy elsewhere, or another bot already in the room):
+  // hand the very same job to the next free node instead of doing nothing.
+  async _retryPending(room, busyId) {
+    const key = String(room);
+    const pend = this._pendingRoom.get(key);
+    if (!pend) return;
+    pend.tried.add(String(busyId));
+    if (pend.tried.size > 6) {
+      this._pendingRoom.delete(key);
+      return;
+    }
+    const next = this._pickWorker(key, pend.tried);
+    if (!next) return;
+    pend.tried.add(next);
+    // Remember the new choice so the follow-up line (play right after join)
+    // goes straight to the node that actually took the job.
+    this._roomPick.set(key, { to: next, at: Date.now() });
+    try {
+      await this._sendControl({ ...pend.obj, to: next });
+    } catch (_) { /* control channel unreachable — nothing more to do */ }
   }
 
   // ----- interactions (delegated to keep this file focused) -----
