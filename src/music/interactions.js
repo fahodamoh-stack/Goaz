@@ -131,7 +131,10 @@ function moveSessionToPanel(session, panelRecord) {
 }
 
 function backendProblem(manager, interaction, settings) {
-  if (!manager.fake && !manager.configured) return ephem(interaction, t(settings, 'musicNotSetUp'));
+  // Native/remote setups never need a Lavalink node: search runs natively on
+  // the main bot and the audio comes from worker bots.
+  if (manager.fake || manager.mode === 'remote' || manager.mode === 'worker') return null;
+  if (!manager.configured) return ephem(interaction, t(settings, 'musicNotSetUp'));
   if (!manager.nodeConnected()) return ephem(interaction, t(settings, 'noNode'));
   return null;
 }

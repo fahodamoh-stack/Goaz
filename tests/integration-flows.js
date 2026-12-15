@@ -1288,6 +1288,8 @@ test('music split: main owns panels/queue (remote mode), worker node does the au
   w.register();
   const music = w.app.music;
   music.mode = 'remote';
+  eq(music.nativeEnabled(), true, 'remote mode still searches natively on the main bot');
+  eq(music.nodeConnected(), true, 'remote mode never reports a missing Lavalink node');
   const { WorkerNode } = require('../src/music/workerNode');
   const room = w.voiceChannel;
   const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
@@ -2232,7 +2234,7 @@ test('music: last listener leaves the room -> bot returns to the voice247 seat a
   w.cleanup();
 });
 
-test('glory music: panels post while Lavalink is disabled, PLAY explains setup, and no music slash commands exist', async () => {
+test('glory music: panels post while Lavalink is disabled, PLAY opens search natively (remote mode), and no music slash commands exist', async () => {
   const w = await newWorld();
   w.register();
   const music = w.app.music;
@@ -2251,7 +2253,7 @@ test('glory music: panels post while Lavalink is disabled, PLAY explains setup, 
   assert(compJson(w.lastSent(w.chat.id).payload).includes('Idle'), 'panel shows the idle state');
   const i = w.interaction('button', { customId: `music:play:${room.id}`, user: member.user, member, channel: w.chat });
   await act(w, i);
-  assert(i.last().content.includes('not set up'), 'PLAY tells members music is not configured yet');
+  eq(i.last().type, 'modal', 'PLAY opens the search modal without any Lavalink node (native/remote)');
   w.cleanup();
 });
 
