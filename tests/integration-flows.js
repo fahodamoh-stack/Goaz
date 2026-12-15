@@ -36,7 +36,7 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'panels', 'games', 'p', 'lvl', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'panels', 'games', 'p', 'lvl', 'rst', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
   const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], panels: ['allpanels'], p: ['picture'], lvl: ['lv2'], joinvc: ['join'] };
@@ -508,15 +508,14 @@ test('relay room: member messages are re-sent by the bot, commands do not run, n
   w.cleanup();
 });
 
-test('rank: only the word رانك, only in the rank room, one png without text, command kept', async () => {
+test('rank: only the word رانك, only in the rank room, no banner image, command kept', async () => {
   const w = await newWorld();
   const room = w.ch('rankRoom');
   const outside = await cmd(w, w.user, 'رانك');
   assert(!w.lastSent(w.chat.id), 'ignored outside the rank room (no Unknown command)');
   const m = await cmd(w, w.user, 'رانك', { channel: room });
   const out = w.lastSent(room.id).payload;
-  eq(out.files.length, 1);
-  eq(out.files[0].name, 'rank-banner.png');
+  assert(!out.files.some((f) => f.name === 'rank-banner.png'), 'no banner image in rank');
   assert(!out.embeds && JSON.stringify(out.components[0].toJSON()).includes(`<@${w.user.id}>`), 'rank mentions the member inside the cv2 container');
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
@@ -1577,7 +1576,7 @@ test('.tstdel deletes the tst voice channels, admin only, and never touches othe
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec']);
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst']);
   eq(defs[10].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
   eq(defs[11].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
@@ -2472,7 +2471,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 14, '10 original commands + /xp + /lvl + /logs + /rec');
+  eq(w.slashDefs.length, 15, '10 original commands + /xp + /lvl + /logs + /rec + /rst');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
@@ -2488,6 +2487,49 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   const onDisk = JSON.parse(fs.readFileSync(w.dbPath, 'utf8'));
   eq(onDisk.meta.shutdownProbe, 42);
   assert(onDisk.levels[w.guild.id][w.user.id].voiceMs >= 120000, 'open voice session saved');
+  w.cleanup();
+});
+
+test('/rst (text + slash) wipes coins and levels for every member', async () => {
+  const w = await newWorld();
+  w.register();
+  const g = w.guild.id;
+  const rec = w.app.levels.user(g, w.user.id);
+  rec.messages = w.app.levels.math.requiredMessages(3);
+  rec.level = 3;
+  rec.rewardsGiven = ['level:1', 'level:2', 'level:3'];
+  w.app.levels.save(g, w.user.id, rec);
+  w.app.coins.set(g, w.user.id, 5000);
+  w.app.coins.set(g, w.user2.id, 700);
+
+  // Non-admin cannot reset.
+  await cmd(w, w.user2, 'rst');
+  assert(w.app.coins.balance(g, w.user.id) === 5000, 'non-admin rst is denied');
+
+  // Admin runs it as text (".rst" and the typed "/rst" both work).
+  const admin = w.admin || w.owner || w.user;
+  await cmd(w, admin, '/rst');
+  eq(w.app.coins.balance(g, w.user.id), 0, 'coins wiped');
+  eq(w.app.coins.balance(g, w.user2.id), 0, 'every member coins wiped');
+  const after = w.app.levels.user(g, w.user.id);
+  eq([after.level, after.messages, after.rewardsGiven.length], [0, 0, 0], 'levels wiped');
+  w.cleanup();
+});
+
+test('worker kicked out of voice rejoins its home seat (and playing room)', async () => {
+  const w = await newWorld();
+  w.register();
+  const { WorkerNode } = require('../src/music/workerNode');
+  const room = w.voiceChannel;
+  const node = new WorkerNode(w.app, { fake: true, sendStatus: async () => {} });
+  node._ownId = () => '159999999999999777';
+  w.app.workerHomeChannelId = room.id;
+  eq(await node.seatHome(w.guild), true, 'worker seated at home');
+  const firstHome = node.homeAdapter;
+  // Gateway now says the bot is out (someone kicked it).
+  w.guild.voiceStates.cache.set('159999999999999777', { id: '159999999999999777', channelId: null });
+  eq(await node.seatHome(w.guild), true, 'seatHome retakes the seat after a kick');
+  assert(node.homeAdapter && node.homeAdapter !== firstHome, 'a fresh home adapter was seated');
   w.cleanup();
 });
 

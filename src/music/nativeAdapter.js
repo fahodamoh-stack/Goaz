@@ -20,7 +20,7 @@ const { warn } = require('../utils/errors');
 // maintained against YouTube changes — play-dl/youtubei.js both broke in
 // 2026) transcoded with the npm-shipped static ffmpeg. No Java, no system
 // ffmpeg, and no postinstall luck needed on locked-down hosts.
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { normalizeTrack } = require('./search');
 
 let ffmpegPath = null;
@@ -44,6 +44,28 @@ function ytDlpAssetName() {
   if (process.platform === 'win32') return 'yt-dlp.exe';
   if (process.platform === 'darwin') return 'yt-dlp_macos';
   return 'yt-dlp_linux';
+}
+
+// No audio at all after this long means the extraction is stalled (blocked
+// IP, dead pipe): fail with a reason instead of hanging until the manager's
+// 60s load timeout and telling the room the track was "skipped".
+const NO_AUDIO_MS = 40000;
+
+// The play path decodes Ogg Opus to PCM so the player can apply volume
+// live (inline volume only exists on PCM). Needs the same ffmpeg the
+// encoder stage already uses — checked once, and playback falls back to the
+// plain Ogg stream (store-only volume) when it is missing.
+let ffmpegUsableCache = null;
+function ffmpegUsable() {
+  if (ffmpegUsableCache === null) {
+    try {
+      execFileSync(ffmpegPath || 'ffmpeg', ['-version'], { timeout: 10000, stdio: 'ignore' });
+      ffmpegUsableCache = true;
+    } catch (_) {
+      ffmpegUsableCache = false;
+    }
+  }
+  return ffmpegUsableCache;
 }
 
 function ytDlpPath(app) {
@@ -144,6 +166,20 @@ async function runYtDlpJson(app, args) {
   throw lastErr || new Error('yt-dlp failed');
 }
 
+// Audio quality ladder keyed off the measured download speed (bytes/sec) —
+// the YouTube idea at track granularity: a slow connection gets a stream it
+// can actually sustain (50-70kbps) instead of a 256kbps one that stutters,
+// a fast one gets the best available. An unknown speed starts on the middle
+// rung and adapts from the first measurement on.
+const SLOW_BPS = 25000;
+const FAST_BPS = 70000;
+function audioFormatFor(bps) {
+  if (!bps) return '251/140/250/bestaudio/best';
+  if (bps < SLOW_BPS) return '249/250/139/140/worstaudio/best';
+  if (bps < FAST_BPS) return '251/140/250/bestaudio/best';
+  return 'bestaudio[ext=m4a]/bestaudio/best';
+}
+
 async function searchNative(app, query) {
   try {
     const [yt, ytm] = await Promise.allSettled([
@@ -208,7 +244,12 @@ class NativeAdapter {
     this._stopping = false;
     this._readStream = null;
     this._live = null;
+    this._decode = null;
     this._currentCacheFile = null;
+    // Downloaded bytes/sec, smoothed across pipelines: the audio quality
+    // ladder below only asks for a stream the connection can actually keep
+    // up with (YouTube's idea of adaptive quality, at track granularity).
+    this._netBps = 0;
     // Shared background pipelines (preflight/prefetch/play), keyed by cache path.
     this._bg = new Map();
     // Prune stale cached tracks (bot keeps replays instant + smooth).
@@ -240,67 +281,141 @@ class NativeAdapter {
   // copy. Single transcode only: yt-dlp streams the raw bestaudio and our
   // ffmpeg does the opus encode once (the old --extract-audio path encoded
   // twice).
+  //
+  // Three guards keep a bad extraction from wedging the queue:
+  //  * a first-audio watchdog — a stalled download used to sit silent until
+  //    the manager's 60s load timeout and the room only saw "skipped";
+  //  * peer shutdown — a dead ffmpeg left yt-dlp blocked on a full pipe, so
+  //    the pipeline never settled and nothing could report why;
+  //  * one retry when YouTube answers with its bot wall (the stream URLs
+  //    are gated separately from the metadata fetch).
   async _openLiveSource(record, tmpDest) {
     const bin = await ensureYtDlp(this.app);
-    const yt = spawn(
-      bin,
-      ytDlpArgs(['-q', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '--concurrent-fragments', '4', '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', '-', record.uri]),
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    const ff = spawn(ffmpegPath || 'ffmpeg', ['-analyzeduration', '0', '-loglevel', '0', '-i', 'pipe:0', '-vn', '-ar', '48000', '-ac', '2', '-f', 'opus', 'pipe:1'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    const ws = fs.createWriteStream(tmpDest);
-    const live = { yt, ff, ws, tmp: tmpDest, ok: false, error: null, done: null };
+    const format = audioFormatFor(this._netBps); // quality the link can sustain
+    const t0 = Date.now();
+    const live = { yt: null, ff: null, ws: null, tmp: tmpDest, ok: false, error: null, done: null, attempts: 0 };
+    let settle = null;
+    live.done = new Promise((resolve) => { settle = resolve; });
     let errText = '';
-    const noteErr = (d) => {
-      errText = (errText + d.toString()).slice(-1200);
+    let settled = false;
+    let watchdog = null;
+    let ytClosed = false;
+    let ffClosed = false;
+    let bytes = 0;
+
+    const noteErr = (d) => { errText = (errText + d.toString()).slice(-1500); };
+    const detail = () => errText.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
+    const killAll = () => {
+      try { live.yt?.kill(); } catch (_) { /* already gone */ }
+      try { live.ff?.kill(); } catch (_) { /* already gone */ }
+      try { live.ws?.destroy(); } catch (_) { /* already closed */ }
     };
-    yt.stderr.on('data', noteErr);
-    ff.stderr.on('data', noteErr);
-    ws.on('error', () => {});
-    live.done = new Promise((resolve) => {
-      let ytClosed = false;
-      let ffClosed = false;
-      const maybeDone = () => {
-        if (ytClosed && ffClosed) {
-          if (!live.error) live.ok = true;
-          resolve();
-        }
-      };
-      yt.on('close', (code) => {
-        if (code !== 0 && !live.error) {
-          live.error = `yt-dlp exited with code ${code}`;
-        }
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+      live.ok = !live.error;
+      if (live.error) {
+        const d = detail();
+        if (d) live.error = `${live.error} — ${d}`;
+      }
+      // Remember how fast this link actually delivered audio, so the next
+      // track asks for a quality it can keep up with (tiny samples — a skip
+      // after two seconds — say nothing about the connection).
+      const secs = (Date.now() - t0) / 1000;
+      if (bytes >= 50000 && secs >= 3) {
+        const bps = bytes / secs;
+        this._netBps = this._netBps ? Math.round(this._netBps * 0.6 + bps * 0.4) : Math.round(bps);
+      }
+      settle();
+    };
+
+    // Both processes are gone: succeed, or decide whether to try again.
+    const closeOut = () => {
+      if (settled || !ytClosed || !ffClosed) return;
+      if (!live.error) return finish();
+      // Bot wall on an empty temp file: switch player client and run once
+      // more. Anything already written is left alone (no retry mid-audio).
+      if (live.attempts < 1 && bytes === 0 && YT_BOT_BLOCK.test(errText)) {
+        live.attempts += 1;
+        const i = Math.max(0, YT_CLIENTS.indexOf(ytClientGood));
+        ytClientGood = YT_CLIENTS[(i + 1) % YT_CLIENTS.length];
+        try { live.ws?.destroy(); } catch (_) { /* already closed */ }
+        errText = '';
+        live.error = null;
+        startAttempt();
+        armWatchdog();
+        return;
+      }
+      finish();
+    };
+
+    const armWatchdog = () => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (settled || bytes > 0) return;
+        live.error = `yt-dlp produced no audio in ${NO_AUDIO_MS / 1000}s`;
+        killAll();
         ytClosed = true;
-        maybeDone();
+        ffClosed = true;
+        finish();
+      }, NO_AUDIO_MS);
+      if (typeof watchdog.unref === 'function') watchdog.unref();
+    };
+
+    const startAttempt = () => {
+      ytClosed = false;
+      ffClosed = false;
+      const yt = spawn(
+        bin,
+        ytDlpArgs(['-q', '--no-playlist', '--socket-timeout', '15', '--retries', '3', '--extractor-retries', '3', '--concurrent-fragments', '4', '-f', format, '-o', '-', record.uri]),
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const ff = spawn(ffmpegPath || 'ffmpeg', ['-analyzeduration', '0', '-loglevel', '0', '-i', 'pipe:0', '-vn', '-ar', '48000', '-ac', '2', '-f', 'opus', 'pipe:1'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const ws = fs.createWriteStream(tmpDest, { flags: 'w' }); // truncate on retry
+      live.yt = yt;
+      live.ff = ff;
+      live.ws = ws;
+      yt.stderr.on('data', noteErr);
+      ff.stderr.on('data', noteErr);
+      ws.on('error', () => {});
+      ff.stdout.on('data', (d) => {
+        bytes += d.length;
+        if (watchdog) { clearTimeout(watchdog); watchdog = null; } // audio is flowing
+      });
+      yt.on('close', (code) => {
+        if (code !== 0 && !live.error) live.error = `yt-dlp exited with code ${code}`;
+        ytClosed = true;
+        // A failed extractor must not leave ffmpeg (and then yt-dlp itself)
+        // blocked on a pipe nobody drains any more.
+        if (code !== 0) { try { ff.kill(); } catch (_) { /* already gone */ } }
+        closeOut();
       });
       ff.on('close', (code) => {
-        if (code !== 0 && !live.error) {
-          live.error = `ffmpeg exited with code ${code}`;
-        }
+        if (code !== 0 && !live.error) live.error = `ffmpeg exited with code ${code}`;
         ffClosed = true;
-        maybeDone();
+        closeOut();
       });
       yt.on('error', (err) => {
         if (!live.error) live.error = err.message;
         ytClosed = true;
-        maybeDone();
+        closeOut();
       });
       ff.on('error', (err) => {
         if (!live.error) live.error = err.message;
         ffClosed = true;
-        maybeDone();
+        try { yt.kill(); } catch (_) { /* already gone */ }
+        closeOut();
       });
-    });
-    live.done.then(() => {
-      if (live.error) {
-        const detail = errText.trim().split('\n').filter(Boolean).slice(-2).join(' | ');
-        live.error = detail ? `${live.error} — ${detail}` : live.error;
-      }
-    });
-    yt.stdout.pipe(ff.stdin);
-    ff.stdout.pipe(ws);
+      yt.stdout.pipe(ff.stdin);
+      ff.stdout.pipe(ws);
+    };
+
+    startAttempt();
+    armWatchdog();
     return { live };
   }
 
@@ -543,6 +658,28 @@ class NativeAdapter {
     return this.connection;
   }
 
+  // Waits until `file` holds roughly `rate * 3` bytes of audio (never more
+  // than 8 seconds wall-clock), so playback does not start into a starving
+  // pipe. Returns early when the pipeline finished or failed.
+  async _bufferBeforeStart(live, file) {
+    if (!live) return;
+    const rate = this._netBps || 16000;
+    const need = Math.min(Math.round(rate * 3), 500000);
+    const t0 = Date.now();
+    let done = false;
+    live.done.then(() => { done = true; }, () => { done = true; });
+    while (Date.now() - t0 < 8000) {
+      if (done || live.error) return;
+      let size = 0;
+      try { size = fs.statSync(file).size; } catch (_) { size = 0; }
+      if (size >= need) return;
+      await new Promise((resolve) => {
+        const t = setTimeout(resolve, 150);
+        if (typeof t.unref === 'function') t.unref();
+      });
+    }
+  }
+
   async play(record) {
     if (!this.player || !this.connection) throw new Error('native player is not connected');
     if (!record || !record.uri) throw new Error('track has no URL');
@@ -567,28 +704,65 @@ class NativeAdapter {
       }
       this._live = entry.live;
       input = this._growingReadStream(entry.tmp, entry.live);
+      // YouTube-style lead-in: hold the first frame until a few seconds of
+      // audio are on disk (scaled to the estimated link speed) so a slow
+      // connection does not chop the opening words. Capped at 8s so a
+      // stalled pipeline still fails visibly instead of hiding behind it.
+      await this._bufferBeforeStart(entry.live, entry.tmp);
+      if (this._stopping || this.current !== record) {
+        if (entry.origin === 'play') this._killLive(entry.live, true);
+        return; // stopped while buffering
+      }
     }
-    // yt-dlp (and the cache file it writes) emit an Ogg Opus CONTAINER
-    // (starts with "OggS"), not raw packets. Declaring StreamType.Opus here
-    // made the player treat container bytes as opus packets: the resource
-    // "ended" instantly, the panel jumped to Now playing, and Discord heard
-    // nothing. OggOpus runs the built-in demuxer, which extracts real opus
-    // packets — and the player stays in Buffering (panel: "Loading...")
-    // until audio actually flows.
-    // NOTE: no inlineVolume either — volume transformers expect PCM frames
-    // and crash ("offset is out of bounds") on opus packets. Native volume
-    // is therefore store-only.
-    this.resource = createAudioResource(input, {
-      inputType: StreamType.OggOpus,
-      metadata: record,
-    });
+    // Volume has to run on PCM: inline volume transformers only exist on
+    // PCM resources (they crash on opus packets), so the Ogg Opus stream is
+    // decoded once here and the player applies the volume itself — live,
+    // no re-encode when the slider moves. The Ogg path stays as the
+    // fallback when no usable ffmpeg is around (volume then only takes
+    // effect on the next track).
+    this._killDecode();
+    let resource;
+    if (ffmpegUsable()) {
+      const dec = spawn(ffmpegPath || 'ffmpeg', ['-loglevel', '0', '-i', 'pipe:0', '-vn', '-ar', '48000', '-ac', '2', '-f', 's16le', 'pipe:1'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      dec.on('error', () => {});
+      dec.stdin.on('error', () => {}); // player stopped mid-stream: EPIPE is normal
+      dec.stdout.on('error', () => {});
+      dec.stderr.on('data', () => {});
+      this._decode = dec;
+      input.pipe(dec.stdin);
+      resource = createAudioResource(dec.stdout, {
+        inputType: StreamType.Raw,
+        metadata: record,
+        inlineVolume: true,
+      });
+    } else {
+      // Ogg Opus container straight into the player (see the note above
+      // about StreamType.Opus vs OggOpus) — no live volume on this path.
+      resource = createAudioResource(input, {
+        inputType: StreamType.OggOpus,
+        metadata: record,
+      });
+    }
+    this.resource = resource;
     if (this.resource.volume) this.resource.volume.setVolume(Math.max(0, this.volumePct / 100));
     this.player.play(this.resource);
+  }
+
+  _killDecode() {
+    const dec = this._decode;
+    this._decode = null;
+    if (!dec) return;
+    try { dec.stdin?.destroy(); } catch (_) { /* already closed */ }
+    try { dec.stdout?.destroy(); } catch (_) { /* already closed */ }
+    try { dec.kill(); } catch (_) { /* already gone */ }
   }
 
   async stopTrack() {
     if (!this.player) return;
     this._stopping = true;
+    this._killDecode();
     this._cleanupLive(true);
     try {
       this.player.stop(true);
@@ -625,6 +799,7 @@ class NativeAdapter {
   async destroy() {
     this.current = null;
     this.resource = null;
+    this._killDecode();
     this._cleanupLive(true);
     // Kill any background downloads (preflight/prefetch) this adapter owns.
     for (const [key, entry] of [...this._bg.entries()]) {
@@ -648,4 +823,4 @@ class NativeAdapter {
   }
 }
 
-module.exports = { NativeAdapter, searchNative, resolveNative, ensureYtDlp, ytDlpPath, ytDlpArgs };
+module.exports = { NativeAdapter, searchNative, resolveNative, ensureYtDlp, ytDlpPath, ytDlpArgs, audioFormatFor };

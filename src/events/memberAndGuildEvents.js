@@ -43,6 +43,27 @@ async function onMemberAdd(app, member) {
 }
 
 async function onVoiceState(app, oldState, newState) {
+  // Someone kicked THIS bot out of voice: come back in (workers retake their
+  // room/home seat, the main bot retakes its 24/7 room).
+  try {
+    const selfId = app.client?.user?.id;
+    const kickedSelf =
+      selfId &&
+      oldState?.channelId &&
+      !newState?.channelId &&
+      String(newState?.id || newState?.user?.id || '') === String(selfId);
+    if (kickedSelf) {
+      const guildId = (oldState.guild || newState.guild)?.id;
+      if (app.isMusicWorker) {
+        const node = app.music && typeof app.music.workerNode === 'function' ? app.music.workerNode() : null;
+        if (node) node.onSelfKicked(guildId, oldState.channelId);
+      } else {
+        app.voice?.handleSelfKicked?.(oldState.channelId);
+      }
+    }
+  } catch (err) {
+    warn('voice', 'self-kick rejoin hook failed', err);
+  }
   // Music workers only do music: no XP voice tracking, no temp rooms.
   if (!app.isMusicWorker) {
     app.levels.handleVoiceState(oldState, newState);
