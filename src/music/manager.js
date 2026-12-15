@@ -183,6 +183,8 @@ class MusicManager {
   // Called from ready.js. Starts the local Lavalink jar when configured
   // (autoStart) and the port is not already serving.
   async init() {
+    // Audio nodes run the native engine directly — nothing to start here.
+    if (this.mode === 'worker') return true;
     if (!this.configured && !this.fake && !this.nativeEnabled()) {
       console.log('[music] lavalink is disabled in config — music panels will report "not set up"');
       return false;
