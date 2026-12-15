@@ -168,6 +168,40 @@ class Levels {
     return this.applyLevelRewards(guild, member);
   }
 
+  // /rst: wipe every member's coins + level progress in this guild, and take
+  // the level roles back. Records are deleted (not zeroed) so lifetime reads
+  // start clean; open voice sessions are dropped too.
+  async resetGuild(guild) {
+    const guildId = guild.id;
+    const before = this.app.store.getPath(`levels.${guildId}`) || {};
+    const coinsBefore = this.app.store.getPath(`coins.${guildId}`) || {};
+    const userIds = new Set([...Object.keys(before), ...Object.keys(coinsBefore)]);
+    if (typeof this.app.store.deletePath === 'function') {
+      this.app.store.deletePath(`levels.${guildId}`);
+      this.app.store.deletePath(`coins.${guildId}`);
+    } else {
+      this.app.store.setPath(`levels.${guildId}`, {});
+      this.app.store.setPath(`coins.${guildId}`, {});
+    }
+    for (const key of [...this.sessions.keys()]) {
+      if (String(key).startsWith(`${guildId}:`)) this.sessions.delete(key);
+    }
+    try { await guild.members.fetch(); } catch (_) { /* cached roster is enough */ }
+    const roleIds = new Set(Object.values(this.ls.levelRoles || {}).filter(Boolean));
+    for (const key of ['levelPermanent', 'max']) {
+      const id = this.app.settings.role(key);
+      if (id) roleIds.add(id);
+    }
+    let rolesRemoved = 0;
+    for (const member of guild.members.cache.values()) {
+      if (!member || member.user?.bot) continue;
+      for (const roleId of roleIds) {
+        if (await this.safeRemove(member, roleId, 'Levels reset')) rolesRemoved += 1;
+      }
+    }
+    return { users: userIds.size, rolesRemoved };
+  }
+
   // ----- voice -----
   voiceJoin(guildId, userId, now = Date.now()) {
     const key = `${guildId}:${userId}`;
