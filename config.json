@@ -70,7 +70,7 @@
     "enabled": false,
     "autoStart": true,
     "jarUrl": "https://github.com/lavalink-devs/Lavalink/releases/download/4.3.0/Lavalink.jar",
-    "engine": "auto",
+    "engine": "native",
     "nodes": [
       { "name": "Glory-1", "url": "127.0.0.1:2333", "auth": "glorymusic2333" }
     ]
