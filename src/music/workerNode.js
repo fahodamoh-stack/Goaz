@@ -35,6 +35,9 @@ class WorkerNode {
     // Last rejoin attempt per room (someone kicking the bot out repeatedly
     // must not turn into a join loop).
     this._lastRejoin = new Map();
+    // Previous hello message (own messages are always deletable): each new
+    // hello/ping-reply removes the last one so discovery never piles up.
+    this._lastHelloMsg = null;
   }
 
   // Receipt: echoed once the node accepts the command (after the stand-down
@@ -99,11 +102,18 @@ class WorkerNode {
   }
 
   async _report(obj) {
-    if (!obj || typeof obj !== 'object') return;
+    if (!obj || typeof obj !== 'object') return null;
     // Every status line carries where this node currently sits (job room or
     // home seat) — the main bot uses it to pick the node that is already there.
     const payload = { ...obj, at: this.currentRoom() };
-    if (this.sendStatus) await this.sendStatus(payload).catch(() => {});
+    let sent = null;
+    if (this.sendStatus) sent = (await this.sendStatus(payload).catch(() => null)) || null;
+    if (obj.event === 'hello') {
+      const prev = this._lastHelloMsg;
+      this._lastHelloMsg = sent;
+      if (prev && prev !== sent) Promise.resolve(prev.delete?.()).catch(() => {});
+    }
+    return sent;
   }
 
   // The voice room this node is connected to right now, if any.
