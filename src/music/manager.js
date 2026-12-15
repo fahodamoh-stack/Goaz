@@ -162,7 +162,10 @@ class MusicManager {
 
   nativeEnabled() {
     if (this.envDisabled) return false;
-    if (this.mode !== 'local') return false;
+    // Workers never search (the main bot resolves tracks and sends URLs);
+    // the main bot searches natively in local AND remote modes — only the
+    // audio engine differs, and _ensureAdapter checks remote mode first.
+    if (this.mode === 'worker') return false;
     if (this.engine === 'lavalink') return false;
     return process.env.GLORY_NATIVE_FALLBACK !== '0';
   }
@@ -184,7 +187,10 @@ class MusicManager {
       console.log('[music] lavalink is disabled in config — music panels will report "not set up"');
       return false;
     }
-    await this.maybeStartLavalink().catch((err) => warn('music', 'lavalink autostart failed', err));
+    // Remote/worker processes never run Lavalink (native engine only).
+    if (this.mode === 'local' && this.engine !== 'native') {
+      await this.maybeStartLavalink().catch((err) => warn('music', 'lavalink autostart failed', err));
+    }
     if (this.shoukaku && !this._ensureTimer) {
       this._ensureTimer = setInterval(() => {
         try {
@@ -1571,7 +1577,7 @@ class MusicManager {
     if (!session.current) return null;
     if (this.fake) return `♪ ${session.current.title}\n(fake lyrics — test mode)`;
     const node = this.idealNode();
-    if (!node || !node.sessionId) throw new Error('noNode');
+    if (!node || !node.sessionId) return null; // native/remote: no lyrics source
     const res = await node.rest.fetch({
       endpoint: `/v4/sessions/${node.sessionId}/players/${session.guildId}/track/lyrics`,
       options: { method: 'GET' },
