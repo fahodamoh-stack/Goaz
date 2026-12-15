@@ -7,6 +7,7 @@ const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
 const interactionCreate = require('../src/events/interactionCreate');
 const ready = require('../src/events/ready');
+const { encodeControl } = require('../src/music/remoteAdapter');
 const { helpPages } = require('../src/commands/general');
 const { definitions } = require('../src/slash');
 const { shutdown } = require('../index');
@@ -1288,6 +1289,8 @@ test('music split: main owns panels/queue (remote mode), worker node does the au
   w.register();
   const music = w.app.music;
   music.mode = 'remote';
+  eq(music.nativeEnabled(), true, 'remote mode still searches natively on the main bot');
+  eq(music.nodeConnected(), true, 'remote mode never reports a missing Lavalink node');
   const { WorkerNode } = require('../src/music/workerNode');
   const room = w.voiceChannel;
   const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
@@ -1321,6 +1324,34 @@ test('music split: main owns panels/queue (remote mode), worker node does the au
   w.cleanup();
 });
 
+
+test('music workers are optional extras: a claimed or busy room is skipped by other nodes', async () => {
+  const w = await newWorld();
+  w.register();
+  const { WorkerNode } = require('../src/music/workerNode');
+  const reports = [];
+  const mkNode = () => new WorkerNode(w.app, { fake: true, sendStatus: async (obj) => { reports.push(obj); } });
+  const a = mkNode();
+  const b = mkNode();
+  const room = '160000000000000031';
+  const room2 = '160000000000000032';
+
+  await a.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
+  await w.sleep(20);
+  const claim = reports.find((o) => o.event === 'claimed');
+  assert(claim && claim.room === room, 'the first worker announces its claim');
+  // Another worker hears the claim (different bot id in production) and stands down.
+  await b.handleCommand({ ...claim, by: '999999999999999999' });
+  await b.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
+  assert(!b.rooms.has(room), 'second worker stands down on a claimed room');
+  // The busy worker ignores a brand-new room too (one room at a time per bot).
+  await a.handleCommand({ type: 'play', room: room2, guildId: w.guild.id, track: { uri: 'https://x.test/2', title: 'Two' } });
+  assert(!a.rooms.get(room2)?.current, 'busy worker does not start a second room');
+  // Once the claim is released (left), the room is free again.
+  await b.handleCommand({ type: 'status', room, event: 'left', by: '999999999999999999' });
+  assert(!b.claimedByOthers.has(room), 'left announcement frees the room for others');
+  w.cleanup();
+});
 
 test('main bot with music disabled: no music panels and music buttons get the handoff notice; room creation still posts its control panel', async () => {
   const w = await newWorld();
@@ -2204,7 +2235,7 @@ test('music: last listener leaves the room -> bot returns to the voice247 seat a
   w.cleanup();
 });
 
-test('glory music: panels post while Lavalink is disabled, PLAY explains setup, and no music slash commands exist', async () => {
+test('glory music: panels post while Lavalink is disabled, PLAY opens search natively (remote mode), and no music slash commands exist', async () => {
   const w = await newWorld();
   w.register();
   const music = w.app.music;
@@ -2223,7 +2254,7 @@ test('glory music: panels post while Lavalink is disabled, PLAY explains setup, 
   assert(compJson(w.lastSent(w.chat.id).payload).includes('Idle'), 'panel shows the idle state');
   const i = w.interaction('button', { customId: `music:play:${room.id}`, user: member.user, member, channel: w.chat });
   await act(w, i);
-  assert(i.last().content.includes('not set up'), 'PLAY tells members music is not configured yet');
+  eq(i.last().type, 'modal', 'PLAY opens the search modal without any Lavalink node (native/remote)');
   w.cleanup();
 });
 
@@ -2248,6 +2279,57 @@ test('music worker mode: commands ignored, no chat replies, no panels (audio nod
       { guild: w.guild, member, channelId: room.id },
     );
     eq(w.sentTo(w.chat.id).length, 0, 'workers post no panels (all panels belong to the main bot)');
+    // Nor do workers welcome or log joins — audio only.
+    const joiner = w.makeMember('100000000000000094', { name: 'JoinerGuy' });
+    const beforeWelcome = w.sentTo(w.config.channels.firstWelcome).length;
+    const beforeLogs = w.sentTo(w.config.channels.memberLogs).length;
+    w.client.emit('guildMemberAdd', joiner);
+    await w.sleep(60);
+    eq(w.sentTo(w.config.channels.firstWelcome).length, beforeWelcome, 'workers never send welcome cards');
+    eq(w.sentTo(w.config.channels.memberLogs).length, beforeLogs, 'workers never post join logs');
+    w.cleanup();
+  } finally {
+    delete process.env.GLORY_MUSIC_WORKER;
+  }
+});
+
+test('worker control listener: a REST pass over the control channel hears the main bot without the Message Content Intent', async () => {
+  process.env.GLORY_MUSIC_WORKER = '1';
+  try {
+    const w = await newWorld();
+    w.register();
+    const music = w.app.music;
+    music.enableFake(); // the join runs on the fake adapter, never a real voice connection
+    const ctrlId = music.controlChannelId();
+    assert(ctrlId, 'the control channel is configured');
+    const ctrl = w.makeChannel(ctrlId, { name: 'music-control' });
+    const mainId = String(w.config.music.mainBotId);
+    const room = w.voiceChannel;
+    const claims = () => w.sentTo(ctrlId).filter((s) => String(s.payload.content || '').includes('"event":"claimed"'));
+
+    // This line is only visible through a REST read: with the Message Content
+    // Intent off, Discord delivers MESSAGE_CREATE with an empty content field.
+    w.makeMessage({
+      channel: ctrl,
+      author: { id: mainId, bot: true, tag: 'Glory#0001' },
+      content: encodeControl({ type: 'join', room: room.id, guildId: w.guild.id }),
+    });
+    // Plain chatter from the main bot is not a command.
+    w.makeMessage({ channel: ctrl, author: { id: mainId, bot: true }, content: 'just talking' });
+
+    eq(await music._controlPollTick(), true, 'the poll tick hears the main bot over REST');
+    eq(claims().length, 1, 'the room was claimed exactly once');
+    eq(await music._controlPollTick(), false, 'a second pass replays nothing (dedup by message id)');
+    eq(claims().length, 1, 'still exactly one claim after the replayed pass');
+
+    // A forged line from anyone else is never a command.
+    w.makeMessage({
+      channel: ctrl,
+      author: { id: w.admin.id, bot: false },
+      content: encodeControl({ type: 'join', room: w.makeChannel('1582149663815901185', { name: 'other-room' }).id, guildId: w.guild.id }),
+    });
+    eq(await music._controlPollTick(), false, 'a line from another bot/user is ignored');
+    eq(claims().length, 1, 'the impostor line never claimed anything');
     w.cleanup();
   } finally {
     delete process.env.GLORY_MUSIC_WORKER;
