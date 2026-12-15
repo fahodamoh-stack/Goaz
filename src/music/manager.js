@@ -66,6 +66,12 @@ class MusicManager {
     this._workerRoom = new Map(); // worker id -> room it currently sits in (job or home seat)
     this._workerRR = 0;
     this._pingTimer = null;
+    // Delivery receipts: every control line must be acknowledged by the node
+    // that received it, otherwise it is re-sent (the channel is lossy under
+    // load — a vanished `play` used to leave the room silent while the panel
+    // reported a bogus skip).
+    this._acks = new Set(); // "room:type" -> receipt seen
+    this._awaiting = new Map(); // "room:type" -> token for the in-flight waiter
     // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
     // config music.enabled=false). Workers are never disabled by config.
     this.envDisabled =
@@ -899,7 +905,7 @@ class MusicManager {
           this.app,
           session,
           this._callbacksFor(session),
-          (obj) => this._sendControl(this._addressCommand(obj)), // one node per room
+          (obj) => this._deliver(obj), // addressed + acknowledged, one node per room
         );
       }
       return session.adapter;
@@ -1752,6 +1758,94 @@ class MusicManager {
     if (typeof this._controlPoll.unref === 'function') this._controlPoll.unref();
   }
 
+  // Main side: delivers a control command to the node that owns the room and
+  // waits for its receipt. A fire-and-forget line in a busy channel is how
+  // jobs used to vanish — the room then sat silent and the panel reported a
+  // bogus "skip". Every line carries a delivery id (`did`): the node echoes
+  // it back the moment the message lands, and until it does the line is
+  // re-sent every 1.5s (re-addressed each try, in case the room moved to
+  // another node). After ~21s of silence the queue is told the truth and
+  // moves on instead of waiting for the 60s load timeout.
+  async _deliver(obj) {
+    const room = typeof obj.room === 'string' ? obj.room : null;
+    this._didSeq = (this._didSeq || 0) + 1;
+    const line = { ...obj, did: `${Date.now().toString(36)}-${this._didSeq}` };
+    let addressed;
+    try {
+      addressed = this._addressCommand(line);
+      await this._sendControl(addressed);
+    } catch (err) {
+      console.error('[music] control delivery failed:', err.message);
+      return;
+    }
+    this._awaitAck(line, room);
+  }
+
+  // Re-sends `line` until the node echoes its `did` back (or the attempts
+  // run out). One waiter per delivery id — a duplicate send of the same id
+  // is absorbed by the node, so retries are idempotent.
+  _awaitAck(line, room) {
+    const did = String(line.did || '');
+    if (!did || !room) return;
+    if (this._acks.has(did)) {
+      this._acks.delete(did); // receipt beat registration — already delivered
+      return;
+    }
+    if (this._awaiting.has(did)) return;
+    let tries = 0;
+    const stop = () => {
+      const iv = this._awaiting.get(did);
+      if (iv) clearInterval(iv);
+      this._awaiting.delete(did);
+    };
+    const tick = async () => {
+      tries += 1;
+      if (this._acks.has(did)) {
+        this._acks.delete(did);
+        stop();
+        return;
+      }
+      if (tries >= 14) {
+        stop();
+        this._reportUndeliverable(line, room);
+        return;
+      }
+      try {
+        await this._sendControl(this._addressCommand(line));
+      } catch (_) { /* channel hiccup — the next tick retries */ }
+    };
+    const iv = setInterval(tick, 1500);
+    if (typeof iv.unref === 'function') iv.unref();
+    this._awaiting.set(did, iv);
+  }
+
+  // Nothing in the room ever heard the command: say so and, for a play that
+  // never left, advance the queue exactly like the load timeout would —
+  // panel failure line, start waiters resolved false, next track up.
+  _reportUndeliverable(line, room) {
+    warn('music', `no node acknowledged ${line.type} for room ${room} — moving on`);
+    if (line.type !== 'play') return;
+    const key = String(room);
+    const session = [...this.sessions.values()].find(
+      (s) => String(s.guildId) === key || String(s.voiceChannelId) === key,
+    );
+    if (!session || !session.current) return;
+    const uid = session.current.uid;
+    if (session._endedUid === uid) return;
+    session._endedUid = uid;
+    session.loading = false;
+    this._clearLoadTimer(session);
+    this._resolveStartWaiters(session, uid, false);
+    this._markFailed(session, session.current);
+    const adapter = session.adapter;
+    Promise.resolve()
+      .then(() => adapter && adapter.stopTrack())
+      .catch(() => {})
+      .finally(() => {
+        this.playNext(session, { reason: 'skip' }).catch(() => {});
+      });
+  }
+
   // Main side: a status line from a worker for the remote session. Also the
   // scheduler's view of the world: who is alive, which node owns which room,
   // and who just stood down (that job goes to the next free node).
@@ -1768,6 +1862,12 @@ class MusicManager {
       }
     }
     const room = obj.room ? String(obj.room) : null;
+    // Receipt for a line we are re-sending until confirmed.
+    if (obj.event === 'ack' && obj.did) {
+      this._acks.add(String(obj.did));
+      if (this._acks.size > 300) this._acks.delete(this._acks.values().next().value);
+      return true;
+    }
     if (room && by) {
       if (obj.event === 'claimed') {
         this._roomClaims.set(room, by);
@@ -1879,6 +1979,10 @@ class MusicManager {
     this._roomPick.set(key, { to: next, at: Date.now() });
     try {
       await this._sendControl({ ...pend.obj, to: next });
+      // Same delivery id: the original waiter (if still running) now
+      // re-addresses to `next`, and if it already stopped on the standing
+      // node's receipt, arm a fresh one — this re-send must not vanish.
+      this._awaitAck(pend.obj, key);
     } catch (_) { /* control channel unreachable — nothing more to do */ }
   }
 
