@@ -46,7 +46,16 @@ class MusicManager {
     // control channel; 'worker' = dumb audio node (no panels at all).
     this.mode = app.isMusicWorker ? 'worker' : (((app.config || {}).music || {}).mode === 'workers' ? 'remote' : 'local');
     this._workerNode = null;
-    this._controlChannel = null;
+    // Cached control-channel object. The name matters: an instance field
+    // called `_controlChannel` would shadow the `_controlChannel()` method and
+    // every command send would throw "not a function".
+    this._controlChannelCache = null;
+    // Worker-side control listener: dedup + REST fallback poll (see
+    // _startControlPoll) so a worker hears the main bot even when the
+    // Message Content Intent is off on its application.
+    this._controlSeen = new Set(); // control message id -> true
+    this._controlPoll = null;
+    this._controlEpoch = 0; // worker start time; old lines are never replayed
     // Main-bot music can be handed to worker bots (GLORY_DISABLE_MUSIC=1, or
     // config music.enabled=false). Workers are never disabled by config.
     this.envDisabled =
@@ -183,8 +192,12 @@ class MusicManager {
   // Called from ready.js. Starts the local Lavalink jar when configured
   // (autoStart) and the port is not already serving.
   async init() {
-    // Audio nodes run the native engine directly — nothing to start here.
-    if (this.mode === 'worker') return true;
+    // Audio nodes run the native engine directly — nothing to start here,
+    // but the control listener must be up: it is how the main bot drives them.
+    if (this.mode === 'worker') {
+      this._startControlPoll();
+      return true;
+    }
     if (!this.configured && !this.fake && !this.nativeEnabled()) {
       console.log('[music] lavalink is disabled in config — music panels will report "not set up"');
       return false;
@@ -1645,10 +1658,10 @@ class MusicManager {
   async _controlChannel() {
     const id = this.controlChannelId();
     if (!id) return null;
-    if (this._controlChannel && this._controlChannel.id === id) return this._controlChannel;
+    if (this._controlChannelCache && this._controlChannelCache.id === id) return this._controlChannelCache;
     const ch = this.app.client.channels.cache.get(id) || (await this.app.client.channels.fetch(id).catch(() => null));
-    this._controlChannel = ch || null;
-    return this._controlChannel;
+    this._controlChannelCache = ch || null;
+    return this._controlChannelCache;
   }
 
   async _sendControl(obj) {
@@ -1664,11 +1677,61 @@ class MusicManager {
     return this._workerNode;
   }
 
-  // Worker side: a control line from the main bot.
+  // Worker side: a control line from the main bot. Idempotent per message:
+  // the gateway event and the REST fallback below may both see one line.
   async handleRemoteCommand(message) {
-    const obj = decodeControl(message.content);
+    const obj = decodeControl(message && message.content);
     if (!obj) return false;
+    const id = message && message.id ? String(message.id) : null;
+    if (id) {
+      if (this._controlSeen.has(id)) return false;
+      this._controlSeen.add(id);
+      if (this._controlSeen.size > 400) {
+        // Set iteration is insertion order — drop the oldest line first.
+        this._controlSeen.delete(this._controlSeen.values().next().value);
+      }
+    }
     return this.workerNode().handleCommand(obj);
+  }
+
+  // One pass over the control channel's recent lines. MESSAGE_CREATE only
+  // carries message text when the Message Content Intent is enabled on the
+  // receiving bot's application — without it a worker would sit deaf and the
+  // music would queue forever. Reading the lines over REST returns full
+  // content regardless of intents, so a worker always hears the main bot (and
+  // also picks up anything sent while it was restarting).
+  async _controlPollTick() {
+    if (this.mode !== 'worker') return false;
+    try {
+      const ch = await this._controlChannel();
+      if (!ch || typeof ch.messages?.fetch !== 'function') return false;
+      const fetched = await ch.messages.fetch({ limit: 10 });
+      const lines = [...fetched.values()]
+        .filter((m) => m && m.content)
+        .sort((a, b) => (Number(a.createdTimestamp) || 0) - (Number(b.createdTimestamp) || 0));
+      const mainId = String(
+        process.env.GLORY_MAIN_BOT_ID || (this.app.config && this.app.config.music && this.app.config.music.mainBotId) || '1570678137702977567',
+      );
+      let handled = false;
+      for (const m of lines) {
+        if (String((m.author && m.author.id) || '') !== mainId) continue;
+        if (this._controlEpoch && Number(m.createdTimestamp) && Number(m.createdTimestamp) < this._controlEpoch - 5000) continue;
+        if (await this.handleRemoteCommand(m)) handled = true;
+      }
+      return handled;
+    } catch (_) {
+      return false; // channel missing or rate limited — the next tick retries
+    }
+  }
+
+  _startControlPoll() {
+    if (this.fake || this._controlPoll) return; // test worlds drive commands directly
+    this._controlEpoch = Date.now();
+    const jitter = 1500 + Math.floor(Math.random() * 2500);
+    const first = setTimeout(() => { this._controlPollTick().catch(() => {}); }, jitter);
+    if (typeof first.unref === 'function') first.unref();
+    this._controlPoll = setInterval(() => { this._controlPollTick().catch(() => {}); }, 5000);
+    if (typeof this._controlPoll.unref === 'function') this._controlPoll.unref();
   }
 
   // Main side: a status line from a worker for the remote session.

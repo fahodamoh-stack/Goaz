@@ -7,6 +7,7 @@ const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
 const interactionCreate = require('../src/events/interactionCreate');
 const ready = require('../src/events/ready');
+const { encodeControl } = require('../src/music/remoteAdapter');
 const { helpPages } = require('../src/commands/general');
 const { definitions } = require('../src/slash');
 const { shutdown } = require('../index');
@@ -2286,6 +2287,49 @@ test('music worker mode: commands ignored, no chat replies, no panels (audio nod
     await w.sleep(60);
     eq(w.sentTo(w.config.channels.firstWelcome).length, beforeWelcome, 'workers never send welcome cards');
     eq(w.sentTo(w.config.channels.memberLogs).length, beforeLogs, 'workers never post join logs');
+    w.cleanup();
+  } finally {
+    delete process.env.GLORY_MUSIC_WORKER;
+  }
+});
+
+test('worker control listener: a REST pass over the control channel hears the main bot without the Message Content Intent', async () => {
+  process.env.GLORY_MUSIC_WORKER = '1';
+  try {
+    const w = await newWorld();
+    w.register();
+    const music = w.app.music;
+    music.enableFake(); // the join runs on the fake adapter, never a real voice connection
+    const ctrlId = music.controlChannelId();
+    assert(ctrlId, 'the control channel is configured');
+    const ctrl = w.makeChannel(ctrlId, { name: 'music-control' });
+    const mainId = String(w.config.music.mainBotId);
+    const room = w.voiceChannel;
+    const claims = () => w.sentTo(ctrlId).filter((s) => String(s.payload.content || '').includes('"event":"claimed"'));
+
+    // This line is only visible through a REST read: with the Message Content
+    // Intent off, Discord delivers MESSAGE_CREATE with an empty content field.
+    w.makeMessage({
+      channel: ctrl,
+      author: { id: mainId, bot: true, tag: 'Glory#0001' },
+      content: encodeControl({ type: 'join', room: room.id, guildId: w.guild.id }),
+    });
+    // Plain chatter from the main bot is not a command.
+    w.makeMessage({ channel: ctrl, author: { id: mainId, bot: true }, content: 'just talking' });
+
+    eq(await music._controlPollTick(), true, 'the poll tick hears the main bot over REST');
+    eq(claims().length, 1, 'the room was claimed exactly once');
+    eq(await music._controlPollTick(), false, 'a second pass replays nothing (dedup by message id)');
+    eq(claims().length, 1, 'still exactly one claim after the replayed pass');
+
+    // A forged line from anyone else is never a command.
+    w.makeMessage({
+      channel: ctrl,
+      author: { id: w.admin.id, bot: false },
+      content: encodeControl({ type: 'join', room: w.makeChannel('1582149663815901185', { name: 'other-room' }).id, guildId: w.guild.id }),
+    });
+    eq(await music._controlPollTick(), false, 'a line from another bot/user is ignored');
+    eq(claims().length, 1, 'the impostor line never claimed anything');
     w.cleanup();
   } finally {
     delete process.env.GLORY_MUSIC_WORKER;
