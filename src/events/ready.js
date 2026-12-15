@@ -65,11 +65,18 @@ async function execute(app) {
     const map = roleImages.loadRoleImages(app);
     console.log(`[roleImages] loaded ${Object.keys(map).length} role image record(s) from the database`);
   });
-  await step('ticket panel refresh', () => app.tickets.refreshPanel());
-  await step('color panel refresh', () => app.reactionRoles.refreshPanel());
-  await step('games panel refresh', () => app.gamesPanel.refreshPanel());
-  await step('picture panel refresh', () => app.picturePanel.refreshPanel());
-  if (guild) await step('shop panel refresh', () => app.shop.refreshPanel(guild));
+  // Paced: every refresh is a fetch + an edit, and firing them back-to-back
+  // on boot is exactly the request burst that gets a shared host IP rate
+  // limited. A quarter second between panels is invisible to users.
+  const pace = async (label, fn) => {
+    await step(label, fn);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  };
+  await pace('ticket panel refresh', () => app.tickets.refreshPanel());
+  await pace('color panel refresh', () => app.reactionRoles.refreshPanel());
+  await pace('games panel refresh', () => app.gamesPanel.refreshPanel());
+  await pace('picture panel refresh', () => app.picturePanel.refreshPanel());
+  if (guild) await pace('shop panel refresh', () => app.shop.refreshPanel(guild));
 
   if (guild) {
     try {
