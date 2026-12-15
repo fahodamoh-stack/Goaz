@@ -51,13 +51,13 @@ class WorkerNode {
   }
 
   // Presence: the main bot addresses every command to exactly one node, so it
-  // must know who is online. Announced at startup and every 20 seconds.
+  // must know who is online. Announced ONCE at startup; after that the nodes
+  // only answer the main bot's periodic ping (see the `ping` command below)
+  // instead of hello-spamming the control channel every 20 seconds.
   startHeartbeat() {
     if (this._heartbeat) return;
-    const say = () => this._report({ type: 'status', event: 'hello', by: this._ownId() }).catch(() => {});
-    say();
-    this._heartbeat = setInterval(say, 20000);
-    if (typeof this._heartbeat.unref === 'function') this._heartbeat.unref();
+    this._heartbeat = true; // announced once; the ping replies keep us known
+    this._report({ type: 'status', event: 'hello', by: this._ownId() }).catch(() => {});
   }
 
   // One bot per room: if another bot (the main bot excluded — it may be
