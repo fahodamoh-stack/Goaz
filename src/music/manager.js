@@ -1691,7 +1691,7 @@ class MusicManager {
   async _sendControl(obj) {
     const ch = await this._controlChannel();
     if (!ch || typeof ch.send !== 'function') throw new Error('music control channel is not configured');
-    await ch.send({ content: encodeControl(obj), allowedMentions: { parse: [] } });
+    return ch.send({ content: encodeControl(obj), allowedMentions: { parse: [] } });
   }
 
   workerNode() {
@@ -1861,6 +1861,15 @@ class MusicManager {
         this._workerRoom.set(by, obj.at ? String(obj.at) : null);
       }
     }
+    // Discovery lines are plumbing, not chat: process the hello, then tidy
+    // it out of the control channel so the room stays readable (best-effort
+    // — needs Manage Messages; a failed delete just leaves the line).
+    if (obj.event === 'hello') {
+      const t = setTimeout(() => {
+        Promise.resolve(message.delete?.()).catch(() => {});
+      }, 300);
+      if (typeof t.unref === 'function') t.unref();
+    }
     const room = obj.room ? String(obj.room) : null;
     // Receipt for a line we are re-sending until confirmed.
     if (obj.event === 'ack' && obj.did) {
@@ -1897,19 +1906,27 @@ class MusicManager {
     const ping = () => this._pingWorkers().catch(() => {});
     const first = setTimeout(ping, 2000);
     if (typeof first.unref === 'function') first.unref();
-    this._pingTimer = setInterval(ping, 30000);
+    this._pingTimer = setInterval(ping, 60000);
     if (typeof this._pingTimer.unref === 'function') this._pingTimer.unref();
   }
 
   async _pingWorkers() {
     try {
-      await this._sendControl({ type: 'ping' });
+      const sent = await this._sendControl({ type: 'ping' });
+      // Tidy the ping away once the nodes had their chance to answer
+      // (best-effort — needs Manage Messages in the control channel).
+      const t = setTimeout(() => {
+        Promise.resolve(sent?.delete?.()).catch(() => {});
+      }, 2500);
+      if (typeof t.unref === 'function') t.unref();
     } catch (_) { /* control channel unreachable — the next ping retries */ }
   }
 
   _pruneWorkers() {
     const now = Date.now();
-    for (const [id, at] of this._aliveWorkers) if (now - at > 60000) this._aliveWorkers.delete(id);
+    // Nodes answer the 60s ping (plus job status lines), so a node is only
+    // pronounced gone after missing well over two cycles.
+    for (const [id, at] of this._aliveWorkers) if (now - at > 150000) this._aliveWorkers.delete(id);
     for (const [room, id] of this._roomClaims) if (!this._aliveWorkers.has(id)) this._roomClaims.delete(room);
     for (const [room, pick] of this._roomPick) if (now - pick.at > 60000) this._roomPick.delete(room);
     for (const [id] of this._workerRoom) if (!this._aliveWorkers.has(id)) this._workerRoom.delete(id);
