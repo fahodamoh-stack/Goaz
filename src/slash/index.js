@@ -195,7 +195,11 @@ function definitions() {
     .addSubcommand((s) => s.setName('save').setDescription('Save a fresh roles + channels snapshot now'))
     .addSubcommand((s) => s.setName('restore').setDescription('Restore roles (except admin roles) and channels from the latest snapshot'));
 
-  return [vc, add, level, emoji, shop, badwords, bost, off, on, all, xp, lvl, logs, rec].map((b) => b.toJSON());
+  const rst = new SlashCommandBuilder()
+    .setName('rst')
+    .setDescription('Reset all coins and levels for every member');
+
+  return [vc, add, level, emoji, shop, badwords, bost, off, on, all, xp, lvl, logs, rec, rst].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -397,6 +401,17 @@ const handlers = {
       `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
     ].join('\n');
     return i.editReply({ content: text, allowedMentions: { parse: [] } });
+  },
+
+  // /rst — reset every member's coins and levels (admins only).
+  async rst(app, i) {
+    if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    await i.deferReply({ flags: EPH });
+    const r = await app.levels.resetGuild(i.guild);
+    return i.editReply({
+      content: `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).`,
+      allowedMentions: { parse: [] },
+    });
   },
 
   async emoji(app, i) {

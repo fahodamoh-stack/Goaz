@@ -120,6 +120,16 @@ class VoiceManager {
     if (typeof this.retryTimer.unref === 'function') this.retryTimer.unref();
   }
 
+  // The bot itself was kicked out of its 24/7 room: come straight back
+  // (the watchdog would also get there within 30s — this is just faster).
+  handleSelfKicked(channelId) {
+    if (this.musicHold) return; // music owns the voice slot
+    const target = this.app.settings.voiceChannel;
+    if (!target) return;
+    if (channelId && String(channelId) !== String(target)) return;
+    this.scheduleRetry();
+  }
+
   async tick() {
     if (this.musicHold) return true; // music owns the voice slot right now
     const target = this.app.settings.voiceChannel;

@@ -25,6 +25,29 @@ class WorkerNode {
     this.claimedByOthers = new Map(); // roomId -> bot userId
     this._chains = new Map(); // roomId -> promise chain (serializes commands per room)
     this._heartbeat = null;
+    // Delivery ids already executed (the main bot re-sends a line until it
+    // hears the receipt back — a duplicate must not restart the track).
+    this._seenDid = new Set();
+    // Ids reserved by an enqueue that has not reached execution yet: a retry
+    // arriving while the first copy still waits in the chain must not be
+    // queued a second time.
+    this._pendingDid = new Set();
+    // Last rejoin attempt per room (someone kicking the bot out repeatedly
+    // must not turn into a join loop).
+    this._lastRejoin = new Map();
+  }
+
+  // Receipt: echoed once the node accepts the command (after the stand-down
+  // checks), so the main bot stops re-sending while execution proceeds.
+  _ack(msg) {
+    const did = msg && msg.did ? String(msg.did) : null;
+    if (!did) return;
+    this._pendingDid.delete(did);
+    this._seenDid.add(did);
+    if (this._seenDid.size > 300) {
+      this._seenDid.delete(this._seenDid.values().next().value); // oldest first
+    }
+    this._report({ type: 'status', room: msg.room || null, event: 'ack', did, by: this._ownId() }).catch(() => {});
   }
 
   // Presence: the main bot addresses every command to exactly one node, so it
@@ -124,6 +147,14 @@ class WorkerNode {
     // Busy playing somewhere else: stay there (one room at a time per bot).
     if ([...this.rooms.values()].some((a) => a.current)) return false;
     this.homeRoomId = home;
+    // Kicked out of the home room: the connection object lingers (isConnected
+    // stays true) but the gateway voice state says we are out — drop the
+    // stale adapter so the seat below is really taken again.
+    if (this._actuallyInRoom(guild.id, home) === false && this.homeAdapter) {
+      const stale = this.homeAdapter;
+      this.homeAdapter = null;
+      Promise.resolve(stale.destroy()).catch(() => {});
+    }
     if (this.homeAdapter && this.homeAdapter.isConnected && this.homeAdapter.isConnected()) return true;
     if (this.homeAdapter && this.homeAdapter.channelId === home && this.homeAdapter.connected) return true;
     try {
@@ -150,6 +181,81 @@ class WorkerNode {
       const guild = this.app.client.guilds.cache.first();
       if (guild) await this.seatHome(guild);
     } catch (_) { /* next job seats us anyway */ }
+  }
+
+  // Ground truth from the gateway: true/false when the voice-state cache has
+  // an entry for this bot, null when unknown (cold cache / test worlds).
+  _actuallyInRoom(guildId, roomId) {
+    try {
+      const guild = this.app.client?.guilds?.cache?.get(String(guildId));
+      const vs = guild?.voiceStates?.cache?.get?.(String(this._ownId() || ''));
+      if (!vs) return null;
+      return String(vs.channelId || '') === String(roomId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Someone kicked this node out of a voice room: go back in. A playing room
+  // is re-entered with the same track (restarted — the main bot's queue must
+  // never notice), the home seat is simply retaken. Attempts are paced
+  // (min 3s apart, 1.5s settle delay) and skipped when the room is gone or
+  // Connect is denied, so a determined kicker cannot loop the bot.
+  onSelfKicked(guildId, roomId) {
+    if (!roomId) return;
+    if (!this._lastRejoin) this._lastRejoin = new Map();
+    const key = String(roomId);
+    const now = Date.now();
+    if (now - (this._lastRejoin.get(key) || 0) < 3000) return;
+    this._lastRejoin.set(key, now);
+    const t = setTimeout(() => {
+      this._rejoinRoom(guildId, key).catch((err) => warn('workerNode', `rejoin to ${key} failed`, err));
+    }, 1500);
+    if (typeof t.unref === 'function') t.unref();
+  }
+
+  async _rejoinRoom(guildId, roomId) {
+    const key = String(roomId);
+    const guild =
+      this.app.client?.guilds?.cache?.get(String(guildId)) || this.app.client?.guilds?.cache?.first();
+    if (!guild) return;
+    const channel =
+      guild.channels?.cache?.get(key) || (await guild.channels?.fetch?.(key).catch(() => null));
+    if (!channel || !(channel.isVoiceBased?.() || channel.type === 2 || channel.type === 13)) {
+      warn('workerNode', `cannot rejoin ${key}: channel gone or not voice`);
+      return;
+    }
+    try {
+      const me = guild.members?.me || guild.members?.cache?.get(this._ownId());
+      if (me && channel.permissionsFor && channel.permissionsFor(me).has('Connect') === false) {
+        warn('workerNode', `#${channel.name || key} denies Connect — cannot rejoin after being kicked`);
+        return;
+      }
+    } catch (_) { /* permission view unavailable — try the join anyway */ }
+
+    const adapter = this.rooms.get(key);
+    if (adapter) {
+      if (this._actuallyInRoom(guild.id, key) === true) return; // already back
+      const wasCurrent = adapter.current;
+      this.rooms.delete(key);
+      await adapter.destroy().catch(() => {});
+      if (wasCurrent) {
+        const fresh = this._adapterFor(guild.id, key);
+        await fresh.connect(key);
+        this._releaseHome();
+        await fresh.play(wasCurrent);
+        await this._report({ type: 'status', room: key, event: 'claimed', by: this._ownId() });
+      }
+      return;
+    }
+    if (key === String(this.homeRoomId || this.homeChannel() || '')) {
+      if (this.homeAdapter && this._actuallyInRoom(guild.id, key) === false) {
+        const stale = this.homeAdapter;
+        this.homeAdapter = null;
+        await stale.destroy().catch(() => {});
+      }
+      await this.seatHome(guild);
+    }
   }
 
   _adapterFor(guildId, room) {
@@ -197,9 +303,27 @@ class WorkerNode {
     // one worker per room, so nobody else may move.
     if (msg.to && String(msg.to) !== String(this._ownId())) return Promise.resolve(true);
     if (msg.type === 'status') return this._handleCommand(msg); // claim bookkeeping is instant
+    // A duplicate still re-echoes its receipt: the original ack may be the
+    // one that got lost, and silence would make the sender skip a track
+    // that is actually playing. An id still waiting in the chain is
+    // absorbed — its first copy is already going to run.
+    const did = msg.did ? String(msg.did) : null;
+    if (did && this._seenDid.has(did)) {
+      this._report({ type: 'status', room: msg.room || null, event: 'ack', did, by: this._ownId() }).catch(() => {});
+      return Promise.resolve(true);
+    }
+    if (did) {
+      if (this._pendingDid.has(did)) return Promise.resolve(true); // first copy still queued
+      this._pendingDid.add(did);
+    }
     const room = msg.room ? String(msg.room) : '__none';
     const prev = this._chains.get(room) || Promise.resolve();
     const run = prev.then(() => this._handleCommand(msg));
+    // A line that stood down (busy/claimed/taken) never acks: free the id so
+    // the sender's retry — re-addressed to the next free node — can run.
+    run.finally(() => {
+      if (did && !this._seenDid.has(did)) this._pendingDid.delete(did);
+    }).catch(() => {});
     this._chains.set(room, run.catch(() => {}));
     return run;
   }
@@ -237,6 +361,10 @@ class WorkerNode {
         await this._report({ type: 'status', room, event: 'claimed', by: this._ownId() });
       }
     }
+    // Accepted (not stood down): confirm receipt so the main bot stops
+    // re-sending, then execute. A node that stands down never acks — its
+    // `busy` line is what hands the job to the next free node.
+    this._ack(msg);
     try {
       if (msg.type === 'join') {
         const adapter = this._adapterFor(msg.guildId, room);

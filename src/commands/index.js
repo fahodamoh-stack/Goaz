@@ -51,6 +51,8 @@ function parseMessage(app, content, registry) {
   } else if (text.startsWith(prefix)) {
     text = text.slice(prefix.length).trimStart();
     prefixed = true;
+  } else if (text.startsWith('/') && /[\p{L}\p{N}]/u.test(text[1] || '')) {
+    text = text.slice(1); // "/rst" typed in chat works like "rst"
   } else if (text.startsWith('`say')) {
     text = text.slice(1);
     prefixed = true;

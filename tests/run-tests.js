@@ -552,14 +552,22 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   eq(detectImageType(card.buffer), 'png', 'rank card renders a static png (no gif)');
   eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
   const msg = await buildRankMessage(w.app, w.user);
-  eq(msg.files[0].name, 'rank-banner.png');
+  assert(!msg.files.some((f) => f.name === 'rank-banner.png'), 'banner image removed from rank');
   assert(!msg.embeds, 'cv2 message has no classic embeds');
   assert(msg.flags & 32768, 'components v2 flag set');
   assert(JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`), 'the rank container mentions the member');
   eq(msg.allowedMentions.users, [w.user.id]);
-  // fallback when rendering fails
-  w.app.assets.font = () => { throw new Error('boom'); };
+  // fallback when rendering fails (first progress read throws, the fallback
+  // path's own read succeeds)
+  let progressCalls = 0;
+  const origProgress = w.app.levels.math.progress;
+  w.app.levels.math.progress = (...a) => {
+    progressCalls += 1;
+    if (progressCalls === 1) throw new Error('boom');
+    return origProgress(...a);
+  };
   const fb = await buildRankMessage(w.app, w.user);
+  w.app.levels.math.progress = origProgress;
   assert(fb.fallback && fb.embeds[0].data.fields === undefined, 'fallback embed has no fields');
   fs.rmSync(dir, { recursive: true, force: true });
   w.cleanup();
@@ -814,9 +822,9 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq(payload.files.map((f) => f.name), ['rank-banner.png', 'role-image.png'], 'banner png + role image attached');
+  eq(payload.files.map((f) => f.name), ['role-image.png'], 'role image attached, no banner png');
   const json = JSON.stringify(payload.components[0].toJSON());
-  assert(json.includes('attachment://role-image.png'), 'role image shows under the banner');
+  assert(json.includes('attachment://role-image.png'), 'role image shows at the top');
   assert(json.includes('XP to level 1'), 'caption writes the XP line with a plain format');
   assert(!json.includes('📊'), 'the level pill is a plain number, no emoji');
   assert(json.includes('"label":"0"'), 'level pill label is the plain number');
