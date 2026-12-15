@@ -119,16 +119,23 @@ async function execute(app) {
   }
   restoreTempBans(app);
 
-  app.voice.seedDefault();
-  const target = app.settings.voiceChannel;
-  console.log(`[voice] startup target=${target || 'none'}`);
-  if (target) {
-    await step('voice join', async () => {
-      const joined = await app.voice.join(target);
-      console.log(`[voice] startup join result=${joined}`);
-    });
+  // Workers mode: the main bot plays nothing itself (the audio nodes do), so
+  // it never takes the 24/7 seat — a second bot parked in a music room is
+  // exactly what nobody wants. A manual .voicejoin still works.
+  if (config.music && config.music.mode === 'workers') {
+    console.log('[voice] workers mode: the main bot stays out of voice (audio nodes own the rooms)');
+  } else {
+    app.voice.seedDefault();
+    const target = app.settings.voiceChannel;
+    console.log(`[voice] startup target=${target || 'none'}`);
+    if (target) {
+      await step('voice join', async () => {
+        const joined = await app.voice.join(target);
+        console.log(`[voice] startup join result=${joined}`);
+      });
+    }
+    app.voice.startWatchdog();
   }
-  app.voice.startWatchdog();
 
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);
   if (typeof flusher.unref === 'function') flusher.unref();
