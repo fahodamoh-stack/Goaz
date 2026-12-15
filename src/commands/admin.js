@@ -238,6 +238,20 @@ const lvl = {
   },
 };
 
+const rst = {
+  name: 'rst',
+  category: 'Levels',
+  description: 'Reset all coins and levels for every member.',
+  usage: 'rst',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message }) {
+    const r = await app.levels.resetGuild(message.guild);
+    await adminReply(message, { embeds: [resultEmbed(message, `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).`, 'rst')] });
+    await success(app, message);
+  },
+};
+
 const wlc = {
   name: 'wlc',
   category: 'Welcome',
@@ -491,4 +505,4 @@ const logs = {
   },
 };
 
-module.exports = [reopen, tct, clr, panels, games, picture, lvl, wlc, joinvc, tst, tstdel, tvpanel, leavevc, setprefix, autorole, welcome, logs, rules];
+module.exports = [reopen, tct, clr, panels, games, picture, lvl, rst, wlc, joinvc, tst, tstdel, tvpanel, leavevc, setprefix, autorole, welcome, logs, rules];
