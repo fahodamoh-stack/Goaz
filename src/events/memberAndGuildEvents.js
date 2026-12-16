@@ -8,20 +8,9 @@ const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
 
-// Worker bots are audio-only: they never welcome, log, or moderate — the main
-// bot owns every chat-facing system (its logs would duplicate otherwise).
-for (const key of Object.keys(logHandlers)) {
-  const fn = logHandlers[key];
-  logHandlers[key] = async (app, ...args) => {
-    if (app.isMusicWorker) return;
-    return fn(app, ...args);
-  };
-}
-
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
 async function onMemberAdd(app, member) {
-  if (app.isMusicWorker) return; // audio nodes never welcome/autorole
   // Autorole is best-effort: a missing role / missing permission must never
   // stop the invite credit or the welcome card.
   try {
@@ -43,8 +32,7 @@ async function onMemberAdd(app, member) {
 }
 
 async function onVoiceState(app, oldState, newState) {
-  // Someone kicked THIS bot out of voice: come back in (workers retake their
-  // room/home seat, the main bot retakes its 24/7 room).
+  // Someone kicked THIS bot out of voice: come straight back (its 24/7 room).
   try {
     const selfId = app.client?.user?.id;
     const kickedSelf =
@@ -53,26 +41,15 @@ async function onVoiceState(app, oldState, newState) {
       !newState?.channelId &&
       String(newState?.id || newState?.user?.id || '') === String(selfId);
     if (kickedSelf) {
-      const guildId = (oldState.guild || newState.guild)?.id;
-      if (app.isMusicWorker) {
-        const node = app.music && typeof app.music.workerNode === 'function' ? app.music.workerNode() : null;
-        if (node) node.onSelfKicked(guildId, oldState.channelId);
-      } else {
-        app.voice?.handleSelfKicked?.(oldState.channelId);
-      }
+      app.voice?.handleSelfKicked?.(oldState.channelId);
     }
   } catch (err) {
     warn('voice', 'self-kick rejoin hook failed', err);
   }
-  // Music workers only do music: no XP voice tracking, no temp rooms.
-  if (!app.isMusicWorker) {
-    app.levels.handleVoiceState(oldState, newState);
-    await app.tempVoice?.handleVoiceState(oldState, newState);
-    // Voice activity ends an AFK session (welcome-back posted where it was set).
-    await handleAfkVoice(app, oldState, newState).catch((err) => warn('afk', 'voice hook failed', err));
-  }
-  // Music panels follow members into rooms (TempVoice rooms included).
-  await app.music?.onVoiceState(oldState, newState);
+  app.levels.handleVoiceState(oldState, newState);
+  await app.tempVoice?.handleVoiceState(oldState, newState);
+  // Voice activity ends an AFK session (welcome-back posted where it was set).
+  await handleAfkVoice(app, oldState, newState).catch((err) => warn('afk', 'voice hook failed', err));
 }
 
 async function onThreadCreate(app, thread, newlyCreated) {
@@ -82,7 +59,7 @@ async function onThreadCreate(app, thread, newlyCreated) {
 
 // Any member leaving the server gets their name posted in the leave-log room.
 async function onMemberRemove(app, member) {
-  if (app.isMusicWorker || !member) return;
+  if (!member) return;
   try {
     const channelId = (app.settings && app.settings.channel && app.settings.channel('leaveLog')) || app.config.channels?.leaveLog;
     if (!channelId) return;

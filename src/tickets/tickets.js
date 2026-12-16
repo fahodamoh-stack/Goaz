@@ -16,7 +16,7 @@ const {
 } = require('discord.js');
 const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm } = require('../moderation/dmEmbeds');
-const { resolveEmojiText } = require('../utils/emoji');
+const { resolveEmojiText, _cache: knownEmojis } = require('../utils/emoji');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
 
@@ -56,15 +56,35 @@ class Tickets {
   }
 
   // ---------- panel ----------
+  // A config emoji id Discord does not recognize (deleted emoji, or a wrong
+  // id pasted into config.json) makes the whole select menu fail with 50035
+  // COMPONENT_INVALID_EMOJI. Only attach an emoji we can actually resolve —
+  // the option itself always ships, just without the picture.
+  knownEmoji(id) {
+    if (!id) return false;
+    const key = String(id);
+    if (knownEmojis.has(key)) return true;
+    const client = this.app.client;
+    if (client?.application?.emojis?.cache?.has?.(key)) return true;
+    for (const g of client?.guilds?.cache?.values?.() || []) {
+      if (g?.emojis?.cache?.has?.(key)) return true;
+    }
+    return false;
+  }
+
   panelComponents() {
     const o = this.app.config.ticketOptions;
+    const option = (spec, value) => {
+      const base = { label: spec.label, value };
+      return this.knownEmoji(spec.emoji) ? { ...base, emoji: { id: String(spec.emoji) } } : base;
+    };
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
       .setPlaceholder('Select a ticket type')
       .addOptions(
-        { label: o.support.label, value: 'support', emoji: { id: o.support.emoji } },
-        { label: o.buyBot.label, value: 'buy_bot', emoji: { id: o.buyBot.emoji } },
-        { label: o.partner.label, value: 'partner', emoji: { id: o.partner.emoji } },
+        option(o.support, 'support'),
+        option(o.buyBot, 'buy_bot'),
+        option(o.partner, 'partner'),
       );
     return [new ActionRowBuilder().addComponents(menu)];
   }

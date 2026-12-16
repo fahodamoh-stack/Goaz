@@ -254,7 +254,6 @@ async function notifyAfkMentions(app, message) {
 // Any voice activity (join, move, mute, deaf, stream) ends the AFK session and
 // posts the usual welcome-back into the channel the AFK was set in.
 async function handleVoiceState(app, oldState, newState) {
-  if (app.isMusicWorker) return;
   const member = newState?.member || oldState?.member;
   const guild = newState?.guild || oldState?.guild;
   if (!member || !guild || member.user?.bot) return;

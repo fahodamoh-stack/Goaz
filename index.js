@@ -32,7 +32,6 @@ async function shutdown(app, client, reason = 'shutdown') {
   try {
     app.levels.flushVoice();
     app.tickets.clearTimers();
-    try { app.music?.stop(); } catch (_) { /* music shutdown is best-effort */ }
     app.voice.stop();
     for (const t of app.timers) clearInterval(t);
     app.store.flush();

@@ -65,16 +65,6 @@
       "1560996729141071993": "s1.jpg"
     }
   },
-  "music": { "enabled": true, "mode": "workers", "controlChannelId": "1582149663815901184", "mainBotId": "1570678137702977567" },
-  "lavalink": {
-    "enabled": true,
-    "autoStart": true,
-    "jarUrl": "https://github.com/lavalink-devs/Lavalink/releases/download/4.3.0/Lavalink.jar",
-    "engine": "native",
-    "nodes": [
-      { "name": "Glory-1", "url": "127.0.0.1:2333", "auth": "glorymusic2333" }
-    ]
-  },
   "tempVoicePanelHidden": true,
   "pictureRoleId": "1563058044856696932",
   "defaultBadwords": [

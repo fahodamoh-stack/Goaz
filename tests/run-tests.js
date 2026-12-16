@@ -773,11 +773,16 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: select menu ticket:select with Support + Buy Bot + Partner options and emoji ids', async () => {
+test('tickets panel: select menu ticket:select with Support + Buy Bot + Partner options; unknown emoji ids are dropped', async () => {
   const w = createWorld();
-  const payload = w.app.tickets.panelPayload();
-  const menu = payload.components[0].components[0].toJSON();
+  // No emoji loaded yet: the menu must still ship — a bad config id can
+  // never break the panel with 50035 — the options simply carry no emoji.
+  let menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Buy Bot', 'buy_bot', null], ['Partner', 'partner', null]]);
+  // Once the emojis are known, they are attached again.
+  await w.loadEmojis();
+  menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
   eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Buy Bot', 'buy_bot', '1570690002839539742'], ['Partner', 'partner', '1581981736726695987']]);
   w.cleanup();
 });
@@ -925,7 +930,7 @@ test('start.js self-update: zip parser + preserved paths (.env/data/jar never ov
   const { parseZip, isPreservedPath } = require('../start');
   const zip = storedZip([
     ['Goaz-main/index.js', 'console.log(1)'],
-    ['Goaz-main/src/music/manager.js', 'code'],
+    ['Goaz-main/src/voice/voice.js', 'code'],
     ['Goaz-main/assets/voice.png', Buffer.from([0x89, 0x50])],
   ]);
   const entries = parseZip(zip);
@@ -937,20 +942,8 @@ test('start.js self-update: zip parser + preserved paths (.env/data/jar never ov
   eq(isPreservedPath('lavalink/Lavalink.jar'), true);
   eq(isPreservedPath('lavalink/plugins/youtube.jar'), true);
   eq(isPreservedPath('node_modules/discord.js/package.json'), true);
-  eq(isPreservedPath('src/music/manager.js'), false);
+  eq(isPreservedPath('src/voice/voice.js'), false);
   eq(isPreservedPath('config.json'), false);
-});
-
-test('native engine: every yt-dlp call runs with the bot node as the JS runtime, and a client fallback exists for the YouTube sign-in wall', () => {
-  const { ytDlpArgs } = require('../src/music/nativeAdapter');
-  const args = ytDlpArgs(['-J', '--no-playlist', 'https://www.youtube.com/watch?v=x']);
-  eq(args[0], '--js-runtimes', 'the JS challenge runtime comes first');
-  eq(args[1], `node:${process.execPath}`, 'the runtime is the node already running the bot');
-  eq(args.includes('-J'), true, 'the original arguments survive');
-  const blocked = ytDlpArgs(['-J'], 'youtube:player_client=android');
-  eq(blocked.includes('--extractor-args'), true, 'a fallback player client can be attached');
-  eq(blocked[blocked.indexOf('--extractor-args') + 1], 'youtube:player_client=android');
-  eq(ytDlpArgs(['-J']).includes('--extractor-args'), false, 'the default run uses no override');
 });
 
 run('unit tests');

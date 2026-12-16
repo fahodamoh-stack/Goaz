@@ -11,8 +11,6 @@ class VoiceManager {
     this.watchdog = null;
     this.retryTimer = null;
     this.joining = false;
-    // True while the music system owns the bot's voice slot (see setMusicHold).
-    this.musicHold = false;
     this.cfg = app.config.voice;
   }
 
@@ -111,7 +109,7 @@ class VoiceManager {
   }
 
   scheduleRetry() {
-    if (this.retryTimer || !this.app.settings.voiceChannel || this.musicHold) return;
+    if (this.retryTimer || !this.app.settings.voiceChannel) return;
     this.retryTimer = setTimeout(async () => {
       this.retryTimer = null;
       const target = this.app.settings.voiceChannel;
@@ -123,7 +121,6 @@ class VoiceManager {
   // The bot itself was kicked out of its 24/7 room: come straight back
   // (the watchdog would also get there within 30s — this is just faster).
   handleSelfKicked(channelId) {
-    if (this.musicHold) return; // music owns the voice slot
     const target = this.app.settings.voiceChannel;
     if (!target) return;
     if (channelId && String(channelId) !== String(target)) return;
@@ -131,7 +128,6 @@ class VoiceManager {
   }
 
   async tick() {
-    if (this.musicHold) return true; // music owns the voice slot right now
     const target = this.app.settings.voiceChannel;
     if (!target) return false;
     const guild = this.guild;
@@ -153,13 +149,6 @@ class VoiceManager {
     return true;
   }
 
-  // Music playback owns the bot's single voice slot in the guild, so the
-  // watchdog and the destroy-retry stand down while it is connected (the
-  // music manager releases the hold and ticks us when it disconnects).
-  setMusicHold(on) {
-    this.musicHold = Boolean(on);
-  }
-
   async leave() {
     this.app.store.setPath('settings.voiceChannel', null);
     if (this.retryTimer) {
@@ -174,7 +163,6 @@ class VoiceManager {
   }
 
   stop() {
-    this.musicHold = false;
     if (this.watchdog) clearInterval(this.watchdog);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.watchdog = null;

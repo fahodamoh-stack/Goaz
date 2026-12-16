@@ -20,12 +20,6 @@ async function execute(app, interaction) {
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
-    if (
-      id.startsWith('music:') || id.startsWith('musicmodal:') || id.startsWith('musicselect:') ||
-      id.startsWith('musicset:') || id.startsWith('musicsetmodal:')
-    ) {
-      return await app.music.handleInteraction(interaction);
-    }
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
     if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:')) return await app.tempVoice.handleInteraction(interaction);
     return null;

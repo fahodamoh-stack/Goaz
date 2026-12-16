@@ -14,7 +14,6 @@ const { GamesPanel } = require('./systems/gamesPanel');
 const { TempVoice } = require('./systems/tempVoice');
 const { PicturePanel } = require('./systems/picturePanel');
 const { VoiceManager } = require('./voice/voice');
-const { MusicManager } = require('./music');
 const { Registry } = require('./commands');
 
 async function defaultFetchBuffer(url) {
@@ -27,15 +26,6 @@ async function defaultFetchBuffer(url) {
 function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib }) {
   const app = {
     client, config, store, rootDir, _guildId: null, readyDone: false, timers: [],
-    // Music-worker mode: this process is a spare music bot — audio only, no
-    // commands/panels/levels/welcome/logs (MUSIC-WORKERS.md). Triggered by
-    // GLORY_MUSIC_WORKER=1 OR by the branch config (music.mode === 'worker'),
-    // so a plain Restart after a GitHub update is enough — no .env edit needed.
-    isMusicWorker: process.env.GLORY_MUSIC_WORKER === '1' || (config && config.music && config.music.mode === 'worker'),
-    workerTag: process.env.GLORY_WORKER_TAG || null,
-    // A worker's idle home voice room (it sits there between jobs and returns
-    // there when a temp room empties). Falls back to channels.voice247.
-    workerHomeChannelId: process.env.GLORY_WORKER_HOME_CHANNEL_ID || null,
   };
   Object.defineProperty(app, 'guildId', {
     get() {
@@ -58,9 +48,6 @@ function createApp({ client, config, store, rootDir = path.join(__dirname, '..')
   app.tempVoice = new TempVoice(app);
   app.picturePanel = new PicturePanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
-  // Constructed here (before login) so the Shoukaku connector is listening
-  // when the client becomes ready. Disabled in config => fully inert.
-  app.music = new MusicManager(app);
   app.registry = new Registry();
   return app;
 }

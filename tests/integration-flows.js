@@ -7,7 +7,6 @@ const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
 const interactionCreate = require('../src/events/interactionCreate');
 const ready = require('../src/events/ready');
-const { encodeControl } = require('../src/music/remoteAdapter');
 const { helpPages } = require('../src/commands/general');
 const { definitions } = require('../src/slash');
 const { shutdown } = require('../index');
@@ -1242,8 +1241,9 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   let i = w.interaction('button', { customId: `games:toggle:${gameRole}`, user: w.user.user, member: w.user, channel: w.chat });
   await act(w, i);
   assert(w.user.roles.cache.has(gameRole), 'button grants the game role');
-  eq(i.responses[0].type, 'update', 'panel re-rendered');
-  eq(i.responses[0].components[0].toJSON().components[3].components[0].label, '1', 'count pill bumped to 1');
+  eq(i.responses[0].type, 'deferUpdate', 'acknowledged first (the 3-second window)');
+  eq(i.responses[1].type, 'edit', 'panel re-rendered in place');
+  eq(i.responses[1].components[0].toJSON().components[3].components[0].label, '1', 'count pill bumped to 1');
   assert(i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')), 'ephemeral confirmation');
   // Game roles are independent — a second one does not drop the first.
   const gameRole2 = w.app.gamesPanel.entries[1].roleId;
@@ -1269,10 +1269,10 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   // role still toggles, the user still gets told, and a fresh panel is posted.
   const stale = w.lastSent(w.chat.id).message;
   const j = w.interaction('button', { customId: `color:toggle:${c1}`, user: w.user2.user, member: w.user2, channel: w.chat, message: stale });
-  j.update = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+  j.editReply = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
   await act(w, j);
   assert(w.user2.roles.cache.has(c1), 'stale panel: the role still toggles');
-  assert(j.responses.some((r) => r.type === 'reply' && String(r.content).includes('Added')), 'stale panel: the confirmation still reaches the user');
+  assert(j.responses.some((r) => r.type === 'followUp' && String(r.content).includes('Added')), 'stale panel: the confirmation still reaches the user');
   eq(w.store.getPath('colorsPanel.messageId'), w.lastSent(w.chat.id).message.id, 'stale panel: a fresh panel was reposted and remembered');
 
   // Re-publishing moves the panel and deletes the old one.
@@ -1280,169 +1280,6 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   await cmd(w, w.admin, '.games', { channel: chan2 });
   assert(panel.message.deleted, 'previous games panel removed');
   eq(w.store.getPath('gamesPanel.channelId'), chan2.id);
-  w.cleanup();
-});
-
-test('music split: main owns panels/queue (remote mode), worker node does the audio and reports back', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  music.mode = 'remote';
-  eq(music.nativeEnabled(), true, 'remote mode still searches natively on the main bot');
-  eq(music.nodeConnected(), true, 'remote mode never reports a missing Lavalink node');
-  const { WorkerNode } = require('../src/music/workerNode');
-  const room = w.voiceChannel;
-  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
-  const sent = [];
-  const node = new WorkerNode(w.app, {
-    fake: true,
-    sendStatus: async (obj) => { if (session.adapter) session.adapter.handleStatus(obj); },
-  });
-  // Stand-in for the control channel: main's commands go straight to the node.
-  music._sendControl = async (obj) => { sent.push(obj); await node.handleCommand(obj); };
-  w.app.workerHomeChannelId = room.id;
-  eq(await node.seatHome(w.guild), true, 'worker node seats at home');
-  assert(node.homeAdapter && node.homeAdapter.isConnected(), 'worker idle-connected at home');
-
-  eq(await music.connectSession(session, room.id), true, 'remote connect');
-  const track = { uid: 't1', uri: 'https://example.test/song', title: 'Test Song', author: 'Tester', durationMs: 60000 };
-  session.current = track; // playNext does this before adapter.play in the real flow
-  await session.adapter.play(track);
-  await w.sleep(40);
-  assert(sent.some((o) => o.type === 'play'), 'main sent the play command to the worker');
-  eq(session.current?.title, 'Test Song', 'worker started -> main session is playing');
-  assert(node.homeAdapter === null, 'worker left its home seat to play');
-  session.adapter.handleStatus({ type: 'status', room: room.id, event: 'position', positionMs: 1234 });
-  eq(session.adapter.getPosition(), 1234, 'position reports flow back to the main panel');
-
-  const workerAdapter = node.rooms.get(room.id);
-  assert(workerAdapter, 'worker owns the room adapter');
-  workerAdapter.finishCurrent();
-  await w.sleep(40);
-  assert(!session.adapter.current, 'ended report clears the main side');
-  w.cleanup();
-});
-
-
-test('music workers are optional extras: a claimed or busy room is skipped by other nodes', async () => {
-  const w = await newWorld();
-  w.register();
-  const { WorkerNode } = require('../src/music/workerNode');
-  const reports = [];
-  const mkNode = () => new WorkerNode(w.app, { fake: true, sendStatus: async (obj) => { reports.push(obj); } });
-  const a = mkNode();
-  const b = mkNode();
-  const room = '160000000000000031';
-  const room2 = '160000000000000032';
-
-  await a.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
-  await w.sleep(20);
-  const claim = reports.find((o) => o.event === 'claimed');
-  assert(claim && claim.room === room, 'the first worker announces its claim');
-  // Another worker hears the claim (different bot id in production) and stands down.
-  await b.handleCommand({ ...claim, by: '999999999999999999' });
-  await b.handleCommand({ type: 'play', room, guildId: w.guild.id, track: { uri: 'https://x.test/1', title: 'One' } });
-  assert(!b.rooms.has(room), 'second worker stands down on a claimed room');
-  // The busy worker ignores a brand-new room too (one room at a time per bot).
-  await a.handleCommand({ type: 'play', room: room2, guildId: w.guild.id, track: { uri: 'https://x.test/2', title: 'Two' } });
-  assert(!a.rooms.get(room2)?.current, 'busy worker does not start a second room');
-  // Once the claim is released (left), the room is free again.
-  await b.handleCommand({ type: 'status', room, event: 'left', by: '999999999999999999' });
-  assert(!b.claimedByOthers.has(room), 'left announcement frees the room for others');
-  w.cleanup();
-});
-
-test('one audio node per room: the main bot addresses a single worker and re-hands the job when it stands down', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  music.mode = 'remote';
-  const { WorkerNode } = require('../src/music/workerNode');
-  const W1 = '159999999999999001';
-  const W2 = '159999999999999002';
-  const mk = (id) => {
-    const node = new WorkerNode(w.app, {
-      fake: true,
-      // Status lines travel back through the control channel to the main bot.
-      sendStatus: async (obj) => {
-        await music.handleRemoteStatus({ content: encodeControl(obj), author: { id }, guild: w.guild });
-      },
-    });
-    node._ownId = () => id;
-    return node;
-  };
-  const n1 = mk(W1);
-  const n2 = mk(W2);
-  const nodes = { [W1]: n1, [W2]: n2 };
-  const hello = (id) =>
-    music.handleRemoteStatus({ content: encodeControl({ type: 'status', event: 'hello', by: id }), author: { id }, guild: w.guild });
-  await hello(W1);
-  await hello(W2);
-  eq(music._aliveWorkers.size, 2, 'both nodes announced themselves');
-
-  const sent = [];
-  music._sendControl = async (obj) => {
-    sent.push(obj);
-    const targets = obj.to ? [nodes[obj.to]] : [n1, n2];
-    for (const t of targets) if (t) await t.handleCommand(obj);
-  };
-
-  // W1 is busy playing somewhere else — the scheduler's view is stale.
-  n1.rooms.set('160000000000000099', { current: { title: 'Elsewhere' }, isConnected: () => true });
-  await n1.handleCommand({ type: 'join', room: '160000000000000098', guildId: w.guild.id, to: W2 });
-  assert(!n1.rooms.has('160000000000000098'), 'a line addressed to another node is ignored');
-
-  const room = w.voiceChannel;
-  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
-  await music.connectSession(session, room.id);
-  await w.sleep(40);
-  const join = sent.find((o) => o.type === 'join');
-  assert(join && join.to, 'the join command is addressed to a single node');
-  const inRoom = [n1, n2].filter((n) => n.rooms.has(room.id));
-  eq(inRoom.length, 1, 'exactly one node entered the room');
-  eq(inRoom[0] === n2, true, 'the busy node stood down and the free one took the job');
-  eq(music._roomClaims.get(room.id), W2, 'the scheduler knows who owns the room');
-
-  session.current = { uid: 't1', uri: 'https://example.test/song', title: 'Test Song', author: 'Tester', durationMs: 60000 };
-  await session.adapter.play(session.current);
-  await w.sleep(40);
-  const play = sent.filter((o) => o.type === 'play').pop();
-  assert(play && play.to === W2, 'play goes straight to the node that took the job');
-  assert(n2.rooms.get(room.id)?.current, 'that single node is playing');
-  assert(!n1.rooms.has(room.id), 'the busy node never entered the room');
-  w.cleanup();
-});
-
-test('main bot with music disabled: no music panels and music buttons get the handoff notice; room creation still posts its control panel', async () => {
-  const w = await newWorld();
-  w.register();
-  const { MusicManager } = require('../src/music/manager');
-  w.app.config.music.enabled = false;
-  const m = new MusicManager(w.app);
-  assert(m.envDisabled, 'config music.enabled=false disables music on the main bot');
-  const room = w.voiceChannel;
-  const mem = w.makeMember('100000000000000096', { name: 'Joiner' });
-  mem.voice.channelId = room.id;
-  await m.onVoiceState(
-    { guild: w.guild, member: mem, channelId: null },
-    { guild: w.guild, member: mem, channelId: room.id },
-  );
-  eq(w.sentTo(room.id).length, 0, 'disabled main bot posts no music panel');
-  const i = w.interaction('button', { customId: `music:play:${room.id}`, user: mem.user, member: mem, channel: room });
-  await m.handleInteraction(i);
-  assert(i.responses.some((r) => String(r.content || '').includes('dedicated music bots')), 'old music buttons get the handoff notice');
-
-  // The main bot creates temp rooms AND posts their control panel (all
-  // panels belong to the main bot — its application emojis render).
-  const creator = w.ch('tempVoiceCreator');
-  const roomOwner = w.makeMember('100000000000000095', { name: 'Creator' });
-  await w.app.tempVoice.handleVoiceState(
-    { guild: w.guild, member: roomOwner, channelId: null },
-    { guild: w.guild, member: roomOwner, channelId: creator.id },
-  );
-  const created = (w.created || []).find((ch) => ch.createOpts?.type === 2);
-  assert(created, 'main bot still creates the temp room');
-  assert(w.sentTo(created.id).some((s) => JSON.stringify(s.payload).includes('TempVoice Controls')), 'main bot posts the room control panel');
   w.cleanup();
 });
 
@@ -1802,7 +1639,7 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   w.cleanup();
 });
 
-test('temp voice: creator room + panel + record; owner controls; waiting room; two-panel rule; owner leaving deletes the suite', async () => {
+test('temp voice: creator room + panel + record; owner controls; waiting room; panel sweep; owner leaving deletes the suite', async () => {
   const w = await newWorld();
   w.register();
   const creator = w.ch('tempVoiceCreator');
@@ -1865,15 +1702,10 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; t
   );
   eq(guest.voice.channelId, waitingId, 'an untrusted member is parked in the waiting room');
 
-  // Two panels max per room: control panel + music panel, everything else swept.
+  // The room keeps exactly its control panel; any other bot card is swept.
   const stray = await created.send({ components: [{ type: 1, components: [{ type: 2, label: 'STRAY', style: 1, customId: 'stray' }] }] });
-  const musicPanel = await created.send({ components: [{ type: 1, components: [{ type: 2, label: 'MUSIC', style: 1, customId: 'music:x' }] }] });
-  const realGetPanel = w.app.music.getPanelRecord;
-  w.app.music.getPanelRecord = (id) => (id === created.id ? { panelMessageId: musicPanel.id } : null);
   await w.app.tempVoice.enforceRoomPanels(created);
-  w.app.music.getPanelRecord = realGetPanel;
-  assert(stray.deleted, 'a third component message is swept out of the room');
-  assert(!musicPanel.deleted, 'the music panel survives the sweep (two-panel rule)');
+  assert(stray.deleted, 'a stray component message is swept out of the room');
   assert(!panel.message.deleted, 'the control panel survives the sweep');
 
   // Owner leaves -> the whole suite goes (room + waiting room + record).
@@ -2033,369 +1865,6 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   w.cleanup();
 });
 
-const compJson = (payload) =>
-  JSON.stringify((payload?.components || []).map((c) => (c && typeof c.toJSON === 'function' ? c.toJSON() : c)));
-
-test('glory music (fake player): join posts help+panel once, search modal -> select -> play, controller-only pause, vote skip', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  music.enableFake();
-  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
-  const room = w.voiceChannel;
-  const member = w.makeMember('100000000000000090', { name: 'MusicFan' });
-  member.voice.channelId = room.id;
-
-  await music.onVoiceState(
-    { guild: w.guild, member, channelId: null },
-    { guild: w.guild, member, channelId: room.id },
-  );
-  eq(w.sentTo(w.chat.id).length, 2, 'joining posts exactly the help message and the panel');
-  const panelSent = w.sentTo(w.chat.id).at(-1);
-  assert(panelSent.payload.flags & 32768, 'music panel is a Components V2 card');
-  const panelJson = compJson(panelSent.payload);
-  assert(panelJson.includes('Glory Music'), 'panel carries the Glory header');
-  assert(panelJson.includes('Made by فهد اسد السججون'), 'panel carries the made-by signature');
-  assert(panelJson.includes('Copyright © فهد اسد السججون'), 'panel carries the copyright line');
-  assert(panelJson.includes(`music:play:${room.id}`), 'panel buttons target this voice channel');
-  const rec = music.getPanelRecord(room.id);
-  assert(rec && rec.panelMessageId, 'panel record persisted with its message id');
-
-  // Moving out and back in must not duplicate help/panel.
-  await music.onVoiceState(
-    { guild: w.guild, member, channelId: room.id },
-    { guild: w.guild, member, channelId: null },
-  );
-  member.voice.channelId = room.id;
-  await music.onVoiceState(
-    { guild: w.guild, member, channelId: null },
-    { guild: w.guild, member, channelId: room.id },
-  );
-  eq(w.sentTo(w.chat.id).length, 2, 'rejoining does not repost help or panel');
-
-  const clickBtn = async (customId, who) => {
-    const i = w.interaction('button', { customId, user: who.user, member: who, channel: w.chat });
-    await act(w, i);
-    return i;
-  };
-
-  // PLAY opens the search modal; submitting it returns a results select.
-  let i = await clickBtn(`music:play:${room.id}`, member);
-  eq(i.last().type, 'modal', 'PLAY opens a modal');
-  assert(compJson({ components: [i.last().modal] }).includes(`musicmodal:search:${room.id}`), 'search modal targets the room');
-  const submit = w.interaction('modal', {
-    customId: `musicmodal:search:${room.id}`,
-    user: member.user, member, channel: w.chat, fields: { query: 'الحبس واعر' },
-  });
-  await act(w, submit);
-  const edit = submit.responses.find((r) => r.type === 'edit');
-  assert(edit, 'search results are shown');
-  const editJson = compJson(edit);
-  assert(editJson.includes('musicselect:search:'), 'results use a select menu');
-  assert(editJson.includes('الحبس واعر'), 'results carry the searched song');
-  const token = editJson.match(/musicselect:search:([0-9a-f]+)/)[1];
-
-  const pick = w.interaction('select', {
-    customId: `musicselect:search:${token}`,
-    user: member.user, member, channel: w.chat, values: ['0'],
-  });
-  await act(w, pick);
-  eq(pick.responses[0].type, 'defer', 'song pick is acknowledged immediately (no Discord timeout)');
-  assert(pick.responses[1].content.includes('Loading'), 'pick shows Loading while the track loads');
-  assert(pick.last().content.includes('Now playing'), 'choosing a result starts playback and confirms');
-  const session = music.getSession(w.guild.id);
-  assert(session.current && session.current.title.includes('الحبس واعر'), 'picked song is current');
-  eq(session.current.requestedBy, member.id, 'requester recorded on the track');
-  const panelMsg = w.chat.messageStore.get(rec.panelMessageId);
-  assert(panelMsg && panelMsg.edits && panelMsg.edits.length > 0, 'panel was edited in place, not reposted');
-  assert(compJson(panelMsg.edits.at(-1)).includes('الحبس واعر'), 'panel now shows the playing song');
-  session.loading = true;
-  await music.updatePanel(rec, session);
-  assert(compJson(panelMsg.edits.at(-1)).includes('Loading'), 'panel shows Loading while a track is loading');
-  session.loading = false;
-  await music.updatePanel(rec, session);
-
-  // Pause is controller-only: a random listener is refused, TempVoice owner works.
-  const stranger = w.makeMember('100000000000000091', { name: 'Stranger' });
-  stranger.voice.channelId = room.id;
-  i = await clickBtn(`music:pause:${room.id}`, stranger);
-  assert(i.last().content.includes('cannot control'), 'non-controller pause refused ephemerally');
-  w.app.store.collection('tempVoice').set(room.id, { channelId: room.id, guildId: w.guild.id, ownerId: member.id, trusted: [] });
-  i = await clickBtn(`music:pause:${room.id}`, member);
-  assert(i.last().content.includes('Paused'), 'room owner pauses');
-  eq(session.paused, true, 'session is paused');
-  assert(session._progressTimer, 'panel keeps refreshing while paused');
-  i = await clickBtn(`music:resume:${room.id}`, member);
-  assert(i.last().content.includes('Resumed'), 'room owner resumes');
-
-  // Vote skip: 3 listeners -> 2 votes needed, duplicates refused.
-  music.saveSettings(w.guild.id, { voteSkip: true });
-  const member2 = w.makeMember('100000000000000092', { name: 'Listener2' });
-  member2.voice.channelId = room.id;
-  await music.enqueue(session, [{ title: 'Second Song', author: 'A', uri: 'https://x/2', durationMs: 60000, sourceName: 'youtube', identifier: 'x2', encoded: 'fake-track-2' }], { id: member.id, name: 'MusicFan' });
-  eq(session.queue.length, 1, 'second song queued');
-  i = await clickBtn(`music:skip:${room.id}`, stranger);
-  assert(i.last().content.includes('Vote registered'), `first vote registered (${i.last().content})`);
-  eq(session.current.title.includes('الحبس'), true, 'still on the first song after one vote');
-  i = await clickBtn(`music:skip:${room.id}`, stranger);
-  assert(i.last().content.includes('already voted'), 'duplicate vote refused');
-  i = await clickBtn(`music:skip:${room.id}`, member2);
-  assert(i.last().content.includes('Skipped'), 'second listener completes the vote');
-  eq(session.current.title, 'Second Song', 'skip advanced to the next song');
-  w.cleanup();
-});
-
-test('glory music (fake player): favorites toggle, queue pagination, filters, admin settings, stop', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  music.enableFake();
-  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
-  const room = w.voiceChannel;
-  const owner = w.makeMember('100000000000000093', { name: 'RoomBoss' });
-  owner.voice.channelId = room.id;
-  await music.onVoiceState(
-    { guild: w.guild, member: owner, channelId: null },
-    { guild: w.guild, member: owner, channelId: room.id },
-  );
-  const session = music.getSession(w.guild.id);
-  assert(session, 'session created on join');
-  const tracks = Array.from({ length: 12 }, (_, k) => ({
-    title: `Track ${k + 1}`, author: 'DJ', uri: `https://x/${k + 1}`, durationMs: 60000,
-    sourceName: 'youtube', identifier: `t${k + 1}`, encoded: `fake-track-${k + 1}`,
-  }));
-  await music.enqueue(session, tracks, { id: owner.id, name: 'RoomBoss' });
-  eq(session.current.title, 'Track 1', 'first track playing');
-  eq(session.queue.length, 11, 'eleven songs waiting');
-
-  const clickBtn = async (customId, who) => {
-    const i = w.interaction('button', { customId, user: who.user, member: who, channel: w.chat });
-    await act(w, i);
-    return i;
-  };
-
-  let i = await clickBtn(`music:queue:${room.id}`, owner);
-  let queueJson = compJson(i.last());
-  assert(queueJson.includes('Track 2') && queueJson.includes('Page 1/2'), 'queue page 1 lists upcoming songs');
-  i = await clickBtn(`music:queue:${room.id}:2`, owner);
-  eq(i.last().type, 'update', 'pagination updates the ephemeral queue message');
-  queueJson = compJson(i.last());
-  assert(queueJson.includes('Track 12') && queueJson.includes('Page 2/2'), 'queue page 2 shows the last song');
-
-  i = await clickBtn(`music:fav:${room.id}`, owner);
-  assert(i.last().content.includes('favorites'), 'favorite confirmed');
-  eq(music.isFavorite(owner.id, session.current), true, 'current song saved to favorites');
-  i = await clickBtn(`music:fav:${room.id}`, owner);
-  eq(music.isFavorite(owner.id, session.current), false, 'favorite toggles off');
-
-  const admin = w.admin;
-  admin.voice.channelId = room.id;
-  i = await clickBtn(`music:filters:${room.id}`, owner);
-  assert(i.last().content.includes('cannot control'), 'filters are controller-only');
-  i = await clickBtn(`music:filters:${room.id}`, admin);
-  assert(compJson(i.last()).includes(`musicselect:filter:${room.id}`), 'admin gets the filter select');
-  const filterPick = w.interaction('select', {
-    customId: `musicselect:filter:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['bassboost'],
-  });
-  await act(w, filterPick);
-  assert(filterPick.last().content.includes('Bass Boost'), 'filter applied and confirmed');
-  eq(session.filter, 'bassboost', 'session filter stored');
-  assert(session.adapter && Array.isArray(session.adapter.filters?.equalizer), 'equalizer bands sent to the player');
-
-  i = await clickBtn(`music:settings:${room.id}`, owner);
-  assert(i.last().content.includes('Only admins'), 'settings panel is admin-only');
-  i = await clickBtn(`music:settings:${room.id}`, admin);
-  const settingsJson = compJson(i.last());
-  assert(settingsJson.includes(`musicset:djrole:${room.id}`), 'settings panel has the DJ role picker');
-  assert(settingsJson.includes('Music Settings'), 'settings panel titled');
-
-  const djPick = w.interaction('select', {
-    customId: `musicset:djrole:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['1561045275643215992'],
-  });
-  await act(w, djPick);
-  eq(music.getSettings(w.guild.id).djRoleId, '1561045275643215992', 'DJ role saved');
-  const votePick = w.interaction('select', {
-    customId: `musicset:toggle:${room.id}`, user: admin.user, member: admin, channel: w.chat, values: ['toggle:voteSkip'],
-  });
-  await act(w, votePick);
-  eq(music.getSettings(w.guild.id).voteSkip, true, 'vote skip toggled on');
-
-  i = await clickBtn(`musicset:volume:${room.id}`, admin);
-  eq(i.last().type, 'modal', 'default volume opens a modal');
-  const volSubmit = w.interaction('modal', {
-    customId: `musicsetmodal:defaultVolume:${room.id}`,
-    user: admin.user, member: admin, channel: w.chat, fields: { volume: '55' },
-  });
-  await act(w, volSubmit);
-  eq(music.getSettings(w.guild.id).defaultVolume, 55, 'default volume saved');
-
-  i = await clickBtn(`music:stop:${room.id}`, admin);
-  assert(i.last().content.includes('Stopped'), 'stop confirmed');
-  eq(session.current, null, 'stop clears the current track');
-  eq(session.queue.length, 0, 'stop clears the queue');
-  eq(session.connected, false, 'stop disconnects when not in 24/7 mode');
-
-  // A failed load shows INSIDE the panel (edited in place) — no new chat
-  // messages are posted for playback events.
-  session.lastFailed = { title: 'Broken Song', at: Date.now() };
-  const rec2 = music.getPanelRecord(room.id);
-  await music.updatePanel(rec2, session);
-  const panelMsg2 = w.chat.messageStore.get(rec2.panelMessageId);
-  assert(compJson(panelMsg2.edits.at(-1)).includes("Couldn't load"), 'failed track is shown inside the panel itself');
-  eq(
-    w.sentTo(w.chat.id).filter((s) => s.payload.content && String(s.payload.content).includes("Couldn't play")).length,
-    0,
-    'no extra failure messages are posted to the chat',
-  );
-  w.cleanup();
-});
-
-test('music: last listener leaves the room -> bot returns to the voice247 seat after the grace', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  music.enableFake();
-  music.homeReturnMs = 10; // test-friendly grace (product value: 10s)
-  w.app.voice.seedDefault();
-  // The owner wants the return even when24/7 mode is on and auto-disconnect is off.
-  music.saveSettings(w.guild.id, { textChannelId: w.chat.id, mode247: true, autoDisconnect: false });
-  const room = w.makeChannel('160000000000000011', { name: 'music-room', voice: true });
-  const listener = w.makeMember('100000000000000097', { name: 'Listener' });
-  listener.voice.channelId = room.id;
-
-  const session = music.getOrCreateSession(w.guild.id, room.id, w.chat.id);
-  await music.connectSession(session);
-  assert(session.connected, 'session connected in the music room');
-
-  // The last listener leaves: after the grace the bot must go back home.
-  listener.voice.channelId = null;
-  await music.onVoiceState(
-    { guild: w.guild, member: listener, channelId: room.id },
-    { guild: w.guild, member: listener, channelId: null },
-  );
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert(!session.connected, 'the emptied room is left after the grace period');
-  eq((w.voiceLib.joinCalls || []).at(-1)?.channelId, w.config.channels.voice247, 'the bot is back in the voice247 seat');
-
-  // A listener coming back inside the window cancels the move.
-  await music.connectSession(session);
-  assert(session.connected, 'reconnected for the returning listener');
-  listener.voice.channelId = null;
-  await music.onVoiceState(
-    { guild: w.guild, member: listener, channelId: room.id },
-    { guild: w.guild, member: listener, channelId: null },
-  );
-  listener.voice.channelId = room.id;
-  await music.onVoiceState(
-    { guild: w.guild, member: listener, channelId: null },
-    { guild: w.guild, member: listener, channelId: room.id },
-  );
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert(session.connected, 'a listener back inside the grace window keeps the bot in the room');
-  w.cleanup();
-});
-
-test('glory music: panels post while Lavalink is disabled, PLAY opens search natively (remote mode), and no music slash commands exist', async () => {
-  const w = await newWorld();
-  w.register();
-  const music = w.app.music;
-  eq(music.fake, false, 'fake player off by default');
-  eq(music.configured, false, 'lavalink disabled in the test world');
-  assert(!definitions().some((d) => /music|play|song|skip/i.test(d.name)), 'no music slash commands are registered');
-  music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
-  const room = w.voiceChannel;
-  const member = w.makeMember('100000000000000094', { name: 'Hopeful' });
-  member.voice.channelId = room.id;
-  await music.onVoiceState(
-    { guild: w.guild, member, channelId: null },
-    { guild: w.guild, member, channelId: room.id },
-  );
-  eq(w.sentTo(w.chat.id).length, 2, 'help and panel still post without a backend');
-  assert(compJson(w.lastSent(w.chat.id).payload).includes('Idle'), 'panel shows the idle state');
-  const i = w.interaction('button', { customId: `music:play:${room.id}`, user: member.user, member, channel: w.chat });
-  await act(w, i);
-  eq(i.last().type, 'modal', 'PLAY opens the search modal without any Lavalink node (native/remote)');
-  w.cleanup();
-});
-
-test('music worker mode: commands ignored, no chat replies, no panels (audio node only)', async () => {
-  process.env.GLORY_MUSIC_WORKER = '1';
-  try {
-    const w = await newWorld();
-    w.register();
-    eq(w.app.isMusicWorker, true, 'worker flag detected');
-    w.app.music.enableFake();
-    eq(w.app.music.mode, 'worker', 'worker mode is the dumb audio node');
-    await cmd(w, w.admin, '.help');
-    eq(w.sentTo(w.chat.id).length, 0, 'workers never answer chat commands');
-    await ready.execute(w.app);
-    eq((w.voiceLib.joinCalls || []).length, 0, 'worker never joins the 24/7 voice seat');
-    w.app.music.saveSettings(w.guild.id, { textChannelId: w.chat.id });
-    const member = w.makeMember('100000000000000095', { name: 'WorkerFan' });
-    const room = w.voiceChannel;
-    member.voice.channelId = room.id;
-    await w.app.music.onVoiceState(
-      { guild: w.guild, member, channelId: null },
-      { guild: w.guild, member, channelId: room.id },
-    );
-    eq(w.sentTo(w.chat.id).length, 0, 'workers post no panels (all panels belong to the main bot)');
-    // Nor do workers welcome or log joins — audio only.
-    const joiner = w.makeMember('100000000000000094', { name: 'JoinerGuy' });
-    const beforeWelcome = w.sentTo(w.config.channels.firstWelcome).length;
-    const beforeLogs = w.sentTo(w.config.channels.memberLogs).length;
-    w.client.emit('guildMemberAdd', joiner);
-    await w.sleep(60);
-    eq(w.sentTo(w.config.channels.firstWelcome).length, beforeWelcome, 'workers never send welcome cards');
-    eq(w.sentTo(w.config.channels.memberLogs).length, beforeLogs, 'workers never post join logs');
-    w.cleanup();
-  } finally {
-    delete process.env.GLORY_MUSIC_WORKER;
-  }
-});
-
-test('worker control listener: a REST pass over the control channel hears the main bot without the Message Content Intent', async () => {
-  process.env.GLORY_MUSIC_WORKER = '1';
-  try {
-    const w = await newWorld();
-    w.register();
-    const music = w.app.music;
-    music.enableFake(); // the join runs on the fake adapter, never a real voice connection
-    const ctrlId = music.controlChannelId();
-    assert(ctrlId, 'the control channel is configured');
-    const ctrl = w.makeChannel(ctrlId, { name: 'music-control' });
-    const mainId = String(w.config.music.mainBotId);
-    const room = w.voiceChannel;
-    const claims = () => w.sentTo(ctrlId).filter((s) => String(s.payload.content || '').includes('"event":"claimed"'));
-
-    // This line is only visible through a REST read: with the Message Content
-    // Intent off, Discord delivers MESSAGE_CREATE with an empty content field.
-    w.makeMessage({
-      channel: ctrl,
-      author: { id: mainId, bot: true, tag: 'Glory#0001' },
-      content: encodeControl({ type: 'join', room: room.id, guildId: w.guild.id }),
-    });
-    // Plain chatter from the main bot is not a command.
-    w.makeMessage({ channel: ctrl, author: { id: mainId, bot: true }, content: 'just talking' });
-
-    eq(await music._controlPollTick(), true, 'the poll tick hears the main bot over REST');
-    eq(claims().length, 1, 'the room was claimed exactly once');
-    eq(await music._controlPollTick(), false, 'a second pass replays nothing (dedup by message id)');
-    eq(claims().length, 1, 'still exactly one claim after the replayed pass');
-
-    // A forged line from anyone else is never a command.
-    w.makeMessage({
-      channel: ctrl,
-      author: { id: w.admin.id, bot: false },
-      content: encodeControl({ type: 'join', room: w.makeChannel('1582149663815901185', { name: 'other-room' }).id, guildId: w.guild.id }),
-    });
-    eq(await music._controlPollTick(), false, 'a line from another bot/user is ignored');
-    eq(claims().length, 1, 'the impostor line never claimed anything');
-    w.cleanup();
-  } finally {
-    delete process.env.GLORY_MUSIC_WORKER;
-  }
-});
-
 test('/rec saves a roles+channels snapshot to the DB; restore is log-manager only', async () => {
   const w = await newWorld();
   const slash = async (name, member, options) => {
@@ -2431,17 +1900,6 @@ test('expired interactions on deleted messages are ignored quietly', async () =>
   w.cleanup();
 });
 
-test('workers mode startup: panels and slash still set up, but the main bot never takes the 24/7 voice seat', async () => {
-  const w = await newWorld();
-  w.register();
-  eq(w.config.music.mode, 'workers', 'the repo config runs the main bot in workers mode');
-  assert(await ready.execute(w.app));
-  eq(w.voiceLib.joinCalls.length, 0, 'the main bot stays out of voice — audio nodes own the rooms');
-  assert(w.slashDefs.length > 0, 'slash commands still register');
-  assert(w.sent.some((s) => s.channelId === w.config.channels.tempVoicePanel), 'panels still post');
-  w.cleanup();
-});
-
 test('event logs: registered events route to their channels', async () => {
   const w = await newWorld();
   w.register();
@@ -2460,9 +1918,6 @@ test('event logs: registered events route to their channels', async () => {
 
 test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown flushes data', async () => {
   const w = await newWorld();
-  // This world stands for a standalone main bot: in workers mode the startup
-  // seat is skipped on purpose (covered by the dedicated test below).
-  w.config.music.mode = 'local';
   eq(w.register() > 5, true);
   eq(w.register(), 0, 'second registration is a no-op');
   eq(w.client.listenerCount('messageCreate'), 1);
@@ -2513,23 +1968,6 @@ test('/rst (text + slash) wipes coins and levels for every member', async () => 
   eq(w.app.coins.balance(g, w.user2.id), 0, 'every member coins wiped');
   const after = w.app.levels.user(g, w.user.id);
   eq([after.level, after.messages, after.rewardsGiven.length], [0, 0, 0], 'levels wiped');
-  w.cleanup();
-});
-
-test('worker kicked out of voice rejoins its home seat (and playing room)', async () => {
-  const w = await newWorld();
-  w.register();
-  const { WorkerNode } = require('../src/music/workerNode');
-  const room = w.voiceChannel;
-  const node = new WorkerNode(w.app, { fake: true, sendStatus: async () => {} });
-  node._ownId = () => '159999999999999777';
-  w.app.workerHomeChannelId = room.id;
-  eq(await node.seatHome(w.guild), true, 'worker seated at home');
-  const firstHome = node.homeAdapter;
-  // Gateway now says the bot is out (someone kicked it).
-  w.guild.voiceStates.cache.set('159999999999999777', { id: '159999999999999777', channelId: null });
-  eq(await node.seatHome(w.guild), true, 'seatHome retakes the seat after a kick');
-  assert(node.homeAdapter && node.homeAdapter !== firstHome, 'a fresh home adapter was seated');
   w.cleanup();
 });
 

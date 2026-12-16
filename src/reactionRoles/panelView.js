@@ -183,20 +183,9 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
       ? `Removed <@&${roleId}>.`
       : `Added <@&${roleId}>.`;
   const confirm = { content: text, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
-  try {
-    const payload = await build(app, guild, { entries, prefix, title });
-    delete payload.flags; // the panel message is already V2; updates must not set flags
-    await interaction.update(payload);
-    // Happy path (unchanged): the panel re-rendered in place, confirm alongside.
-    await interaction.followUp(confirm).catch(() => {});
-  } catch (err) {
-    // The panel message is gone (Unknown Message 10008) — the update never
-    // reached Discord, so the interaction is still unacknowledged: confirm
-    // first (reply, not followUp), then repost a fresh panel and remember it.
-    warn('panelView', `could not refresh the ${prefix} panel after a toggle`, err);
-    await interaction.reply(confirm).catch(() => {});
+  const channel = interaction.channel || interaction.message?.channel;
+  const repost = async () => {
     try {
-      const channel = interaction.channel || interaction.message?.channel;
       if (channel && typeof channel.send === 'function') {
         const sent = await channel.send(await build(app, guild, { entries, prefix, title }));
         persistRepostedPanel(app, prefix, sent, channel.id);
@@ -204,6 +193,38 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
     } catch (repostErr) {
       warn('panelView', `could not repost the ${prefix} panel after a toggle`, repostErr);
     }
+  };
+  // Acknowledge inside Discord's 3-second window BEFORE the panel rebuild:
+  // the rebuild does REST work (role member counts) and answering late is
+  // what used to surface as "Unknown interaction (10062)" — and the old
+  // catch-all then posted a brand-new panel next to the still-existing one.
+  // deferUpdate + editReply refreshes the panel in place instead.
+  try {
+    if (typeof interaction.deferUpdate === 'function') await interaction.deferUpdate();
+  } catch (err) {
+    warn('panelView', `could not acknowledge the ${prefix} panel toggle`, err);
+    if (err && Number(err.code) === 10008) {
+      // The panel message is gone, but the unused token still answers:
+      // confirm first, then put a fresh panel in its place.
+      await interaction.reply(confirm).catch(() => {});
+      await repost();
+    }
+    // 10062 (expired token): nothing can be answered and the panel message
+    // itself is untouched — never repost here, that is what duplicated panels.
+    return true;
+  }
+  try {
+    const payload = await build(app, guild, { entries, prefix, title });
+    delete payload.flags; // the panel message is already V2; updates must not set flags
+    await interaction.editReply(payload);
+    // Happy path (unchanged): the panel re-rendered in place, confirm alongside.
+    await interaction.followUp(confirm).catch(() => {});
+  } catch (err) {
+    // Only a vanished panel message (Unknown Message 10008) may repost —
+    // any other failure leaves the existing panel alone so no duplicates.
+    warn('panelView', `could not refresh the ${prefix} panel after a toggle`, err);
+    await interaction.followUp(confirm).catch(() => {});
+    if (err && Number(err.code) === 10008) await repost();
   }
   return true;
 }

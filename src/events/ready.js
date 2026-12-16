@@ -46,19 +46,6 @@ async function execute(app) {
       warn('ready', `${label} failed`, err);
     }
   };
-  // Music-worker mode: skip every other system (no command panels, no
-  // slash registration, no 24/7 voice seat) — Lavalink + music only, so
-  // many worker bots can each own one voice room at a time.
-  if (app.isMusicWorker) {
-    await step('music setup', async () => {
-      await app.music.init();
-      if (guild) await app.music.refreshStoredPanels(guild);
-    });
-    // Sit idle in the worker's own home room between jobs.
-    if (guild) await step('worker home seat', () => app.music.seatHome(guild));
-    console.log(`[ready] music worker ${app.workerTag || ''} online as ${client.user.tag}`);
-    return true;
-  }
   // Role-image settings live in the DB collection and load automatically;
   // first run seeds it from config.json (guarded, never re-seeds duplicates).
   await step('role images database load', () => {
@@ -100,13 +87,7 @@ async function execute(app) {
     // so a restart never overwrites the last known-good structure).
     await step('temp voice timers', () => app.tempVoice.restoreTimers());
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
-    // Music: autostart the local Lavalink when needed and refresh any
-    // stored music panels to the current format. Never blocks voice join.
     await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
-    await step('music setup', async () => {
-      await app.music.init();
-      await app.music.refreshStoredPanels(guild);
-    });
     await step('backup snapshot', () => {
       if (!backup.getSnapshot(app, guild.id)) {
         backup.takeSnapshot(app, guild);
@@ -119,23 +100,16 @@ async function execute(app) {
   }
   restoreTempBans(app);
 
-  // Workers mode: the main bot plays nothing itself (the audio nodes do), so
-  // it never takes the 24/7 seat — a second bot parked in a music room is
-  // exactly what nobody wants. A manual .voicejoin still works.
-  if (config.music && config.music.mode === 'workers') {
-    console.log('[voice] workers mode: the main bot stays out of voice (audio nodes own the rooms)');
-  } else {
-    app.voice.seedDefault();
-    const target = app.settings.voiceChannel;
-    console.log(`[voice] startup target=${target || 'none'}`);
-    if (target) {
-      await step('voice join', async () => {
-        const joined = await app.voice.join(target);
-        console.log(`[voice] startup join result=${joined}`);
-      });
-    }
-    app.voice.startWatchdog();
+  app.voice.seedDefault();
+  const target = app.settings.voiceChannel;
+  console.log(`[voice] startup target=${target || 'none'}`);
+  if (target) {
+    await step('voice join', async () => {
+      const joined = await app.voice.join(target);
+      console.log(`[voice] startup join result=${joined}`);
+    });
   }
+  app.voice.startWatchdog();
 
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);
   if (typeof flusher.unref === 'function') flusher.unref();

@@ -325,19 +325,14 @@ class TempVoice {
     return panel;
   }
 
-  // Every temp room keeps exactly two cards in its chat — the TempVoice
-  // control panel and the music panel. Any other bot card (a stray help
-  // message, a duplicate panel) is swept away.
+  // Every temp room keeps exactly its TempVoice control panel in its chat.
+  // Any other bot card (a stray help message, a duplicate panel) is swept away.
   async enforceRoomPanels(channel) {
     try {
       if (!channel || typeof channel.messages?.fetch !== 'function') return;
       const keep = new Set();
       const rec = this.getRecord(channel.id);
       if (rec?.panelMessageId) keep.add(String(rec.panelMessageId));
-      const musicRec = this.app.music && typeof this.app.music.getPanelRecord === 'function'
-        ? this.app.music.getPanelRecord(channel.id)
-        : null;
-      if (musicRec?.panelMessageId) keep.add(String(musicRec.panelMessageId));
       const me = this.app.client.user?.id;
       const msgs = await channel.messages.fetch({ limit: 50 });
       for (const msg of msgs.values()) {
@@ -626,15 +621,6 @@ class TempVoice {
     if (!guild || !channelId || !userId) return ephem(interaction, 'This panel is no longer available.');
 
     let rec = this.getRecord(channelId);
-    if (!rec && this.app.isMusicWorker) {
-      // Workers operate rooms the main bot created: rebuild a local record
-      // from the VV-category channel (owner from its permission overwrites).
-      const ch = await this.fetchChannel(guild, channelId);
-      if (ch && String(ch.parentId || '') === VOICE_CATEGORY_ID) {
-        rec = this.synthesizeRecord(ch);
-        if (rec) this.saveRecord(rec);
-      }
-    }
     if (!rec || rec.guildId !== guild.id) {
       // Lobby panels no longer carry control buttons, so this only happens
       // for a stale/old message: point the clicker at CREATE VOICE.
