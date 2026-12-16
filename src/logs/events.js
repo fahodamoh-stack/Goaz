@@ -13,7 +13,7 @@ const ROUTES = {
   messageDelete: 'deletedMessages',
   messageUpdate: 'editedMessages',
   guildMemberAdd: 'memberLogs',
-  guildMemberRemove: 'memberLogs',
+  guildMemberRemove: 'leaveLog',
   guildMemberUpdate: 'moderationLogs',
   roleCreate: 'roleLogs',
   roleDelete: 'roleLogs',
@@ -214,9 +214,26 @@ const handlers = {
   async guildUpdate(app, oldGuild, newGuild) {
     scheduleSnapshot(app, newGuild);
     const changes = [];
+    const files = [];
     if (oldGuild.name !== newGuild.name) changes.push({ name: 'Name', value: `${oldGuild.name} → ${newGuild.name}`, inline: false });
+    if (oldGuild.icon !== newGuild.icon) {
+      changes.push({ name: 'Icon', value: oldGuild.icon ? 'Server icon changed (old icon attached).' : 'Server icon set/changed.', inline: false });
+      try {
+        const oldIconUrl = typeof oldGuild.iconURL === 'function' ? oldGuild.iconURL({ extension: 'png', size: 1024, forceStatic: false }) : null;
+        if (oldIconUrl) {
+          const res = await fetch(oldIconUrl);
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            const ext = (oldIconUrl.includes('.gif') ? 'gif' : (oldIconUrl.includes('.webp') ? 'webp' : 'png'));
+            files.push({ attachment: buf, name: `old-server-icon.${ext}` });
+          }
+        }
+      } catch (_) { /* old icon is best-effort */ }
+    }
     if (!changes.length) return null;
-    return sendLog(app, ROUTES.guildUpdate, { embeds: [logEmbed('Server Updated', [...changes, { name: 'Time', value: `<t:${unix()}:F>` }])] });
+    const payload = { embeds: [logEmbed('Server Updated', [...changes, { name: 'Time', value: `<t:${unix()}:F>` }])] };
+    if (files.length) payload.files = files;
+    return sendLog(app, ROUTES.guildUpdate, payload);
   },
 
   // Voice join/leave/move (mute/deafen-only changes are ignored).

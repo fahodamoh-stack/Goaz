@@ -1,6 +1,6 @@
 'use strict';
 
-const LOG_KEYS = ['logs', 'moderationLogs', 'deletedMessages', 'editedMessages', 'serverLogs', 'ticketLogs'];
+const LOG_KEYS = ['logs', 'moderationLogs', 'deletedMessages', 'editedMessages', 'serverLogs', 'ticketLogs', 'memberLogs', 'roleLogs', 'channelLogs', 'voiceLogs', 'protectionLogs', 'bulkDeleteLogs', 'leaveLog'];
 const WELCOME_KEYS = ['firstWelcome', 'gifWelcome'];
 
 // Resolves effective settings: DB overrides (settings.*) win over config.json defaults.

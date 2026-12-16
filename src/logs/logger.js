@@ -15,6 +15,8 @@ const ROUTE_KEYS = [
   'channelLogs',
   'voiceLogs',
   'protectionLogs',
+  'bulkDeleteLogs',
+  'leaveLog',
 ];
 
 // Every log goes to exactly one configured channel (DB override -> config.json).

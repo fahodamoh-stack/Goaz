@@ -1,9 +1,11 @@
 'use strict';
 
+const { AttachmentBuilder } = require('discord.js');
 const { quick } = require('../utils/reply');
 const { botHasPerms } = require('../utils/permissions');
 const { fail, finish } = require('./helpers');
 const { NO_PERMISSION } = require('./constants');
+const { sendLog, logEmbed } = require('../logs/logger');
 
 const cat = 'Channels';
 
@@ -51,19 +53,57 @@ const clear = {
   botPerms: ['ManageMessages'],
   cooldown: 'moderation',
   async run(ctx) {
-    const { message, args } = ctx;
+    const { message, args, app } = ctx;
     const n = Number(args[0]);
     if (!Number.isInteger(n) || n < 1 || n > 100) return quick(message, 'Give a number between 1 and 100.');
     let deleted;
+    let msgs;
     try {
       // `before` keeps the command message out of the count — it is removed
       // explicitly after the confirmation goes out (see below).
-      const msgs = await message.channel.messages.fetch({ limit: n, before: message.id });
+      msgs = await message.channel.messages.fetch({ limit: n, before: message.id });
       deleted = await message.channel.bulkDelete(msgs, true);
     } catch (err) {
       return fail(message, err, 'Clear');
     }
     const count = deleted?.size ?? 0;
+
+    // Bulk-delete transcript (text file) so moderators can see what was cleared.
+    try {
+      const lines = [...(deleted?.values?.() || msgs?.values?.() || [])]
+        .sort((a, b) => (a.createdTimestamp || 0) - (b.createdTimestamp || 0))
+        .map((m) => {
+          const time = m.createdAt ? m.createdAt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'unknown time';
+          const author = m.author ? `${m.author.tag || m.author.username || m.author.id} (${m.author.id})` : 'Unknown';
+          const content = (m.content || '').replace(/\s+/g, ' ').trim() || '[no text content]';
+          const extra = [];
+          if (m.attachments?.size) extra.push(`attachments: ${[...m.attachments.values()].map((a) => a.url || a.name).join(', ')}`);
+          if (m.embeds?.length) extra.push(`embeds: ${m.embeds.length}`);
+          const suffix = extra.length ? ` (${extra.join(' | ')})` : '';
+          return `[${time}] ${author}: ${content}${suffix}`;
+        });
+      if (lines.length) {
+        const header = [
+          `Bulk delete (مسح)`,
+          `Channel: #${message.channel?.name || message.channelId} (${message.channelId})`,
+          `Moderator: ${message.author?.tag || message.author?.id} (${message.author?.id})`,
+          `Time: ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC`,
+          `Messages: ${lines.length}`,
+          '',
+        ].join('\n');
+        const file = new AttachmentBuilder(Buffer.from(header + lines.join('\n'), 'utf8'), { name: `bulk-delete-${message.channelId}-${Date.now()}.txt` });
+        const embed = logEmbed('Bulk Messages Deleted', [
+          { name: 'Moderator', value: `<@${message.author.id}> (${message.author.id})` },
+          { name: 'Channel', value: `<#${message.channelId}>` },
+          { name: 'Count', value: String(lines.length) },
+          { name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
+        ], 0xed4245, message.guild);
+        await sendLog(app, 'bulkDeleteLogs', { embeds: [embed], files: [file] });
+      }
+    } catch (_) {
+      // transcript is best-effort; the delete itself already succeeded
+    }
+
     await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared`, quickReply: true });
     // مسح cleans up after itself: the command message goes too, so a cleared
     // channel is left with nothing but the 5-second confirmation.

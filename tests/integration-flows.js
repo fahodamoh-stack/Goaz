@@ -1948,9 +1948,10 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('roleCreate', w.guild.roles.cache.get(w.config.roles.admin));
   w.client.emit('channelCreate', w.chat);
   w.client.emit('guildBanAdd', { user: w.user.user, reason: 'x' });
+  w.client.emit('guildMemberAdd', w.user);
   w.client.emit('guildMemberRemove', w.user);
   await w.sleep(50);
-  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'memberLogs']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'memberLogs', 'leaveLog']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
   eq(w.sentTo(w.config.channels.editedMessages).length, 2, 'edited + deleted share a room');
   w.cleanup();
 });

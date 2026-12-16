@@ -75,13 +75,16 @@ async function handleThreadCreate(app, thread) {
       raisedTo10 = finalLevel >= 10;
     }
 
-    let emoji = await resolveEmojiText(app.client, app.config.emojis.forumPostThanks, thread.guild);
-    if (!emoji) emoji = await resolveEmojiText(app.client, app.config.emojis.sparkleHearts, thread.guild);
+    let emoji = await resolveEmojiText(app.client, '1570818868098637945', thread.guild);
+    if (!emoji) emoji = '<:e:1570818868098637945>';
     const coinsEmoji = await resolveEmojiText(app.client, app.config.emojis.coins, thread.guild);
     const statusEmoji = await resolveEmojiText(app.client, app.config.emojis.statusIcon, thread.guild);
     const tier = app.levels.math.statusTier(finalLevel);
+    const thanked = (app.store.data && app.store.data.forumThanked) || {};
+    const postCount = Object.keys(thanked).filter((k) => thanked[k]).length + 1;
 
-    const lines = [`شكراً على البوست يا ملك${emoji ? ` ${emoji}` : ''} <@${ownerId}>`];
+    const lines = [`شكرا علي البوستت يحبي <@${ownerId}>${emoji ? ` ${emoji}` : ''}`];
+    lines.push(`بسببك بقينا ${postCount} بوست`);
     if (roleState === 'granted' || roleState === 'already') {
       lines.push(`اتفضل <@&${boosterRoleId}>`);
       lines.push('بقيت تلفل أسرع! الـ XP بتاعك بقى ×2');

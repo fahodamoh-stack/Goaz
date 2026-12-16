@@ -635,7 +635,9 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
   eq(await handleThreadCreate(w.app, thread), true);
   assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted to the poster');
   const desc = sent[0].embeds[0].data.description;
-  assert(desc.startsWith('شكراً على البوست يا ملك'), 'thanks line first');
+  assert(desc.startsWith('شكرا علي البوستت يحبي'), 'thanks line first');
+  assert(desc.includes(`<@${w.user2.id}>`), 'mentions the poster');
+  assert(desc.includes('بسببك بقينا 1 بوست'), 'post count shown');
   assert(desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented with a mention');
   assert(desc.includes('بقيت تلفل أسرع'), 'x2 XP explained');
   const fields = sent[0].embeds[0].data.fields;
@@ -882,8 +884,9 @@ test('forum thanks embed for threads under the forum channel only', async () => 
   const thread = { parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, send: async (p) => sent.push(p) };
   eq(await handleThreadCreate(w.app, thread), true);
   eq(sent[0].embeds[0].data.color, 0xffc817, 'embed border uses the Yellow tier color at level 10');
-  assert(sent[0].embeds[0].data.description.startsWith('شكراً على البوست يا ملك <:'));
+  assert(sent[0].embeds[0].data.description.startsWith('شكرا علي البوستت يحبي'));
   assert(sent[0].embeds[0].data.description.includes(`<@${w.user.id}>`));
+  assert(sent[0].embeds[0].data.description.includes('بسببك بقينا 1 بوست'));
   assert(sent[0].content.includes(w.user.id));
   eq(await handleThreadCreate(w.app, { ...thread, parentId: '1' }), false);
   w.cleanup();
