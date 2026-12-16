@@ -2,14 +2,43 @@
 
 const path = require('path');
 const fs = require('fs');
-const Database = require('better-sqlite3');
+
+function openDatabase(dbPath) {
+  // Prefer Node's built-in sqlite (Node 22.5+) to avoid native builds on hosts.
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(dbPath);
+    // match better-sqlite3 convenience shape
+    if (typeof db.pragma !== 'function') {
+      db.pragma = (s) => { try { return db.prepare(`PRAGMA ${s}`).all(); } catch { return db.exec(`PRAGMA ${s}`); } };
+    }
+    if (typeof db.transaction !== 'function') {
+      db.transaction = (fn) => (...args) => {
+        db.exec('BEGIN');
+        try {
+          const res = fn(...args);
+          db.exec('COMMIT');
+          return res;
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch (_) {}
+          throw err;
+        }
+      };
+    }
+    return db;
+  } catch (_) {
+    // Fallback to better-sqlite3 if available
+    const Database = require('better-sqlite3');
+    return new Database(dbPath);
+  }
+}
 
 // Store inside the main Glory bot data folder so it is preserved by start.js updates.
 const dataDir = path.join(__dirname, '..', '..', '..', 'data');
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 const dbPath = path.join(dataDir, '777.db');
 
-const db = new Database(dbPath);
+const db = openDatabase(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
