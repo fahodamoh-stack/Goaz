@@ -67,4 +67,14 @@ function huntAnimals(luck = 0) {
   return out;
 }
 
-module.exports = { RARITIES, ANIMALS, ANIMAL_INFO, rarityInfo, rollAnimal, huntAnimals };
+function rarityEmoji(rarity) {
+  const r = rarityInfo(rarity);
+  return e(r.emojiKey);
+}
+
+function animalEmoji(id) {
+  const a = ANIMAL_INFO[id];
+  return a ? a.emoji : '❔';
+}
+
+module.exports = { RARITIES, ANIMALS, ANIMAL_INFO, rarityInfo, rollAnimal, huntAnimals, rarityEmoji, animalEmoji };

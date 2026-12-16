@@ -12,6 +12,7 @@ const roleImages = require('../systems/roleImages');
 const { ensureLogChannels } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const { warn } = require('../utils/errors');
+const bot777Emojis = require('../bot777/utils/emojis');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
 function discoverGuild(app) {
@@ -53,6 +54,7 @@ async function execute(app) {
       warn('ready', 'voice-only mode has no GLORY_VOICE_CHANNEL_ID / configured voice channel');
     }
     app.voice.startWatchdog();
+    try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
     console.log(`[ready] logged in as ${client.user.tag} (voice-only)`);
     return true;
   }
@@ -135,6 +137,7 @@ async function execute(app) {
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);
   if (typeof flusher.unref === 'function') flusher.unref();
   app.timers.push(flusher);
+  try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
   console.log(`[ready] logged in as ${client.user.tag}`);
   return true;
 }

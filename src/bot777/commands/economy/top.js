@@ -1,6 +1,6 @@
 ﻿'use strict';
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder } = require('discord.js');
-const { e } = require('../../utils/emojis');
+const { e, btn } = require('../../utils/emojis');
 const { COLOR_MAIN } = require('../../config');
 const db = require('../../database/db');
 
@@ -52,8 +52,8 @@ module.exports = {
     let page = 0;
     const embed = await buildPage(client, type, page);
     const row = () => new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('top_prev').setEmoji(e('page_prev')).setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
-      new ButtonBuilder().setCustomId('top_next').setEmoji(e('page_next')).setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('top_prev').setEmoji(btn('page_prev')).setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
+      new ButtonBuilder().setCustomId('top_next').setEmoji(btn('page_next')).setStyle(ButtonStyle.Secondary),
     );
     const msg = await message.reply({ embeds: [embed], components: [row()] });
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
