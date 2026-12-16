@@ -86,7 +86,8 @@ const EMOJIS = {
 };
 
 // Runtime state: if startup verification finds a missing app emoji, we use fallback.
-const state = new Map(); // key -> { ok: boolean, useFallback: boolean, note?: string }
+// runtime[name/id override] is filled from actual application emojis on ready.
+const state = new Map(); // key -> { ok: boolean, useFallback: boolean, note?: string, runtime?: {name,id,animated} }
 for (const key of Object.keys(EMOJIS)) state.set(key, { ok: true, useFallback: false });
 
 function e(key) {
@@ -97,7 +98,9 @@ function e(key) {
   }
   const st = state.get(key);
   if (st && st.useFallback) return def.fallback;
-  return `<:${def.name}:${def.id}>`;
+  const use = (st && st.runtime) ? st.runtime : def;
+  const prefix = use.animated ? 'a' : '';
+  return `<${prefix}:${use.name}:${use.id}>`;
 }
 
 function btn(key) {
@@ -108,7 +111,8 @@ function btn(key) {
   }
   const st = state.get(key);
   if (st && st.useFallback) return def.fallback;
-  return { id: def.id, name: def.name };
+  const use = (st && st.runtime) ? st.runtime : def;
+  return { id: String(use.id), name: use.name };
 }
 
 function raw(key) {
@@ -123,18 +127,29 @@ async function verifyApplicationEmojis(client) {
     if (!app) throw new Error('client.application not ready');
     const emojis = await app.emojis.fetch();
     const byId = new Map(emojis.map((em) => [String(em.id), em]));
+    const byName = new Map(emojis.map((em) => [String(em.name), em]));
+
     for (const [key, def] of Object.entries(EMOJIS)) {
-      const found = byId.get(String(def.id));
+      // Prefer exact ID match, then name match from the actual application.
+      const byIdMatch = byId.get(String(def.id));
+      const byNameMatch = byName.get(String(def.name)) || byName.get(String(key));
+      const found = byIdMatch || byNameMatch;
+
       if (!found) {
         state.set(key, { ok: false, useFallback: true, note: 'missing from application' });
         report.push({ key, ok: false, note: 'missing from application' });
-      } else if (found.name !== def.name) {
-        // ID matches (the real identity) - keep using it, but note the name mismatch.
-        state.set(key, { ok: true, useFallback: false, note: `name differs (app=${found.name})` });
-        report.push({ key, ok: true, note: `name differs (app=${found.name})` });
+        continue;
+      }
+
+      const runtime = { name: found.name, id: String(found.id), animated: Boolean(found.animated) };
+      if (byIdMatch) {
+        const note = found.name !== def.name ? `name differs (app=${found.name})` : null;
+        state.set(key, { ok: true, useFallback: false, runtime, note });
+        report.push({ key, ok: true, note: note || undefined });
       } else {
-        state.set(key, { ok: true, useFallback: false });
-        report.push({ key, ok: true });
+        // Matched by name but ID differs (emoji belongs to this app with a different ID) — use the real one.
+        state.set(key, { ok: true, useFallback: false, runtime, note: `matched by name (id=${runtime.id})` });
+        report.push({ key, ok: true, note: `matched by name (id=${runtime.id})` });
       }
     }
     const okCount = report.filter((r) => r.ok).length;
