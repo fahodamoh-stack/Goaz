@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { resolveEmoji, resolveEmojiText } = require('../utils/emoji');
 const { describeError, warn } = require('../utils/errors');
@@ -9,22 +9,52 @@ const PANEL_TITLE = '🎨 Colors — الالوان';
 class ReactionRoles {
   constructor(app) {
     this.app = app;
+    this._seeded = false;
+  }
+
+  ensureSeeded() {
+    if (this._seeded) return;
+    this._seeded = true;
+    if (this.app.store.getPath('reactionRoles.entries') == null) {
+      const fromConfig = Object.entries(this.app.config.reactionRoles || {}).map(([roleId, emojiId]) => ({
+        roleId: String(roleId),
+        emojiId: String(emojiId),
+      }));
+      this.app.store.setPath('reactionRoles.entries', fromConfig);
+    }
+  }
+
+  get entriesList() {
+    const stored = this.app.store.getPath('reactionRoles.entries', null);
+    if (Array.isArray(stored)) return stored;
+    // Not seeded yet (e.g. before ready) — read config directly.
+    return Object.entries(this.app.config.reactionRoles || {}).map(([roleId, emojiId]) => ({
+      roleId: String(roleId),
+      emojiId: String(emojiId),
+    }));
+  }
+
+  set entriesList(value) {
+    this.app.store.setPath('reactionRoles.entries', value);
   }
 
   get map() {
-    return this.app.config.reactionRoles; // roleId -> emojiId
+    const out = {};
+    for (const e of this.entriesList) out[String(e.roleId)] = String(e.emojiId);
+    return out;
   }
 
   roleIds() {
-    return Object.keys(this.map);
+    return this.entriesList.map((e) => String(e.roleId));
   }
 
   entries() {
-    return Object.entries(this.map).map(([roleId, emojiId]) => ({ roleId, emojiId }));
+    return this.entriesList.map((e) => ({ roleId: String(e.roleId), emojiId: String(e.emojiId) }));
   }
 
   roleForEmoji(emojiId) {
-    return Object.keys(this.map).find((r) => this.map[r] === String(emojiId)) || null;
+    const found = this.entriesList.find((e) => String(e.emojiId) === String(emojiId));
+    return found ? String(found.roleId) : null;
   }
 
   // Components V2 payload: gold header + one accent-bar row per color role,
@@ -43,10 +73,10 @@ class ReactionRoles {
     });
   }
 
-  // Legacy plain-text rendering — still used to keep old saved panels alive.
+  // Legacy plain-text rendering �?" still used to keep old saved panels alive.
   async panelContent(guild) {
     const lines = [];
-    for (const [roleId, emojiId] of Object.entries(this.map)) {
+    for (const { roleId, emojiId } of this.entries()) {
       const emoji = await resolveEmojiText(this.app.client, emojiId, guild);
       lines.push(`❖│<@&${roleId}>˚₊⊹ ${emoji}`.trimEnd());
     }
@@ -54,7 +84,7 @@ class ReactionRoles {
   }
 
   async addReactions(message, guild) {
-    for (const emojiId of Object.values(this.map)) {
+    for (const { emojiId } of this.entries()) {
       try {
         await message.react(await resolveEmoji(this.app.client, emojiId, guild));
       } catch (err) {
@@ -92,7 +122,7 @@ class ReactionRoles {
     return sent;
   }
 
-  // Startup: update an existing panel only. Never creates one.
+  // Startup / after edits: update an existing panel only. Never creates one.
   async refreshPanel() {
     const { client } = this.app;
     const { messageId, channelId } = this.savedLocation();
@@ -127,6 +157,36 @@ class ReactionRoles {
       warn('reactionRoles', `saved color panel ${messageId} could not be refreshed (it is not re-sent)`, err);
       return 'missing';
     }
+  }
+
+  add(roleId, emojiId) {
+    this.ensureSeeded();
+    const id = String(roleId);
+    if (this.entriesList.some((e) => String(e.roleId) === id)) return false;
+    this.entriesList = [...this.entriesList, { roleId: id, emojiId: String(emojiId) }];
+    return true;
+  }
+
+  remove(roleId) {
+    this.ensureSeeded();
+    const id = String(roleId);
+    const before = this.entriesList.length;
+    this.entriesList = this.entriesList.filter((e) => String(e.roleId) !== id);
+    return this.entriesList.length < before;
+  }
+
+  setEmoji(roleId, emojiId) {
+    this.ensureSeeded();
+    const id = String(roleId);
+    const found = this.entriesList.some((e) => String(e.roleId) === id);
+    if (!found) return false;
+    this.entriesList = this.entriesList.map((e) => (String(e.roleId) === id ? { ...e, emojiId: String(emojiId) } : e));
+    return true;
+  }
+
+  async syncPanel() {
+    if (!this.savedLocation().messageId) return 'none';
+    return this.refreshPanel();
   }
 
   isPanel(message) {

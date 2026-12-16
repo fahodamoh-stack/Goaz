@@ -111,12 +111,62 @@ const clr = {
   name: 'clr',
   aliases: ['color'],
   category: 'Tickets',
-  description: 'Send the color, games and picture role panels in this channel.',
-  usage: 'clr',
+  description: 'Send or edit the color roles panel.',
+  usage: 'clr [add <role> <emoji> | remove <role> | emoji <role> <emoji> | list]',
   access: 'admin',
   cooldown: 'setup',
   async run(ctx) {
-    await sendAllPanels(ctx);
+    const { app, message, args } = ctx;
+    const panel = app.reactionRoles;
+    const action = String(args[0] || '').toLowerCase();
+    const reply = (text) => adminReply(message, { embeds: [resultEmbed(message, text, 'color')] });
+
+    if (!action) {
+      await sendAllPanels(ctx);
+      return;
+    }
+
+    if (action === 'list') {
+      const entries = panel.entries();
+      return reply(entries.length
+        ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> -> \`${e.emojiId}\``).join('\n')
+        : 'بانل الألوان فاضي. ضيف رول بـ `clr add <role> <emoji>`.');
+    }
+
+    const rest = args.slice(1);
+    if (action === 'remove') {
+      const role = resolveRole(message.guild, rest);
+      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      if (!panel.remove(role.id)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
+      const refreshed = await panel.syncPanel();
+      if (refreshed === 'none') return reply(`شيلت <@&${role.id}> من بانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+      return reply(`شيلت <@&${role.id}> من بانل الألوان وتم تحديث البانل.`);
+    }
+
+    if (action === 'add' || action === 'emoji') {
+      if (rest.length < 2) return quick(message, `Usage: \`clr ${action} <role> <emoji>\``);
+      const role = resolveRole(message.guild, rest.slice(0, -1));
+      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      const parsed = parseEmojiInput(rest[rest.length - 1]);
+      if (!parsed) return quick(message, 'الإيموجي ده مش صالح.');
+      const emojiId = parsed.type === 'unicode' ? parsed.value : parsed.id || parsed.value;
+      if (parsed.type !== 'unicode') {
+        const resolved = await resolveEmoji(app.client, emojiId, message.guild);
+        if (isRawId(resolved)) return quick(message, 'مش عارف الإيموجي ده — ارفعه كـ application emoji الأول.');
+      }
+      if (action === 'add') {
+        if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> موجود بالفعل في بانل الألوان.`);
+        const refreshed = await panel.syncPanel();
+        if (refreshed === 'none') return reply(`ضفت <@&${role.id}> لبانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+        return reply(`ضفت <@&${role.id}> لبانل الألوان وتم تحديث البانل.`);
+      }
+      if (!panel.setEmoji(role.id, emojiId)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
+      const refreshed = await panel.syncPanel();
+      if (refreshed === 'none') return reply(`حدثت إيموجي <@&${role.id}>. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+      return reply(`حدثت إيموجي <@&${role.id}> وتم تحديث البانل.`);
+    }
+
+    return quick(message, 'Usage: `clr [add <role> <emoji> | remove <role> | emoji <role> <emoji> | list]`');
   },
 };
 
