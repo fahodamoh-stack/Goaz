@@ -1,9 +1,4 @@
 ﻿'use strict';
-const { e } = require('../../utils/emojis');
-const { successEmbed, errorEmbed } = require('../../utils/embed');
-const { isCoinAdmin } = require('../../utils/permissions');
-const lang = require('../../utils/lang');
-const db = require('../../database/db');
 
 function parseTargetAmount(message, args) {
   let target = message.mentions.users.first();
