@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildInlinePayload, handleToggle } = require('../reactionRoles/panelView');
+const { buildInlinePayload, handleToggle, sweepDuplicatePanels } = require('../reactionRoles/panelView');
 const { warn } = require('../utils/errors');
 
 const TITLE = '🎮 Games — الالعاب';
@@ -61,6 +61,8 @@ class GamesPanel {
         await (await ch.messages.fetch(old.messageId)).delete();
       } catch (_) { /* old panel already gone */ }
     }
+    const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'games');
+    if (swept) console.log(`[games] swept ${swept} duplicate games panel(s) out of the channel`);
     store.setPath('gamesPanel.messageId', sent.id);
     store.setPath('gamesPanel.channelId', channel.id);
     return sent;

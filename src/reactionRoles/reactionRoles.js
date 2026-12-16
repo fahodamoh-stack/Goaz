@@ -2,7 +2,7 @@
 
 const { resolveEmoji, resolveEmojiText } = require('../utils/emoji');
 const { describeError, warn } = require('../utils/errors');
-const { buildPanelPayload, handleToggle } = require('./panelView');
+const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('./panelView');
 
 const PANEL_TITLE = '🎨 Colors — الالوان';
 
@@ -84,6 +84,8 @@ class ReactionRoles {
         await (await ch.messages.fetch(old.messageId)).delete();
       } catch (_) { /* old panel already gone */ }
     }
+    const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'color');
+    if (swept) console.log(`[reactionRoles] swept ${swept} duplicate color panel(s) out of the channel`);
     store.setPath('colorsPanel', { messageId: sent.id, channelId: channel.id, roles: this.roleIds() });
     store.setPath('messages.reactionRoles', sent.id);
     store.setPath('messages.reactionRolesChannel', channel.id);

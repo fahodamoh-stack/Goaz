@@ -246,4 +246,31 @@ function persistRepostedPanel(app, prefix, sent, channelId) {
   }
 }
 
-module.exports = { buildPanelPayload, buildInlinePayload, handleToggle, memberCount, roleCounts };
+// After a fresh panel goes out, sweep the channel for stray duplicates of the
+// SAME panel kind: the old toggle-error path reposted a new panel on every
+// failed press, so channels can hold a pile of them. Only our own messages
+// carrying this panel's toggle buttons are touched — other cards (tickets,
+// other panels, user messages) are never considered.
+async function sweepDuplicatePanels(app, channel, keepId, prefix) {
+  try {
+    if (!channel || typeof channel.messages?.fetch !== 'function') return 0;
+    const msgs = await channel.messages.fetch({ limit: 50 });
+    const me = String(app?.client?.user?.id || '');
+    let removed = 0;
+    for (const msg of msgs.values()) {
+      if (String(msg.id) === String(keepId)) continue;
+      if (msg.deleted) continue;
+      if (me && msg.author?.id && String(msg.author.id) !== me) continue;
+      if (!Array.isArray(msg.components) || msg.components.length === 0) continue;
+      if (!JSON.stringify(msg.components).includes(`${prefix}:toggle:`)) continue;
+      if (typeof msg.delete !== 'function') continue;
+      const ok = await msg.delete().then(() => true).catch(() => false);
+      if (ok) removed += 1;
+    }
+    return removed;
+  } catch (_) {
+    return 0; // best-effort: never fail the panel post itself
+  }
+}
+
+module.exports = { buildPanelPayload, buildInlinePayload, handleToggle, memberCount, roleCounts, sweepDuplicatePanels };

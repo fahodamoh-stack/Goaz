@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildPanelPayload, handleToggle } = require('../reactionRoles/panelView');
+const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('../reactionRoles/panelView');
 const { warn } = require('../utils/errors');
 
 const TITLE = 'Picture';
@@ -60,6 +60,8 @@ class PicturePanel {
         await (await ch.messages.fetch(old.messageId)).delete();
       } catch (_) { /* old panel already gone */ }
     }
+    const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'picture');
+    if (swept) console.log(`[picture] swept ${swept} duplicate picture panel(s) out of the channel`);
     store.setPath('picturePanel.messageId', sent.id);
     store.setPath('picturePanel.channelId', channel.id);
     return sent;

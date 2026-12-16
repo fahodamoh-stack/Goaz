@@ -1283,6 +1283,25 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   w.cleanup();
 });
 
+test('color panel: .color sweeps the duplicate panels the old repost bug left behind', async () => {
+  const w = await newWorld();
+  w.register();
+  await cmd(w, w.admin, '.color', { channel: w.chat }); // .color posts color + games + picture
+  // Two stray color copies posted by the old toggle-error path, plus a panel
+  // kind .color does not re-publish (tickets) that must never be touched.
+  const strays = [];
+  for (let n = 0; n < 2; n += 1) {
+    strays.push(await w.chat.send({ components: [{ type: 1, components: [{ type: 2, label: 'PILL', style: 1, customId: 'color:toggle:1563110033372356754' }] }] }));
+  }
+  const otherPanel = await w.chat.send({ components: [{ type: 1, components: [{ type: 2, label: 'T', style: 1, customId: 'ticket:select' }] }] });
+  await cmd(w, w.admin, '.color', { channel: w.chat });
+  assert(strays.every((m) => m.deleted), 'both stray color panels were swept');
+  assert(!otherPanel.deleted, 'other panel kinds are never touched');
+  const remaining = [...w.chat.messageStore.values()].filter((m) => !m.deleted && JSON.stringify(m.components || '').includes('color:toggle:'));
+  eq(remaining.length, 1, 'exactly one color panel remains in the channel');
+  w.cleanup();
+});
+
 test('daily partner: opening once a day, links queue with positions, same link deduped; member leave logged by name', async () => {
   const w = await newWorld();
   w.register();
