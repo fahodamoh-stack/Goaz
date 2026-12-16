@@ -36,6 +36,27 @@ async function execute(app) {
   } catch (err) {
     warn('ready', 'could not set presence', err);
   }
+
+  // Voice-only worker mode: sit in a voice channel and do nothing else.
+  if (app.voiceOnly) {
+    const target = app.voiceOnlyChannelId || app.settings.voiceChannel || config.channels?.voice247 || null;
+    console.log(`[ready] voice-only mode enabled; target=${target || 'none'}`);
+    if (target) {
+      app.store.setPath('settings.voiceChannel', target);
+      try {
+        const joined = await app.voice.join(target);
+        console.log(`[voice] startup join result=${joined}`);
+      } catch (err) {
+        warn('ready', 'voice join failed', err);
+      }
+    } else {
+      warn('ready', 'voice-only mode has no GLORY_VOICE_CHANNEL_ID / configured voice channel');
+    }
+    app.voice.startWatchdog();
+    console.log(`[ready] logged in as ${client.user.tag} (voice-only)`);
+    return true;
+  }
+
   await loadApplicationEmojis(client);
   // Every panel refresh is best-effort: one deleted message must never abort
   // the rest of startup.

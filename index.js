@@ -56,6 +56,8 @@ async function main() {
     console.error('[main] DISCORD_TOKEN is missing or malformed. Put it in .env (see .env.example).');
     process.exit(1);
   }
+  const voiceOnly = process.env.GLORY_VOICE_ONLY === '1' || process.env.GLORY_VOICE_ONLY === 'true';
+  const voiceOnlyChannelId = String(process.env.GLORY_VOICE_CHANNEL_ID || '').trim() || null;
 
   const store = new Store(
     process.env.GLORY_DATA_FILE
@@ -64,7 +66,9 @@ async function main() {
   );
   const client = createClient();
   const app = createApp({ client, config, store, rootDir: ROOT });
-  app.assets.registerFonts();
+  app.voiceOnly = voiceOnly;
+  app.voiceOnlyChannelId = voiceOnlyChannelId;
+  if (!voiceOnly) app.assets.registerFonts();
   registerEvents(client, app);
 
   let closing = false;

@@ -25,7 +25,15 @@ async function defaultFetchBuffer(url) {
 // Wires every system into one container shared by commands, events and slash handlers.
 function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib }) {
   const app = {
-    client, config, store, rootDir, _guildId: null, readyDone: false, timers: [],
+    client,
+    config,
+    store,
+    rootDir,
+    _guildId: null,
+    readyDone: false,
+    timers: [],
+    voiceOnly: false,
+    voiceOnlyChannelId: null,
   };
   Object.defineProperty(app, 'guildId', {
     get() {

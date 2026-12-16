@@ -1339,6 +1339,26 @@ test('daily partner: opening once a day, links queue with positions, same link d
   w.cleanup();
 });
 
+test('voice-only worker mode: registers only ready+voiceStateUpdate, joins target channel, no panels/slash/commands', async () => {
+  const w = await newWorld();
+  w.app.config.voice.retryMs = 20;
+  w.app.voiceOnly = true;
+  w.app.voiceOnlyChannelId = w.config.channels.voice247;
+  eq(w.register(), 2, 'voice-only registers ready + voiceStateUpdate only');
+  assert(await ready.execute(w.app));
+  eq(await ready.execute(w.app), false, 'duplicate ready ignored');
+  eq(w.voiceLib.joinCalls.length, 1, 'joins the target voice channel');
+  eq(w.voiceLib.joinCalls[0].channelId, w.config.channels.voice247);
+  eq(w.sent.length, 0, 'no panels/messages in voice-only mode');
+  eq(w.slashDefs, undefined, 'no slash registration in voice-only mode');
+  // self-kick triggers rejoin hook
+  w.voiceLib.getVoiceConnection(w.guild.id).destroy();
+  w.client.emit('voiceStateUpdate', { channelId: w.config.channels.voice247, id: w.client.user.id }, { channelId: null, id: w.client.user.id });
+  await w.sleep(120);
+  assert(w.voiceLib.joinCalls.length >= 2, 'self-kick rejoin scheduled');
+  w.cleanup();
+});
+
 test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed retry, final failure, leavevc', async () => {
   const w = await newWorld();
   w.app.config.voice.retryMs = 20;
