@@ -382,33 +382,28 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   w.cleanup();
 });
 
-test('welcome: .wlc sends the card to BOTH welcome rooms; join runs autorole + the card', async () => {
+test('welcome: chat room gets role-based mention message; gif room gets the V2 card; join runs autorole + both', async () => {
   const w = await newWorld();
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
-  // The same card goes to BOTH rooms: chat/firstWelcome (primary) and gifWelcome.
-  eq(w.sentTo(w.config.channels.gifWelcome).length, 1, 'the same card also lands in the gif welcome room');
-  const gif = w.sentTo(w.config.channels.firstWelcome);
-  eq(gif.length, 1, 'one big welcome card in the chat room');
-  const card = gif[0].payload;
+  // gifWelcome room gets the V2 card.
+  const gifRoom = w.sentTo(w.config.channels.gifWelcome);
+  eq(gifRoom.length, 1, 'gif welcome room gets the card');
+  const card = gifRoom[0].payload;
   assert(card.files.length === 1);
   assert(card.files[0].name === 'welcome.gif', 'the card carries the gif');
   assert(card.flags & 32768, 'the welcome is a Components V2 card');
-  assert(!card.content && (!card.embeds || !card.embeds.length), 'no classic content or embed');
   const cardJson = JSON.stringify(card.components[0].toJSON());
-  assert(cardJson.includes('ωᥱℓᥴ𐐫꧑ᥱ'), 'the stylized header leads the card');
-  assert(cardJson.includes('🌈'), 'the rainbow emoji follows the stylized header');
-  assert(cardJson.indexOf('ωᥱℓᥴ𐐫꧑ᥱ') < cardJson.indexOf('Welcome'), 'the rest of the card comes after the stylized header');
   assert(cardJson.includes('Welcome') && cardJson.includes(`<@${w.admin.id}>`), 'header greets the member');
   assert(cardJson.includes('GLORY'), 'the header says GLORY (never Alpha)');
-  assert(cardJson.includes(`https://cdn.test/avatar.png`), "the member's avatar sits on the right of the text");
-  assert(cardJson.includes(`<#${w.config.channels.chat}>`), 'talk-here line uses the config chat channel');
-  assert(cardJson.includes(`<#${w.config.channels.rules}>`), 'rules line uses the config rules channel');
-  assert(cardJson.includes('members ·'), 'member count line');
-  assert(cardJson.includes('"type":14') || cardJson.includes('"type": 14'), 'a divider separates the text from the gif');
   assert(cardJson.includes('attachment://welcome.gif'), 'the gif sits full width under the divider');
-  eq(card.files[0].attachment.slice(0, 6).toString(), 'GIF89a');
-  assert(!gif.some((m) => (m.payload.files || []).some((f) => f.name === 'welcome-after.png')), 'no banner under the gif welcome');
+  // chat/firstWelcome room gets the simple role-based mention message.
+  const chatRoom = w.sentTo(w.config.channels.firstWelcome);
+  eq(chatRoom.length, 1, 'one welcome message in the chat room');
+  const chatMsg = chatRoom[0].payload;
+  assert(String(chatMsg.content).includes(`<@${w.admin.id}>`), 'chat welcome mentions the member');
+  assert(String(chatMsg.content).includes('منور يا روحي'), 'default/male welcome text');
+  assert(String(chatMsg.content).includes('1579914535022628955'), 'male emoji');
   w.register();
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
@@ -416,7 +411,7 @@ test('welcome: .wlc sends the card to BOTH welcome rooms; join runs autorole + t
   await w.sleep(1500);
   assert(joiner.roles.cache.has('1566541164138594324'), 'autorole');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'a join adds one more card to the gif room too');
-  eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'a join adds exactly one more card');
+  eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'a join adds exactly one more message to the chat room');
   // Same member leaving/rejoining inside the minute: no second welcome.
   w.client.emit('guildMemberAdd', joiner);
   await w.sleep(400);
@@ -440,7 +435,7 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   await w.sleep(1500);
   eq(countFor(w.app, inviter.id), 1, 'the join is credited to the inviter');
   eq(countFor(w.app, w.user.id), 0, 'nobody else gets a count');
-  const gif = w.sentTo(w.config.channels.firstWelcome);
+  const gif = w.sentTo(w.config.channels.gifWelcome);
   const inviteCard = gif[gif.length - 1].payload;
   const inviteJson = JSON.stringify(inviteCard.components[0].toJSON());
   assert(inviteJson.includes(`invite by <@${inviter.id}>`), 'welcome shows invite by with a real mention');

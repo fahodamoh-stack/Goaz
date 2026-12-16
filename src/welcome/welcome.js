@@ -105,7 +105,10 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   if (!force) _welcomeInFlight.add(inflightKey);
   try {
 
-  // Same card to both welcome rooms (deduped if they ever point at one).
+  // Welcome delivery:
+  // - chat/firstWelcome room (1560996836808855593): simple mention message with role-based text/emoji.
+  // - gifWelcome room (1567429021707538562): the full V2 card.
+  const chatRoomId = '1560996836808855593';
   const roomIds = [
     app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
     app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome,
@@ -117,27 +120,40 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   }
   if (!rooms.length) return { skipped: true, card: false };
 
-  let gifBuffer = null;
-  try {
-    gifBuffer = await renderWelcomeGif(app, member, gifOverrides);
-  } catch (err) {
-    warn('welcome', 'gif generation failed; sending the text card only', err);
-  }
-
   const mention = `<@${member.id}>`;
   const users = [member.id];
   if (inviterId) users.push(inviterId);
   const allowed = { users };
 
+  const hasFemaleRole = member.roles?.cache?.has?.('1560996729141071993');
+  let chatText;
+  if (hasFemaleRole) {
+    chatText = `منوره يا روحيي ${mention} <:e:1579914611032064112>`;
+  } else {
+    // default + male role (1560996727039856660)
+    chatText = `منور يا روحي ${mention} <:e:1579914535022628955>`;
+  }
+
+  let gifBuffer = null;
+  // Only render GIF if we actually need to send the V2 card somewhere.
+  const needsCard = rooms.some((r) => String(r.id) !== chatRoomId);
+  if (needsCard) {
+    try {
+      gifBuffer = await renderWelcomeGif(app, member, gifOverrides);
+    } catch (err) {
+      warn('welcome', 'gif generation failed; sending the text card only', err);
+    }
+  }
+
   // Channel ids live in config.json so they can be swapped without code edits.
   const rulesId = app.config.channels.rules || '1539365749418762311';
   const chatId = app.config.channels.chat || '1560996836808855593';
   const lines = [
-    '## ⌗ ωᥱℓᥴ𐐫꧑ᥱ ! 🌈',
+    '## Welcome!',
     `## Welcome ${mention} to GLORY!`,
     `### pls read the <#${rulesId}>`,
     `### talk with ppl here <#${chatId}>`,
-    `members · ${member.guild?.memberCount || '—'}`,
+    `members A� ${member.guild?.memberCount || '�?"'}`,
   ];
   if (inviterId) lines.push(`invite by <@${inviterId}>`);
 
@@ -166,7 +182,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     );
   }
 
-  const payload = {
+  const cardPayload = {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     files: gifBuffer ? [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })] : [],
@@ -175,10 +191,14 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   let delivered = 0;
   for (const room of rooms) {
     try {
-      await room.send(payload);
+      if (String(room.id) === chatRoomId) {
+        await room.send({ content: chatText, allowedMentions: allowed });
+      } else {
+        await room.send(cardPayload);
+      }
       delivered += 1;
     } catch (err) {
-      warn('welcome', `welcome card failed in ${room.id}`, err);
+      warn('welcome', `welcome message failed in ${room.id}`, err);
     }
   }
   if (!delivered) return { skipped: true, card: false, gifBuffer };
