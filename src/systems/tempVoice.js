@@ -267,14 +267,14 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
-    // Two panels max per room: the control panel + the music panel.
+    // Exactly one panel per room: sweep anything else we posted there.
     await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
     return rec;
   }
 
-  // Worker bots never see the main bot's tempVoice DB: when one claims a room
-  // (VV category) it rebuilds a local record from the channel itself — the
-  // owner is the member permission overwrite the creator stamped on it.
+  // When this bot claims a room it has no DB record for (the channel predates
+  // us, or the record was lost), rebuild a local record from the channel —
+  // the owner is the member permission overwrite the creator stamped on it.
   synthesizeRecord(channel) {
     const guild = channel?.guild;
     if (!channel || !guild) return null;
@@ -304,7 +304,7 @@ class TempVoice {
   }
 
   // Posts (once) this bot's TempVoice control panel into a claimed room and
-  // sweeps any extra cards of ours, keeping the two-panel rule.
+  // sweeps any extra cards of ours, keeping exactly one panel per room.
   async ensureRoomPanel(channel) {
     if (!channel || typeof channel.send !== 'function') return null;
     let rec = this.getRecord(channel.id);

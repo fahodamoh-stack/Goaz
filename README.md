@@ -9,7 +9,7 @@ message relay, forum thanks, message-based levels with rank card, coins and shop
 ```bash
 cd glory-bot
 npm install
-cp .env.example .env      # then put your bot token in DISCORD_TOKEN (never commit it)
+cp .env.example .env      # then put your bot token in GLORY_BOT_TOKEN (never commit it)
 npm start
 ```
 

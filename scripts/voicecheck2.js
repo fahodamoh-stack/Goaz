@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 require('dotenv').config({ path: path.join(ROOT, '.env'), override: true });
 
 async function main() {
-  const token = String(process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   await client.login(token);
   await new Promise((r) => { if (client.isReady()) r(); else client.once(Events.ClientReady, r); });

@@ -33,7 +33,8 @@ async function main() {
 
   require('dotenv').config({ path: path.join(ROOT, '.env') });
   const { isValidToken } = require('../src/utils/token');
-  add(isValidToken(process.env.DISCORD_TOKEN) ? 'PASS' : 'WARN', 'DISCORD_TOKEN', process.env.DISCORD_TOKEN ? 'present and well-formed' : 'not set in .env (needed to run the bot)');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  add(isValidToken(token) ? 'PASS' : 'WARN', 'bot token', token ? 'present and well-formed' : 'not set in .env (needed to run the bot)');
 
   const { Assets } = require('../src/utils/assets');
   const assets = new Assets(config, ROOT);

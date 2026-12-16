@@ -47,7 +47,7 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.sticker.welcome, '749054660769218631');
   eq(Object.keys(config.reactionRoles).length, 5);
   eq(Object.keys(config.shop.items).length, 5);
-  eq(config.emojis.barPurple, config.roles.status100DisplayOnly); // dual-use ID, separate namespaces
+  eq(config.levelSystem.statusTiers[3].roleId, config.roles.status100DisplayOnly); // same role id, two namespaces
   eq(config.levelSystem.voiceXpEnabled, true);
   assert(config.levelSystem.voiceXpPerMinute > 0, 'voiceXpPerMinute is configurable');
   eq(validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length, 1);
@@ -926,7 +926,7 @@ function storedZip(entries) {
   return Buffer.concat([...locals, cd, eocd]);
 }
 
-test('start.js self-update: zip parser + preserved paths (.env/data/jar never overwritten)', () => {
+test('start.js self-update: zip parser + preserved paths (.env/data/node_modules never overwritten)', () => {
   const { parseZip, isPreservedPath } = require('../start');
   const zip = storedZip([
     ['Goaz-main/index.js', 'console.log(1)'],
@@ -939,8 +939,6 @@ test('start.js self-update: zip parser + preserved paths (.env/data/jar never ov
   eq(entries[0].data.toString(), 'console.log(1)');
   eq(isPreservedPath('.env'), true);
   eq(isPreservedPath('data/milan-db.json'), true);
-  eq(isPreservedPath('lavalink/Lavalink.jar'), true);
-  eq(isPreservedPath('lavalink/plugins/youtube.jar'), true);
   eq(isPreservedPath('node_modules/discord.js/package.json'), true);
   eq(isPreservedPath('src/voice/voice.js'), false);
   eq(isPreservedPath('config.json'), false);

@@ -2,8 +2,8 @@
 
 // Hosting launcher (set MAIN_FILE=start.js in the panel): pulls the latest
 // code from GitHub on EVERY start, then boots the bot. Files that must
-// survive updates (.env, data/, node_modules/, the Lavalink jar/plugins)
-// are never overwritten. Any update failure is non-fatal: the bot simply
+// survive updates (.env, data/, node_modules/) are never overwritten.
+// Any update failure is non-fatal: the bot simply
 // boots with the code already on disk. Disable with GLORY_AUTO_UPDATE=0.
 
 const fs = require('fs');
@@ -18,9 +18,6 @@ function isPreservedPath(rel) {
   if (norm.startsWith('data/')) return true;
   if (norm.startsWith('node_modules/')) return true;
   if (norm.startsWith('.git/')) return true;
-  if (norm === 'lavalink/Lavalink.jar') return true;
-  if (norm.startsWith('lavalink/plugins/')) return true;
-  if (norm === 'lavalink/autostart.log') return true;
   return false;
 }
 

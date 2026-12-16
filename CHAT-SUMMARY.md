@@ -1,5 +1,7 @@
 # ملخّص الشات — Glory Discord Bot (لاستكمال الشغل)
 
+> **⚠️ تنبيه حالة (16 ديسمبر 2026):** نظام الموسيقى اتشال نهائياً من البوت (`src/music/` + `MUSIC*.md` + سكربتات Lavalink والوركرز اتمسحوا)، والبوت بقى **بوت واحد** = شات + إشراف + ليفلز + تذاكر + رياكشن رولز + ترحيب + شوب + TempVoice. أي بند في الملخص ده بيذكر «موسيقى / Lavalink / وركرز» يعتبر **مؤرخ وانتهى**. اختبارات الشغل دلوقتي: `check.js` + `run-tests.js` (40) + `integration-flows.js` (51).
+
 > تاريخ آخر تحديث: 14 ديسمبر 2026
 > الريبو: `https://github.com/fahodamoh-stack/Goaz.git` (فرع `main`)
 > المسار المحلي: `C:\Users\Admin\Desktop\faodsadasd-main\faodsadasd-main`
@@ -10,7 +12,7 @@
 ## 0) أهم حاجة تقرأها الأول (الحالة الحالية)
 
 - البوت شغال على هوستنج **Orihost (Pterodactyl)** بس. البوت المحلي **موقوف نهائياً** (0 عمليات node/java) — ممنوع تشغيل الاتنين مع بعض.
-- الهوستنج بيحدّث نفسه من GitHub عند كل **Restart**: `MAIN_FILE=start.js` بينزّل زيب الريبو ويفكّه مع الحفاظ على `.env` و `data/` و `node_modules/` و `lavalink/`. (لإيقاف التحديث الذاتي: `GLORY_AUTO_UPDATE=0`.) عشان كده **بعد أي Push لازم تقول للمستخدم يعمل Restart على Orihost** وبدونها التعديل مش هيوصل.
+- الهوستنج بيحدّث نفسه من GitHub عند كل **Restart**: `MAIN_FILE=start.js` بينزّل زيب الريبو ويفكّه مع الحفاظ على `.env` و `data/` و `node_modules/`. (لإيقاف التحديث الذاتي: `GLORY_AUTO_UPDATE=0`.) عشان كده **بعد أي Push لازم تقول للمستخدم يعمل Restart على Orihost** وبدونها التعديل مش هيوصل.
 - **أوامر للمالك بس:** البوت يشتغل/يقف محلياً بس لما المستخدم يقول «شغّل» / «وقف البوت». ممنوع لمس `.env` خالص. التوكن موجود في `.env` بس.
 - **لازم Restart دلوقتي على Orihost** عشان يوصله `9fd1eae` (Partner ticket + استثناء روم البادووردز).
 
@@ -142,7 +144,7 @@ git add <الملفات> ; git commit -m "..." ; git push origin main
 
 - سبام إعادة اتصال Lavalink، و `[reactionRoles] missing Manage Roles`، و `log rooms setup failed: <#1581564564628185159> is not a category channel`، و `[voice] #voice247 denies Connect for @everyone` في الاختبارات — دي ضوضاء معروفة ومش أخطاء حقيقية.
 - 3 ملفات تشخيص في الريبو ما اتدفعتش ومش تبع البوت: `scripts/tokentest.js`, `scripts/voicecheck.js`, `scripts/voiceudp.js` — سيبها زي ما هي.
-- في الـ gitignore: `data/` و `.env` وملف الجار بتاع Lavalink.
+- في الـ gitignore: `data/` و `.env`.
 - مكونات Discord V2: Container=17، Section=9، TextDisplay=10، Button=2، ActionRow=1، MediaGallery=12، Separator=14؛ فلاج V2 هو `32768`.
 
 ---
@@ -201,8 +203,8 @@ git add <الملفات> ; git commit -m "..." ; git push origin main
 == 0) البنية والهوستنج ==
 - الريبو على GitHub، والهوستنج على Orihost (Pterodactyl، Node حديث، مفيش Java).
 - نقطة الدخول MAIN_FILE=start.js: عند كل تشغيل يحدّث نفسه من GitHub (ينزّل زيب الريبو ويفكّه)
-  مع الحفاظ دايماً على: .env و data/ و node_modules/ و lavalink/. متغير GLORY_AUTO_UPDATE=0 يلغي التحديث.
-- التوكن في .env بس، وممنوع لمسه أو رفعه لأي مكان. .env و data/ وملف جار Lavalink في .gitignore.
+  مع الحفاظ دايماً على: .env و data/ و node_modules/. متغير GLORY_AUTO_UPDATE=0 يلغي التحديث.
+- التوكن في .env بس، وممنوع لمسه أو رفعه لأي مكان. .env و data/ في .gitignore.
 - قاعدة ثابتة: البوت المحلي واقف دايماً (الهوستنج هو اللي شغال)؛ ممنوع تشغيل الاتنين مع بعض؛
   والبوت المحلي ما يشتغل/يقف إلا لما أقول «شغّل» أو «وقف البوت».
 - بعد كل دفعة شغل: شغّل فحص الصياغة + الاختبارات، اعمل commit و push، وقولّي أعمل Restart على Orihost.

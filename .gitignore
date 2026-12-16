@@ -5,7 +5,3 @@ node_modules/
 data/
 assets/shop/
 *.log
-lavalink/Lavalink.jar
-lavalink/plugins/
-lavalink/autostart.log
-lavalink/logs/
