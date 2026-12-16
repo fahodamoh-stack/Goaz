@@ -71,6 +71,8 @@ async function renderGif({ width, height, frames, delay, quality }, drawFrame) {
     ctx.clearRect(0, 0, width, height);
     await drawFrame(ctx, i);
     encoder.addFrame(ctx);
+    // Yield so Discord gateway heartbeats can run during heavy renders.
+    if (i % 2 === 0) await new Promise((r) => setImmediate(r));
   }
   encoder.finish();
   return Buffer.from(encoder.out.getData());

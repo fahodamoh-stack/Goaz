@@ -210,6 +210,20 @@ class Store {
     if (this.dirty) this.save();
   }
 
+  // Reload from disk (used for cross-process dedupe like welcome cooldown).
+  // Skips when there are unsaved local changes to avoid losing them.
+  reload() {
+    if (this.dirty || this.timer) return this.data;
+    try {
+      const raw = fs.readFileSync(this.filePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') this.data = mergeDefaults(parsed, defaultData());
+    } catch (_) {
+      // keep in-memory data
+    }
+    return this.data;
+  }
+
   close() {
     this.flush();
   }

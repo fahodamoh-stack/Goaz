@@ -84,17 +84,26 @@ async function fetchChannel(app, id) {
 //              thumbnail accessory on the RIGHT side of that text.
 //   Separator: a divider between the text block and the artwork.
 //   Media    : the animated welcome GIF, full width, with its "GIF" corner badge.
+const _welcomeInFlight = new Set();
+
 async function sendWelcome(app, member, { force = false, gifOverrides, inviterId = null } = {}) {
   if (!force && !app.settings.welcomeEnabled) return { skipped: true };
+  const guildId = member.guild?.id || 'noguild';
+  const inflightKey = `${guildId}:${member.id}`;
+  if (!force && _welcomeInFlight.has(inflightKey)) return { skipped: true, cooldown: true };
   // Anti rejoin-spam: the same member is welcomed at most once per cooldown window
   // (default 1 minute; config welcome.cooldownSeconds). The .wlc test command forces.
   if (!force) {
     const cooldownMs = (Number(app.config.welcome?.cooldownSeconds) || 60) * 1000;
-    const key = `welcomeCooldowns.${member.guild.id}.${member.id}`;
+    const key = `welcomeCooldowns.${guildId}.${member.id}`;
+    try { if (typeof app.store.reload === 'function') app.store.reload(); } catch (_) {}
     const last = Number(app.store.getPath(key, 0)) || 0;
     if (last && Date.now() - last < cooldownMs) return { skipped: true, cooldown: true };
     app.store.setPath(key, Date.now());
+    try { if (typeof app.store.flush === 'function') app.store.flush(); } catch (_) {}
   }
+  if (!force) _welcomeInFlight.add(inflightKey);
+  try {
 
   // Same card to both welcome rooms (deduped if they ever point at one).
   const roomIds = [
@@ -174,6 +183,9 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   }
   if (!delivered) return { skipped: true, card: false, gifBuffer };
   return { card: true, gif: Boolean(gifBuffer), gifBuffer, rooms: delivered };
+  } finally {
+    _welcomeInFlight.delete(inflightKey);
+  }
 }
 
 // Humans get the configured autorole; every bot that joins gets the bot role.
