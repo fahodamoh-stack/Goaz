@@ -11,6 +11,7 @@ const { handleIdMentions } = require('../systems/idMentions');
 const { handleMessage: handleDailyPartnerMessage } = require('../systems/dailyPartner');
 const { recordMessage } = require('../systems/stats');
 const { warn } = require('../utils/errors');
+const bot777 = require('../bot777');
 
 const RANK_WORD = 'رانك';
 
@@ -42,6 +43,7 @@ async function execute(app, message) {
     return;
   }
 
+  if (await bot777.handleMessage(message, app)) return; // 777 prefix commands (separate system)
   if (await handleCommand(app, message)) return; // handled commands earn no XP
 
   await app.levels.handleText(message).catch((err) => warn('levels', 'text xp failed', err));

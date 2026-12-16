@@ -1,0 +1,254 @@
+﻿'use strict';
+
+const path = require('path');
+const fs = require('fs');
+const Database = require('better-sqlite3');
+
+// Store inside the main Glory bot data folder so it is preserved by start.js updates.
+const dataDir = path.join(__dirname, '..', '..', '..', 'data');
+if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = path.join(dataDir, '777.db');
+
+const db = new Database(dbPath);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  cowoncy INTEGER NOT NULL DEFAULT 0,
+  daily_streak INTEGER NOT NULL DEFAULT 0,
+  last_daily INTEGER NOT NULL DEFAULT 0,
+  xp INTEGER NOT NULL DEFAULT 0,
+  level INTEGER NOT NULL DEFAULT 1,
+  luck INTEGER NOT NULL DEFAULT 0,
+  marry_id TEXT,
+  background TEXT,
+  created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+
+CREATE TABLE IF NOT EXISTS animals (
+  user_id TEXT NOT NULL,
+  animal_id TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, animal_id)
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  user_id TEXT NOT NULL,
+  item TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, item)
+);
+
+CREATE TABLE IF NOT EXISTS weapons (
+  user_id TEXT NOT NULL,
+  weapon_id TEXT NOT NULL,
+  durability INTEGER NOT NULL DEFAULT 100,
+  equipped INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, weapon_id)
+);
+
+CREATE TABLE IF NOT EXISTS teams (
+  user_id TEXT PRIMARY KEY,
+  slot1 TEXT,
+  slot2 TEXT,
+  slot3 TEXT
+);
+
+CREATE TABLE IF NOT EXISTS guild_settings (
+  guild_id TEXT PRIMARY KEY,
+  disabled_commands TEXT NOT NULL DEFAULT '[]',
+  censor INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS quests (
+  user_id TEXT NOT NULL,
+  quest_id TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  target INTEGER NOT NULL DEFAULT 0,
+  reward INTEGER NOT NULL DEFAULT 0,
+  claimed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, quest_id)
+);
+
+CREATE TABLE IF NOT EXISTS action_counters (
+  user_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, target_id, action)
+);
+
+CREATE TABLE IF NOT EXISTS coin_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  timestamp INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS game_stats (
+  user_id TEXT NOT NULL,
+  game TEXT NOT NULL,
+  wins INTEGER NOT NULL DEFAULT 0,
+  plays INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, game)
+);
+
+CREATE TABLE IF NOT EXISTS roulette_bags (
+  game_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  item TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (game_id, user_id, item)
+);
+`);
+
+const stmts = {
+  getUser: db.prepare('SELECT * FROM users WHERE id = ?'),
+  insertUser: db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)'),
+  setCowoncy: db.prepare('UPDATE users SET cowoncy = ? WHERE id = ?'),
+  addCowoncy: db.prepare('UPDATE users SET cowoncy = cowoncy + ? WHERE id = ?'),
+  setLuck: db.prepare('UPDATE users SET luck = ? WHERE id = ?'),
+  setDaily: db.prepare('UPDATE users SET last_daily = ?, daily_streak = ?, cowoncy = cowoncy + ? WHERE id = ?'),
+  getAnimal: db.prepare('SELECT * FROM animals WHERE user_id = ? AND animal_id = ?'),
+  getAnimals: db.prepare('SELECT * FROM animals WHERE user_id = ? AND count > 0 ORDER BY count DESC'),
+  upsertAnimal: db.prepare(`INSERT INTO animals (user_id, animal_id, count) VALUES (?, ?, ?)
+    ON CONFLICT(user_id, animal_id) DO UPDATE SET count = count + excluded.count`),
+  setAnimalCount: db.prepare('UPDATE animals SET count = ? WHERE user_id = ? AND animal_id = ?'),
+  getItem: db.prepare('SELECT * FROM items WHERE user_id = ? AND item = ?'),
+  upsertItem: db.prepare(`INSERT INTO items (user_id, item, count) VALUES (?, ?, ?)
+    ON CONFLICT(user_id, item) DO UPDATE SET count = count + excluded.count`),
+  logCoin: db.prepare('INSERT INTO coin_logs (admin_id, target_id, amount, type, timestamp) VALUES (?, ?, ?, ?, ?)'),
+  topCowoncy: db.prepare('SELECT id, cowoncy as value FROM users ORDER BY cowoncy DESC LIMIT ? OFFSET ?'),
+  topLuck: db.prepare('SELECT id, luck as value FROM users ORDER BY luck DESC LIMIT ? OFFSET ?'),
+  topLevel: db.prepare('SELECT id, level as value FROM users ORDER BY level DESC, xp DESC LIMIT ? OFFSET ?'),
+  topZoo: db.prepare(`SELECT user_id as id, SUM(count) as value FROM animals GROUP BY user_id ORDER BY value DESC LIMIT ? OFFSET ?`),
+  countUsers: db.prepare('SELECT COUNT(*) as c FROM users'),
+};
+
+function ensureUser(id) {
+  stmts.insertUser.run(id);
+  return stmts.getUser.get(id);
+}
+
+function getUser(id) {
+  return ensureUser(id);
+}
+
+function getBalance(id) {
+  return ensureUser(id).cowoncy;
+}
+
+const addCoins = db.transaction((id, amount) => {
+  ensureUser(id);
+  stmts.addCowoncy.run(amount, id);
+  return getBalance(id);
+});
+
+const removeCoins = db.transaction((id, amount) => {
+  const u = ensureUser(id);
+  const take = Math.min(amount, u.cowoncy);
+  stmts.addCowoncy.run(-take, id);
+  return { taken: take, balance: getBalance(id) };
+});
+
+const setCoins = db.transaction((id, amount) => {
+  ensureUser(id);
+  stmts.setCowoncy.run(Math.max(0, Math.floor(amount)), id);
+  return getBalance(id);
+});
+
+const transferCoins = db.transaction((fromId, toId, amount) => {
+  const from = ensureUser(fromId);
+  if (from.cowoncy < amount) return { ok: false, reason: 'insufficient' };
+  ensureUser(toId);
+  stmts.addCowoncy.run(-amount, fromId);
+  stmts.addCowoncy.run(amount, toId);
+  return { ok: true, fromBalance: getBalance(fromId), toBalance: getBalance(toId) };
+});
+
+function logCoin(adminId, targetId, amount, type) {
+  stmts.logCoin.run(adminId, targetId, amount, type, Date.now());
+}
+
+const giveAnimal = db.transaction((userId, animalId, count = 1) => {
+  ensureUser(userId);
+  stmts.upsertAnimal.run(userId, animalId, count);
+});
+
+const takeAnimal = db.transaction((userId, animalId, count = 1) => {
+  const row = stmts.getAnimal.get(userId, animalId);
+  if (!row || row.count < count) return false;
+  stmts.setAnimalCount.run(row.count - count, userId, animalId);
+  return true;
+});
+
+function getAnimals(userId) {
+  return stmts.getAnimals.all(userId);
+}
+
+function getLuck(id) {
+  return ensureUser(id).luck;
+}
+
+const addLuck = db.transaction((id, delta) => {
+  const u = ensureUser(id);
+  const next = Math.max(0, Math.min(100, (u.luck || 0) + delta));
+  stmts.setLuck.run(next, id);
+  return next;
+});
+
+const setLuck = db.transaction((id, value) => {
+  ensureUser(id);
+  const next = Math.max(0, Math.min(100, Math.floor(value)));
+  stmts.setLuck.run(next, id);
+  return next;
+});
+
+const claimDaily = db.transaction((id, amount, streak) => {
+  ensureUser(id);
+  stmts.setDaily.run(Date.now(), streak, amount, id);
+  return getUser(id);
+});
+
+const addItem = db.transaction((userId, item, count = 1) => {
+  ensureUser(userId);
+  stmts.upsertItem.run(userId, item, count);
+});
+
+function getItem(userId, item) {
+  return stmts.getItem.get(userId, item);
+}
+
+function top(type, limit = 10, offset = 0) {
+  if (type === 'cowoncy') return stmts.topCowoncy.all(limit, offset);
+  if (type === 'luck') return stmts.topLuck.all(limit, offset);
+  if (type === 'level') return stmts.topLevel.all(limit, offset);
+  if (type === 'zoo') return stmts.topZoo.all(limit, offset);
+  return [];
+}
+
+module.exports = {
+  db,
+  ensureUser,
+  getUser,
+  getBalance,
+  addCoins,
+  removeCoins,
+  setCoins,
+  transferCoins,
+  logCoin,
+  giveAnimal,
+  takeAnimal,
+  getAnimals,
+  getLuck,
+  addLuck,
+  setLuck,
+  claimDaily,
+  addItem,
+  getItem,
+  top,
+};
