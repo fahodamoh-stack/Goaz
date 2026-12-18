@@ -1,0 +1,22 @@
+{
+  "defaultVolume": 70,
+  "maxVolume": 200,
+  "emptyChannelTimeout": 60,
+  "queueLimit": 100,
+  "searchResultsLimit": 5,
+  "autoLeave": true,
+  "autoLeaveDelay": 30,
+  "autoResume": true,
+  "defaultLoopMode": "off",
+  "prefix": "",
+  "embedColor": "#5865F2",
+  "cooldownMs": 2000,
+  "searchTimeoutMs": 20000,
+  "streamTimeoutMs": 30000,
+  "panel": {
+    "title": "Music Panel",
+    "showThumbnail": true,
+    "showProgressBar": true,
+    "footer": "Music Bot"
+  }
+}

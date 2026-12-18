@@ -1,0 +1,26 @@
+{
+  "name": "glory-bot",
+  "version": "1.0.0",
+  "description": "Glory - single-guild Discord bot (moderation, levels, tickets, welcome, shop, voice 24/7)",
+  "main": "index.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node tests/run-tests.js && node tests/integration-flows.js",
+    "check": "node scripts/check.js",
+    "diagnose": "node scripts/diagnose.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@napi-rs/canvas": "^1.2.1",
+    "discord.js": "^14.28.1",
+    "dotenv": "^16.6.1",
+    "gif-encoder-2": "^1.0.3",
+    "libsodium-wrappers": "^0.8.4",
+    "opusscript": "^0.0.8"
+  }
+}

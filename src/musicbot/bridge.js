@@ -1,0 +1,100 @@
+﻿'use strict';
+
+const { describeError, UserError } = require('./utils/errors');
+const { errorEmbed } = require('./utils/embeds');
+const { respondError } = require('./utils/respond');
+const { humanizeMs } = require('./utils/format');
+const { warn } = require('../utils/errors');
+
+const MUSIC_COMMANDS = new Set([
+  'play','pause','resume','skip','previous','stop','leave','queue','remove','clear','shuffle','jump','move','loop','nowplaying','volume','panel','help'
+]);
+
+function isMusicInteraction(interaction) {
+  if (interaction.isChatInputCommand?.()) return MUSIC_COMMANDS.has(interaction.commandName);
+  if (interaction.isButton?.() || interaction.isStringSelectMenu?.()) {
+    const id = String(interaction.customId || '');
+    return id.startsWith('music:') || id.startsWith('queue:') || id.startsWith('search:') || id.startsWith('remove:');
+  }
+  return false;
+}
+
+async function handleMusicInteraction(app, interaction) {
+  const music = app.music;
+  if (!music) return false;
+  const { services, registry, components, logger, config } = music;
+
+  if (interaction.isChatInputCommand?.()) {
+    const command = registry.get(interaction.commandName);
+    if (!command) return false;
+    const cooldownMs = command.cooldownMs === undefined ? config.cooldownMs : command.cooldownMs;
+    const remaining = services.cooldowns.remaining(interaction.user.id, interaction.commandName, cooldownMs);
+    if (remaining > 0) {
+      await respondError(interaction, new UserError(`Slow down: try again in ${humanizeMs(remaining)}.`, { code: 'COOLDOWN' }), { logger });
+      return true;
+    }
+    services.cooldowns.start(interaction.user.id, interaction.commandName, cooldownMs);
+    try {
+      await command.execute({ interaction, services });
+    } catch (error) {
+      await respondError(interaction, error, { logger });
+    }
+    return true;
+  }
+
+  if (interaction.isButton?.() || interaction.isStringSelectMenu?.()) {
+    try {
+      const handled = await components.dispatch(interaction, services);
+      if (!handled) {
+        await interaction.reply({ embeds: [errorEmbed('This control is no longer available.')], flags: 64 }).catch(() => null);
+      }
+    } catch (error) {
+      await respondError(interaction, error, { logger });
+    }
+    return true;
+  }
+  return false;
+}
+
+async function onMusicReady(app) {
+  const music = app.music;
+  if (!music) return;
+  const { services, logger } = music;
+  // clean stale panels (same as musicbot ready)
+  try {
+    for (const guild of app.client.guilds.cache.values()) {
+      const settings = services.settings.get(guild.id);
+      if (settings.panelMessageId) services.settings.setPanel(guild.id, settings.panelChannelId, null);
+    }
+  } catch (error) {
+    logger.debug('panel cleanup on boot failed', { error: describeError(error) });
+  }
+  try {
+    const health = await services.engine.registry.get('youtube').healthCheck();
+    if (!health.ok) logger.error('audio source unavailable', { detail: health.detail });
+    else logger.info('audio source ready', { detail: health.detail });
+  } catch (err) {
+    warn('music', `health check failed: ${describeError(err)}`);
+  }
+  logger.info('music system ready', { commands: services.registry.size });
+}
+
+async function onMusicVoiceState(app, oldState, newState) {
+  const music = app.music;
+  if (!music) return;
+  // delegate to the musicbot voiceStateUpdate handler logic
+  try {
+    const handler = require('./events/voiceStateUpdate');
+    await handler.execute({ oldState, newState, services: music.services });
+  } catch (err) {
+    music.logger.error('music voiceStateUpdate failed', { error: describeError(err) });
+  }
+}
+
+async function shutdownMusic(app) {
+  const music = app.music;
+  if (!music) return;
+  try { await music.services.players.destroyAll(); } catch (e) { /* ignore */ }
+}
+
+module.exports = { isMusicInteraction, handleMusicInteraction, onMusicReady, onMusicVoiceState, shutdownMusic, MUSIC_COMMANDS };

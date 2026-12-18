@@ -1,0 +1,114 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
+const KEEP_LOG_FILES = 14;
+
+class Logger {
+  constructor({ dir, level = 'info', name = 'bot', console: useConsole = true } = {}) {
+    this.dir = dir;
+    this.level = LEVELS[level] !== undefined ? level : 'info';
+    this.name = name;
+    this.useConsole = useConsole;
+    this.ready = false;
+  }
+
+  setLevel(level) {
+    if (LEVELS[level] !== undefined) this.level = level;
+  }
+
+  child(name) {
+    return new Logger({ dir: this.dir, level: this.level, name: `${this.name}:${name}`, console: this.useConsole });
+  }
+
+  ensureDir() {
+    if (this.ready || !this.dir) return;
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      this.ready = true;
+    } catch {
+      this.ready = false;
+    }
+  }
+
+  fileFor(date) {
+    const day = date.toISOString().slice(0, 10);
+    return path.join(this.dir, `bot-${day}.log`);
+  }
+
+  rotate(file) {
+    try {
+      const { size } = fs.statSync(file);
+      if (size < MAX_LOG_BYTES) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.renameSync(file, file.replace(/\.log$/, `.${stamp}.log`));
+      const files = fs
+        .readdirSync(this.dir)
+        .filter((entry) => entry.startsWith('bot-') && entry.endsWith('.log'))
+        .map((entry) => ({ entry, time: fs.statSync(path.join(this.dir, entry)).mtimeMs }))
+        .sort((a, b) => b.time - a.time)
+        .slice(KEEP_LOG_FILES);
+      for (const stale of files) fs.unlinkSync(path.join(this.dir, stale.entry));
+    } catch {
+      // Log rotation must never throw into the caller.
+    }
+  }
+
+  write(level, message, meta) {
+    if (LEVELS[level] < LEVELS[this.level]) return;
+    const now = new Date();
+    const detail = meta === undefined ? '' : ` ${safeStringify(meta)}`;
+    const line = `[${now.toISOString()}] [${level.toUpperCase()}] [${this.name}] ${message}${detail}`;
+
+    if (this.useConsole) {
+      const sink = level === 'error' || level === 'warn' ? process.stderr : process.stdout;
+      sink.write(`${line}\n`);
+    }
+    if (!this.dir) return;
+    this.ensureDir();
+    if (!this.ready) return;
+    const file = this.fileFor(now);
+    this.rotate(file);
+    try {
+      fs.appendFileSync(file, `${line}\n`, 'utf8');
+    } catch {
+      // Disk problems must not take the bot down.
+    }
+  }
+
+  debug(message, meta) {
+    this.write('debug', message, meta);
+  }
+
+  info(message, meta) {
+    this.write('info', message, meta);
+  }
+
+  warn(message, meta) {
+    this.write('warn', message, meta);
+  }
+
+  error(message, meta) {
+    this.write('error', message, meta);
+  }
+}
+
+function safeStringify(meta) {
+  if (meta instanceof Error) {
+    return JSON.stringify({ error: meta.message, stack: meta.stack, code: meta.code });
+  }
+  try {
+    return JSON.stringify(meta);
+  } catch {
+    return JSON.stringify({ meta: String(meta) });
+  }
+}
+
+function createLogger(options = {}) {
+  return new Logger(options);
+}
+
+module.exports = { Logger, createLogger, LEVELS };

@@ -1,0 +1,232 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULT_DEBOUNCE_MS = 250;
+
+function defaultData() {
+  return {
+    settings: {
+      prefix: null,
+      autoroleId: null,
+      logChannels: {},
+      welcomeChannels: {},
+      welcomeEnabled: true,
+      voiceChannel: null,
+      roleManagers: [],
+      // Never pin XP defaults here: config.json is the source of truth for the
+      // level system (only real overrides are ever written to this object).
+      levelSystem: {},
+      // Legacy /lvl overrides location; migrated into the roleImages
+      // collection on load (see systems/roleImages.js), then cleared.
+      roleImages: { roles: {} },
+      shop: {},
+    },
+    tickets: {},
+    warnings: {},
+    autoEmoji: [],
+    messages: { ticketPanel: null, reactionRoles: null, shopPanel: null },
+    levels: {},
+    coins: {},
+    inventories: {},
+    shopItems: [],
+    colorsPanel: { messageId: null, channelId: null, roles: [] },
+    gamesPanel: { messageId: null, channelId: null, entries: null },
+    // Dedicated table for role-image settings: roleId ->
+    // {roleId, file, path, updatedAt} (user:<id> keys hold special-person
+    // images). This is the primary source; assets/ holds only the files.
+    roleImages: {},
+    tempVoice: {},
+    invites: {},
+    meta: {},
+  };
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+// Fill missing keys from defaults without dropping any stored key.
+function mergeDefaults(target, defaults) {
+  for (const key of Object.keys(defaults)) {
+    if (!(key in target) || target[key] === undefined) {
+      target[key] = JSON.parse(JSON.stringify(defaults[key]));
+    } else if (isPlainObject(defaults[key]) && isPlainObject(target[key])) {
+      mergeDefaults(target[key], defaults[key]);
+    }
+  }
+  return target;
+}
+
+class Collection {
+  constructor(store, name) {
+    this.store = store;
+    this.name = name;
+  }
+  get data() {
+    if (!isPlainObject(this.store.data[this.name])) this.store.data[this.name] = {};
+    return this.store.data[this.name];
+  }
+  get(key) {
+    return this.data[key];
+  }
+  has(key) {
+    return Object.prototype.hasOwnProperty.call(this.data, key);
+  }
+  set(key, value) {
+    this.data[key] = value;
+    this.store.markDirty();
+    return value;
+  }
+  delete(key) {
+    const existed = this.has(key);
+    delete this.data[key];
+    if (existed) this.store.markDirty();
+    return existed;
+  }
+  all() {
+    return this.data;
+  }
+  keys() {
+    return Object.keys(this.data);
+  }
+  values() {
+    return Object.values(this.data);
+  }
+  entries() {
+    return Object.entries(this.data);
+  }
+  update(key, fn) {
+    const next = fn(this.data[key]);
+    this.set(key, next);
+    return next;
+  }
+}
+
+class Store {
+  constructor(filePath, options = {}) {
+    this.filePath = filePath;
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.timer = null;
+    this.dirty = false;
+    this.saveCount = 0;
+    this.data = defaultData();
+    this.load();
+  }
+
+  load() {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    let parsed = null;
+    if (fs.existsSync(this.filePath)) {
+      try {
+        parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+        if (!isPlainObject(parsed)) throw new Error('database root is not an object');
+      } catch (err) {
+        const backup = `${this.filePath}.corrupt-${Date.now()}`;
+        try {
+          fs.renameSync(this.filePath, backup);
+          console.warn(`[store] unreadable database moved to ${path.basename(backup)}: ${err.message}`);
+        } catch (renameErr) {
+          console.warn(`[store] could not back up unreadable database: ${renameErr.message}`);
+        }
+        parsed = null;
+      }
+    }
+    this.data = mergeDefaults(parsed || {}, defaultData());
+    if (!parsed) this.save();
+    return this.data;
+  }
+
+  getPath(dotPath, fallback) {
+    if (!dotPath) return this.data;
+    let cur = this.data;
+    for (const part of String(dotPath).split('.')) {
+      if (cur === null || typeof cur !== 'object' || !(part in cur)) return fallback;
+      cur = cur[part];
+    }
+    return cur === undefined ? fallback : cur;
+  }
+
+  setPath(dotPath, value) {
+    const parts = String(dotPath).split('.');
+    let cur = this.data;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      if (!isPlainObject(cur[parts[i]])) cur[parts[i]] = {};
+      cur = cur[parts[i]];
+    }
+    cur[parts[parts.length - 1]] = value;
+    this.markDirty();
+    return value;
+  }
+
+  deletePath(dotPath) {
+    const parts = String(dotPath).split('.');
+    let cur = this.data;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      if (!isPlainObject(cur[parts[i]])) return false;
+      cur = cur[parts[i]];
+    }
+    const existed = Object.prototype.hasOwnProperty.call(cur, parts[parts.length - 1]);
+    delete cur[parts[parts.length - 1]];
+    if (existed) this.markDirty();
+    return existed;
+  }
+
+  collection(name) {
+    if (!(name in this.data)) this.data[name] = {};
+    return new Collection(this, name);
+  }
+
+  markDirty() {
+    this.dirty = true;
+    if (this.timer) return; // debounce: one pending write covers every update made in the window
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      try {
+        this.save();
+      } catch (err) {
+        console.error(`[store] save failed: ${err.message}`);
+      }
+    }, this.debounceMs);
+    if (typeof this.timer.unref === 'function') this.timer.unref();
+  }
+
+  // Atomic: write a temp file in the same directory, then rename over the target.
+  save() {
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    const json = JSON.stringify(this.data, null, 2);
+    fs.writeFileSync(tmp, json, 'utf8');
+    fs.renameSync(tmp, this.filePath);
+    this.dirty = false;
+    this.saveCount += 1;
+  }
+
+  flush() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.dirty) this.save();
+  }
+
+  // Reload from disk (used for cross-process dedupe like welcome cooldown).
+  // Skips when there are unsaved local changes to avoid losing them.
+  reload() {
+    if (this.dirty || this.timer) return this.data;
+    try {
+      const raw = fs.readFileSync(this.filePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') this.data = mergeDefaults(parsed, defaultData());
+    } catch (_) {
+      // keep in-memory data
+    }
+    return this.data;
+  }
+
+  close() {
+    this.flush();
+  }
+}
+
+module.exports = { Store, Collection, defaultData, mergeDefaults, DEFAULT_DEBOUNCE_MS };
