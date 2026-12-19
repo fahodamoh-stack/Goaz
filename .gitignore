@@ -5,3 +5,7 @@ node_modules/
 data/
 assets/shop/
 *.log
+bot_output.txt
+CHAT-SUMMARY.md
+*.zip
+dist/

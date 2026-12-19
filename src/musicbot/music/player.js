@@ -44,6 +44,8 @@ class GuildPlayer {
     // Set while we stop the player ourselves, so the Idle transition we cause
     // is not mistaken for a track that finished.
     this.suppressIdle = false;
+    // 'play' | 'skip' | null - used to show loading GIFs in the panel.
+    this.loading = null;
 
     this.audioPlayer = createPlayer({
       behaviors: { noSubscriber: NoSubscriberBehavior.Pause },
@@ -90,6 +92,7 @@ class GuildPlayer {
       queueSize: this.queue.size,
       connectedChannelId: this.connection ? this.connection.joinConfig.channelId : null,
       destroyed: this.destroyed,
+      loading: this.loading || null,
     };
   }
 
@@ -173,9 +176,13 @@ class GuildPlayer {
   }
 
   /** Start a specific track right now (assumes lock held or caller owns flow). */
-  async startTrack(track) {
+  async startTrack(track, { loadingMode = 'play' } = {}) {
     if (this.destroyed) return false;
     this.cancelAutoLeave();
+    this.loading = loadingMode;
+    // Show loading state immediately (gif) while resolving/streaming.
+    this.queue.setCurrent(track);
+    this.refreshPanel();
 
     try {
       const handle = await this.engine.createResource(track);
@@ -187,6 +194,7 @@ class GuildPlayer {
       this.queue.setCurrent(track);
       this.audioPlayer.play(handle.resource);
       if (this.connection) this.connection.subscribe(this.audioPlayer);
+      this.loading = null;
       this.logger.info('playing', {
         guildId: this.guildId,
         track: track.title,
@@ -196,6 +204,7 @@ class GuildPlayer {
       this.refreshPanel();
       return true;
     } catch (error) {
+      this.loading = null;
       this.logger.error('start track failed', {
         guildId: this.guildId,
         track: track ? track.title : null,
@@ -256,11 +265,14 @@ class GuildPlayer {
         // Skipping must escape a track loop, otherwise /skip does nothing.
         this.queue.setLoop('off');
       }
+      this.loading = 'skip';
+      this.refreshPanel();
       this.cleanupResource();
       const next = this.queue.shift();
       if (next) {
-        await this.startTrack(next);
+        await this.startTrack(next, { loadingMode: 'skip' });
       } else {
+        this.loading = null;
         this.stopPlayerSilently();
         this.queue.current = null;
         this.scheduleAutoLeave();
@@ -274,8 +286,10 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       const track = this.queue.previous();
       if (!track) throw new UserError('There is no previous track.', { code: 'NO_PREVIOUS' });
+      this.loading = 'skip';
+      this.refreshPanel();
       this.cleanupResource();
-      await this.startTrack(track);
+      await this.startTrack(track, { loadingMode: 'skip' });
       return track;
     });
   }
@@ -355,11 +369,13 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       const track = this.queue.jumpTo(index);
       if (!track) throw new UserError('That track is not in the queue.', { code: 'NOT_IN_QUEUE' });
+      this.loading = 'skip';
+      this.refreshPanel();
       this.cleanupResource();
       this.stopPlayerSilently();
 
       try {
-        await this.startTrack(track);
+        await this.startTrack(track, { loadingMode: 'skip' });
         return track;
       } catch (error) {
         // Do not strand the guild on a broken track: carry on with the queue.
@@ -409,9 +425,9 @@ class GuildPlayer {
     }
   }
 
-  refreshPanel() {
+  refreshPanel({ immediate = false } = {}) {
     if (this.destroyed || !this.panel) return;
-    this.panel.schedule(this);
+    this.panel.schedule(this, { immediate });
   }
 
   scheduleAutoLeave() {

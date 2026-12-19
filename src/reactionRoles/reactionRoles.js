@@ -122,41 +122,38 @@ class ReactionRoles {
     return sent;
   }
 
-  // Startup / after edits: update an existing panel only. Never creates one.
-  async refreshPanel() {
+  // Repost the saved panel: delete old message, send a fresh one, save new IDs.
+  async repostPanel() {
     const { client } = this.app;
-    const { messageId, channelId } = this.savedLocation();
-    if (!messageId) {
+    const old = this.savedLocation();
+    if (!old.messageId || !old.channelId) {
       console.log('[reactionRoles] no saved color panel; not sending a new one (use .color)');
       return 'none';
     }
     try {
-      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
-      const message = await channel.messages.fetch(messageId);
-      try {
-        await message.edit(await this.panelPayload(channel.guild));
-        return 'updated';
-      } catch (v2err) {
-        // An old plain-text panel cannot always be converted to Components V2:
-        // keep it alive with the classic text lines and its reactions instead.
-        const content = await this.panelContent(channel.guild);
-        if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [], roles: this.roleIds() } });
-        for (const emojiId of Object.values(this.map)) {
-          const has = message.reactions?.cache?.some?.((r) => r.emoji.id === emojiId && r.me);
-          if (!has) {
-            try {
-              await message.react(await resolveEmoji(client, emojiId, channel.guild));
-            } catch (err) {
-              warn('reactionRoles', `could not restore reaction ${emojiId}`, err);
-            }
-          }
-        }
-        return 'updated';
+      const channel = client.channels.cache.get(old.channelId) || (await client.channels.fetch(old.channelId));
+      const sent = await channel.send(await this.panelPayload(channel.guild));
+      if (old.messageId && old.messageId !== sent.id) {
+        try {
+          const oldMsg = await channel.messages.fetch(old.messageId).catch(() => null);
+          if (oldMsg) await oldMsg.delete();
+        } catch (_) { /* old panel already gone */ }
       }
+      const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'color');
+      if (swept) console.log(`[reactionRoles] swept ${swept} duplicate color panel(s) out of the channel`);
+      this.app.store.setPath('colorsPanel', { messageId: sent.id, channelId: channel.id, roles: this.roleIds() });
+      this.app.store.setPath('messages.reactionRoles', sent.id);
+      this.app.store.setPath('messages.reactionRolesChannel', channel.id);
+      return 'reposted';
     } catch (err) {
-      warn('reactionRoles', `saved color panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      warn('reactionRoles', `saved color panel ${old.messageId} could not be reposted`, err);
       return 'missing';
     }
+  }
+
+  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  async refreshPanel() {
+    return this.repostPanel();
   }
 
   add(roleId, emojiId) {

@@ -90,7 +90,8 @@ function runCommand(command, args, options = {}) {
  */
 function startProcess(command, args, options = {}) {
   const { env = process.env, logger = null, label = command } = options;
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true });
+  // stdin must be a pipe: ffmpeg reads the yt-dlp stream from encoder.child.stdin.
+  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
 
   let killed = false;
   const stderrChunks = [];

@@ -14,7 +14,13 @@ function isMusicInteraction(interaction) {
   if (interaction.isChatInputCommand?.()) return MUSIC_COMMANDS.has(interaction.commandName);
   if (interaction.isButton?.() || interaction.isStringSelectMenu?.()) {
     const id = String(interaction.customId || '');
-    return id.startsWith('music:') || id.startsWith('queue:') || id.startsWith('search:') || id.startsWith('remove:');
+    return (
+      id.startsWith('music:') ||
+      id.startsWith('queue:') ||
+      id.startsWith('search:') ||
+      id.startsWith('remove:') ||
+      id.startsWith('panel:')
+    );
   }
   return false;
 }
@@ -68,6 +74,13 @@ async function onMusicReady(app) {
     }
   } catch (error) {
     logger.debug('panel cleanup on boot failed', { error: describeError(error) });
+  }
+  // Ensure yt-dlp exists on hosts that don't have it preinstalled.
+  try {
+    const { ensureYtDlp } = require('./ensureYtDlp');
+    await ensureYtDlp(services.config, logger);
+  } catch (err) {
+    logger.warn('yt-dlp bootstrap failed', { error: describeError(err) });
   }
   try {
     const health = await services.engine.registry.get('youtube').healthCheck();

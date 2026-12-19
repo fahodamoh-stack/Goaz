@@ -28,6 +28,7 @@ const DEFAULTS = {
     showThumbnail: true,
     showProgressBar: true,
     footer: 'Music Bot',
+    credit: 'Made by اسد السجون',
   },
 };
 
@@ -117,6 +118,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
       showThumbnail: toBool(panel.showThumbnail, DEFAULTS.panel.showThumbnail),
       showProgressBar: toBool(panel.showProgressBar, DEFAULTS.panel.showProgressBar),
       footer: typeof panel.footer === 'string' ? panel.footer : DEFAULTS.panel.footer,
+      credit: typeof panel.credit === 'string' ? panel.credit : DEFAULTS.panel.credit,
     },
   };
 

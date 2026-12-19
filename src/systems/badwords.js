@@ -27,37 +27,8 @@ function managementRoleIds(app) {
 }
 
 async function wipeMemberPunishment(app, { guild, member, total }) {
-  if (!guild || !member) return { coinsReset: 0, rolesRemoved: 0 };
-  const coinsBefore = app.coins.balance(guild.id, member.id);
-  app.coins.set(guild.id, member.id, 0);
-
-  const levelRoleIds = new Set(Object.values(app.settings.levelSystem?.levelRoles || app.config.levelSystem?.levelRoles || {}).filter(Boolean));
-  for (const key of ['levelPermanent', 'max']) {
-    const id = app.settings.role(key);
-    if (id) levelRoleIds.add(id);
-  }
-  if (typeof app.store.deletePath === 'function') {
-    app.store.deletePath(`levels.${guild.id}.${member.id}`);
-  } else {
-    app.store.setPath(`levels.${guild.id}.${member.id}`, undefined);
-  }
-  if (app.levels && app.levels.sessions) app.levels.sessions.delete(`${guild.id}:${member.id}`);
-  for (const root of ['inventories', 'shopPurchases', 'afk']) {
-    if (typeof app.store.deletePath === 'function') app.store.deletePath(`${root}.${guild.id}.${member.id}`);
-  }
-
-  const toRemove = new Set([...managementRoleIds(app), ...levelRoleIds]);
-  let rolesRemoved = 0;
-  for (const roleId of toRemove) {
-    if (!roleId || !member.roles?.cache?.has(roleId)) continue;
-    try {
-      await member.roles.remove(roleId, `Bad word warn #${total} punishment`);
-      rolesRemoved += 1;
-    } catch (err) {
-      warn('moderation', `badword punishment could not remove role ${roleId} from ${member.id}`, err);
-    }
-  }
-  return { coinsReset: coinsBefore, rolesRemoved };
+  // Safety: bad-word auto punishment must NOT wipe data or remove admin/management roles.
+  return { coinsReset: 0, rolesRemoved: 0, skipped: true };
 }
 
 async function escalateBadWordWarn(app, { guild, member, total, channel }) {
@@ -75,9 +46,9 @@ async function escalateBadWordWarn(app, { guild, member, total, channel }) {
     }
   }
   if (total >= 3) {
-    const wipe = await wipeMemberPunishment(app, { guild, member, total });
-    await mod.logModeration(app, { guild, moderator: app.client.user, target: { id: member.id }, command: 'warn', reason: `Automatic bad word warning #${total}: reset coins/levels/data and removed management roles`, channel, extra: `Coins reset: ${wipe.coinsReset} | Roles removed: ${wipe.rolesRemoved}` });
-    return { action: 'warn3', wipe };
+    // No automatic wipe / no admin-role removal for bad words.
+    await mod.logModeration(app, { guild, moderator: app.client.user, target: { id: member.id }, command: 'warn', reason: `Automatic bad word warning #${total}: limit reached (no auto wipe / no role removal)`, channel });
+    return { action: 'warn3', wipe: { coinsReset: 0, rolesRemoved: 0, skipped: true } };
   }
   return { action: 'warn1' };
 }

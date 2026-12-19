@@ -59,13 +59,16 @@ async function success(app, message) {
 // The big "Mission completed successfully!" card used for every successful
 // command result: the outcome text in the middle, the invoker's avatar on the
 // right and a congratulation footer underneath.
-function resultEmbed(message, text, command) {
+function resultEmbed(message, text, command, successEmoji) {
   const user = message.author || {};
+  const heading = command ? `### ${command}\n` : '';
+  // Default to the configured success emoji (animated) when not provided.
+  const mark = `${successEmoji || '<a:success:1580923175489896448>'} `;
   const embed = new EmbedBuilder()
     .setColor(0xf0b232)
-    .setTitle('✅ Mission completed successfully!')
-    .setDescription(String(text ?? '').slice(0, 4096))
-    .setFooter({ text: `Congrats ${user.username || 'there'}!${command ? ` · ${command}` : ''}` })
+    .setTitle(`${mark}Mission completed successfully!`)
+    .setDescription((heading + String(text ?? '')).slice(0, 4096))
+    .setFooter({ text: `Congrats ${user.username || 'there'}!${command ? ` • ${command}` : ''}` })
     .setTimestamp();
   try {
     const url = typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL({ size: 256 }) : null;

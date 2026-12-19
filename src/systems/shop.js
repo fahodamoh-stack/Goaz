@@ -122,25 +122,35 @@ class Shop {
     return payload;
   }
 
-  // Startup: refresh the saved panel message in place. Never sends a new one.
-  async refreshPanel(guild) {
+  // Repost the saved panel: delete old message, send a fresh one, save new IDs.
+  async repostPanel(guild) {
     const { store, client } = this.app;
-    const messageId = store.getPath('messages.shopPanel');
-    const channelId = store.getPath('messages.shopPanelChannel');
-    if (!messageId || !channelId) {
+    const oldId = store.getPath('messages.shopPanel');
+    const oldCh = store.getPath('messages.shopPanelChannel');
+    if (!oldId || !oldCh) {
       console.log('[shop] no saved shop panel; not sending a new one (use /shop open)');
       return 'none';
     }
     try {
-      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
-      const message = await channel.messages.fetch(messageId);
-      await message.edit(await this.panelPayload(guild));
-      console.log('[shop] shop panel updated');
-      return 'updated';
+      const channel = client.channels.cache.get(oldCh) || (await client.channels.fetch(oldCh));
+      const sent = await channel.send(await this.panelPayload(guild || channel.guild));
+      try {
+        const old = await channel.messages.fetch(oldId).catch(() => null);
+        if (old) await old.delete();
+      } catch (_) { /* old panel already gone */ }
+      store.setPath('messages.shopPanel', sent.id);
+      store.setPath('messages.shopPanelChannel', channel.id);
+      console.log('[shop] shop panel reposted');
+      return 'reposted';
     } catch (err) {
-      warn('shop', `saved shop panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      warn('shop', `saved shop panel ${oldId} could not be reposted`, err);
       return 'missing';
     }
+  }
+
+  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  async refreshPanel(guild) {
+    return this.repostPanel(guild);
   }
 
   selectPayload(guild) {

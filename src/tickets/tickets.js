@@ -83,14 +83,12 @@ class Tickets {
       .setPlaceholder('Select a ticket type')
       .addOptions(
         option(o.support, 'support'),
-        option(o.buyBot, 'buy_bot'),
-        option(o.partner, 'partner'),
       );
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
   panelPayload() {
-    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Tickets').setDescription('Choose a ticket type from the menu below.');
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Tickets').setDescription('اضغط من المنيو تحت لفتح تذكرة Support.');
     const payload = { embeds: [embed], components: this.panelComponents(), allowedMentions: { parse: [] } };
     const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
     if (img) {
@@ -118,29 +116,34 @@ class Tickets {
     return sent;
   }
 
-  // Startup: update the saved panel only if its components changed. Never sends a new panel.
-  async refreshPanel() {
+  // Repost the saved panel: delete old message, send a fresh one, save new IDs.
+  async repostPanel() {
     const { store, client } = this.app;
-    const messageId = store.getPath('messages.ticketPanel');
-    const channelId = store.getPath('messages.ticketPanelChannel') || this.app.config.channels.ticketPanel;
-    if (!messageId) {
+    const oldId = store.getPath('messages.ticketPanel');
+    const oldCh = store.getPath('messages.ticketPanelChannel') || this.app.config.channels.ticketPanel;
+    if (!oldId || !oldCh) {
       console.log('[tickets] no saved ticket panel; not sending a new one (use .tct)');
       return 'none';
     }
     try {
-      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
-      const message = await channel.messages.fetch(messageId);
-      const wanted = this.panelComponents();
-      if (signature(message.components) !== signature(wanted)) {
-        await message.edit({ components: wanted });
-        console.log('[tickets] ticket panel components updated');
-        return 'updated';
-      }
-      return 'unchanged';
+      const channel = client.channels.cache.get(oldCh) || (await client.channels.fetch(oldCh));
+      const sent = await channel.send(this.panelPayload());
+      try {
+        const old = await channel.messages.fetch(oldId).catch(() => null);
+        if (old) await old.delete();
+      } catch (_) { /* old panel already gone */ }
+      store.setPath('messages.ticketPanel', sent.id);
+      store.setPath('messages.ticketPanelChannel', channel.id);
+      return 'reposted';
     } catch (err) {
-      warn('tickets', `saved ticket panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      warn('tickets', `saved ticket panel ${oldId} could not be reposted`, err);
       return 'missing';
     }
+  }
+
+  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  async refreshPanel() {
+    return this.repostPanel();
   }
 
   // ---------- ticket message ----------

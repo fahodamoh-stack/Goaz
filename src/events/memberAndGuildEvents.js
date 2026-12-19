@@ -7,6 +7,7 @@ const { handleThreadCreate } = require('../systems/forum');
 const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
+const { untimeoutIfProtected, unbanIfProtected, inviteIfKicked } = require('../systems/ownerProtection');
 
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
@@ -64,9 +65,19 @@ async function onThreadCreate(app, thread, newlyCreated) {
   await handleThreadCreate(app, thread);
 }
 
+async function onMemberUpdateProtection(app, oldMember, newMember) {
+  await untimeoutIfProtected(app, oldMember, newMember);
+}
+
+async function onBanAddProtection(app, ban) {
+  await unbanIfProtected(app, ban);
+}
+
 // Any member leaving the server gets their name posted in the leave-log room.
 async function onMemberRemove(app, member) {
   if (!member) return;
+  // Protected owner: if kicked, DM an invite.
+  await inviteIfKicked(app, member).catch((err) => warn('ownerProtection', 'inviteIfKicked hook failed', err));
   try {
     const channelId = (app.settings && app.settings.channel && app.settings.channel('leaveLog')) || app.config.channels?.leaveLog;
     if (!channelId) return;
@@ -106,6 +117,7 @@ const entries = [
   [Events.GuildMemberRemove, logHandlers.guildMemberRemove],
   [Events.GuildMemberRemove, onMemberRemove],
   [Events.GuildMemberUpdate, logHandlers.guildMemberUpdate],
+  [Events.GuildMemberUpdate, onMemberUpdateProtection],
   [Events.GuildRoleCreate, logHandlers.roleCreate],
   [Events.GuildRoleDelete, logHandlers.roleDelete],
   [Events.GuildRoleUpdate, logHandlers.roleUpdate],
@@ -114,6 +126,7 @@ const entries = [
   [Events.ChannelUpdate, logHandlers.channelUpdate],
   [Events.GuildUpdate, logHandlers.guildUpdate],
   [Events.GuildBanAdd, logHandlers.guildBanAdd],
+  [Events.GuildBanAdd, onBanAddProtection],
   [Events.GuildBanRemove, logHandlers.guildBanRemove],
 ];
 

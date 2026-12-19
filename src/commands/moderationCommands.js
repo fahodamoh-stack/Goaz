@@ -101,7 +101,7 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
       await member.timeout(WARN_TIMEOUT_1M_MS, `Automatic: ${total} warnings`);
       recordTimeout(app, guild.id, member.id);
       await sendModerationDm(app, { guild, member, kind: 'timeout', reason: `Reached ${total} warnings`, durationMs: WARN_TIMEOUT_1M_MS });
-      await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'تايم', reason: `Automatic: ${total} warnings (1 minute)`, channel });
+      await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'time out', reason: `Automatic: ${total} warnings (1 minute)`, channel });
       return { action: 'warn2', timedOut: true };
     } catch (err) {
       warn('moderation', `automatic 1m timeout after ${total} warnings failed for ${member.id}`, err);
@@ -109,8 +109,13 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
     }
   }
 
-  // 3rd warn: wipe punishment
+  // 3rd warn: punishment (destructive wipe is disabled by default; enable via config.warnPunishment.wipeOnThird)
   if (total >= 3) {
+    const wipeEnabled = app?.config?.warnPunishment?.wipeOnThird === true;
+    if (!wipeEnabled) {
+      await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'warn', reason: `Automatic warning #${total}: limit reached (auto wipe/role removal disabled)`, channel });
+      return { action: 'warn3', wipe: { coinsReset: 0, rolesRemoved: 0, skipped: true } };
+    }
     const wipe = await wipeMemberPunishment(app, { guild, member, moderator, channel, total });
     try {
       await sendModerationDm(app, {
@@ -228,11 +233,11 @@ const timeout = {
     try {
       await t.member.timeout(ms, audit(message, reason));
     } catch (err) {
-      return fail(message, err, 'Timeout');
+      return fail(message, err, 'Time out');
     }
     recordTimeout(ctx.app, message.guild.id, t.id);
     await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'timeout', reason, durationMs: ms });
-    await finish(ctx, { text: `Timed out <@${t.id}> for ${formatDuration(ms)} — ${reason}`, target: t, command: 'تايم', reason, extra: `Duration: ${formatDuration(ms)}` });
+    await finish(ctx, { text: `Timed out <@${t.id}> for ${formatDuration(ms)} - ${reason}`, target: t, command: 'time out', reason, extra: `Duration: ${formatDuration(ms)}` });
   },
 };
 
@@ -255,20 +260,20 @@ const untimeout = {
       return fail(message, err, 'Untimeout');
     }
     await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'untimeout', reason });
-    await finish(ctx, { text: `Removed the timeout from <@${t.id}>`, target: t, command: 'انتايم', reason });
+    await finish(ctx, { text: `Removed the timeout from <@${t.id}>`, target: t, command: 'untimeout', reason });
   },
 };
 
 const warnCmd = {
-  name: 'وارن',
+  name: 'warn',
   category: cat,
   description: 'Warn a member.',
-  usage: 'وارن <member> [reason]',
+  usage: 'warn <member> [reason]',
   userPerm: 'ModerateMembers',
   cooldown: 'moderation',
   async run(ctx) {
     const { app, message, args } = ctx;
-    if (app.settings.warnsEnabled === false) return quick(message, 'نظام التحذيرات مقفول حالياً. استخدم `/warn on` لتفعيله.');
+    if (app.settings.warnsEnabled === false) return quick(message, '???? ????????? ????? ??????. ?????? `/warn on` ???????.');
     const t = await needTarget(ctx, { requireMember: true });
     if (!t || !(await guardHierarchy(ctx, t))) return;
     const reason = reasonOf(args, t.consumed);
@@ -280,7 +285,7 @@ const warnCmd = {
         guild: message.guild,
         user: t.user,
         kind: 'warn',
-        reason: `${reason}\n⚠️ تحذير: الوارن الجاي هتاخد تايم أوت.`,
+        reason: `${reason}\n?? ?????: ??????? ?????? ????? ????? ??? ?????.`,
         total,
       });
     } else if (total === 2) {
@@ -288,29 +293,41 @@ const warnCmd = {
         guild: message.guild,
         user: t.user,
         kind: 'warn',
-        reason: `${reason}\n⚠️ هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`,
+        reason: `${reason}\n?? ?? ??????? ??????: ??????? ???? ??? ?????. ??????? ?????? ????? ?????.`,
         total,
       });
     } else {
-      await sendModerationDm(app, { guild: message.guild, member: t.member, kind: 'warn', reason, total });
+      await sendModerationDm(app, {
+        guild: message.guild,
+        user: t.user,
+        kind: 'warn',
+        reason: `${reason}\n?? ???? ??????? ??????: ?? ????? ???????/???????/???????? ???? ????? ???????.`,
+        total,
+      });
     }
 
     const esc = await escalateWarn(app, { guild: message.guild, member: t.member, total, moderator: message.author, channel: message.channel });
 
     let extraText = '';
     if (total === 1) {
-      extraText = ' — ⚠️ تحذير للعضو: الوارن الجاي هتاخد تايم.';
+      extraText = ' ? ?????: ??????? ????? ????? ???? ??? ?????.';
     } else if (total === 2) {
-      extraText = esc.timedOut ? ' — تم إعطاء تايم أوت لمدة دقيقة (التحذير الثاني).' : ' — التحذير الثاني (تعذر إعطاء التايم أوت).';
+      extraText = esc.timedOut
+        ? ' ? ?? ??? ???? ??? ????? (??????? ??????).'
+        : ' ? ??????? ?????? (?????? ?????? ??? ????).';
     } else if (total >= 3) {
       const w = esc.wipe || {};
-      extraText = ` — عقوبة التحذير الثالث: تم تصفير الكوينز/اللفلات/البيانات وسحب رولات الإدارة (${w.rolesRemoved || 0} رول).`;
+      if (w.skipped) {
+        extraText = ' ? ??? ??????? ?????? (??????? ?????????/??? ??????? ?????? ?????????).';
+      } else {
+        extraText = ` ? ????? ??????? ??????: ?? ????? ???????/???????/???????? ???? ????? ??????? (${w.rolesRemoved || 0} ???).`;
+      }
     }
 
     await finish(ctx, {
-      text: `Warned <@${t.id}> — ${reason} (total warnings: ${total})${extraText}`,
+      text: `Warned <@${t.id}> ? ?????: ${reason} (?????? ?????????: ${total})${extraText}`,
       target: t,
-      command: 'وارن',
+      command: 'warn',
       reason,
       extra: extraText || undefined,
     });

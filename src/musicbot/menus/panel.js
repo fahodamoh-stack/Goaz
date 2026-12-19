@@ -1,6 +1,6 @@
 'use strict';
 
-const { requireSameVoiceChannel } = require('../utils/guards');
+const { requireSameVoiceChannel, requireUserVoice } = require('../utils/guards');
 const { respond } = require('../utils/respond');
 const { successEmbed } = require('../utils/embeds');
 const { truncate } = require('../utils/format');
@@ -12,8 +12,9 @@ module.exports = {
 
   async handle({ interaction, services }) {
     const player = services.players.get(interaction.guildId);
-    if (!player) throw new UserError('Nothing is playing in this server.', { code: 'NO_PLAYER' });
-    requireSameVoiceChannel(interaction, player);
+    if (!player) throw new UserError('Nothing is playing in this server. Use /play first.', { code: 'NO_PLAYER' });
+    if (player.connection) requireSameVoiceChannel(interaction, player);
+    else requireUserVoice(interaction);
 
     const index = Number.parseInt(interaction.values[0], 10);
     const track = await player.jumpTo(index);

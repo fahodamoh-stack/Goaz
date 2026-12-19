@@ -82,11 +82,20 @@ async function execute(app) {
     await step(label, fn);
     await new Promise((resolve) => setTimeout(resolve, 250));
   };
-  await pace('ticket panel refresh', () => app.tickets.refreshPanel());
-  await pace('color panel refresh', () => app.reactionRoles.refreshPanel());
-  await pace('games panel refresh', () => app.gamesPanel.refreshPanel());
-  await pace('picture panel refresh', () => app.picturePanel.refreshPanel());
-  if (guild) await pace('shop panel refresh', () => app.shop.refreshPanel(guild));
+  const refreshAllPanels = async () => {
+    await pace('ticket panel refresh', () => app.tickets.refreshPanel());
+    await pace('color panel refresh', () => app.reactionRoles.refreshPanel());
+    await pace('games panel refresh', () => app.gamesPanel.refreshPanel());
+    await pace('picture panel refresh', () => app.picturePanel.refreshPanel());
+    if (guild) await pace('shop panel refresh', () => app.shop.refreshPanel(guild));
+  };
+  await refreshAllPanels();
+  // Hourly: delete the old panel messages and send fresh ones for every panel.
+  const panelTimer = setInterval(() => {
+    refreshAllPanels().catch((err) => warn('ready', 'hourly panel refresh failed', err));
+  }, 60 * 60 * 1000);
+  if (typeof panelTimer.unref === 'function') panelTimer.unref();
+  app.timers.push(panelTimer);
 
   if (guild) {
     try {

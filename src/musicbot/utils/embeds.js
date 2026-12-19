@@ -19,8 +19,12 @@ function baseEmbed(color = BRAND_COLOR) {
   return new EmbedBuilder().setColor(color).setTimestamp();
 }
 
+const SUCCESS_EMOJI = '<a:success:1580923175489896448>';
+
 function successEmbed(description, title = 'Done') {
-  return baseEmbed(SUCCESS_COLOR).setTitle(title).setDescription(description);
+  const t = String(title || 'Done');
+  const withEmoji = t.includes('1580923175489896448') ? t : `${SUCCESS_EMOJI} ${t}`;
+  return baseEmbed(SUCCESS_COLOR).setTitle(withEmoji).setDescription(description);
 }
 
 function errorEmbed(description, title = 'Error') {

@@ -1,6 +1,6 @@
 'use strict';
 
-const { requireSameVoiceChannel } = require('../utils/guards');
+const { requireSameVoiceChannel, requireUserVoice } = require('../utils/guards');
 const { respond } = require('../utils/respond');
 const { infoEmbed, successEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
@@ -11,11 +11,21 @@ module.exports = {
   prefix: 'panel',
 
   async handle({ interaction, services }) {
-    const player = services.players.get(interaction.guildId);
-    if (!player) throw new UserError('Nothing is playing in this server.', { code: 'NO_PLAYER' });
-    requireSameVoiceChannel(interaction, player);
-
+    let player = services.players.get(interaction.guildId);
     const action = interaction.customId.split(':')[1];
+
+    // Create an idle player so controls can respond consistently.
+    if (!player) {
+      player = services.players.getOrCreate(interaction.guildId, { textChannelId: interaction.channelId });
+    }
+
+    // Voice-required actions need the user in the same voice channel.
+    const voiceActions = new Set(['previous','pause','skip','stop','voldown','volup','looptrack','loopqueue','shuffle','remove','clear','leave']);
+    if (voiceActions.has(action)) {
+      // If no active voice connection yet, only require user to be in a voice channel.
+      if (player.connection) requireSameVoiceChannel(interaction, player);
+      else requireUserVoice(interaction);
+    }
 
     switch (action) {
       case 'previous': {

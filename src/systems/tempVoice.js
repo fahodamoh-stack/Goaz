@@ -131,12 +131,25 @@ class TempVoice {
   async restoreTimers() {
     let restored = 0;
     for (const rec of Object.values(this.table().all())) {
-      if (!rec?.channelId || !rec.expiresAt) continue;
-      if (Number(rec.expiresAt) <= Date.now()) {
-        await this.deleteChannel(rec.guildId, rec.channelId, 'Temporary voice channel expired (TIME)');
-      } else {
-        this.scheduleExpiry(rec);
-        restored += 1;
+      if (!rec?.channelId) continue;
+      if (rec.expiresAt) {
+        if (Number(rec.expiresAt) <= Date.now()) {
+          await this.deleteChannel(rec.guildId, rec.channelId, 'Temporary voice channel expired (TIME)');
+          continue;
+        } else {
+          this.scheduleExpiry(rec);
+          restored += 1;
+        }
+      }
+      // Ensure music panel exists in existing temp voice rooms (best-effort).
+      if (!rec.musicPanelMessageId) {
+        try {
+          const guild = this.app.client.guilds.cache.get(rec.guildId);
+          const channel = guild ? await this.fetchChannel(guild, rec.channelId) : null;
+          if (channel) await this.postMusicPanel(channel, null);
+        } catch (err) {
+          warn('tempVoice', `restore music panel failed for ${rec.channelId}`, err);
+        }
       }
     }
     return restored;
@@ -267,6 +280,8 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
+    // Post the music panel in the temp voice room (requested).
+    await this.postMusicPanel(channel, member).catch((err) => warn('tempVoice', 'music panel post failed', err));
     // Exactly one panel per room: sweep anything else we posted there.
     await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
     return rec;
@@ -325,7 +340,7 @@ class TempVoice {
     return panel;
   }
 
-  // Every temp room keeps exactly its TempVoice control panel in its chat.
+  // Every temp room keeps exactly its TempVoice control panel (+ music panel) in its chat.
   // Any other bot card (a stray help message, a duplicate panel) is swept away.
   async enforceRoomPanels(channel) {
     try {
@@ -333,6 +348,7 @@ class TempVoice {
       const keep = new Set();
       const rec = this.getRecord(channel.id);
       if (rec?.panelMessageId) keep.add(String(rec.panelMessageId));
+      if (rec?.musicPanelMessageId) keep.add(String(rec.musicPanelMessageId));
       const me = this.app.client.user?.id;
       const msgs = await channel.messages.fetch({ limit: 50 });
       for (const msg of msgs.values()) {
@@ -345,6 +361,52 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', 'room panel sweep failed', err);
     }
+  }
+
+  async postMusicPanel(channel, member, { force = false } = {}) {
+    if (!channel || typeof channel.send !== 'function') return null;
+    const rec = this.getRecord(channel.id);
+    if (!force && rec?.musicPanelMessageId) return null;
+    const music = this.app.music;
+    const { buildPanel } = require('../musicbot/music/panel');
+    const config = (music && music.config) ? music.config : {
+      embedColor: '#5865F2',
+      defaultVolume: 70,
+      maxVolume: 200,
+      defaultLoopMode: 'off',
+      panel: { title: 'Music Panel', showThumbnail: true, showProgressBar: true, footer: 'Music Bot', credit: 'Made by فهد اسد السجون' },
+    };
+    // If a guild player exists, post/update through PanelManager so it stays live.
+    const guildId = channel.guildId || channel.guild?.id;
+    const player = music?.services?.players?.get?.(guildId);
+    let msg = null;
+    if (player && music?.services?.panel) {
+      try {
+        msg = await music.services.panel.sendPanel(player, channel);
+      } catch (err) {
+        warn('tempVoice', 'live music panel post failed, falling back to static', err);
+      }
+    }
+    if (!msg) {
+      const idleSnapshot = {
+        status: 'idle',
+        current: null,
+        elapsedMs: 0,
+        volume: config.defaultVolume ?? 70,
+        loopMode: config.defaultLoopMode || 'off',
+        queue: [],
+        queueSize: 0,
+        connectedChannelId: channel.id,
+      };
+      const payload = buildPanel(idleSnapshot, config);
+      msg = await channel.send(payload);
+    }
+    const rec2 = this.getRecord(channel.id);
+    if (rec2 && msg?.id) {
+      rec2.musicPanelMessageId = msg.id;
+      this.saveRecord(rec2);
+    }
+    return msg;
   }
 
   // CREATE VOICE button on the lobby panel: the clicker must be sitting in
@@ -532,6 +594,11 @@ class TempVoice {
           await member.voice.setChannel(waiting).catch(() => {});
           return;
         }
+      }
+      // Ensure music panel exists in this temp voice room.
+      if (!joinedRec.musicPanelMessageId) {
+        const ch = this.channelOf(guild, toId) || (await this.fetchChannel(guild, toId));
+        if (ch) this.postMusicPanel(ch, member).catch((err) => warn('tempVoice', 'music panel on join failed', err));
       }
     }
   }

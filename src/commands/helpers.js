@@ -7,11 +7,20 @@ const { logModeration } = require('../moderation/moderation');
 const { describeError, warn } = require('../utils/errors');
 
 const TARGET_HELP = 'Mention a member, reply to their message, or give an ID / name.';
+const PROTECTED_OWNER_ID = '1093503191951347783';
+
+function isProtectedOwner(id) {
+  return String(id || '') === PROTECTED_OWNER_ID;
+}
 
 async function needTarget({ app, message, args }, { requireMember = false } = {}) {
   const t = await resolveTarget(app, message, args);
   if (!t) {
     await quick(message, TARGET_HELP);
+    return null;
+  }
+  if (isProtectedOwner(t.id)) {
+    await quick(message, 'دا صاحب البوت يا حبيبي');
     return null;
   }
   if (requireMember && !t.member) {
@@ -23,6 +32,10 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
 
 // Hierarchy guard. Returns true when allowed; otherwise replies with the reason.
 async function guardHierarchy({ app, message }, target) {
+  if (target && isProtectedOwner(target.id || target.user?.id)) {
+    await quick(message, 'دا صاحب البوت يا حبيبي');
+    return false;
+  }
   if (!target.member) return true;
   const check = canModerate(message.member, target.member, botMember(message.guild));
   if (!check.ok) {
@@ -51,4 +64,4 @@ async function finish(ctx, { text, target, command, reason, log = true, extra, q
   await success(app, message);
 }
 
-module.exports = { needTarget, guardHierarchy, fail, finish, TARGET_HELP };
+module.exports = { needTarget, guardHierarchy, fail, finish, TARGET_HELP, PROTECTED_OWNER_ID, isProtectedOwner };
