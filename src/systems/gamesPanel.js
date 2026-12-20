@@ -96,9 +96,24 @@ class GamesPanel {
     }
   }
 
-  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  // Startup / hourly: update an existing panel only (one edit call, never a
+  // delete + re-send). Never creates one.
   async refreshPanel() {
-    return this.repostPanel();
+    const { client } = this.app;
+    const { messageId, channelId } = this.savedLocation();
+    if (!messageId) {
+      console.log('[games] no saved games panel; not sending a new one (use .games)');
+      return 'none';
+    }
+    try {
+      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
+      const message = await channel.messages.fetch(messageId);
+      await message.edit(await this.panelPayload(channel.guild));
+      return 'updated';
+    } catch (err) {
+      warn('games', `saved games panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      return 'missing';
+    }
   }
 
   add(roleId, emojiId) {

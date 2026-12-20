@@ -142,9 +142,30 @@ class Tickets {
     }
   }
 
-  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  // Startup / hourly: update the saved panel in place. It never re-sends, so a
+  // refresh costs one edit call instead of send + fetch + delete.
   async refreshPanel() {
-    return this.repostPanel();
+    const { store, client } = this.app;
+    const messageId = store.getPath('messages.ticketPanel');
+    const channelId = store.getPath('messages.ticketPanelChannel') || this.app.config.channels.ticketPanel;
+    if (!messageId) {
+      console.log('[tickets] no saved ticket panel; not sending a new one (use .tct)');
+      return 'none';
+    }
+    try {
+      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
+      const message = await channel.messages.fetch(messageId);
+      const wanted = this.panelComponents();
+      if (signature(message.components) !== signature(wanted)) {
+        await message.edit({ components: wanted });
+        console.log('[tickets] ticket panel components updated');
+        return 'updated';
+      }
+      return 'unchanged';
+    } catch (err) {
+      warn('tickets', `saved ticket panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      return 'missing';
+    }
   }
 
   // ---------- ticket message ----------

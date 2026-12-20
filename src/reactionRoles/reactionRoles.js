@@ -151,9 +151,32 @@ class ReactionRoles {
     }
   }
 
-  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  // Startup / hourly: update an existing panel only (one edit call, never a
+  // delete + re-send). Never creates one.
   async refreshPanel() {
-    return this.repostPanel();
+    const { client } = this.app;
+    const { messageId, channelId } = this.savedLocation();
+    if (!messageId) {
+      console.log('[reactionRoles] no saved color panel; not sending a new one (use .color)');
+      return 'none';
+    }
+    try {
+      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
+      const message = await channel.messages.fetch(messageId);
+      try {
+        await message.edit(await this.panelPayload(channel.guild));
+        return 'updated';
+      } catch (_) {
+        // An old plain-text panel cannot always be converted to Components V2:
+        // keep it alive with the classic text lines instead.
+        const content = await this.panelContent(channel.guild);
+        if (message.content !== content) await message.edit({ content, allowedMentions: { parse: [] } });
+        return 'updated';
+      }
+    } catch (err) {
+      warn('reactionRoles', `saved color panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      return 'missing';
+    }
   }
 
   add(roleId, emojiId) {

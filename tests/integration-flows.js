@@ -184,24 +184,28 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   await cmd(w, w.mod, `.وارن <@${u.id}> first`);
   await cmd(w, w.mod, `.وارن <@${u.id}> second`);
   eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`).length, 2);
-  const manualTimeouts = u.calls.filter((c) => c[0] === 'timeout').length;
-  eq(manualTimeouts, 8, 'the earlier .تايم commands (incl. untimeout) are the only timeouts so far');
-  eq(u.calls.filter((c) => c[0] === 'timeout').length, manualTimeouts, 'two warnings never time out');
+  // Owner spec: warn #1 only warns, warn #2 hands out a 1-minute timeout.
+  const afterWarns = u.calls.filter((c) => c[0] === 'timeout');
+  eq(afterWarns.length, 9, 'the .تايم calls (incl. untimeout) + the automatic 1m timeout on warn #2');
+  eq(afterWarns.at(-1)[1], 60000, 'warning #2 times out for exactly one minute');
   // Every 3rd warning (3, 6, ...) auto-times-out for one hour — checked on a
   // separate member so the main warn flow below keeps its own counts.
   const thrice = w.makeMember('100000000000000061', { name: 'Thrice' });
   const timeouts = () => thrice.calls.filter((c) => c[0] === 'timeout').length;
+  // Owner spec: warn #1 never times out, warn #2 gives a one-minute timeout and
+  // warn #3+ only runs the destructive wipe (config.warnPunishment.wipeOnThird,
+  // which is off by default), so nothing further is timed out by itself.
   await cmd(w, w.mod, `.وارن <@${thrice.id}> a`);
+  eq(timeouts(), 0, 'the 1st warning does not time out');
   await cmd(w, w.mod, `.وارن <@${thrice.id}> b`);
-  eq(timeouts(), 0, 'two warnings never time out');
+  eq(timeouts(), 1, 'the 2nd warning times out');
+  eq(thrice.calls.at(-1)[1], 60000, 'the auto timeout is exactly one minute');
   await cmd(w, w.mod, `.وارن <@${thrice.id}> c`);
-  eq(timeouts(), 1, 'the 3rd warning auto-times-out for 1 hour');
-  eq(thrice.calls.at(-1)[1], 3600000, 'the auto timeout is exactly one hour');
+  eq(timeouts(), 1, 'the 3rd warning adds no timeout (the wipe is off by default)');
   await cmd(w, w.mod, `.وارن <@${thrice.id}> d`);
-  eq(timeouts(), 1, 'the 4th warning does not time out again');
   await cmd(w, w.mod, `.وارن <@${thrice.id}> e`);
   await cmd(w, w.mod, `.وارن <@${thrice.id}> f`);
-  eq(timeouts(), 2, 'the 6th warning times out again');
+  eq(timeouts(), 1, 'warnings 4-6 never add a timeout of their own');
   await cmd(w, w.mod, `.ورنات <@${u.id}>`);
   assert(w.lastSent(w.chat.id).payload.embeds[0].data.description.includes('second'));
   await cmd(w, w.mod, `.انوارن <@${u.id}> 1`);
@@ -235,7 +239,9 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
   eq(w.deleted.length, 4); // 3 target messages + مسح's own command message
   assert(m.deleted, 'مسح deletes its own command message too');
   assert(m.reactionsAdded.length === 1, 'success reaction still lands before the delete');
-  assert(lastText(w) === 'Deleted 3 message(s).');
+  // Every successful command result carries the `### <command>` heading above
+  // the outcome text (owner request).
+  eq(lastText(w), '### مسح\nDeleted 3 message(s).');
   await cmd(w, w.mod, '.مسح 500');
   assert(/between 1 and 100/.test(lastText(w)));
   await cmd(w, w.mod, '.ق');
@@ -382,7 +388,7 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   w.cleanup();
 });
 
-test('welcome: chat room gets role-based mention message; gif room gets the V2 card; join runs autorole + both', async () => {
+test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 card; join runs autorole + both', async () => {
   const w = await newWorld();
   const m = await cmd(w, w.admin, '.wlc');
   assert(m.reactionsAdded.length === 1);
@@ -397,13 +403,19 @@ test('welcome: chat room gets role-based mention message; gif room gets the V2 c
   assert(cardJson.includes('Welcome') && cardJson.includes(`<@${w.admin.id}>`), 'header greets the member');
   assert(cardJson.includes('GLORY'), 'the header says GLORY (never Alpha)');
   assert(cardJson.includes('attachment://welcome.gif'), 'the gif sits full width under the divider');
-  // chat/firstWelcome room gets the simple role-based mention message.
+  // chat/firstWelcome room gets the `Welcome @mention` card with the three
+  // welcome buttons (owner spec: the mention emoji is 1583899199588794388).
   const chatRoom = w.sentTo(w.config.channels.firstWelcome);
   eq(chatRoom.length, 1, 'one welcome message in the chat room');
   const chatMsg = chatRoom[0].payload;
-  assert(String(chatMsg.content).includes(`<@${w.admin.id}>`), 'chat welcome mentions the member');
-  assert(String(chatMsg.content).includes('منور يا روحي'), 'default/male welcome text');
-  assert(String(chatMsg.content).includes('1579914535022628955'), 'male emoji');
+  assert(chatMsg.flags & 32768, 'the chat welcome is a Components V2 card too');
+  const chatJson = JSON.stringify(chatMsg.components.map((c) => c.toJSON()));
+  assert(chatJson.includes(`<@${w.admin.id}>`), 'chat welcome mentions the member');
+  assert(chatJson.includes('Welcome'), 'chat welcome greets with Welcome');
+  assert(chatJson.includes('1583899199588794388'), 'the configured welcome emoji');
+  for (const label of ['Take your role', 'Read rules', 'Talk with ppl']) {
+    assert(chatJson.includes(label), `welcome button: ${label}`);
+  }
   w.register();
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
@@ -610,7 +622,16 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   const roleId = '1579914535022628955';
   eq(w.config.ticketOptions.partner.roleId, roleId, 'partner role comes from config');
   const ownerMember = w.makeMember(w.guild.ownerId, { name: 'ServerOwner' });
-  await ticketOpen(w, w.user2, 'partner');
+  const sel = await ticketOpen(w, w.user2, 'partner');
+  eq(sel.last().type, 'modal', 'Partner first collects the server details');
+  const modal = w.interaction('modal', {
+    customId: 'ticket:partnermodal',
+    user: w.user2.user,
+    member: w.user2,
+    channel: w.ch('ticketPanel'),
+    fields: { members: '500', server_link: 'https://discord.gg/glory', active: 'daily' },
+  });
+  await act(w, modal);
   const ch = w.created.at(-1);
   assert(ch, 'partner ticket channel created');
   assert(ch.createOpts.name.startsWith('partner-'), `channel is named partner-*: ${ch.createOpts.name}`);
@@ -970,8 +991,9 @@ test('command results go out as the big mission-completed embed', async () => {
   const p = w.lastSent(w.chat.id).payload;
   assert(!p.content, 'plain text reply replaced by the embed');
   const e = p.embeds[0].data;
-  eq(e.title, '✅ Mission completed successfully!');
-  eq(e.description, 'Deleted 1 message(s).');
+  // The configured animated success emoji heads the card (owner request).
+  eq(e.title, '<a:success:1580923175489896448> Mission completed successfully!');
+  eq(e.description, '### مسح\nDeleted 1 message(s).');
   assert(e.thumbnail.url.includes('avatar'), "the invoker's avatar is on the right");
   assert(e.footer.text.includes(w.mod.user.username) && e.footer.text.includes('مسح'), `footer: ${e.footer.text}`);
   // Failures stay short plain text (auto-deleted), not the success card.
@@ -991,15 +1013,22 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   assert(e.description.includes('**Reason:** spamming'));
   assert(e.description.includes('**Your warnings:** 1'));
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
-  assert(lastEmbed(w.user2).description.includes('**Your warnings:** 2'));
+  const dm = w.sentTo(`dm:${w.user2.id}`).map((s) => s.payload.embeds?.[0]?.data).filter(Boolean);
+  // The second warning also hands out the automatic one-minute timeout, so the
+  // warning DM is no longer the last one in the DM.
+  assert(dm.some((d) => d.title.includes('New Warning') && d.description.includes('**Your warnings:** 2')), 'second warning DM shows the count');
+  const autoTimeout = dm.find((d) => d.title.includes('Time out') && d.description.includes('Reached 2 warnings'));
+  assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
+  assert(/\*\*Duration:\*\* 1m/.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
   assert(e.title.includes('Time out'), `timeout title: ${e.title}`);
   assert(e.description.includes('**Reason:** flooding'));
-  assert(e.description.includes('**Times timed out:** 1'));
+  // The automatic 1-minute timeout from warning #2 already counted once.
+  assert(e.description.includes('**Times timed out:** 2'), `timeout count: ${e.description}`);
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
-  assert(lastEmbed(w.user2).description.includes('**Times timed out:** 2'));
+  assert(lastEmbed(w.user2).description.includes('**Times timed out:** 3'));
 
   await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
   e = lastEmbed(w.user2);
@@ -1138,7 +1167,7 @@ test('panels: .tct and .clr send + save; startup refreshes only and never duplic
   eq(w.store.getPath('picturePanel.channelId'), w.chat.id, '.clr sent the picture panel here too');
   eq(w.store.getPath('colorsPanel.messageId'), colors.message.id);
   eq(colors.payload.components.length, 6, 'V2 color panel: header + five rows');
-  assert(colors.payload.allowedMentions.roles.length === 5 && colors.payload.allowedMentions.parse.length === 0, 'the color panel mentions its roles (old style)');
+  assert(colors.payload.allowedMentions.roles === undefined && colors.payload.allowedMentions.parse.length === 0, 'the color panel must not ping its roles');
   await cmd(w, w.admin, '.color', { channel: chan2 });
   assert(colors.message.deleted, 'previous color panel removed');
   await cmd(w, w.user, '.tct');
@@ -1208,22 +1237,24 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   const gameJson = panel.payload.components[0].toJSON();
   eq(gameJson.components.length, 4, 'header text + roles line + separator + pill row');
   eq(gameJson.components[2].type, 14, 'a separator sits between the roles line and the pills');
-  eq(gameJson.components[3].components.length, 3, 'all three count pills sit in a single row');
-  eq(gameJson.components[1].content.includes('1563602392958898236'), true, 'roles are listed on one line');
-  eq(panel.payload.allowedMentions.roles.length, 3, 'the games panel mentions its roles (old style)');
-  eq(w.app.gamesPanel.entries.length, 3, 'seeded from config once');
+  eq(gameJson.components[3].components.length, w.app.gamesPanel.entries.length, 'every count pill sits in a single row');
+  eq(gameJson.components[1].content.includes('\n'), false, 'roles are listed on one line');
+  assert(gameJson.components[1].content.includes('Game 1'), 'the first game role is listed by name (never a mention)');
+  // Owner request: no role pings from the games panel either.
+  eq(panel.payload.allowedMentions, { parse: [] }, 'the games panel must not ping its roles');
+  eq(w.app.gamesPanel.entries.length, 5, 'seeded from config once');
 
   // list / add / remove / emoji edits (all admin-only).
   await cmd(w, w.admin, '.games list');
   assert(lastText(w).includes('1563602392958898236'), `list: ${lastText(w)}`);
   await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
-  eq(w.app.gamesPanel.entries.length, 4);
+  eq(w.app.gamesPanel.entries.length, 6, 'the seeded five plus the added one');
   assert(lastText(w).includes('Added'), `add: ${lastText(w)}`);
   eq(panel.message.edits.length, 1, 'the live panel re-rendered after the edit');
   await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
   assert(/already/.test(lastText(w)), 'duplicate add refused');
   await cmd(w, w.admin, '.games remove <@&700000000000000004>');
-  eq(w.app.gamesPanel.entries.length, 3);
+  eq(w.app.gamesPanel.entries.length, 5, 'back to the seeded five');
   assert(lastText(w).includes('Removed'), `remove: ${lastText(w)}`);
   await cmd(w, w.admin, `.games emoji <@&1563602392958898236> ${w.config.emojis.marker}`);
   eq(w.app.gamesPanel.entries[0].emojiId, w.config.emojis.marker);
@@ -1447,9 +1478,10 @@ test('.tstdel deletes the tst voice channels, admin only, and never touches othe
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst']);
-  eq(defs[10].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
-  eq(defs[11].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
+  // /warn, /gif and /pic were added on owner request.
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'warn', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst', 'gif', 'pic']);
+  eq(defs[11].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
+  eq(defs[12].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
   eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
   eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
@@ -1690,7 +1722,12 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   eq(movedTo?.id, created.id, 'the member was moved into the new room');
   const rec = w.app.tempVoice.getRecord(created.id);
   eq(rec.ownerId, owner.id, 'record persisted in the tempVoice DB collection');
-  const panel = w.lastSent(created.id);
+  // The room carries two V2 messages: the TempVoice control panel and the
+  // music panel the owner asked for in every temp room. Target the control one.
+  const roomMsgs = w.sent.filter((s) => s.channelId === created.id);
+  assert(roomMsgs.some((s) => s.payload.files?.length), 'the music panel is posted in the room too');
+  const panel = roomMsgs.find((s) => JSON.stringify(s.payload.components || []).includes(`tv:name:${created.id}`)) || roomMsgs.at(-1);
+  assert(panel, 'the control panel is in the room');
   assert(panel.payload.flags & 32768, 'panel is a Components V2 card');
   eq(panel.payload.files?.length || 0, 0, 'panel is clean: no header image, text + buttons only');
   const panelJson = JSON.stringify(panel.payload.components[0].toJSON());
@@ -1789,9 +1826,11 @@ test('.p picture panel: mentions the role, pill counts its members, click toggle
   await cmd(w, w.admin, '.p');
   const panel = w.lastSent(w.chat.id);
   assert(panel.payload.flags & 32768, 'picture panel is a Components V2 card');
-  assert(panel.payload.allowedMentions.roles.includes(roleId), 'panel mentions the picture role');
+  // Owner request: no role pings, so the picture panel carries no role allow-list.
+  eq(panel.payload.allowedMentions, { parse: [] }, 'the picture panel must not ping its role');
   const json = JSON.stringify(panel.payload.components.map((c) => c.toJSON()));
-  assert(json.includes(`<@&${roleId}>`), 'row mentions the role');
+  assert(!json.includes(`<@&${roleId}>`), 'the row renders the role, never a mention (owner: no pings)');
+  assert(json.includes('**Permanent**'), 'the row shows the picture role by name');
   assert(json.includes('Picture'), 'header says Picture');
   assert(json.includes(`picture:toggle:${roleId}`), 'pill button targets the role');
   assert(json.includes('"label":"0"'), 'pill shows the current member count');
@@ -1961,7 +2000,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 15, '10 original commands + /xp + /lvl + /logs + /rec + /rst');
+  eq(w.slashDefs.length, 36, 'the original 15 + /warn + /gif + /pic + the 18 music commands');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');

@@ -148,9 +148,26 @@ class Shop {
     }
   }
 
-  // Startup / hourly: repost (delete old + send new) when a saved panel exists.
+  // Startup / hourly: update the saved panel in place (one edit call, never a
+  // delete + re-send). Never creates one.
   async refreshPanel(guild) {
-    return this.repostPanel(guild);
+    const { store, client } = this.app;
+    const messageId = store.getPath('messages.shopPanel');
+    const channelId = store.getPath('messages.shopPanelChannel');
+    if (!messageId || !channelId) {
+      console.log('[shop] no saved shop panel; not sending a new one (use /shop open)');
+      return 'none';
+    }
+    try {
+      const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
+      const message = await channel.messages.fetch(messageId);
+      await message.edit(await this.panelPayload(guild || channel.guild));
+      console.log('[shop] shop panel updated');
+      return 'updated';
+    } catch (err) {
+      warn('shop', `saved shop panel ${messageId} could not be refreshed (it is not re-sent)`, err);
+      return 'missing';
+    }
   }
 
   selectPayload(guild) {

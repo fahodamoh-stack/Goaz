@@ -157,10 +157,10 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   world.bot = bot;
 
   // ----- channels -----
-  function makeChannel(id, { name, voice = false, parentId = null } = {}) {
+  function makeChannel(id, { name, voice = false, parentId = null, type = null } = {}) {
     const messageStore = new Map();
     const ch = {
-      id, name: name || `chan-${id.slice(-4)}`, guild, parentId, type: voice ? 2 : 0, messageStore, overwriteEdits: [], rateLimit: null,
+      id, name: name || `chan-${id.slice(-4)}`, guild, parentId, type: type ?? (voice ? 2 : 0), messageStore, overwriteEdits: [], rateLimit: null,
       permissionOverwrites: { cache: new Collection(), async edit(oid, perms) { ch.overwriteEdits.push({ id: oid, perms }); } },
       isVoiceBased: () => voice,
       async setRateLimitPerUser(s) { ch.rateLimit = s; },
@@ -198,7 +198,12 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     async fetch(id) { const c = guild.channels.cache.get(id); if (!c) throw new Error('Unknown Channel'); return c; },
   };
   world.makeChannel = makeChannel;
-  for (const [k, id] of Object.entries(config.channels)) if (!['voice247'].includes(k)) makeChannel(id, { name: k });
+  for (const [k, id] of Object.entries(config.channels)) {
+    if (k === 'voice247') continue;
+    // Categories are modelled as real category channels (type 4) so startup
+    // steps like the log-room split see what Discord would show them.
+    makeChannel(id, { name: k, type: k.endsWith('Category') ? 4 : undefined });
+  }
   makeChannel(config.channels.voice247, { name: 'voice247', voice: true });
   world.ch = (key) => guild.channels.cache.get(config.channels[key]);
 
