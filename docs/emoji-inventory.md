@@ -16,7 +16,7 @@
 | ...never referenced | 1 |
 | `musicbot/emojis.js` keys (direct 13, dynamic 2, no caller 32) | 47 |
 | `bot777/utils/emojis.js` keys (direct 32, dynamic 32, no caller 18) | 82 |
-| `<a?:name:id>` literals in `src/` | 4 |
+| `<a?:name:id>` literals in `src/` | 5 |
 | other config snowflakes (channels, roles, ...) | 90 |
 | emojis owned by the application | 388 |
 
@@ -235,14 +235,15 @@ Unicode `fallback` when startup verification finds the emoji gone.
 | `e:1570818868098637945` | `src/systems/forum.js` | forum thanks - owner-chosen id; `config.emojis.forumPostThanks` is its fallback |
 | | | *id not owned by the application - resolved from the guild or omitted* |
 | `e:1579914578043863161` | `src/musicbot/music/panel.js`, `src/musicbot/music/player.js` | music panel + voice-channel status (owner: music status emoji) |
+| `e:1579914656670162965` | `src/musicbot/commands/nowplaying.js`, `src/musicbot/music/panel.js` | now-playing track title in the panel and /nowplaying (owner: playing emoji) |
 | `e:1583899199588794388` | `src/welcome/welcome.js` | welcome mention emoji (owner requirement) |
 | `success:1580923175489896448` | `src/musicbot/utils/embeds.js`, `src/utils/reply.js` | success reaction + mission-completed card (= `commandSuccessEmoji`) |
 | | | *id not owned by the application - resolved from the guild or omitted* |
 
 ## Application emojis not wired to a purpose
 
-The application owns **388** emojis; **174** of them are
-reached by the code, leaving **216** available for a new feature that
+The application owns **388** emojis; **175** of them are
+reached by the code, leaving **215** available for a new feature that
 needs one. They are listed here so a new purpose can pick from the bot's own
 set instead of inventing a decorative emoji.
 
@@ -353,7 +354,6 @@ set instead of inventing a decorative emoji.
 | `1579914631156076617` | 74952heartcat |
 | `1579914633202897006` | 75113happybuns |
 | `1579914635946106953` | 75853witchpet |
-| `1579914656670162965` | 76145musicnotes |
 | `1570690095860944936` | 763532yellowcalculator |
 | `1570683616953110629` | 764286blackbill |
 | `1579914733744824340` | 772829pinkwelcome |

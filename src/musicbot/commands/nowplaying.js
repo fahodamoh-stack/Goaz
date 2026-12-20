@@ -20,7 +20,7 @@ module.exports = {
 
     const track = snapshot.current;
     const embed = baseEmbed()
-      .setTitle(truncate(track.title, 100))
+      .setTitle(`<:e:1579914656670162965> ${truncate(track.title, 100)}`)
       .setDescription(
         `${progressBar(snapshot.elapsedMs, track.durationMs)}\n\`${formatDuration(snapshot.elapsedMs)} / ${formatDuration(track.durationMs)}\``,
       )

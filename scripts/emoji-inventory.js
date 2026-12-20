@@ -137,6 +137,7 @@ p('| literal | files | note |', '|---|---|---|');
 const literalNotes = {
   'e:1570818868098637945': 'forum thanks - owner-chosen id; `config.emojis.forumPostThanks` is its fallback',
   'e:1579914578043863161': 'music panel + voice-channel status (owner: music status emoji)',
+  'e:1579914656670162965': 'now-playing track title in the panel and /nowplaying (owner: playing emoji)',
   'e:1583899199588794388': 'welcome mention emoji (owner requirement)',
   'success:1580923175489896448': 'success reaction + mission-completed card (= `commandSuccessEmoji`)',
 };

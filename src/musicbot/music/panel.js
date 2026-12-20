@@ -107,7 +107,7 @@ function buildPanel(gp, config) {
     const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 40);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
+        `**<:e:1579914656670162965> ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
       ),
     );
     container.addTextDisplayComponents(
