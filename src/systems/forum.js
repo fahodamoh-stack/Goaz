@@ -75,7 +75,10 @@ async function handleThreadCreate(app, thread) {
       raisedTo10 = finalLevel >= 10;
     }
 
+    // Owner's own emoji first (unchanged look), then the configured key so a
+    // deleted/renamed emoji never leaves a broken raw id in the message.
     let emoji = await resolveEmojiText(app.client, '1570818868098637945', thread.guild);
+    if (!emoji) emoji = await resolveEmojiText(app.client, app.config.emojis.forumPostThanks, thread.guild);
     if (!emoji) emoji = '<:e:1570818868098637945>';
     const coinsEmoji = await resolveEmojiText(app.client, app.config.emojis.coins, thread.guild);
     const statusEmoji = await resolveEmojiText(app.client, app.config.emojis.statusIcon, thread.guild);

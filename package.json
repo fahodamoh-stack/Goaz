@@ -12,7 +12,9 @@
     "start": "node index.js",
     "test": "node tests/run-tests.js && node tests/integration-flows.js",
     "check": "node scripts/check.js",
-    "diagnose": "node scripts/diagnose.js"
+    "diagnose": "node scripts/diagnose.js",
+    "emoji-audit": "node scripts/emoji-audit.js",
+    "emoji-inventory": "node scripts/emoji-inventory.js"
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",

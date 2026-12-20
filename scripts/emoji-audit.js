@@ -49,7 +49,7 @@ for (const [key, spec] of Object.entries(config.emojis || {})) {
   const id = String(spec);
   const byKey = keyUsedIn(key);
   const byId = idUsedIn(id);
-  rows.push({ group: 'config.emojis', key, id, where: [...new Set([...byKey, ...byId])] });
+  rows.push({ group: 'config.emojis', key, id, where: [...new Set([...byKey, ...byId])], whereDynamic: [] });
 }
 
 // Any other snowflake sitting in config (channels/roles/sticker/…).
@@ -79,19 +79,80 @@ for (const s of code) {
   }
 }
 
+// Two subsystems keep their own emoji registries in source instead of config.
+const REGISTRIES = [
+  { group: 'musicbot/emojis.js', rel: 'src/musicbot/emojis.js' },
+  { group: 'bot777/utils/emojis.js', rel: 'src/bot777/utils/emojis.js' },
+];
+const ENTRY_RE = /(?:'([^']+)'|([A-Za-z0-9_]+))\s*:\s*\{\s*name:\s*'([^']+)',\s*id:\s*'(\d{15,25})'/g;
+const registryRows = [];
+for (const reg of REGISTRIES) {
+  const full = path.join(ROOT, reg.rel);
+  if (!fs.existsSync(full)) continue;
+  const text = fs.readFileSync(full, 'utf8');
+  for (const m of text.matchAll(ENTRY_RE)) {
+    const key = m[1] || m[2];
+    const name = m[3];
+    const id = m[4];
+    // Two ways a registry key is reached:
+    //   direct   - e('wolf') / btn('nowPlaying') / raw('musicSkip') / emojiFor('…')
+    //   dynamic  - the key or emoji name is quoted elsewhere (rarity tables do
+    //              `${e(rarityKey)}`, so the call site never spells the key out)
+    const others = code.filter((s) => s.rel !== reg.rel);
+    const direct = others
+      .filter((s) => new RegExp(`\\b(?:e|btn|raw|emojiFor)\\(\\s*['"\`]${esc(key)}['"\`]`).test(s.text))
+      .map((s) => s.rel);
+    const dynamic = others
+      .filter((s) => new RegExp(`['"\`]${esc(key)}['"\`]`).test(s.text)
+        || (name !== key && new RegExp(`['"\`]${esc(name)}['"\`]`).test(s.text)))
+      .map((s) => s.rel);
+    registryRows.push({
+      group: reg.group,
+      key,
+      name,
+      id,
+      where: [...new Set(direct)],
+      whereDynamic: [...new Set(dynamic)].filter((f) => !direct.includes(f)),
+    });
+  }
+}
+
 const emojiRows = rows.filter((r) => r.group === 'config.emojis');
 const used = emojiRows.filter((r) => r.where.length);
 const unused = emojiRows.filter((r) => !r.where.length);
 
-console.log(`config.emojis entries : ${emojiRows.length}`);
-console.log(`  used by the code    : ${used.length}`);
-console.log(`  NOT used by the code: ${unused.length}`);
-console.log(`other config snowflakes scanned: ${rows.length - emojiRows.length}`);
-console.log(`emoji literals in source: ${literals.size}`);
-
-if (unused.length) {
-  console.log('\n=== config.emojis NEVER referenced in src/ ===');
-  for (const r of unused) console.log(`  ${r.key.padEnd(20)} ${r.id}`);
+function audit() {
+  return { rows, emojiRows, used, unused, literals, registryRows, config };
 }
-console.log('\n=== <a?:name:id> literals in source ===');
-for (const [k, v] of [...literals].sort()) console.log(`  ${k.padEnd(45)} ${[...v].join(', ')}`);
+
+function printReport(a) {
+  console.log(`config.emojis entries : ${a.emojiRows.length}`);
+  console.log(`  used by the code    : ${a.used.length}`);
+  console.log(`  NOT used by the code: ${a.unused.length}`);
+  console.log(`other config snowflakes scanned: ${a.rows.length - a.emojiRows.length}`);
+  console.log(`emoji literals in source: ${a.literals.size}`);
+  for (const group of [...new Set(a.registryRows.map((r) => r.group))]) {
+    const list = a.registryRows.filter((r) => r.group === group);
+    const direct = list.filter((r) => r.where.length);
+    const dynamic = list.filter((r) => !r.where.length && (r.whereDynamic || []).length);
+    const dead = list.filter((r) => !r.where.length && !(r.whereDynamic || []).length);
+    console.log(`${group} entries: ${list.length} (direct call: ${direct.length}, only via a dynamic key: ${dynamic.length}, no caller: ${dead.length})`);
+  }
+
+  if (a.unused.length) {
+    console.log('\n=== config.emojis NEVER referenced in src/ ===');
+    for (const r of a.unused) console.log(`  ${r.key.padEnd(20)} ${r.id}`);
+  }
+  for (const group of [...new Set(a.registryRows.map((r) => r.group))]) {
+    const dead = a.registryRows.filter((r) => r.group === group && !r.where.length && !(r.whereDynamic || []).length);
+    if (!dead.length) continue;
+    console.log(`\n=== ${group} keys with no caller ===`);
+    for (const r of dead) console.log(`  ${r.key.padEnd(24)} ${r.id}`);
+  }
+  console.log('\n=== <a?:name:id> literals in source ===');
+  for (const [k, v] of [...a.literals].sort()) console.log(`  ${k.padEnd(45)} ${[...v].join(', ')}`);
+}
+
+if (require.main === module) printReport(audit());
+
+module.exports = { audit };
