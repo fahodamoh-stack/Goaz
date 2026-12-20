@@ -1,8 +1,9 @@
 'use strict';
 
-const { AttachmentBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder } = require('discord.js');
+const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder } = require('discord.js');
 const { gifBadge, loadAvatar, renderGif } = require('../utils/draw');
 const { warn } = require('../utils/errors');
+const { resolveEmojiText } = require('../utils/emoji');
 
 // Welcome GIF: pure artwork — the background stays fixed and only the member
 // avatar bounces (with a soft static shadow under it). A small "GIF" badge is
@@ -125,14 +126,29 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   if (inviterId) users.push(inviterId);
   const allowed = { users };
 
-  const hasFemaleRole = member.roles?.cache?.has?.('1560996729141071993');
-  let chatText;
-  if (hasFemaleRole) {
-    chatText = `منوره يا روحيي ${mention} <:e:1579914611032064112>`;
-  } else {
-    // default + male role (1560996727039856660)
-    chatText = `منور يا روحي ${mention} <:e:1579914535022628955>`;
-  }
+  const seenKey = `welcomeSeen.${guildId}.${member.id}`;
+  const hasSeen = Boolean(app.store.getPath(seenKey));
+  const welcomeEmoji = await resolveEmojiText(app.client, '1583899199588794388', member.guild) || '<:e:1583899199588794388>';
+  const chatText = hasSeen
+    ? `Welcome back ${mention} ${welcomeEmoji}`
+    : `Welcome ${mention} ${welcomeEmoji}`;
+  app.store.setPath(seenKey, Date.now());
+  try { if (typeof app.store.flush === 'function') app.store.flush(); } catch (_) {}
+
+  const welcomeButtons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel('Take your role')
+      .setStyle(ButtonStyle.Link)
+      .setURL('https://discord.com/channels/1539363168579747840/1560996831645798441'),
+    new ButtonBuilder()
+      .setLabel('Read rules')
+      .setStyle(ButtonStyle.Link)
+      .setURL('https://discord.com/channels/1539363168579747840/1539365749418762311'),
+    new ButtonBuilder()
+      .setLabel('Talk with ppl')
+      .setStyle(ButtonStyle.Link)
+      .setURL('https://discord.com/channels/1539363168579747840/1560996836808855593'),
+  );
 
   let gifBuffer = null;
   // Only render GIF if we actually need to send the V2 card somewhere.
@@ -192,7 +208,11 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   for (const room of rooms) {
     try {
       if (String(room.id) === chatRoomId) {
-        await room.send({ content: chatText, allowedMentions: allowed });
+        const chatPanel = new ContainerBuilder()
+          .setAccentColor(0xf0b232)
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(chatText))
+          .addActionRowComponents(welcomeButtons);
+        await room.send({ flags: MessageFlags.IsComponentsV2, components: [chatPanel], allowedMentions: allowed });
       } else {
         await room.send(cardPayload);
       }

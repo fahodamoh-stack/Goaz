@@ -21,9 +21,9 @@ const PANEL_DEBOUNCE_MS = 700;
 const MAX_SELECT_OPTIONS = 25;
 
 const STATUS_LABELS = {
-  playing: '▶ Playing',
-  paused: '⏸ Paused',
-  idle: '⏹ Idle',
+  playing: '<:e:1579914578043863161> Playing',
+  paused: '?? Paused',
+  idle: '?? Idle',
 };
 
 function button(id, label, style = ButtonStyle.Secondary, options = {}) {
@@ -166,6 +166,12 @@ function buildPanel(gp, config) {
   container.addActionRowComponents(rowOne);
   container.addActionRowComponents(rowTwo);
   container.addActionRowComponents(rowThree);
+
+  const rowFour = new ActionRowBuilder().addComponents(
+    button('panel:like', 'Like', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('heartFilled') }),
+    button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('musicLoop') }),
+  );
+  container.addActionRowComponents(rowFour);
 
   if (snapshot.queueSize > 0 && !busy) {
     const options = snapshot.queue.slice(0, MAX_SELECT_OPTIONS).map((item, index) => ({

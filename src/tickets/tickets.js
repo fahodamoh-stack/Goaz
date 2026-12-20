@@ -83,6 +83,7 @@ class Tickets {
       .setPlaceholder('Select a ticket type')
       .addOptions(
         option(o.support, 'support'),
+        option(o.partner, 'partner'),
       );
     return [new ActionRowBuilder().addComponents(menu)];
   }
@@ -199,6 +200,14 @@ class Tickets {
         { name: 'ⓘ Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
       )
       .setFooter({ text: 'Use the buttons below to manage this ticket' });
+    if (record.details && record.type === 'partner') {
+      const d = record.details;
+      embed.addFields(
+        { name: '?? ??? ????????', value: String(d.members || '?').slice(0, 1024), inline: true },
+        { name: '?? ???? ???????', value: String(d.serverLink || '?').slice(0, 1024), inline: false },
+        { name: '?? ??????? ???????', value: String(d.active || '?').slice(0, 1024), inline: true },
+      );
+    }
     if (record.escalated) embed.addFields({ name: 'ⓘ Escalated', value: 'Yes' });
     try {
       const requester = this.app.client.guilds.cache.get(record.guildId)?.members?.cache?.get(record.userId);
@@ -346,15 +355,23 @@ class Tickets {
       escalated: false,
       added: [],
       createdAt: Date.now(),
+      details: details || null,
     };
     this.records.set(channel.id, record);
     this.scheduleExpiry(record);
     try {
       const pingRole = this.supportTeamRoleId(type);
+      const partnerMentionRole = type === 'partner'
+        ? (this.app.config.ticketOptions?.partner?.mentionRoleId || '1580863075307884635')
+        : null;
+      const roleMentions = [pingRole, partnerMentionRole].filter(Boolean);
+      const contentParts = [`<@${user.id}>`];
+      if (pingRole) contentParts.push(`<@&${pingRole}>`);
+      if (partnerMentionRole && partnerMentionRole !== pingRole) contentParts.push(`<@&${partnerMentionRole}>`);
       await channel.send({
-        content: `<@${user.id}>${pingRole ? ` <@&${pingRole}>` : ''}`,
+        content: contentParts.join(' '),
         ...(await this.ticketMessage(record)),
-        allowedMentions: { users: [user.id], roles: pingRole ? [pingRole] : [] },
+        allowedMentions: { users: [user.id], roles: [...new Set(roleMentions)] },
       });
     } catch (err) {
       warn('tickets', 'ticket welcome message failed', err);
@@ -708,9 +725,56 @@ class Tickets {
     this.expireTimers.clear();
   }
 
+  async showPartnerModal(interaction) {
+    const modal = new ModalBuilder()
+      .setCustomId('ticket:partnermodal')
+      .setTitle('Partner Request');
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('members')
+          .setLabel('??? ??????')
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder('????: 500')
+          .setRequired(true)
+          .setMaxLength(20),
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('server_link')
+          .setLabel('??? ???? ???????')
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder('https://discord.gg/...')
+          .setRequired(true)
+          .setMaxLength(200),
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('active')
+          .setLabel('??????? ???????')
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder('??? / ?? / ??????')
+          .setRequired(true)
+          .setMaxLength(100),
+      ),
+    );
+    return interaction.showModal(modal);
+  }
+
+  async submitPartnerModal(interaction) {
+    const members = String(interaction.fields.getTextInputValue('members') || '').trim();
+    const serverLink = String(interaction.fields.getTextInputValue('server_link') || '').trim();
+    const active = String(interaction.fields.getTextInputValue('active') || '').trim();
+    return this.open(interaction, 'partner', { members, serverLink, active });
+  }
+
   async handleInteraction(interaction) {
     const id = interaction.customId;
-    if (interaction.isStringSelectMenu?.() && id === 'ticket:select') return this.open(interaction, interaction.values[0]);
+    if (interaction.isStringSelectMenu?.() && id === 'ticket:select') {
+      const type = interaction.values[0];
+      if (type === 'partner') return this.showPartnerModal(interaction);
+      return this.open(interaction, type);
+    }
     if (interaction.isButton?.()) {
       if (id === 'ticket:close') return this.close(interaction);
       if (id === 'ticket:closeconfirm') return this.closeConfirm(interaction);
@@ -726,6 +790,7 @@ class Tickets {
       if (id === 'ticket:addmodal') return this.submitAdd(interaction);
       if (id === 'ticket:removemodal') return this.submitRemove(interaction);
       if (id === 'ticket:renamemodal') return this.submitRename(interaction);
+      if (id === 'ticket:partnermodal') return this.submitPartnerModal(interaction);
     }
     return null;
   }

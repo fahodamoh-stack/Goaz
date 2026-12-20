@@ -151,6 +151,31 @@ module.exports = {
         await respond(interaction, { embeds: [successEmbed('Left the voice channel.')] }, { ephemeral: true });
         return;
       }
+      case 'like': {
+        const track = player.current;
+        if (!track) {
+          await respond(interaction, { embeds: [infoEmbed('No track is playing.')] }, { ephemeral: true });
+          return;
+        }
+        const store = services.store || services.settings?.store || null;
+        if (store) {
+          const key = `musicLikes.${interaction.user.id}`;
+          const list = Array.isArray(store.getPath(key, [])) ? store.getPath(key, []) : [];
+          const item = { title: track.title, url: track.url || track.uri || null, artist: track.artist || track.author || null, savedAt: Date.now() };
+          if (!list.some((x) => x && x.url && x.url === item.url)) {
+            list.unshift(item);
+            store.setPath(key, list.slice(0, 25));
+            try { if (typeof store.flush === 'function') store.flush(); } catch (_) {}
+          }
+        }
+        await respond(interaction, { embeds: [successEmbed(`Saved **${truncate(track.title, 60)}** to your likes.`)] }, { ephemeral: true });
+        return;
+      }
+      case 'replay': {
+        const track = await player.replay();
+        await respond(interaction, { embeds: [successEmbed(`Replaying **${truncate(track.title, 60)}**.`)] }, { ephemeral: true });
+        return;
+      }
       default:
         throw new UserError('Unknown panel button.', { code: 'UNKNOWN_BUTTON' });
     }

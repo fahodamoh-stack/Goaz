@@ -205,7 +205,17 @@ function definitions() {
     .setName('rst')
     .setDescription('Reset all coins and levels for every member');
 
-  return [vc, add, level, emoji, shop, badwords, warnToggle, bost, off, on, all, xp, lvl, logs, rec, rst].map((b) => b.toJSON());
+  const gif = new SlashCommandBuilder()
+    .setName('gif')
+    .setDescription('Send a GIF in a big embed')
+    .addStringOption((o) => o.setName('url').setDescription('GIF URL').setRequired(true));
+
+  const pic = new SlashCommandBuilder()
+    .setName('pic')
+    .setDescription('Send a picture in a big embed')
+    .addStringOption((o) => o.setName('url').setDescription('Image URL').setRequired(true));
+
+  return [vc, add, level, emoji, shop, badwords, warnToggle, bost, off, on, all, xp, lvl, logs, rec, rst, gif, pic].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -572,6 +582,24 @@ const handlers = {
   },
 
   // /warn on|off ? enable/disable warn system (and badword auto-warns).
+  async gif(app, i) {
+    if (String(i.channelId) !== '1583509729496404240') {
+      return i.reply({ content: '?????? ????? ?? ?? ????? ??????.', flags: MessageFlags.Ephemeral });
+    }
+    const url = i.options.getString('url', true);
+    const embed = new EmbedBuilder().setColor(0xf0b232).setImage(url).setTitle('GIF');
+    return i.reply({ embeds: [embed] });
+  },
+
+  async pic(app, i) {
+    if (String(i.channelId) !== '1583509751495532784') {
+      return i.reply({ content: '?????? ????? ?? ?? ????? ??????.', flags: MessageFlags.Ephemeral });
+    }
+    const url = i.options.getString('url', true);
+    const embed = new EmbedBuilder().setColor(0xf0b232).setImage(url).setTitle('Picture');
+    return i.reply({ embeds: [embed] });
+  },
+
   async warn(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);

@@ -6,6 +6,8 @@ const { runCommand, startProcess } = require('../../utils/process');
 const { UserError } = require('../../utils/errors');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
+const ANY_URL = /^https?:\/\//i;
+const SPOTIFY_URL = /^https?:\/\/(open\.)?spotify\.com\//i;
 
 /** ffmpeg arguments: any audio input on stdin -> raw PCM on stdout for the opus encoder. */
 const FFMPEG_ARGS = [
@@ -35,6 +37,15 @@ function pickThumbnail(entry) {
   return sorted[0].url || null;
 }
 
+function detectSourceName(url, entry = {}) {
+  const u = String(url || entry.webpage_url || entry.url || '').toLowerCase();
+  if (u.includes('soundcloud.com')) return 'soundcloud';
+  if (u.includes('spotify.com')) return 'spotify';
+  if (u.includes('youtube.com') || u.includes('youtu.be')) return 'youtube';
+  if (u.startsWith('http')) return 'link';
+  return 'youtube';
+}
+
 function entryToTrack(entry, requester = {}) {
   if (!entry || typeof entry !== 'object') return null;
   const id = entry.id;
@@ -48,7 +59,7 @@ function entryToTrack(entry, requester = {}) {
     duration,
     thumbnail: pickThumbnail(entry),
     url,
-    source: 'youtube',
+    source: detectSourceName(url, entry),
     requesterId: requester.id || null,
     requesterName: requester.name || null,
     isLive: entry.is_live === true || entry.live_status === 'is_live',
@@ -61,8 +72,11 @@ class YouTubeSource extends AudioSource {
     super();
     this.config = config;
     this.logger = logger;
-    this.binary = config.ytdlpPath;
     this.ffmpeg = config.ffmpegPath;
+  }
+
+  get binary() {
+    return this.config.ytdlpPath || 'yt-dlp';
   }
 
   get name() {
@@ -104,37 +118,62 @@ class YouTubeSource extends AudioSource {
   }
 
   canHandle(query) {
-    return typeof query === 'string' && YOUTUBE_URL.test(query.trim());
+    return typeof query === 'string' && ANY_URL.test(query.trim());
   }
 
   isPlaylist(query) {
     return this.canHandle(query) && PLAYLIST_URL.test(query);
   }
 
+  async _searchWithPrefix(prefix, query, limit = 5, requester = {}) {
+    const trimmed = String(query || '').trim();
+    const target = `${prefix}${limit}:${trimmed}`;
+    const args = [...this.baseArgs(), '--flat-playlist', '--dump-single-json', target];
+    const { stdout } = await runCommand(this.binary, args, {
+      timeoutMs: this.config.searchTimeoutMs,
+      label: `yt-dlp search ${prefix}`,
+      logger: this.logger,
+    });
+    const payload = JSON.parse(stdout);
+    const entries = Array.isArray(payload.entries) ? payload.entries : [];
+    return entries.map((entry) => entryToTrack(entry, requester)).filter(Boolean).slice(0, limit);
+  }
+
   async search(query, limit = 5, requester = {}) {
     const trimmed = String(query || '').trim();
     if (!trimmed) throw new UserError('Write a song name or a link first.', { code: 'EMPTY_QUERY' });
 
-    const target = `ytsearch${limit}:${trimmed}`;
-    const args = [...this.baseArgs(), '--flat-playlist', '--dump-single-json', target];
+    const attempts = ['ytsearch', 'scsearch', 'ytsearch'];
+    let lastError = null;
+    for (const prefix of attempts) {
+      try {
+        const results = await this._searchWithPrefix(prefix, trimmed, limit, requester);
+        if (results.length) return results;
+      } catch (error) {
+        lastError = error;
+        this.logger.warn('search attempt failed', { prefix, query: trimmed, error: error.message?.slice?.(0, 200) || String(error) });
+      }
+    }
+    if (lastError) throw lastError;
+    return [];
+  }
 
-    const { stdout } = await runCommand(this.binary, args, {
-      timeoutMs: this.config.searchTimeoutMs,
-      label: 'yt-dlp search',
-      logger: this.logger,
-    });
-
-    const payload = JSON.parse(stdout);
-    const entries = Array.isArray(payload.entries) ? payload.entries : [];
-    return entries
-      .map((entry) => entryToTrack(entry, requester))
-      .filter(Boolean)
-      .slice(0, limit);
+  async resolveSpotify(url, requester = {}) {
+    try {
+      const oembed = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`).then((r) => r.ok ? r.json() : null).catch(() => null);
+      const title = String(oembed?.title || '').replace(/\s*-\s*song.*$/i, '').replace(/\s*\|\s*Spotify.*$/i, '').trim();
+      if (title) {
+        const results = await this.search(title, 1, requester);
+        if (results.length) return { tracks: [results[0]], playlistTitle: null };
+      }
+    } catch (_) {}
+    throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', { code: 'SPOTIFY_RESOLVE_FAILED' });
   }
 
   async resolve(url, requester = {}) {
     const trimmed = String(url || '').trim();
-    if (!this.canHandle(trimmed)) throw new UserError('That is not a YouTube link I can open.', { code: 'BAD_URL' });
+    if (!this.canHandle(trimmed)) throw new UserError('That link is not supported. Send a supported song link or name.', { code: 'BAD_URL' });
+    if (SPOTIFY_URL.test(trimmed)) return this.resolveSpotify(trimmed, requester);
 
     const playlist = this.isPlaylist(trimmed);
     const args = playlist
@@ -218,7 +257,8 @@ class YouTubeSource extends AudioSource {
     downloader.onExit((code) => {
       if (stopped) return;
       if (code !== 0 && code !== null) {
-        emitError(new Error(`yt-dlp exited with code ${code}: ${downloader.stderrText().slice(-200)}`));
+        const raw = new Error(`yt-dlp exited with code ${code}: ${downloader.stderrText().slice(-200)}`);
+        emitError(this.explainFailure(raw));
       }
     });
     encoder.onExit((code) => {

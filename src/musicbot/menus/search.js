@@ -26,6 +26,10 @@ module.exports = {
     const channel = requireUserVoice(interaction);
     requireBotVoicePermissions(channel, interaction.guild.members.me);
 
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferUpdate().catch(() => {});
+    }
+
     const player = services.players.getOrCreate(interaction.guildId, { textChannelId: interaction.channelId });
     const { added, skipped } = await player.enqueue([track], {
       channel,

@@ -93,7 +93,7 @@ async function rowContainer(app, guild, entry, prefix, count = 0) {
     .setLabel(String(count));
   if (buttonEmoji) button.setEmoji(buttonEmoji);
   const section = new SectionBuilder()
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${textEmoji ? `${textEmoji} ` : ''}— <@&${entry.roleId}>`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`))
     .setButtonAccessory(button);
   const container = new ContainerBuilder().setAccentColor(role?.color || 0x2b2d31);
   container.addSectionComponents(section);
@@ -113,7 +113,7 @@ async function buildPanelPayload(app, guild, { entries, prefix, title }) {
     components: [header, ...rows],
     // Old colored role mentions restored (owner request): the panel roles
     // are allow-listed so <@&…> renders as the colored mention pills again.
-    allowedMentions: { parse: [], roles: entries.map((e) => e.roleId) },
+    allowedMentions: { parse: [] },
   };
 }
 
@@ -128,7 +128,7 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
     const buttons = [];
     for (const entry of entries) {
       const textEmoji = await resolveEmojiText(app.client, entry.emojiId, guild);
-      labels.push(`${textEmoji ? `${textEmoji} ` : ''}— <@&${entry.roleId}>`);
+      labels.push(`${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`);
       const buttonEmoji = await resolveEmoji(app.client, entry.emojiId, guild);
       const button = new ButtonBuilder()
         .setCustomId(`${prefix}:toggle:${entry.roleId}`)

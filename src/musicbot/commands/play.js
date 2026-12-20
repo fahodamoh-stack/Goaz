@@ -10,9 +10,9 @@ const { formatDuration, truncate } = require('../utils/format');
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('play')
-    .setDescription('Play a song by name or with a YouTube link')
+    .setDescription('Play a song by name or link (YouTube, Spotify, SoundCloud, etc.)')
     .addStringOption((option) =>
-      option.setName('query').setDescription('Song name or YouTube link').setRequired(true).setMaxLength(500),
+      option.setName('query').setDescription('Song name or link (YouTube/Spotify/SoundCloud/...)').setRequired(true).setMaxLength(500),
     ),
   cooldownMs: 1500,
 
@@ -50,7 +50,7 @@ module.exports = {
       const extra = skipped.length > 0 ? `\nSkipped ${skipped.length} duplicate/full entries.` : '';
       const description =
         added.length === 1
-          ? `Added ${label} • \`${formatDuration(added[0].durationMs)}\`${extra}`
+          ? `Added ${label} ? \`${formatDuration(added[0].durationMs)}\`${extra}`
           : `Added **${added.length}** tracks from ${label}.${extra}`;
       await interaction.editReply({ embeds: [successEmbed(description, 'Added to queue')] });
       logger.info('play url', { guildId: interaction.guildId, query, added: added.length });
@@ -72,7 +72,7 @@ module.exports = {
 
     const lines = results.map(
       (track, index) =>
-        `**${index + 1}.** ${truncate(track.title, 70)}\n> ${truncate(track.artist || 'Unknown artist', 40)} • \`${formatDuration(track.durationMs)}\``,
+        `**${index + 1}.** ${truncate(track.title, 70)}\n> ${truncate(track.artist || 'Unknown artist', 40)} ? \`${formatDuration(track.durationMs)}\``,
     );
 
     const embed = infoEmbed(lines.join('\n'), `Results for “${truncate(query, 60)}”`).setFooter({
@@ -85,7 +85,7 @@ module.exports = {
       .addOptions(
         results.map((track, index) => ({
           label: truncate(track.title, 95),
-          description: `${formatDuration(track.durationMs)}${track.artist ? ` • ${truncate(track.artist, 40)}` : ''}`,
+          description: `${formatDuration(track.durationMs)}${track.artist ? ` ? ${truncate(track.artist, 40)}` : ''}`,
           value: String(index),
         })),
       );

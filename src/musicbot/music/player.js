@@ -147,12 +147,32 @@ class GuildPlayer {
     this.cleanupResource();
     await this.lock.run(this.guildId, async () => {
       if (this.destroyed) return;
+      const failed = this.queue.current;
       this.logger.warn('skipping failed track', {
         guildId: this.guildId,
-        track: this.queue.current ? this.queue.current.title : null,
+        track: failed ? failed.title : null,
       });
+
+      // Try one fallback source/search before giving up on this track.
+      if (failed && !failed._fallbackTried && failed.title) {
+        try {
+          const q = [failed.artist || failed.author, failed.title].filter(Boolean).join(' - ').trim() || failed.title;
+          const results = await this.engine.search(q, { limit: 3, requester: { id: failed.requesterId || null, name: failed.requesterName || null } });
+          const alt = (results || []).find((r) => r && r.url && r.url !== failed.url);
+          if (alt) {
+            alt._fallbackTried = true;
+            this.logger.warn('trying fallback after stream failure', { guildId: this.guildId, from: failed.url, to: alt.url, query: q });
+            await this.startTrack(alt);
+            return;
+          }
+        } catch (fallbackError) {
+          this.logger.warn('fallback after failure failed', { guildId: this.guildId, error: describeError(fallbackError) });
+        }
+      }
+
       const next = this.queue.shift();
       if (!next) {
+        this.queue.current = null;
         this.scheduleAutoLeave();
         this.refreshPanel();
         return;
@@ -170,9 +190,60 @@ class GuildPlayer {
   }
 
   async connect(channel) {
+    this.voiceChannel = channel || this.voiceChannel;
     this.connection = await this.voice.join(channel);
     if (this.connection) this.connection.subscribe(this.audioPlayer);
     return this.connection;
+  }
+
+  shortNowPlaying(track = this.current) {
+    if (!track) return '';
+    const title = String(track.title || '').trim();
+    const artist = String(track.artist || track.author || '').trim();
+    let raw = title;
+    if (artist && title && !title.toLowerCase().includes(artist.toLowerCase())) raw = artist + ' - ' + title;
+    raw = raw.replace(/\s+/g, ' ').trim();
+    return raw.length > 80 ? raw.slice(0, 77) + '...' : raw;
+  }
+
+  async syncVoiceStatus() {
+    const channel = this.voiceChannel;
+    const track = this.current;
+    const playing = Boolean(track && (this.status === 'playing' || this.status === 'paused'));
+    const name = this.shortNowPlaying(track);
+
+    // Bot presence (best-effort).
+    try {
+      const client = this.panel?.client;
+      if (client?.user) {
+        if (playing) {
+          await client.user.setPresence({
+            status: 'online',
+            activities: [{ name: name || 'Music', type: 2 }],
+          });
+        } else {
+          await client.user.setPresence({
+            status: 'idle',
+            activities: [{ name: 'AFK', type: 0 }],
+          });
+        }
+      }
+    } catch (_) {}
+
+    // Voice channel status (best-effort).
+    if (!channel || typeof channel.setStatus !== 'function') return;
+    try {
+      if (playing) {
+        const status = this.status === 'paused'
+          ? (`?? ${name}`).slice(0, 500)
+          : (`<:e:1579914578043863161> ${name}`).slice(0, 500);
+        await channel.setStatus(status);
+      } else {
+        await channel.setStatus('');
+      }
+    } catch (_) {
+      // Voice channel status is best-effort (permissions/API support may vary).
+    }
   }
 
   /** Start a specific track right now (assumes lock held or caller owns flow). */
@@ -202,6 +273,7 @@ class GuildPlayer {
         source: track.source,
       });
       this.refreshPanel();
+      this.syncVoiceStatus().catch(() => {});
       return true;
     } catch (error) {
       this.loading = null;
@@ -210,6 +282,23 @@ class GuildPlayer {
         track: track ? track.title : null,
         error: describeError(error),
       });
+
+      // Fallback: if the direct/URL stream failed, try searching YouTube by title once.
+      if (!track?._fallbackTried && track?.title) {
+        try {
+          const q = [track.artist || track.author, track.title].filter(Boolean).join(' - ').trim() || track.title;
+          const results = await this.engine.search(q, { limit: 3, requester: { id: track.requesterId || null, name: track.requesterName || null } });
+          const alt = (results || []).find((r) => r && r.url && r.url !== track.url);
+          if (alt) {
+            this.logger.warn('trying fallback source for failed track', { guildId: this.guildId, from: track.url, to: alt.url, query: q });
+            alt._fallbackTried = true;
+            return await this.startTrack(alt, { loadingMode });
+          }
+        } catch (fallbackError) {
+          this.logger.warn('fallback search failed', { guildId: this.guildId, error: describeError(fallbackError) });
+        }
+      }
+
       throw error instanceof UserError
         ? error
         : new UserError('I could not play that track. Skipping it.', { code: 'PLAY_FAILED' });
@@ -243,7 +332,7 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       if (this.status !== 'playing') throw new UserError('Nothing is playing right now.', { code: 'NOT_PLAYING' });
       const ok = this.audioPlayer.pause();
-      if (ok) this.refreshPanel();
+      if (ok) { this.refreshPanel(); this.syncVoiceStatus().catch(() => {}); }
       return ok;
     });
   }
@@ -252,7 +341,7 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       if (this.status !== 'paused') throw new UserError('Playback is not paused.', { code: 'NOT_PAUSED' });
       const ok = this.audioPlayer.unpause();
-      if (ok) this.refreshPanel();
+      if (ok) { this.refreshPanel(); this.syncVoiceStatus().catch(() => {}); }
       return ok;
     });
   }
@@ -294,6 +383,18 @@ class GuildPlayer {
     });
   }
 
+  async replay() {
+    return this.lock.run(this.guildId, async () => {
+      const track = this.current;
+      if (!track) throw new UserError('Nothing is playing to replay.', { code: 'NOTHING_TO_REPLAY' });
+      this.loading = 'play';
+      this.refreshPanel({ immediate: true });
+      this.cleanupResource();
+      await this.startTrack({ ...track }, { loadingMode: 'play' });
+      return track;
+    });
+  }
+
   async stop({ clear = true } = {}) {
     return this.lock.run(this.guildId, async () => {
       const stopped = this.current;
@@ -303,6 +404,7 @@ class GuildPlayer {
       if (clear) this.queue.clear();
       this.scheduleAutoLeave();
       this.refreshPanel();
+      this.syncVoiceStatus().catch(() => {});
       return stopped;
     });
   }
@@ -431,6 +533,7 @@ class GuildPlayer {
   }
 
   scheduleAutoLeave() {
+    this.syncVoiceStatus().catch(() => {});
     if (!this.config.autoLeave || this.destroyed) return;
     this.cancelAutoLeave();
     const delayMs = Math.max(0, this.config.autoLeaveDelay) * 1000;
@@ -468,6 +571,10 @@ class GuildPlayer {
     } catch {
       // Player may already be stopped.
     }
+    try {
+      const channel = this.voiceChannel;
+      if (channel && typeof channel.setStatus === 'function') await channel.setStatus('');
+    } catch (_) {}
     if (this.panel) this.panel.flush(this).catch(() => {});
     if (leave) this.voice.destroy(this.guildId);
     if (this.settings && this.textChannelId) {
