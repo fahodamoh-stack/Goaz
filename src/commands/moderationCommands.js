@@ -265,10 +265,13 @@ const untimeout = {
 };
 
 const warnCmd = {
-  name: 'warn',
+  // Canonical name is the original Arabic one; `warn` stays as an alias so the
+  // rename introduced in b33232e keeps working for anyone already using it.
+  name: 'وارن',
+  aliases: ['warn'],
   category: cat,
   description: 'Warn a member.',
-  usage: 'warn <member> [reason]',
+  usage: 'وارن <member> [reason]',
   userPerm: 'ModerateMembers',
   cooldown: 'moderation',
   async run(ctx) {

@@ -311,7 +311,8 @@ class Tickets {
     return null;
   }
 
-  async open(interaction, type) {
+  // `details` only carries the partner modal answers (members / server link / active).
+  async open(interaction, type, details = null) {
     if (!TYPE_KEYS[type]) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
     const guild = interaction.guild;
     const user = interaction.user;

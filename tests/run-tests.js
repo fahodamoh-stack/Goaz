@@ -42,7 +42,10 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.channels.relay, '1560996806345629706');
   eq(config.channels.rankRoom, '1579929924712669416');
   eq(config.channels.deletedMessages, config.channels.editedMessages);
-  eq(config.roles.admin, config.buyBotId);
+  // The owner moved the bot-control role; buyBotId still points at an active
+  // manager role (it is listed in roleManagerRoles), so they are no longer equal.
+  eq(config.roles.admin, '1576700291892384065');
+  assert(config.permissions.roleManagerRoles.includes(config.buyBotId), 'buyBotId is still an active manager role');
   eq(config.commandSuccessEmoji, '1580923175489896448');
   eq(config.sticker.welcome, '749054660769218631');
   eq(Object.keys(config.reactionRoles).length, 5);
@@ -775,21 +778,23 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: select menu ticket:select with Support + Buy Bot + Partner options; unknown emoji ids are dropped', async () => {
+test('tickets panel: select menu ticket:select with Support + Partner options; unknown emoji ids are dropped', async () => {
   const w = createWorld();
   // No emoji loaded yet: the menu must still ship — a bad config id can
   // never break the panel with 50035 — the options simply carry no emoji.
   let menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Buy Bot', 'buy_bot', null], ['Partner', 'partner', null]]);
+  // The panel offers Support + Partner (Buy Bot was dropped when the owner
+  // asked to keep Support only, then to add Partner next to it).
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
   // Once the emojis are known, they are attached again.
   await w.loadEmojis();
   menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Buy Bot', 'buy_bot', '1570690002839539742'], ['Partner', 'partner', '1581981736726695987']]);
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Partner', 'partner', '1579914626231967955']]);
   w.cleanup();
 });
 
-test('color panel: V2 rows — accent container, emoji + role mention, count pill button', async () => {
+test('color panel: V2 rows — accent container, emoji + role name (never a ping), count pill button', async () => {
   const w = createWorld();
   await w.loadEmojis();
   // The classic text renderer is kept for old saved panels.
@@ -802,7 +807,9 @@ test('color panel: V2 rows — accent container, emoji + role mention, count pil
   w.user.roles.cache.set(firstRole, w.guild.roles.cache.get(firstRole)); // one wearer -> pill shows 1
   const payload = await w.app.reactionRoles.panelPayload(w.guild);
   eq(payload.flags, 1 << 15, 'IsComponentsV2');
-  eq(payload.allowedMentions.roles.length, 5, 'old colored role mentions restored (roles allow-listed)');
+  // Owner request: role mentions were pinging the whole server, so the panel
+  // carries plain role names and no allow-list at all.
+  eq(payload.allowedMentions, { parse: [] }, 'no role allow-list: the panel must not ping anyone');
   eq(payload.allowedMentions.parse, []);
   const json = payload.components.map((c) => c.toJSON());
   eq(json.length, 6, 'header + five rows');
@@ -813,13 +820,16 @@ test('color panel: V2 rows — accent container, emoji + role mention, count pil
   eq(row.type, 17, 'one container (left accent bar) per row');
   const section = row.components[0];
   eq(section.type, 9, 'section = text left, button right');
-  assert(section.components[0].content.includes(`<@&${firstRole}>`), 'role mention in the row');
+  // Owner request: no role mentions in the panel (they pinged everyone), so the
+  // row carries the plain role name instead of <@&…>.
+  assert(!section.components[0].content.includes('<@&'), 'the row shows the role name, never a mention');
+  assert(section.components[0].content.includes(w.guild.roles.cache.get(firstRole)?.name || firstRole), 'role name in the row');
   assert(section.components[0].content.startsWith('<:'), 'emoji leads the row');
   eq(section.accessory.type, 2, 'the pill is a button');
   eq(section.accessory.custom_id, `color:toggle:${firstRole}`);
   eq(section.accessory.label, '1', 'pill label = members wearing the role');
   const sent = await w.app.reactionRoles.sendPanel(w.chat);
-  eq(sent.payload.allowedMentions.roles.length, 5, 'sending the panel mentions its roles like before');
+  eq(sent.payload.allowedMentions, { parse: [] }, 'sending the panel must not ping the roles');
   eq(sent.payload.components.length, 6);
   w.cleanup();
 });
