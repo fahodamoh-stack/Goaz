@@ -518,6 +518,25 @@ class TempVoice {
     return channel;
   }
 
+  // Deletes old lobby panels left in the channel (only our own messages that
+  // carry the tvcreate button). Returns how many were removed.
+  async sweepOldPanels(channel) {
+    if (typeof channel.messages?.fetch !== 'function') return 0;
+    let removed = 0;
+    try {
+      const msgs = await channel.messages.fetch({ limit: 50 });
+      const me = String(this.app.client?.user?.id || '');
+      for (const msg of msgs.values()) {
+        if (msg.deleted) continue;
+        if (me && msg.author?.id && String(msg.author.id) !== me) continue;
+        if (!JSON.stringify(msg.components || []).includes('tvcreate')) continue;
+        if (typeof msg.delete !== 'function') continue;
+        if (await msg.delete().then(() => true).catch(() => false)) removed += 1;
+      }
+    } catch (_) { /* best effort */ }
+    return removed;
+  }
+
   // Posts (or refreshes) the lobby panel in the configured panel text
   // channel (config.channels.tempVoicePanel). The message ID is stored in
   // the DB so restarts edit the same message instead of duplicating it.
@@ -535,10 +554,19 @@ class TempVoice {
         delete payload.flags; // updates must not set flags on an already-V2 message
         await msg.edit(payload);
         return { channel, message: msg, created: false };
-      } catch (_) {
-        // Deleted message: fall through and post a fresh panel below.
+      } catch (err) {
+        // Deleted or unreadable message: say why, then clean up and repost once.
+        warn('tempVoice', `saved panel ${stored.messageId} could not be refreshed (${err.message}); replacing it`, err);
+        try {
+          const old = await channel.messages.fetch(stored.messageId);
+          if (old && typeof old.delete === 'function') await old.delete();
+        } catch (_) { /* already gone */ }
       }
     }
+    // Never pile up panels: drop the copies previous restarts left behind,
+    // then post exactly one fresh panel.
+    const swept = await this.sweepOldPanels(channel);
+    if (swept) console.log(`[tempVoice] removed ${swept} old panel message(s)`);
     const msg = await channel.send(await this.buildPanel(null, { lobby: true }));
     app.store.setPath('settings.tempVoicePanel', { channelId, messageId: msg.id });
     console.log(`[tempVoice] panel posted in <#${channelId}>`);
