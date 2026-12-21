@@ -15,6 +15,7 @@ const {
 const { formatDuration, progressBar, truncate, loopLabel } = require('../utils/format');
 const { colorFromHex } = require('../utils/embeds');
 const { describeError } = require('../utils/errors');
+const { sourceEmoji } = require('../utils/sourceEmoji');
 const em = require('../emojis');
 
 const PANEL_DEBOUNCE_MS = 700;
@@ -107,7 +108,7 @@ function buildPanel(gp, config) {
     const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 40);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**<:e:1579914656670162965> ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
+        `**${sourceEmoji(track)}<:e:1579914656670162965> ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
       ),
     );
     container.addTextDisplayComponents(
