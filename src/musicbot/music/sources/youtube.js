@@ -4,6 +4,8 @@ const { AudioSource } = require('./base');
 const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
 const { UserError } = require('../../utils/errors');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
 const ANY_URL = /^https?:\/\//i;
@@ -73,6 +75,13 @@ class YouTubeSource extends AudioSource {
     this.config = config;
     this.logger = logger;
     this.ffmpeg = config.ffmpegPath;
+    // yt-dlp (the PyInstaller build) unpacks itself into TMPDIR on every run.
+    // A small or noexec /tmp makes it die with "decompression resulted in
+    // return code -1", so point it at the app's own data volume instead.
+    const dataDir = config.databaseDir || path.join(config.root || process.cwd(), 'data');
+    this.tmpDir = path.join(dataDir, 'tmp');
+    try { fs.mkdirSync(this.tmpDir, { recursive: true }); } catch { /* best effort */ }
+    this.childEnv = { ...process.env, TMPDIR: this.tmpDir, TMP: this.tmpDir, TEMP: this.tmpDir };
   }
 
   get binary() {
@@ -133,6 +142,7 @@ class YouTubeSource extends AudioSource {
       timeoutMs: this.config.searchTimeoutMs,
       label: `yt-dlp search ${prefix}`,
       logger: this.logger,
+      env: this.childEnv,
     });
     const payload = JSON.parse(stdout);
     const entries = Array.isArray(payload.entries) ? payload.entries : [];
@@ -186,6 +196,7 @@ class YouTubeSource extends AudioSource {
         timeoutMs: this.config.searchTimeoutMs,
         label: 'yt-dlp resolve',
         logger: this.logger,
+        env: this.childEnv,
       }));
     } catch (error) {
       if (error.code === 'ETIMEDOUT') {
@@ -229,7 +240,7 @@ class YouTubeSource extends AudioSource {
 
     const ffmpegArgs = FFMPEG_ARGS;
 
-    const downloader = startProcess(this.binary, ytdlpArgs, { logger: this.logger, label: 'yt-dlp stream' });
+    const downloader = startProcess(this.binary, ytdlpArgs, { logger: this.logger, label: 'yt-dlp stream', env: this.childEnv });
     const encoder = startProcess(this.ffmpeg, ffmpegArgs, { logger: this.logger, label: 'ffmpeg' });
 
     const errorHandlers = [];
@@ -294,7 +305,7 @@ class YouTubeSource extends AudioSource {
 
   async healthCheck() {
     try {
-      const { stdout } = await runCommand(this.binary, ['--version'], { timeoutMs: 8000, label: 'yt-dlp version' });
+      const { stdout } = await runCommand(this.binary, ['--version'], { timeoutMs: 8000, label: 'yt-dlp version', env: this.childEnv });
       return { ok: true, detail: `yt-dlp ${stdout.trim()}` };
     } catch (error) {
       return { ok: false, detail: `yt-dlp not usable: ${error.message}` };
