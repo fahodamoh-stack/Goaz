@@ -100,12 +100,28 @@ async function rowContainer(app, guild, entry, prefix, count = 0) {
   return container;
 }
 
+// One row per role: a role id listed twice (a duplicated stored entry, or two
+// config entries for the same role) would emit two buttons with the same
+// custom_id and Discord rejects the whole payload (50035). Keep the first.
+function uniqueEntries(entries) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries || []) {
+    const id = String(entry?.roleId ?? '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(entry);
+  }
+  return out;
+}
+
 async function buildPanelPayload(app, guild, { entries, prefix, title }) {
   const header = new ContainerBuilder().setAccentColor(0xf0b232);
   header.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
-  const counts = await roleCounts(app, guild, entries.map((e) => e.roleId));
+  const list = uniqueEntries(entries);
+  const counts = await roleCounts(app, guild, list.map((e) => e.roleId));
   const rows = [];
-  for (const entry of entries) {
+  for (const entry of list) {
     rows.push(await rowContainer(app, guild, entry, prefix, counts.get(String(entry.roleId)) || 0));
   }
   return {
@@ -122,11 +138,12 @@ async function buildPanelPayload(app, guild, { entries, prefix, title }) {
 async function buildInlinePayload(app, guild, { entries, prefix, title }) {
   const container = new ContainerBuilder().setAccentColor(0xf0b232);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
-  if (entries.length) {
-    const counts = await roleCounts(app, guild, entries.map((e) => e.roleId));
+  const list = uniqueEntries(entries);
+  if (list.length) {
+    const counts = await roleCounts(app, guild, list.map((e) => e.roleId));
     const labels = [];
     const buttons = [];
-    for (const entry of entries) {
+    for (const entry of list) {
       const textEmoji = await resolveEmojiText(app.client, entry.emojiId, guild);
       labels.push(`${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`);
       const buttonEmoji = await resolveEmoji(app.client, entry.emojiId, guild);

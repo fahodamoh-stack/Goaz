@@ -34,6 +34,20 @@ function download(url, dest) {
   });
 }
 
+// The plain `yt-dlp` release asset is a Python zipapp and needs python3 on the
+// host (it exits 127 with "python3: No such file or directory" on slim images).
+// These platform assets are self-contained binaries instead.
+function assetFor(platform = process.platform, arch = process.arch) {
+  if (platform === 'win32') return 'yt-dlp.exe';
+  if (platform === 'darwin') return 'yt-dlp_macos';
+  if (platform === 'linux') {
+    if (arch === 'arm64') return 'yt-dlp_linux_aarch64';
+    if (arch === 'arm') return 'yt-dlp_linux_armv7l';
+    return 'yt-dlp_linux';
+  }
+  return 'yt-dlp';
+}
+
 async function ensureYtDlp(config, logger) {
   const configured = config.ytdlpPath || 'yt-dlp';
   // If an explicit path exists, use it.
@@ -44,24 +58,27 @@ async function ensureYtDlp(config, logger) {
 
   // Download a local binary into data/bin.
   const binDir = path.join(config.databaseDir || path.join(config.root || process.cwd(), 'data'), 'bin');
-  const name = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+  const name = assetFor();
   const dest = path.join(binDir, name);
   if (exists(dest)) {
     config.ytdlpPath = dest;
     return dest;
   }
 
-  const url = process.platform === 'win32'
-    ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
-    : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
   logger?.warn?.('yt-dlp not found; downloading local binary', { url, dest });
   await download(url, dest);
   if (process.platform !== 'win32') {
     try { fs.chmodSync(dest, 0o755); } catch {}
+  }
+  // Fail early with a clear message instead of a 127 at the first song.
+  const check = spawnSync(dest, ['--version'], { stdio: 'ignore' });
+  if (check.error || check.status !== 0) {
+    logger?.error?.('downloaded yt-dlp is not runnable', { dest, status: check.status });
   }
   config.ytdlpPath = dest;
   logger?.info?.('yt-dlp downloaded', { dest });
   return dest;
 }
 
-module.exports = { ensureYtDlp };
+module.exports = { ensureYtDlp, assetFor };

@@ -122,8 +122,9 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   if (!rooms.length) return { skipped: true, card: false };
 
   const mention = `<@${member.id}>`;
-  const users = [member.id];
-  if (inviterId) users.push(inviterId);
+  // Discord rejects allowed_mentions.users with the same id twice (50035),
+  // and the inviter can be the member themself.
+  const users = [...new Set([member.id, inviterId].filter(Boolean).map(String))];
   const allowed = { users };
 
   const seenKey = `welcomeSeen.${guildId}.${member.id}`;

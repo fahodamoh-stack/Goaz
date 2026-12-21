@@ -1237,7 +1237,8 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   const gameJson = panel.payload.components[0].toJSON();
   eq(gameJson.components.length, 4, 'header text + roles line + separator + pill row');
   eq(gameJson.components[2].type, 14, 'a separator sits between the roles line and the pills');
-  eq(gameJson.components[3].components.length, w.app.gamesPanel.entries.length, 'every count pill sits in a single row');
+  eq(gameJson.components[3].components.length, new Set(w.app.gamesPanel.entries.map((e) => e.roleId)).size, 'one count pill per role, in a single row (a role listed twice is not duplicated)');
+  eq(new Set(gameJson.components[3].components.map((b) => b.custom_id)).size, gameJson.components[3].components.length, 'no duplicated button custom ids');
   eq(gameJson.components[1].content.includes('\n'), false, 'roles are listed on one line');
   assert(gameJson.components[1].content.includes('Game 1'), 'the first game role is listed by name (never a mention)');
   // Owner request: no role pings from the games panel either.
