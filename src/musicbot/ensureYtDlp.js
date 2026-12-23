@@ -1,12 +1,43 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const https = require('node:https');
 const { spawnSync } = require('node:child_process');
 
 function exists(p) {
   try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; }
+}
+
+function freeMb(dir) {
+  try {
+    const st = fs.statfsSync(dir);
+    return Math.round((st.bavail * st.bsize) / (1024 * 1024));
+  } catch {
+    return null;
+  }
+}
+
+// yt-dlp unpacks ~3x its size into TMPDIR on every run, so the fullest disk is
+// the one that matters. Use whichever of the app volume and the system temp
+// dir has more free space (and report both, so a full host is obvious).
+function pickTmpDir(dataDir) {
+  const candidates = [...new Set([path.join(dataDir, 'tmp'), os.tmpdir()])];
+  const stats = [];
+  let best = candidates[0];
+  let bestFree = -1;
+  for (const dir of candidates) {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* best effort */ }
+    const mb = freeMb(dir);
+    stats.push({ dir, freeMb: mb });
+    const value = mb == null ? -1 : mb;
+    if (value > bestFree) {
+      bestFree = value;
+      best = dir;
+    }
+  }
+  return { dir: best, freeMb: bestFree < 0 ? null : bestFree, stats };
 }
 
 function download(url, dest) {
@@ -99,8 +130,9 @@ async function ensureYtDlp(config, logger) {
   // Same TMPDIR the music source passes to yt-dlp: the PyInstaller build
   // unpacks itself there, so probing it without this would fail on hosts
   // where /tmp is too small or noexec.
-  const tmpDir = path.join(dataDir, 'tmp');
-  try { fs.mkdirSync(tmpDir, { recursive: true }); } catch { /* best effort */ }
+  const picked = pickTmpDir(dataDir);
+  const tmpDir = picked.dir;
+  logger?.info?.('yt-dlp temp dir', { dir: tmpDir, freeMb: picked.freeMb, candidates: picked.stats });
   const freedTmp = cleanTmpDir(tmpDir);
   if (freedTmp) logger?.info?.('removed stale yt-dlp extraction folders', { count: freedTmp });
   const env = { ...process.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir };
@@ -160,7 +192,8 @@ async function ensureYtDlp(config, logger) {
   const check = probeVersion(dest);
   if (check.error || check.status !== 0) {
     const detail = String(check.stderr || check.error?.message || '').trim().slice(0, 300);
-    logger?.error?.('downloaded yt-dlp is not runnable', { dest, status: check.status, detail });
+    // Extraction failures are usually a full disk, so report the free space.
+    logger?.error?.('downloaded yt-dlp is not runnable', { dest, status: check.status, freeMb: freeMb(tmpDir), detail });
     try { fs.unlinkSync(dest); } catch {}
     return configured;
   }
@@ -169,4 +202,4 @@ async function ensureYtDlp(config, logger) {
   return dest;
 }
 
-module.exports = { ensureYtDlp, assetFor, cleanTmpDir };
+module.exports = { ensureYtDlp, assetFor, cleanTmpDir, pickTmpDir, freeMb };

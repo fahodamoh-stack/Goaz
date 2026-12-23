@@ -4,8 +4,7 @@ const { AudioSource } = require('./base');
 const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
 const { UserError } = require('../../utils/errors');
-const { cleanTmpDir } = require('../../ensureYtDlp');
-const fs = require('node:fs');
+const { cleanTmpDir, pickTmpDir } = require('../../ensureYtDlp');
 const path = require('node:path');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
@@ -80,8 +79,10 @@ class YouTubeSource extends AudioSource {
     // A small or noexec /tmp makes it die with "decompression resulted in
     // return code -1", so point it at the app's own data volume instead.
     const dataDir = config.databaseDir || path.join(config.root || process.cwd(), 'data');
-    this.tmpDir = path.join(dataDir, 'tmp');
-    try { fs.mkdirSync(this.tmpDir, { recursive: true }); } catch { /* best effort */ }
+    // Pick whichever temp dir has the most free space: extraction needs ~3x
+    // the binary size and the host disk is small.
+    const picked = pickTmpDir(dataDir);
+    this.tmpDir = picked.dir;
     const sweptTmp = cleanTmpDir(this.tmpDir);
     if (sweptTmp) logger?.info?.('removed stale yt-dlp extraction folders', { count: sweptTmp });
     this.childEnv = { ...process.env, TMPDIR: this.tmpDir, TMP: this.tmpDir, TEMP: this.tmpDir };

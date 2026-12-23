@@ -41,12 +41,8 @@ class Logger {
     return path.join(this.dir, `bot-${day}.log`);
   }
 
-  rotate(file) {
+  prune() {
     try {
-      const { size } = fs.statSync(file);
-      if (size < MAX_LOG_BYTES) return;
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      fs.renameSync(file, file.replace(/\.log$/, `.${stamp}.log`));
       const files = fs
         .readdirSync(this.dir)
         .filter((entry) => entry.startsWith('bot-') && entry.endsWith('.log'))
@@ -54,6 +50,18 @@ class Logger {
         .sort((a, b) => b.time - a.time)
         .slice(KEEP_LOG_FILES);
       for (const stale of files) fs.unlinkSync(path.join(this.dir, stale.entry));
+    } catch {
+      // Pruning must never throw into the caller.
+    }
+  }
+
+  rotate(file) {
+    try {
+      const { size } = fs.statSync(file);
+      if (size < MAX_LOG_BYTES) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.renameSync(file, file.replace(/\.log$/, `.${stamp}.log`));
+      this.prune();
     } catch {
       // Log rotation must never throw into the caller.
     }
