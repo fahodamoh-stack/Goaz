@@ -61,6 +61,38 @@ function assetFor(platform = process.platform, arch = process.arch) {
   return 'yt-dlp';
 }
 
+// Leftover PyInstaller extraction dirs (_MEIxxxx) pile up in TMPDIR when the
+// process is SIGKILLed (every stopped song), so they are swept at startup.
+function cleanTmpDir(dir) {
+  let removed = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('_MEI')) continue;
+      try {
+        fs.rmSync(path.join(dir, entry.name), { recursive: true, force: true });
+        removed += 1;
+      } catch { /* in use or gone */ }
+    }
+  } catch { /* no dir yet */ }
+  return removed;
+}
+
+// Keep only the yt-dlp build for this platform in data/bin: older variants
+// (the python zipapp, another architecture) are dead weight on a small disk.
+function pruneBinaries(binDir, keepName) {
+  const removed = [];
+  try {
+    for (const entry of fs.readdirSync(binDir)) {
+      if (!entry.startsWith('yt-dlp') || entry === keepName) continue;
+      try {
+        fs.unlinkSync(path.join(binDir, entry));
+        removed.push(entry);
+      } catch { /* locked or gone */ }
+    }
+  } catch { /* no dir yet */ }
+  return removed;
+}
+
 async function ensureYtDlp(config, logger) {
   const configured = config.ytdlpPath || 'yt-dlp';
   const dataDir = config.databaseDir || path.join(config.root || process.cwd(), 'data');
@@ -69,6 +101,8 @@ async function ensureYtDlp(config, logger) {
   // where /tmp is too small or noexec.
   const tmpDir = path.join(dataDir, 'tmp');
   try { fs.mkdirSync(tmpDir, { recursive: true }); } catch { /* best effort */ }
+  const freedTmp = cleanTmpDir(tmpDir);
+  if (freedTmp) logger?.info?.('removed stale yt-dlp extraction folders', { count: freedTmp });
   const env = { ...process.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir };
   const probeVersion = (cmd, shell = false) => spawnSync(cmd, ['--version'], { encoding: 'utf8', shell, env });
 
@@ -98,10 +132,22 @@ async function ensureYtDlp(config, logger) {
   }
 
   const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${name}`;
+  const pruned = pruneBinaries(binDir, name);
+  if (pruned.length) logger?.info?.('removed old yt-dlp binaries', { removed: pruned });
   logger?.warn?.('yt-dlp not found; downloading local binary', { url, dest });
   try {
     await download(url, dest);
   } catch (err) {
+    if (err && err.code === 'ENOSPC') {
+      // Say exactly how tight the disk is instead of a bare error.
+      let freeMb = '?';
+      try {
+        const st = fs.statfsSync(path.dirname(dest));
+        freeMb = Math.round((st.bavail * st.bsize) / (1024 * 1024));
+      } catch { /* statfs not available */ }
+      logger?.error?.('yt-dlp cannot be saved: the disk is full', { dest, freeMb });
+      return configured;
+    }
     logger?.warn?.('yt-dlp download failed, retrying once', { error: err.message });
     await download(url, dest);
   }
@@ -123,4 +169,4 @@ async function ensureYtDlp(config, logger) {
   return dest;
 }
 
-module.exports = { ensureYtDlp, assetFor };
+module.exports = { ensureYtDlp, assetFor, cleanTmpDir };

@@ -4,6 +4,7 @@ const { AudioSource } = require('./base');
 const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
 const { UserError } = require('../../utils/errors');
+const { cleanTmpDir } = require('../../ensureYtDlp');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -81,6 +82,8 @@ class YouTubeSource extends AudioSource {
     const dataDir = config.databaseDir || path.join(config.root || process.cwd(), 'data');
     this.tmpDir = path.join(dataDir, 'tmp');
     try { fs.mkdirSync(this.tmpDir, { recursive: true }); } catch { /* best effort */ }
+    const sweptTmp = cleanTmpDir(this.tmpDir);
+    if (sweptTmp) logger?.info?.('removed stale yt-dlp extraction folders', { count: sweptTmp });
     this.childEnv = { ...process.env, TMPDIR: this.tmpDir, TMP: this.tmpDir, TEMP: this.tmpDir };
   }
 

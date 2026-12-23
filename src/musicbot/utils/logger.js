@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
-const MAX_LOG_BYTES = 5 * 1024 * 1024;
-const KEEP_LOG_FILES = 14;
+// Keep the on-disk log budget small (was 5 MB x 14 files = up to 70 MB) - the
+// free hosting plan has very little disk, and the full log is on the console.
+const MAX_LOG_BYTES = 2 * 1024 * 1024;
+const KEEP_LOG_FILES = 5;
 
 class Logger {
   constructor({ dir, level = 'info', name = 'bot', console: useConsole = true } = {}) {
