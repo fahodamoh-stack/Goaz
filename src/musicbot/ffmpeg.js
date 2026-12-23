@@ -11,7 +11,19 @@ function resolveFfmpeg(configured) {
   if (configured) return configured;
   try {
     const bundled = require('@ffmpeg-installer/ffmpeg');
-    if (bundled?.path && fs.existsSync(bundled.path)) return bundled.path;
+    const bin = bundled?.path;
+    if (bin && fs.existsSync(bin)) {
+      // Hosting panels can skip the package's postinstall (chmod +x), and then
+      // spawning it fails with EACCES. We own the file, so make it executable.
+      if (process.platform !== 'win32') {
+        try {
+          fs.accessSync(bin, fs.constants.X_OK);
+        } catch {
+          try { fs.chmodSync(bin, 0o755); } catch { /* read-only: keep the path and let the error say so */ }
+        }
+      }
+      return bin;
+    }
   } catch (_) {
     // Optional dependency not installed for this platform.
   }
