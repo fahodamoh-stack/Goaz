@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { resolveFfmpeg } = require('../ffmpeg');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const CONFIG_DIR = path.join(ROOT, 'config');
@@ -139,7 +140,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.ytdlpPath = env.YTDLP_PATH || 'yt-dlp';
   merged.ytdlpCookiesFile = env.YTDLP_COOKIES_FILE || '';
   merged.ytdlpExtractorArgs = env.YTDLP_EXTRACTOR_ARGS || '';
-  merged.ffmpegPath = env.FFMPEG_PATH || 'ffmpeg';
+  merged.ffmpegPath = resolveFfmpeg(env.FFMPEG_PATH);
   merged.logLevel = (env.LOG_LEVEL || 'info').toLowerCase();
   merged.root = ROOT;
   merged.logsDir = path.join(ROOT, 'logs');
