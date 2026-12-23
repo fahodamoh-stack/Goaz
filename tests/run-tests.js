@@ -932,11 +932,15 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
 test('moderation log carries moderator, target, command, reason, channel and time', async () => {
   const w = createWorld();
   await logModeration(w.app, { guild: w.guild, moderator: w.mod.user, target: w.user.user, command: 'ban', reason: 'spam', channel: w.chat });
+  // House style: all details live in one quoted body, not separate inline fields.
   const fields = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.fields;
-  eq(fields.map((f) => f.name), ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']);
-  assert(fields[0].value.includes(w.mod.id) && fields[1].value.includes(w.user.id));
-  eq(fields[3].value, 'spam');
-  assert(fields[4].value.includes(w.chat.id));
+  eq(fields.length, 1);
+  const body = fields[0].value;
+  for (const name of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']) assert(body.includes(`**${name}**`), `${name} in the body`);
+  assert(body.startsWith('> '), 'the body is a blockquote (the left accent bar)');
+  assert(body.includes(w.mod.id) && body.includes(w.user.id));
+  assert(body.includes('spam'));
+  assert(body.includes(w.chat.id));
   w.cleanup();
 });
 

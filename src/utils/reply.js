@@ -2,6 +2,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { resolveEmoji } = require('./emoji');
+const { applyHouseStyle } = require('./embedStyle');
 const { warn } = require('./errors');
 
 // Mutable so tests can shorten the delays. Defaults follow the product rules.
@@ -18,6 +19,8 @@ function scheduleDelete(message, ms) {
 function normalize(payload) {
   const body = typeof payload === 'string' ? { content: payload } : { ...payload };
   if (!body.allowedMentions) body.allowedMentions = { parse: [] };
+  // One house style for every embed sent through quick/admin replies.
+  if (Array.isArray(body.embeds)) body.embeds = body.embeds.map((e) => applyHouseStyle(e));
   return body;
 }
 

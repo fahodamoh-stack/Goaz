@@ -158,8 +158,10 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   let m = await cmd(w, w.mod, `.ban <@${u.id}> being rude`);
   assert(w.bans.has(u.id) && m.reactionsAdded.length === 1);
   const log = logs().at(-1);
-  eq(log.fields.map((f) => f.name), ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']);
-  eq(log.fields[3].value, 'being rude');
+  // House style: one quoted body holding every detail.
+  const logBody = log.fields.map((f) => f.value).join('\n');
+  for (const f of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']) assert(logBody.includes(`**${f}**`), f);
+  assert(logBody.includes('being rude'));
   await cmd(w, w.mod, `.unban ${u.id}`);
   assert(!w.bans.has(u.id));
   await cmd(w, w.mod, `.كيك <@${u.id}> bye`);
@@ -612,8 +614,8 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(w.store.getPath(`tickets.${ch.id}`), undefined);
   const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
   eq(titles, ['Ticket Opened', 'Ticket Claimed', 'Ticket Member Added', 'Ticket Escalated', 'Ticket Closed', 'Ticket Deleted']);
-  const logFields = w.sentTo(w.config.channels.ticketLogs)[4].payload.embeds[0].data.fields.map((f) => f.name);
-  for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time']) assert(logFields.includes(f), f);
+  const logBody = w.sentTo(w.config.channels.ticketLogs)[4].payload.embeds[0].data.fields.map((f) => f.value).join('\n');
+  for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time']) assert(logBody.includes(`**${f}**`), f);
   w.cleanup();
 });
 

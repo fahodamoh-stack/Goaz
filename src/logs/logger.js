@@ -56,8 +56,8 @@ function logEmbed(title, fields, color = 0x2b2d31, guild = null) {
   const clean = fields
     .filter((f) => f && f.value !== undefined && f.value !== null && String(f.value).length)
     .slice(0, 25)
-    .map((f) => ({ name: String(f.name).slice(0, 256), value: String(f.value).slice(0, 1024), inline: f.inline !== false }));
-  if (clean.length) embed.addFields(clean);
+    .map((f) => ({ name: String(f.name).slice(0, 256), value: String(f.value).slice(0, 1024), inline: false }));
+  if (clean.length) embed.addFields({ name: '\u200b', value: require('../utils/embedStyle').quoteLines(clean) || '\u200b' });
   return embed;
 }
 

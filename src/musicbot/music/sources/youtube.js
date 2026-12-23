@@ -174,13 +174,23 @@ class YouTubeSource extends AudioSource {
     return [];
   }
 
+  // Spotify supplies the metadata (title, artist, cover); the audio itself
+  // comes from SoundCloud, because Spotify does not stream audio to bots.
   async resolveSpotify(url, requester = {}) {
     try {
       const oembed = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`).then((r) => r.ok ? r.json() : null).catch(() => null);
       const title = String(oembed?.title || '').replace(/\s*-\s*song.*$/i, '').replace(/\s*\|\s*Spotify.*$/i, '').trim();
       if (title) {
         const results = await this.search(title, 1, requester);
-        if (results.length) return { tracks: [results[0]], playlistTitle: null };
+        if (results.length) {
+          const track = results[0];
+          // Show Spotify's data, play SoundCloud's audio.
+          if (oembed?.title) track.title = String(oembed.title).trim().slice(0, 100) || track.title;
+          if (oembed?.author_name) track.artist = String(oembed.author_name).trim().slice(0, 100);
+          if (oembed?.thumbnail_url) track.thumbnail = oembed.thumbnail_url;
+          this.logger.info('spotify link: metadata from spotify, audio from soundcloud', { track: track.title });
+          return { tracks: [track], playlistTitle: null };
+        }
       }
     } catch (_) {}
     throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', { code: 'SPOTIFY_RESOLVE_FAILED' });
