@@ -157,7 +157,9 @@ class YouTubeSource extends AudioSource {
     const trimmed = String(query || '').trim();
     if (!trimmed) throw new UserError('Write a song name or a link first.', { code: 'EMPTY_QUERY' });
 
-    const attempts = ['ytsearch', 'scsearch', 'ytsearch'];
+    // SoundCloud only (owner's choice): YouTube answers datacenter IPs with a
+    // bot check, SoundCloud needs no cookies.
+    const attempts = ['scsearch'];
     let lastError = null;
     for (const prefix of attempts) {
       try {
@@ -182,6 +184,30 @@ class YouTubeSource extends AudioSource {
       }
     } catch (_) {}
     throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', { code: 'SPOTIFY_RESOLVE_FAILED' });
+  }
+
+  /**
+   * A YouTube link is swapped for the same song on SoundCloud when one is
+   * found: YouTube bot-checks datacenter IPs at stream time, SoundCloud does
+   * not. Metadata (title/artist/duration) stays from the original.
+   */
+  async preferSoundCloud(track, requester = {}) {
+    if (!track || track.source !== 'youtube') return track;
+    const q = [track.artist, track.title].filter(Boolean).join(' - ').slice(0, 120);
+    if (!q) return track;
+    try {
+      const found = await this._searchWithPrefix('scsearch', q, 1, requester);
+      if (found.length) {
+        track.url = found[0].url;
+        track.source = 'soundcloud';
+        track.id = found[0].id || track.id;
+        if (found[0].thumbnail && !track.thumbnail) track.thumbnail = found[0].thumbnail;
+        this.logger.info('youtube link switched to soundcloud', { track: track.title });
+      }
+    } catch (error) {
+      this.logger.warn('soundcloud swap failed', { track: track.title, error: error.message?.slice?.(0, 200) || String(error) });
+    }
+    return track;
   }
 
   async resolve(url, requester = {}) {
@@ -224,7 +250,7 @@ class YouTubeSource extends AudioSource {
 
     const track = entryToTrack(payload, requester);
     if (!track) throw new UserError('I could not read that video.', { code: 'BAD_VIDEO' });
-    return { tracks: [track], playlistTitle: null };
+    return { tracks: [await this.preferSoundCloud(track, requester)], playlistTitle: null };
   }
 
   /**

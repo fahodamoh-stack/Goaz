@@ -444,8 +444,15 @@ const setprefix = {
   access: 'admin',
   cooldown: 'setup',
   async run({ app, message, args }) {
-    const p = args[0];
-    if (!p || p.length > 5 || /[\s<@>`]/.test(p)) return quick(message, 'Give a prefix of 1-5 characters (no spaces, mentions or backticks).');
+    const p = (args[0] || '').trim();
+    // "none" (or no argument) clears the prefix: commands run bare.
+    if (!p || /^(none|off|no|0|-)$/i.test(p)) {
+      app.store.setPath('settings.prefix', '');
+      await adminReply(message, { embeds: [resultEmbed(message, 'Prefix cleared - commands need no prefix now', 'setprefix')] });
+      await success(app, message);
+      return;
+    }
+    if (p.length > 5 || /[\s<@>`]/.test(p)) return quick(message, 'Give a prefix of 1-5 characters (no spaces, mentions or backticks), or "none".');
     app.store.setPath('settings.prefix', p);
     await adminReply(message, { embeds: [resultEmbed(message, `Prefix is now \`${p}\``, 'setprefix')] });
     await success(app, message);

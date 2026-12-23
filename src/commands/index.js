@@ -48,7 +48,7 @@ function parseMessage(app, content, registry) {
   if (mentionRe && mentionRe.test(text)) {
     text = text.replace(mentionRe, '');
     prefixed = true;
-  } else if (text.startsWith(prefix)) {
+  } else if (prefix && text.startsWith(prefix)) {
     text = text.slice(prefix.length).trimStart();
     prefixed = true;
   } else if (text.startsWith('/') && /[\p{L}\p{N}]/u.test(text[1] || '')) {
@@ -101,7 +101,10 @@ async function handleCommand(app, message) {
     }
     return false;
   }
-  if (!prefixed && command.noPrefix === false) return false;
+  // With the prefix cleared (setprefix none) every command runs bare, even the
+  // ones that normally insist on a prefix.
+  const noPrefixMode = app.settings.prefix === '';
+  if (!prefixed && command.noPrefix === false && !noPrefixMode) return false;
 
   if (!hasAccess(app, message.member, command)) {
     await quick(message, NO_PERMISSION);

@@ -11,7 +11,11 @@ class Settings {
   }
 
   get prefix() {
-    return this.store.getPath('settings.prefix') || this.config.prefix || '.';
+    // An explicitly stored empty string means "no prefix at all"; only an
+    // unset value falls back to the config default.
+    const stored = this.store.getPath('settings.prefix');
+    if (typeof stored === 'string') return stored;
+    return this.config.prefix || '.';
   }
 
   get guildId() {
