@@ -207,7 +207,14 @@ class Store {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.dirty) this.save();
+    if (!this.dirty) return;
+    try {
+      this.save();
+    } catch (err) {
+      // The data dir can vanish mid-shutdown (a redeploy swaps it): log it,
+      // never reject the shutdown promise with an unhandled rejection.
+      console.error(`[store] save failed: ${err.message}`);
+    }
   }
 
   // Reload from disk (used for cross-process dedupe like welcome cooldown).

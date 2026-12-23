@@ -9,6 +9,7 @@ const {
   EmbedBuilder,
   LabelBuilder,
   ModalBuilder,
+  OverwriteType,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
   TextInputBuilder,
@@ -343,12 +344,15 @@ class Tickets {
     }
     await interaction.deferReply({ flags: 64 });
     const staffRole = this.staffRoleFor(type);
+    // `type` is explicit: without it discord.js guesses from its caches and
+    // throws "Supplied parameter is not a cached User or Role" when the
+    // member who opened the ticket is not in the member cache.
     const overwrites = [
-      { id: guild.id, deny: ['ViewChannel'] },
-      { id: user.id, allow: TICKET_PERMS },
-      { id: this.app.client.user.id, allow: [...TICKET_PERMS, 'ManageChannels'] },
+      { id: guild.id, deny: ['ViewChannel'], type: OverwriteType.Role },
+      { id: user.id, allow: TICKET_PERMS, type: OverwriteType.Member },
+      { id: this.app.client.user.id, allow: [...TICKET_PERMS, 'ManageChannels'], type: OverwriteType.Member },
     ];
-    if (staffRole) overwrites.push({ id: staffRole, allow: TICKET_PERMS });
+    if (staffRole) overwrites.push({ id: staffRole, allow: TICKET_PERMS, type: OverwriteType.Role });
     let channel;
     try {
       channel = await guild.channels.create({
