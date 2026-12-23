@@ -49,6 +49,10 @@ function logEmbed(title, fields, color = 0x2b2d31, guild = null) {
     const icon = guild && typeof guild.iconURL === 'function' && guild.iconURL({ extension: 'png', size: 128, dynamic: false });
     if (icon) embed.setThumbnail(icon);
   } catch (_) { /* no guild icon: keep the plain style */ }
+  // One footer on every log embed, with the bot's own name.
+  try {
+    embed.setFooter({ text: guild?.client?.user?.username || 'Glory' });
+  } catch (_) { /* footer is cosmetic */ }
   const clean = fields
     .filter((f) => f && f.value !== undefined && f.value !== null && String(f.value).length)
     .slice(0, 25)

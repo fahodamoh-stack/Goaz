@@ -850,10 +850,13 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
 
 test('logging: every event routes to exactly one of the configured channels', async () => {
   const w = createWorld();
-  eq(Object.keys(ROUTES).length, 15);
+  eq(Object.keys(ROUTES).length, 18);
   for (const key of Object.values(ROUTES)) assert(ROUTE_KEYS.includes(key), key);
   eq(ROUTES.messageDelete, 'deletedMessages');
   eq(ROUTES.messageUpdate, 'editedMessages');
+  eq(ROUTES.messageBulkDelete, 'bulkDeleteLogs');
+  eq(ROUTES.guildEmojisUpdate, 'serverLogs');
+  eq(ROUTES.guildStickersUpdate, 'serverLogs');
   eq(ROUTES.guildBanAdd, 'moderationLogs');
   eq(ROUTES.roleUpdate, 'roleLogs');
   eq(ROUTES.guildMemberAdd, 'memberLogs');
@@ -873,6 +876,56 @@ test('logging: every event routes to exactly one of the configured channels', as
   w.app.store.setPath('settings.logChannels.channelLogs', w.chat.id);
   await handlers.channelCreate(w.app, w.chat);
   eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Channel Created', 'DB override wins');
+  w.cleanup();
+});
+
+test('logging: every log emoji id is a real application emoji', async () => {
+  const { LOG_EMOJI_IDS } = require('../src/logs/logEmojis');
+  const owned = new Set(require('../docs/application-emojis.json').emojis.map((e) => String(e.id)));
+  const entries = Object.entries(LOG_EMOJI_IDS);
+  assert(entries.length > 0);
+  for (const [key, id] of entries) assert(owned.has(String(id)), `${key}: ${id} is not an application emoji`);
+});
+
+test('logging: member profile, voice flags and emoji changes each log once', async () => {
+  const w = createWorld();
+  for (const k of ['memberLogs', 'moderationLogs', 'voiceLogs', 'serverLogs']) {
+    w.app.store.setPath(`settings.logChannels.${k}`, w.chat.id);
+  }
+  const { handlers } = require('../src/logs/events');
+
+  // Profile changes arrive as one embed (nickname + username + avatar + timeout).
+  const oldM = {
+    guild: w.guild, id: w.user.id, roles: w.user.roles, nickname: 'old',
+    communicationDisabledUntilTimestamp: 0, premiumSinceTimestamp: null,
+    user: { ...w.user.user, username: 'oldname', avatar: null },
+  };
+  const newM = {
+    ...oldM, nickname: 'new', communicationDisabledUntilTimestamp: Date.now() + 60000,
+    user: { ...oldM.user, username: 'newname', avatar: 'abc' },
+  };
+  await handlers.guildMemberUpdate(w.app, oldM, newM);
+  const profile = w.lastSent(w.chat.id).payload.embeds[0].data;
+  const fields = JSON.stringify(profile.fields);
+  for (const name of ['Nickname', 'Username', 'Avatar', 'Timeout']) assert(fields.includes(name), `${name} logged`);
+  eq(w.sent.filter((s) => s.message.channelId === w.chat.id && s.payload.embeds?.[0]?.data?.title.includes('Member Updated')).length, 1, 'one embed for the whole update');
+
+  // A mute change inside the same channel is a voice log (not a join/leave).
+  await handlers.voiceStateUpdate(
+    w.app,
+    { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: false, selfDeaf: false },
+    { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: true, selfDeaf: false },
+  );
+  const voice = w.lastSent(w.chat.id).payload.embeds[0].data;
+  eq(voice.title, 'Voice State Updated');
+  assert(JSON.stringify(voice.fields).includes('Server Mute'), 'mute change logged');
+
+  // Emoji changes: one added, one renamed, one removed.
+  const before = new Map([['1', { id: '1', name: 'old', guild: w.guild }], ['2', { id: '2', name: 'gone', guild: w.guild }]]);
+  const after = new Map([['1', { id: '1', name: 'renamed', guild: w.guild }], ['3', { id: '3', name: 'added', guild: w.guild }]]);
+  await handlers.guildEmojisUpdate(w.app, before, after);
+  const emojis = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data.fields);
+  assert(emojis.includes('added') && emojis.includes('gone') && emojis.includes('old'), 'added/removed/renamed all reported');
   w.cleanup();
 });
 

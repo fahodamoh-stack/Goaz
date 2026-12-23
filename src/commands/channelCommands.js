@@ -62,6 +62,8 @@ const clear = {
       // `before` keeps the command message out of the count — it is removed
       // explicitly after the confirmation goes out (see below).
       msgs = await message.channel.messages.fetch({ limit: n, before: message.id });
+      // Tell the gateway logger this bulk delete is ours (it sends the transcript).
+      (app.recentBulkDeletes ||= new Map()).set(message.channelId, Date.now());
       deleted = await message.channel.bulkDelete(msgs, true);
     } catch (err) {
       return fail(message, err, 'Clear');
