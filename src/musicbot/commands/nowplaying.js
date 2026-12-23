@@ -6,6 +6,7 @@ const { respond } = require('../utils/respond');
 const { baseEmbed, infoEmbed } = require('../utils/embeds');
 const { formatDuration, progressBar, truncate, loopLabel } = require('../utils/format');
 const { sourceEmoji } = require('../utils/sourceEmoji');
+const em = require('../emojis');
 
 module.exports = {
   data: new SlashCommandBuilder().setName('nowplaying').setDescription('Show the song that is playing now'),
@@ -21,7 +22,7 @@ module.exports = {
 
     const track = snapshot.current;
     const embed = baseEmbed()
-      .setTitle(`${sourceEmoji(track)}<:e:1579914656670162965> ${truncate(track.title, 100)}`)
+      .setTitle(`${sourceEmoji(track)}${em.e('musicNotes')} ${truncate(track.title, 100)}`)
       .setDescription(
         `${progressBar(snapshot.elapsedMs, track.durationMs)}\n\`${formatDuration(snapshot.elapsedMs)} / ${formatDuration(track.durationMs)}\``,
       )

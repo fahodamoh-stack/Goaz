@@ -3,6 +3,7 @@
 const { createAudioPlayer, AudioPlayerStatus, NoSubscriberBehavior } = require('@discordjs/voice');
 const { Queue } = require('./queue');
 const { UserError, describeError } = require('../utils/errors');
+const em = require('../emojis');
 
 /**
  * One guild's playback session: queue, audio player, voice connection and
@@ -236,7 +237,7 @@ class GuildPlayer {
       if (playing) {
         const status = this.status === 'paused'
           ? (`?? ${name}`).slice(0, 500)
-          : (`<:e:1579914578043863161> ${name}`).slice(0, 500);
+          : (`${em.e('musicStatus')} ${name}`).slice(0, 500);
         await channel.setStatus(status);
       } else {
         await channel.setStatus('');

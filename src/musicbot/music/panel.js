@@ -22,7 +22,9 @@ const PANEL_DEBOUNCE_MS = 700;
 const MAX_SELECT_OPTIONS = 25;
 
 const STATUS_LABELS = {
-  playing: '<:e:1579914578043863161> Playing',
+  // Getter: resolved when the panel is built, after startup verification knows
+  // whether the emoji is animated (a wrong <:name:id> shows as plain text).
+  get playing() { return `${em.e('musicStatus')} Playing`; },
   paused: '?? Paused',
   idle: '?? Idle',
 };
@@ -108,7 +110,7 @@ function buildPanel(gp, config) {
     const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 40);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**${sourceEmoji(track)}<:e:1579914656670162965> ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
+        `**${sourceEmoji(track)}${em.e('musicNotes')} ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
       ),
     );
     container.addTextDisplayComponents(

@@ -13,6 +13,7 @@ const { ensureLogChannels } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const { warn } = require('../utils/errors');
 const bot777Emojis = require('../bot777/utils/emojis');
+const musicEmojis = require('../musicbot/emojis');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
 function discoverGuild(app) {
@@ -55,6 +56,7 @@ async function execute(app) {
     }
     app.voice.startWatchdog();
     try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
+    try { await musicEmojis.verifyApplicationEmojis(client); } catch (err) { warn('music', 'emoji verification failed', err); }
     console.log(`[ready] logged in as ${client.user.tag} (voice-only)`);
     return true;
   }
@@ -147,6 +149,7 @@ async function execute(app) {
   if (typeof flusher.unref === 'function') flusher.unref();
   app.timers.push(flusher);
   try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
+  try { await musicEmojis.verifyApplicationEmojis(client); } catch (err) { warn('music', 'emoji verification failed', err); }
   try {
     const { onMusicReady } = require('../musicbot/bridge');
     await onMusicReady(app);
