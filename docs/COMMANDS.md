@@ -4,7 +4,7 @@ Generated from the live command objects (`src/commands`, `src/slash`, `src/bot77
 
 **Shared middleware (text commands):** unknown prefixed command -> `Unknown command!`; missing access or missing bot permission -> `You don't have permission!`; cooldown -> `Please wait Ns before using this command again.`; unexpected error -> `Command failed: <message>`. Cooldowns are per user + command from `config.cooldowns` (`default: 3s`, `avatar: 10s`, `moderation: 2s`, `setup: 3s`). All text commands normally require a prefix except in cleared-prefix mode (`setprefix none`), where commands run bare.
 
-## Text commands (45)
+## Text commands (53)
 
 | Command | Aliases | Category | Access | Bot perms | Cooldown | Validation / behaviour | Tests |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -36,6 +36,14 @@ Generated from the live command objects (`src/commands`, `src/slash`, `src/bot77
 | `nick` | nickname, نك | Roles | Discord permission: ManageNicknames | ManageNicknames | moderation (2s) | Change a nickname (empty resets it, max 32 characters). | referenced in suite |
 | `reopen` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Reopen a closed ticket (run inside the ticket channel). | referenced in suite |
 | `tct` | - | Tickets | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Send the ticket panel in this channel. | referenced in suite |
+| `tpriority` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Set the priority of this ticket: low, normal, high or urgent. | referenced in suite |
+| `tnote` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Private staff notes on this ticket: add <text>, list, remove <number>, clear. | referenced in suite |
+| `ttransfer` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Transfer the ticket claim to another ticket staff member. | referenced in suite |
+| `tlock` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Lock the ticket owner from sending messages in this ticket. | referenced in suite |
+| `tunlock` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Unlock the ticket owner so they can send messages again. | referenced in suite |
+| `tcategory` | - | Tickets | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Set (or reset) the category where new ticket channels are created. | referenced in suite |
+| `tblacklist` | - | Tickets | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Block/unblock members from opening tickets: add <member> [reason], remove <member>, list. | referenced in suite |
+| `tstats` | - | Tickets | Ticket staff (checked in handler) | - | setup (3s) | Show ticket statistics (open, opened/closed by type, staff, response, ratings). | referenced in suite |
 | `clr` | color | Tickets | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Send or edit the color roles panel. | referenced in suite |
 | `panels` | allpanels | Admin | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Send all panels (ticket, color, games, picture) in this channel and refresh the TempVoice lobby. | referenced in suite |
 | `games` | العاب, ألعاب, لعب | Admin | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Publish or edit the games roles panel. | referenced in suite |

@@ -36,7 +36,7 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'clr', 'panels', 'games', 'p', 'lvl', 'rst', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
+  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'tpriority', 'tnote', 'ttransfer', 'tlock', 'tunlock', 'tcategory', 'tblacklist', 'tstats', 'clr', 'panels', 'games', 'p', 'lvl', 'rst', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
   const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], panels: ['allpanels'], p: ['picture'], lvl: ['lv2'], joinvc: ['join'] };
@@ -2227,21 +2227,45 @@ test('tickets: legacy records migrate once with a pre-migration backup', async (
     added: [w.user2.id, w.user2.id],
     createdAt: Date.now() - 60000,
   };
+  const v2Record = {
+    schemaVersion: 2,
+    channelId: '123456789012345679',
+    channelName: 'support-v2',
+    guildId: w.guild.id,
+    userId: w.user.id,
+    type: 'support',
+    number: 10,
+    status: 'closed',
+    closedBy: w.admin.id,
+    closedAt: Date.now() - 1000,
+    createdAt: Date.now() - 2000,
+    lastActivityAt: Date.now() - 1500,
+    legacyExtra: 'preserved',
+  };
+  w.store.setPath('tickets.123456789012345679', v2Record);
   w.store.setPath('tickets.123456789012345678', legacy);
   w.store.flush();
   const bdir = path.join(w.dir, 'backups');
   const before = fs.readdirSync(bdir).length;
   const res = w.app.tickets.migrateRecords();
-  eq(res.changed, 1);
+  eq(res.changed, 2);
   assert(res.backup && res.backup.includes('.pre-ticket-migration-'), 'pre-migration backup created');
   const rec = w.store.getPath('tickets.123456789012345678');
-  eq(rec.schemaVersion, 2);
+  eq(rec.schemaVersion, 3);
   eq(rec.channelId, '123456789012345678');
   eq(rec.added, [w.user2.id]);
   eq(rec.lastActivityAt, rec.createdAt);
   eq(rec.lastStaffActivityAt, null);
+  eq([rec.priority, rec.locked, rec.reopenCount, rec.rating], ['normal', false, 0, null]);
+  eq(rec.notes, []);
+  const upgraded = w.store.getPath('tickets.123456789012345679');
+  eq(upgraded.schemaVersion, 3);
+  eq(upgraded.priority, 'normal');
+  eq(upgraded.legacyExtra, 'preserved');
+  eq(upgraded.lastActivityAt, v2Record.lastActivityAt);
   const saved = JSON.parse(fs.readFileSync(res.backup, 'utf8'));
-  eq(saved.tickets['123456789012345678'].schemaVersion, undefined, 'backup holds the pre-migration record');
+  eq(saved.tickets['123456789012345678'].schemaVersion, undefined, 'backup holds the pre-migration legacy record');
+  eq(saved.tickets['123456789012345679'].schemaVersion, 2, 'backup holds the pre-migration v2 record');
   eq(fs.readdirSync(bdir).length, before + 1);
   const again = w.app.tickets.migrateRecords();
   eq(again.changed, 0);
@@ -2288,6 +2312,175 @@ test('tickets: messageCreate refreshes activity and reopen keeps the original cr
   eq([reopened.closedBy, reopened.closedAt, reopened.deleteAt, reopened.autoDeleted], [null, null, null, false]);
   assert(reopened.lastActivityAt >= reopened.reopenedAt, 'reopen restarts the inactivity clock');
   assert(ch.overwriteEdits.at(-1).perms.SendMessages === true, 'reopened channel is writable again');
+  w.cleanup();
+});
+
+test('tickets: staff priority, notes, lock/unlock and claim transfer', async () => {
+  const w = await newWorld();
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  const get = (field) => w.store.getPath(`tickets.${ch.id}.${field}`);
+
+  await cmd(w, w.user, '.tpriority high', { channel: ch });
+  assert(/permission/.test(lastText(w, ch)));
+  eq(get('priority'), 'normal');
+  await cmd(w, w.admin, '.tpriority high', { channel: ch });
+  eq(get('priority'), 'high');
+  assert(/changed from \*\*normal\*\* to \*\*high\*\*/i.test(lastText(w, ch)));
+  await cmd(w, w.admin, '.tpriority urgent', { channel: ch });
+  eq(get('priority'), 'urgent');
+  await cmd(w, w.admin, '.tpriority bogus', { channel: ch });
+  assert(/low, normal, high, urgent/.test(lastText(w, ch)));
+  eq(get('priority'), 'urgent');
+  await cmd(w, w.admin, '.tpriority urgent', { channel: ch });
+  assert(/already/i.test(lastText(w, ch)));
+
+  await cmd(w, w.user, '.tnote add sneaky', { channel: ch });
+  assert(/permission/.test(lastText(w, ch)));
+  await cmd(w, w.admin, '.tnote add Check order #123', { channel: ch });
+  const notes = get('notes');
+  eq(notes.length, 1);
+  eq(notes[0].text, 'Check order #123');
+  eq(notes[0].by, w.admin.id);
+  assert(notes[0].at > 0);
+  await cmd(w, w.admin, '.tnote list', { channel: ch });
+  assert(lastText(w, ch).includes('Check order #123'));
+  await cmd(w, w.admin, '.tnote add Second note', { channel: ch });
+  await cmd(w, w.admin, '.tnote remove 1', { channel: ch });
+  eq(get('notes').map((n) => n.text), ['Second note']);
+  await cmd(w, w.admin, '.tnote clear', { channel: ch });
+  eq(get('notes'), []);
+
+  await cmd(w, w.user, '.tlock', { channel: ch });
+  assert(/permission/.test(lastText(w, ch)));
+  await cmd(w, w.admin, '.tlock', { channel: ch });
+  eq(get('locked'), true);
+  eq(ch.overwriteEdits.at(-1), { id: w.user.id, perms: { SendMessages: false } });
+  await cmd(w, w.admin, '.tlock', { channel: ch });
+  assert(/already locked/i.test(lastText(w, ch)));
+  await cmd(w, w.admin, '.tunlock', { channel: ch });
+  eq(get('locked'), false);
+  eq(ch.overwriteEdits.at(-1), { id: w.user.id, perms: { SendMessages: true } });
+  await cmd(w, w.admin, '.tunlock', { channel: ch });
+  assert(/not locked/i.test(lastText(w, ch)));
+
+  await btn(w, 'ticket:claim', w.admin, ch);
+  const staff2 = w.makeMember('100000000000000099', { name: 'Staff2', roleIds: [w.config.roles.support] });
+  await cmd(w, w.admin, `.ttransfer <@${w.user.id}>`, { channel: ch });
+  assert(/not ticket staff/i.test(lastText(w, ch)));
+  await cmd(w, w.user, `.ttransfer <@${staff2.id}>`, { channel: ch });
+  assert(/permission/.test(lastText(w, ch)));
+  eq(get('claimedBy'), w.admin.id);
+  await cmd(w, w.admin, `.ttransfer <@${staff2.id}>`, { channel: ch });
+  eq(get('claimedBy'), staff2.id);
+  assert(/Transferred the claim/i.test(lastText(w, ch)));
+  await cmd(w, w.admin, `.ttransfer <@${staff2.id}>`, { channel: ch });
+  assert(/Already claimed/i.test(lastText(w, ch)));
+  const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  for (const title of ['Ticket Priority Changed', 'Ticket Note Added', 'Ticket Note Removed', 'Ticket Notes Cleared', 'Ticket Locked', 'Ticket Unlocked', 'Ticket Claim Transferred']) {
+    assert(titles.includes(title), `logs ${title}`);
+  }
+  w.cleanup();
+});
+
+test('tickets: blacklist, category override, statistics and closed-ticket rating', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.deleteOnClose = false;
+
+  await cmd(w, w.user, `.tblacklist add ${w.user2.id} spam`, { channel: w.chat });
+  assert(/permission/.test(lastText(w, w.chat)));
+  eq(w.app.tickets.isBlacklisted(w.guild.id, w.user2.id), false);
+  await cmd(w, w.admin, `.tblacklist add <@${w.user2.id}> spam`, { channel: w.chat });
+  eq(w.app.tickets.isBlacklisted(w.guild.id, w.user2.id), true);
+  const countBefore = (w.created || []).length;
+  const denied = await ticketOpen(w, w.user2, 'support');
+  assert(/blacklisted/i.test(denied.last().content));
+  assert(/spam/.test(denied.last().content));
+  eq((w.created || []).length, countBefore, 'no channel is created for a blacklisted member');
+  await cmd(w, w.admin, '.tblacklist list', { channel: w.chat });
+  assert(lastText(w, w.chat).includes(w.user2.id));
+  assert(/spam/.test(lastText(w, w.chat)));
+  await cmd(w, w.admin, `.tblacklist remove <@${w.user2.id}>`, { channel: w.chat });
+  eq(w.app.tickets.isBlacklisted(w.guild.id, w.user2.id), false);
+  await cmd(w, w.admin, `.tblacklist remove <@${w.user2.id}>`, { channel: w.chat });
+  assert(/not blacklisted/i.test(lastText(w, w.chat)));
+
+  const cat = w.makeChannel('600000000000000009', { name: 'tickets-cat', type: 4 });
+  await cmd(w, w.user, `.tcategory <#${cat.id}>`, { channel: w.chat });
+  assert(/permission/.test(lastText(w, w.chat)));
+  await cmd(w, w.admin, `.tcategory <#${cat.id}>`, { channel: w.chat });
+  eq(w.store.getPath('settings.channels.ticketCategory'), cat.id);
+  await cmd(w, w.admin, `.tcategory <#${w.chat.id}>`, { channel: w.chat });
+  assert(/category channel/i.test(lastText(w, w.chat)));
+  eq(w.store.getPath('settings.channels.ticketCategory'), cat.id);
+  await cmd(w, w.admin, '.tcategory reset', { channel: w.chat });
+  eq(w.store.getPath('settings.channels.ticketCategory'), undefined);
+  await cmd(w, w.admin, `.tcategory <#${cat.id}>`, { channel: w.chat });
+
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created.at(-1);
+  eq(ch.createOpts.parent, cat.id);
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.opened`), 1);
+
+  await btn(w, 'ticket:claim', w.admin, ch);
+  await btn(w, 'ticket:close', w.admin, ch);
+  await btn(w, 'ticket:closeconfirm', w.admin, ch);
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
+  eq(w.store.getPath(`tickets.${ch.id}.claimedBy`), w.admin.id);
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.byStaff.${w.admin.id}`), { claimed: 1, closed: 1 });
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.closed`), 1);
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.byType.support.opened`), 1);
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.byType.support.closed`), 1);
+
+  const dm = w.sentTo(`dm:${w.user.id}`).at(-1);
+  const buttons = dm?.payload?.components?.[0]?.toJSON().components || [];
+  eq(buttons.map((b) => b.label), ['1', '2', '3', '4', '5'], 'closed DM offers a 1-5 rating');
+  const rateId = buttons[4].custom_id;
+  assert(rateId.startsWith('ticket:rate:'), rateId);
+  let ri = w.interaction('button', { customId: rateId, user: w.user2.user, member: w.user2 });
+  await act(w, ri);
+  assert(/only the ticket owner/i.test(ri.last().content));
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`, 0), 0);
+  ri = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
+  await act(w, ri);
+  assert(/5\/5/.test(ri.last().content));
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`), 1);
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.total`), 5);
+  eq(w.store.getPath(`tickets.${ch.id}.rating.stars`), 5);
+  const again = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
+  await act(w, again);
+  assert(/already rated/i.test(again.last().content));
+  eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`), 1);
+  w.store.setPath('ticketRatings.deadbeef', { userId: w.user.id, expiresAt: Date.now() - 1 });
+  eq(w.app.tickets.pruneRatingTokens(), 1);
+  eq(w.store.getPath('ticketRatings.deadbeef'), undefined);
+
+  await cmd(w, w.user, '.tstats', { channel: w.chat });
+  assert(/permission/.test(lastText(w, w.chat)));
+  await cmd(w, w.admin, '.tstats', { channel: w.chat });
+  const statsEmbed = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data);
+  assert(statsEmbed.includes('Ticket statistics'));
+  assert(statsEmbed.includes('Support'));
+  assert(statsEmbed.includes('5.00/5'));
+  assert(statsEmbed.includes(String(w.admin.id)));
+  w.cleanup();
+});
+
+test('tickets: inactive reminder fires before auto-delete', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.autoDeleteAfterHours = 0.0005; // 1.8s
+  w.app.config.tickets.reminderAfterHours = 0.00025; // 0.9s
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  assert(!w.app.tickets.get(ch.id).reminderSentAt);
+  await w.sleep(1150);
+  const reminder = w.lastSent(ch.id)?.payload?.content || '';
+  assert(/inactive/i.test(reminder) && /auto-deleted/i.test(reminder), `reminder content: ${reminder}`);
+  assert(w.app.tickets.get(ch.id)?.reminderSentAt > 0, 'reminder timestamp saved');
+  eq(w.app.tickets.get(ch.id).status, 'open', 'reminder does not close the ticket');
+  await w.sleep(1000);
+  assert(w.channelsDeleted.includes(ch.id), 'ticket still auto-deletes after the inactivity window');
+  eq(w.app.tickets.get(ch.id), undefined);
   w.cleanup();
 });
 

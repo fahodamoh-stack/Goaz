@@ -2,7 +2,7 @@
 
 // Ticket record schema, legacy migration and the status state machine.
 //
-// Stored shape (schemaVersion 2):
+// Stored shape (schemaVersion 3):
 //   tickets.<channelId> = {
 //     schemaVersion, channelId, channelName, guildId, userId, type, number,
 //     status: 'open' | 'closed',
@@ -11,15 +11,20 @@
 //     lastActivityAt, lastUserActivityAt, lastStaffActivityAt,
 //     details, closedBy, closedAt, reopenedBy, reopenedAt,
 //     deleteAt, autoDeleted,
+//     priority: 'low' | 'normal' | 'high' | 'urgent',
+//     notes: [{ by, at, text }], locked, messageId, firstResponseAt,
+//     reopenCount, rating: { stars, by, at } | null, reminderSentAt,
 //   }
 //
-// Legacy (versionless) records are upgraded in place. The migration is
-// idempotent: records already at the current version are returned untouched,
+// Legacy (versionless or older) records are upgraded in place. The migration
+// is idempotent: records already at the current version are returned untouched,
 // and the caller only takes a pre-migration backup when something changes.
 
-const TICKET_SCHEMA_VERSION = 2;
+const TICKET_SCHEMA_VERSION = 3;
 
 const TICKET_STATUSES = Object.freeze(['open', 'closed', 'deleted']);
+const TICKET_PRIORITIES = Object.freeze(['low', 'normal', 'high', 'urgent']);
+const DEFAULT_PRIORITY = 'normal';
 
 // Allowed lifecycle moves. Claim/add/remove/rename/escalate are field events on
 // an open ticket, not status changes; deletion is the terminal state (the
@@ -37,6 +42,42 @@ function isPlainObject(v) {
 function positiveNumber(v) {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function normalizePriority(value) {
+  const v = String(value ?? '').toLowerCase();
+  return TICKET_PRIORITIES.includes(v) ? v : DEFAULT_PRIORITY;
+}
+
+function isPriority(value) {
+  return TICKET_PRIORITIES.includes(String(value ?? '').toLowerCase());
+}
+
+function normalizeNotes(raw, now = Date.now()) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const n of raw) {
+    if (!isPlainObject(n)) continue;
+    const text = String(n.text ?? '').trim();
+    if (!text) continue;
+    out.push({
+      by: typeof n.by === 'string' && n.by ? n.by : null,
+      at: positiveNumber(n.at) || now,
+      text: text.slice(0, 1000),
+    });
+  }
+  return out;
+}
+
+function normalizeRating(raw) {
+  if (!isPlainObject(raw)) return null;
+  const stars = Number(raw.stars);
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) return null;
+  return {
+    stars,
+    by: typeof raw.by === 'string' && raw.by ? raw.by : null,
+    at: positiveNumber(raw.at) || 0,
+  };
 }
 
 function canTransition(from, to) {
@@ -85,6 +126,14 @@ function createTicketRecord({ channelId, channelName, guildId, userId, type, num
     reopenedAt: null,
     deleteAt: null,
     autoDeleted: false,
+    priority: DEFAULT_PRIORITY,
+    notes: [],
+    locked: false,
+    messageId: null,
+    firstResponseAt: null,
+    reopenCount: 0,
+    rating: null,
+    reminderSentAt: null,
   };
 }
 
@@ -104,6 +153,7 @@ function migrateLegacyRecord(raw, key, { now = Date.now(), guildId = null } = {}
   const added = Array.isArray(raw.added)
     ? [...new Set(raw.added.filter((id) => typeof id === 'string' && id))]
     : [];
+  const reopenCount = Math.max(0, Math.floor(Number(raw.reopenCount) || 0));
 
   const record = {
     ...raw,
@@ -133,6 +183,14 @@ function migrateLegacyRecord(raw, key, { now = Date.now(), guildId = null } = {}
     reopenedAt: positiveNumber(raw.reopenedAt) || null,
     deleteAt: positiveNumber(raw.deleteAt) || null,
     autoDeleted: Boolean(raw.autoDeleted),
+    priority: normalizePriority(raw.priority),
+    notes: normalizeNotes(raw.notes, now),
+    locked: Boolean(raw.locked),
+    messageId: typeof raw.messageId === 'string' && raw.messageId ? raw.messageId : null,
+    firstResponseAt: positiveNumber(raw.firstResponseAt) || null,
+    reopenCount,
+    rating: normalizeRating(raw.rating),
+    reminderSentAt: positiveNumber(raw.reminderSentAt) || null,
   };
   return { record, changed: true };
 }
@@ -155,8 +213,14 @@ function planTicketMigration(records, opts = {}) {
 module.exports = {
   TICKET_SCHEMA_VERSION,
   TICKET_STATUSES,
+  TICKET_PRIORITIES,
+  DEFAULT_PRIORITY,
   TICKET_TRANSITIONS,
   isPlainObject,
+  normalizePriority,
+  isPriority,
+  normalizeNotes,
+  normalizeRating,
   canTransition,
   transition,
   createTicketRecord,

@@ -30,13 +30,15 @@ async function emojiTitle(app, guild, emojiKey, fallbackTitle, cleanTitle) {
   return resolved ? `${resolved} ${cleanTitle}` : fallbackTitle;
 }
 
-async function sendDm(app, userId, embed) {
+async function sendDm(app, userId, embed, { components = null } = {}) {
   try {
     const user = app.client.users.cache.get(userId) || (await app.client.users.fetch(userId).catch(() => null));
     if (!user || typeof user.createDM !== 'function') return false;
     const dm = await user.createDM().catch(() => null);
     if (!dm || typeof dm.send !== 'function') return false;
-    await dm.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    const payload = { embeds: [embed], allowedMentions: { parse: [] } };
+    if (Array.isArray(components) && components.length) payload.components = components;
+    await dm.send(payload);
     return true;
   } catch (err) {
     warn('dm', `could not DM ${userId}`, err);
@@ -131,7 +133,7 @@ function typeLabel(app, type) {
   return type === 'support' ? 'مساعده' : type === 'partner' ? 'شراكة' : 'شراء بوت';
 }
 
-async function sendTicketDm(app, record, kind, { closedBy = null } = {}) {
+async function sendTicketDm(app, record, kind, { closedBy = null, components = null } = {}) {
   const guild = app.client.guilds.cache.get(record.guildId) || app.client.guilds.cache.first();
   if (!guild) return false;
   const server = guild.name || 'Glory';
@@ -163,7 +165,7 @@ async function sendTicketDm(app, record, kind, { closedBy = null } = {}) {
       )
       .setFooter({ text: 'Thanks for reaching out' });
   }
-  return sendDm(app, record.userId, embed);
+  return sendDm(app, record.userId, embed, { components: kind === 'opened' ? null : components });
 }
 
 module.exports = {

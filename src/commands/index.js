@@ -13,6 +13,7 @@ function loadAll() {
     ...require('./channelCommands'),
     ...require('./roleCommands'),
     ...require('./admin'),
+    ...require('./ticketCommands'),
   ];
 }
 

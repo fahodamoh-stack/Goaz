@@ -1166,7 +1166,7 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('ticket model: schema v2 migration is idempotent and state machine is strict', () => {
+test('ticket model: schema v3 migration is idempotent and state machine is strict', () => {
   const model = require('../src/tickets/model');
   const types = require('../src/tickets/types');
   const now = 1700000000000;
@@ -1194,16 +1194,40 @@ test('ticket model: schema v2 migration is idempotent and state machine is stric
       createdAt: now - 9000,
       autoDeleted: true,
     },
+    v2Record: {
+      schemaVersion: 2,
+      channelId: '333',
+      channelName: 'support-v2',
+      guildId: 'g1',
+      userId: 'u4',
+      type: 'support',
+      number: 8,
+      status: 'closed',
+      closedBy: 's2',
+      closedAt: now - 1500,
+      createdAt: now - 2000,
+      priority: 'urgent',
+      customField: 'keep me',
+    },
     invalid: 'not a record',
   };
   const plan = model.planTicketMigration(legacy, { now, guildId: 'fallback-g' });
-  eq(plan.changed, 2);
-  eq(plan.total, 3);
+  eq(plan.changed, 3);
+  eq(plan.total, 4);
   const rec = plan.records.legacy;
-  eq(rec.schemaVersion, 2);
+  eq(rec.schemaVersion, 3);
   eq(rec.lastActivityAt, now - 5000);
   eq(rec.added, ['u2']);
   eq(rec.updatedAt, now - 5000);
+  eq(rec.priority, 'normal');
+  eq(rec.notes, []);
+  eq([rec.locked, rec.messageId, rec.firstResponseAt, rec.reopenCount, rec.rating, rec.reminderSentAt], [false, null, null, 0, null, null]);
+  const v2 = plan.records.v2Record;
+  eq(v2.schemaVersion, 3);
+  eq(v2.priority, 'urgent', 'known v2 values survive the upgrade');
+  eq(v2.customField, 'keep me', 'unknown fields survive the upgrade');
+  eq(v2.notes, []);
+  eq([v2.locked, v2.reopenCount, v2.rating], [false, 0, null]);
   assert(!('lastActivityAt' in legacy.legacy), 'planning does not mutate input');
   const closed = plan.records.closedLegacy;
   eq(closed.channelId, 'closedLegacy');
@@ -1220,9 +1244,18 @@ test('ticket model: schema v2 migration is idempotent and state machine is stric
   assert(!model.canTransition('closed', 'closed'));
   assert(!model.canTransition('deleted', 'open'));
   const r = model.createTicketRecord({ channelId: 'c', channelName: 'support-x', guildId: 'g', userId: 'u', type: 'support', number: 1, now });
-  eq(r.schemaVersion, 2);
+  eq(r.schemaVersion, 3);
   eq(r.status, 'open');
   eq(r.lastActivityAt, now);
+  eq([r.priority, r.locked, r.reopenCount], ['normal', false, 0]);
+  eq(r.notes, []);
+  eq([r.messageId, r.firstResponseAt, r.rating], [null, null, null]);
+  assert(model.isPriority('HIGH'));
+  assert(!model.isPriority('bogus'));
+  eq(model.normalizePriority('bogus'), 'normal');
+  eq(model.normalizeNotes([{ by: 'a', at: 5, text: ' hi ' }, { text: '' }, null, 'x'], now), [{ by: 'a', at: 5, text: 'hi' }]);
+  eq(model.normalizeRating({ stars: 6, by: 'a' }), null);
+  eq(model.normalizeRating({ stars: 4, by: 'a', at: 9 }), { stars: 4, by: 'a', at: 9 });
   model.transition(r, 'closed', { at: now + 5 });
   eq([r.status, r.updatedAt], ['closed', now + 5]);
   let threw = false;
@@ -1253,6 +1286,41 @@ test('ticket model: schema v2 migration is idempotent and state machine is stric
   eq(types.displayRoleFor(app, 'support'), '1565446860359868508', 'support keeps its escalation fallback');
   eq(types.partnerMentionRoleId(app), 'role-mention');
   eq(types.panelTypeKeys(), ['support', 'partner']);
+});
+
+test('ticket stats: aggregates by type/staff/rating and normalizes missing fields', () => {
+  const ticketStats = require('../src/tickets/stats');
+  const values = new Map();
+  const app = {
+    store: {
+      getPath: (p, fallback) => (values.has(p) ? values.get(p) : fallback),
+      setPath: (p, v) => values.set(p, JSON.parse(JSON.stringify(v))),
+    },
+  };
+  const rec = { guildId: 'g1', type: 'support' };
+  ticketStats.recordOpen(app, rec);
+  ticketStats.recordFirstResponse(app, rec, 1200);
+  ticketStats.recordClaim(app, rec, 's1');
+  ticketStats.recordClose(app, rec, { by: 's1' });
+  ticketStats.recordDeleted(app, rec);
+  ticketStats.recordReopen(app, rec);
+  ticketStats.recordEscalated(app, rec);
+  ticketStats.recordRating(app, { guildId: 'g1' }, 5);
+  const s = ticketStats.read(app, 'g1');
+  eq([s.opened, s.closed, s.deleted, s.reopened, s.escalated], [1, 1, 1, 1, 1]);
+  eq(s.byType.support, { opened: 1, closed: 1 });
+  eq(s.byStaff.s1, { claimed: 1, closed: 1 });
+  eq(s.responseMs, { total: 1200, samples: 1 });
+  eq([s.ratings.count, s.ratings.total, s.ratings.byStars[5]], [1, 5, 1]);
+  ticketStats.recordClose(app, rec, { by: null, auto: true });
+  eq(ticketStats.read(app, 'g1').autoClosed, 1);
+  const bad = ticketStats.normalize({ opened: '3', byType: null, byStaff: { s2: { claimed: '2' } }, ratings: { count: 2, total: 9, byStars: { 5: 2 } } });
+  eq(bad.opened, 3);
+  eq(bad.byStaff.s2, { claimed: 2, closed: 0 });
+  eq(Object.keys(bad.byStaff), ['s2']);
+  eq(bad.ratings.byStars[5], 2);
+  eq(bad.ratings.byStars[1], 0);
+  eq(Object.keys(bad.byType).sort(), ['buy_bot', 'partner', 'support']);
 });
 
 run('unit tests');

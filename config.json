@@ -224,7 +224,8 @@
   "tickets": {
     "deleteOnClose": true,
     "deleteDelaySeconds": 5,
-    "autoDeleteAfterHours": 4
+    "autoDeleteAfterHours": 4,
+    "reminderAfterHours": 3
   },
   "reactionRoles": {
     "1563110033372356754": "1570689989384347689",

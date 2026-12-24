@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomBytes } = require('crypto');
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -16,17 +17,20 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { sendLog, logEmbed } = require('../logs/logger');
-const { sendDm, sendTicketDm } = require('../moderation/dmEmbeds');
+const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
 const { resolveEmojiText, _cache: knownEmojis } = require('../utils/emoji');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
 const {
   TICKET_SCHEMA_VERSION,
+  TICKET_PRIORITIES,
+  isPriority,
   canTransition,
   transition,
   createTicketRecord,
   planTicketMigration,
 } = require('./model');
+const ticketStats = require('./stats');
 const {
   hasType,
   typeLabel: typeLabelOf,
@@ -59,9 +63,11 @@ class Tickets {
     this.app = app;
     this.deleteTimers = new Map();
     this.expireTimers = new Map();
+    this.reminderTimers = new Map();
     this.pendingOpens = new Set();
     this.closing = new Set();
     this.migration = this.migrateRecords();
+    this.prunedRatings = this.pruneRatingTokens();
   }
 
   get records() {
@@ -92,6 +98,51 @@ class Tickets {
     }
     console.log(`[tickets] migrated ${plan.changed} record(s) to schema v${TICKET_SCHEMA_VERSION}${result.backup ? ` (backup: ${require('path').basename(result.backup)})` : ''}`);
     return result;
+  }
+
+  // Pending rating links older than their expiry are dropped at startup.
+  pruneRatingTokens(now = Date.now()) {
+    const collection = this.app.store.collection('ticketRatings');
+    let removed = 0;
+    for (const [token, pending] of collection.entries()) {
+      if (!pending || typeof pending !== 'object' || !Number(pending.expiresAt) || Number(pending.expiresAt) <= now) {
+        collection.delete(token);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  // ---------- ticket blacklist ----------
+  blacklistAll(guildId) {
+    const list = this.app.store.getPath(`ticketBlacklist.${guildId}`, {});
+    return list && typeof list === 'object' && !Array.isArray(list) ? list : {};
+  }
+
+  blacklistEntry(guildId, userId) {
+    const entry = this.blacklistAll(guildId)[userId];
+    return entry && typeof entry === 'object' ? entry : null;
+  }
+
+  isBlacklisted(guildId, userId) {
+    return Boolean(guildId && userId && this.blacklistEntry(guildId, userId));
+  }
+
+  blacklistAdd(guildId, userId, { by = null, reason = '', at = Date.now() } = {}) {
+    if (!guildId || !userId) return null;
+    const entry = { by: by || null, at, reason: String(reason || '').slice(0, 200) };
+    this.app.store.setPath(`ticketBlacklist.${guildId}.${userId}`, entry);
+    return entry;
+  }
+
+  blacklistRemove(guildId, userId) {
+    if (!guildId || !userId || !this.isBlacklisted(guildId, userId)) return false;
+    this.app.store.deletePath(`ticketBlacklist.${guildId}.${userId}`);
+    return true;
+  }
+
+  blacklistList(guildId) {
+    return Object.entries(this.blacklistAll(guildId)).map(([userId, entry]) => ({ userId, ...(entry || {}) }));
   }
 
   typeLabel(type) {
@@ -256,8 +307,10 @@ class Tickets {
         { name: 'ⓘ Created', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
         { name: 'ⓘ Support Team', value: `${modEmoji ? `${modEmoji} ` : ''}<@&${this.supportTeamRoleId(record.type)}>` },
         { name: 'ⓘ Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
+        { name: 'ⓘ Priority', value: String(record.priority || 'normal') },
       )
       .setFooter({ text: 'Use the buttons below to manage this ticket' });
+    if (record.locked) embed.addFields({ name: 'ⓘ Locked', value: 'Yes' });
     if (record.details && record.type === 'partner') {
       const d = record.details;
       embed.addFields(
@@ -298,8 +351,25 @@ class Tickets {
     return (Number.isFinite(h) && h > 0 ? h : 4) * 3600 * 1000;
   }
 
+  // Optional inactive reminder sent a bit before auto-delete. Disabled when
+  // the value is missing/non-positive or not shorter than the delete window.
+  reminderDelayMs() {
+    const h = Number(this.app.config.tickets?.reminderAfterHours);
+    if (!Number.isFinite(h) || h <= 0) return null;
+    const ms = h * 3600 * 1000;
+    return ms < this.expireDelayMs() ? ms : null;
+  }
+
   lastActivityOf(record) {
     return Number(record.lastActivityAt) || Number(record.createdAt) || Date.now();
+  }
+
+  clearReminder(channelId) {
+    const timer = this.reminderTimers.get(channelId);
+    if (timer) {
+      clearTimeout(timer);
+      this.reminderTimers.delete(channelId);
+    }
   }
 
   clearExpiry(channelId) {
@@ -308,6 +378,7 @@ class Tickets {
       clearTimeout(timer);
       this.expireTimers.delete(channelId);
     }
+    this.clearReminder(channelId);
   }
 
   clearDeleteTimer(channelId) {
@@ -318,22 +389,71 @@ class Tickets {
     }
   }
 
+  async sendReminder(channelId) {
+    this.reminderTimers.delete(channelId);
+    const record = this.get(channelId);
+    if (!record || record.status !== 'open') return false;
+    const now = Date.now();
+    const last = this.lastActivityOf(record);
+    if (record.reminderSentAt && Number(record.reminderSentAt) >= last) return false;
+    let channel = null;
+    try {
+      channel = this.app.client.channels.cache.get(channelId) || (await this.app.client.channels.fetch(channelId));
+    } catch (_) { channel = null; }
+    if (!channel) return false;
+    const expiryAt = last + this.expireDelayMs();
+    const remaining = Math.max(0, expiryAt - now);
+    try {
+      await channel.send({
+        content: `This ticket has been inactive for ${formatOpenFor(Math.max(0, now - last))} and will be auto-deleted in ${formatOpenFor(remaining)} unless someone replies.`,
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      warn('tickets', 'ticket inactivity reminder failed', err);
+    }
+    record.reminderSentAt = now;
+    this.records.set(record.channelId, record);
+    return true;
+  }
+
   // Auto-close counts from the last user/staff message, not from creation.
   scheduleExpiry(record) {
     if (!record) return null;
     this.clearExpiry(record.channelId);
     if (record.status !== 'open') return null;
-    const delay = this.lastActivityOf(record) + this.expireDelayMs() - Date.now();
+    const now = Date.now();
+    const last = this.lastActivityOf(record);
+    const delay = last + this.expireDelayMs() - now;
     if (delay <= 0) {
       this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
       return null;
     }
     const timer = setTimeout(() => {
       this.expireTimers.delete(record.channelId);
+      this.clearReminder(record.channelId);
       this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
     }, delay);
     if (typeof timer.unref === 'function') timer.unref();
     this.expireTimers.set(record.channelId, timer);
+    const reminderMs = this.reminderDelayMs();
+    if (reminderMs) {
+      const reminderDue = last + reminderMs;
+      const expiryAt = last + this.expireDelayMs();
+      const alreadySent = record.reminderSentAt && Number(record.reminderSentAt) >= last;
+      if (reminderDue < expiryAt && !alreadySent) {
+        const reminderIn = reminderDue - now;
+        if (reminderIn <= 0) {
+          Promise.resolve().then(() => this.sendReminder(record.channelId)).catch((err) => warn('tickets', 'ticket inactivity reminder failed', err));
+        } else {
+          const rtimer = setTimeout(() => {
+            this.reminderTimers.delete(record.channelId);
+            this.sendReminder(record.channelId).catch((err) => warn('tickets', 'ticket inactivity reminder failed', err));
+          }, reminderIn);
+          if (typeof rtimer.unref === 'function') rtimer.unref();
+          this.reminderTimers.set(record.channelId, rtimer);
+        }
+      }
+    }
     return timer;
   }
 
@@ -366,6 +486,8 @@ class Tickets {
           ch = this.app.client.channels.cache.get(record.channelId) || (await this.app.client.channels.fetch(record.channelId).catch(() => null));
         }
         if (ch) await ch.delete(closedBy ? `Ticket closed by ${closedBy}` : 'Ticket expired');
+        if (canTransition(record.status, 'deleted')) transition(record, 'deleted');
+        ticketStats.recordDeleted(this.app, record);
         this.records.delete(record.channelId);
         await this.log('Deleted', record, closedBy);
       } catch (err) {
@@ -386,10 +508,18 @@ class Tickets {
     const member = message.member || null;
     const staff = Boolean(member && (isTicketStaff(member, this.app) || hasRole(member, this.staffRoleFor(record.type))
       || (this.app.client.guilds.cache.get(record.guildId)?.ownerId === message.author?.id)));
-    const userActivity = member?.id === record.userId || (record.added || []).includes(message.author?.id);
+    const authorId = message.author?.id;
+    const userActivity = authorId === record.userId || (record.added || []).includes(authorId);
     record.lastActivityAt = now;
     record.updatedAt = now;
-    if (staff) record.lastStaffActivityAt = now;
+    record.reminderSentAt = null;
+    if (staff) {
+      record.lastStaffActivityAt = now;
+      if (!record.firstResponseAt && authorId && authorId !== record.userId) {
+        record.firstResponseAt = now;
+        ticketStats.recordFirstResponse(this.app, record, now - (Number(record.createdAt) || now));
+      }
+    }
     if (userActivity || !staff) record.lastUserActivityAt = now;
     this.records.set(record.channelId, record);
     this.scheduleExpiry(record);
@@ -441,6 +571,11 @@ class Tickets {
     if (!hasType(type)) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
     const guild = interaction.guild;
     const user = interaction.user;
+    const blocked = guild?.id ? this.blacklistEntry(guild.id, user.id) : null;
+    if (blocked) {
+      const reason = blocked.reason ? ` Reason: ${blocked.reason}` : '';
+      return interaction.reply({ content: `You are blacklisted from opening tickets.${reason}`, flags: 64 });
+    }
     const lockKey = `${guild.id}:${user.id}`;
     if (this.pendingOpens.has(lockKey)) {
       return interaction.reply({ content: 'You already have an open ticket.', flags: 64 });
@@ -501,6 +636,7 @@ class Tickets {
       now,
     });
     this.records.set(channel.id, record);
+    ticketStats.recordOpen(this.app, record);
     this.scheduleExpiry(record);
     try {
       const pingRole = this.supportTeamRoleId(type);
@@ -509,11 +645,15 @@ class Tickets {
       const contentParts = [`<@${user.id}>`];
       if (pingRole) contentParts.push(`<@&${pingRole}>`);
       if (partnerMentionRole && partnerMentionRole !== pingRole) contentParts.push(`<@&${partnerMentionRole}>`);
-      await channel.send({
+      const welcome = await channel.send({
         content: contentParts.join(' '),
         ...(await this.ticketMessage(record)),
         allowedMentions: { users: [user.id], roles: [...new Set(roleMentions)] },
       });
+      if (welcome?.id) {
+        record.messageId = welcome.id;
+        this.records.set(channel.id, record);
+      }
     } catch (err) {
       warn('tickets', 'ticket welcome message failed', err);
     }
@@ -636,6 +776,78 @@ ${htmlRows}
     return this.formatTranscript(channel, list, { guild });
   }
 
+  // ---------- rating ----------
+  createRatingToken(record) {
+    const token = randomBytes(8).toString('hex');
+    const now = Date.now();
+    this.app.store.setPath(`ticketRatings.${token}`, {
+      guildId: record.guildId || null,
+      ticketId: record.channelId,
+      channelName: record.channelName || null,
+      number: record.number || 0,
+      type: record.type || 'support',
+      userId: record.userId,
+      createdAt: now,
+      expiresAt: now + 7 * 24 * 3600 * 1000,
+      ratedAt: null,
+      stars: null,
+    });
+    return token;
+  }
+
+  deleteRatingToken(token) {
+    if (token) this.app.store.deletePath(`ticketRatings.${token}`);
+  }
+
+  ratingComponents(token) {
+    const row = new ActionRowBuilder();
+    for (let stars = 1; stars <= 5; stars += 1) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`ticket:rate:${token}:${stars}`)
+          .setLabel(String(stars))
+          .setStyle(ButtonStyle.Secondary),
+      );
+    }
+    return [row];
+  }
+
+  async rateTicket(interaction) {
+    const [, , token, starText] = String(interaction.customId || '').split(':');
+    const stars = Number(starText);
+    if (!token || !Number.isInteger(stars) || stars < 1 || stars > 5) {
+      return interaction.reply({ content: 'Invalid rating.', flags: 64 });
+    }
+    const pending = this.app.store.getPath(`ticketRatings.${token}`);
+    if (!pending || !Number(pending.expiresAt) || Number(pending.expiresAt) <= Date.now()) {
+      if (pending) this.deleteRatingToken(token);
+      return interaction.reply({ content: 'This rating link has expired.', flags: 64 });
+    }
+    if (interaction.user?.id !== pending.userId) {
+      return interaction.reply({ content: 'Only the ticket owner can rate this ticket.', flags: 64 });
+    }
+    if (pending.ratedAt) {
+      return interaction.reply({ content: 'You already rated this ticket.', flags: 64 });
+    }
+    const now = Date.now();
+    const record = this.get(pending.ticketId);
+    if (record) {
+      record.rating = { stars, by: pending.userId, at: now };
+      record.updatedAt = now;
+      this.records.set(record.channelId, record);
+    }
+    ticketStats.recordRating(this.app, pending, stars);
+    this.app.store.setPath(`ticketRatings.${token}.ratedAt`, now);
+    this.app.store.setPath(`ticketRatings.${token}.stars`, stars);
+    await interaction.update({
+      content: `Thanks for rating your ticket: ${stars}/5.`,
+      embeds: [],
+      components: [],
+      allowedMentions: { parse: [] },
+    });
+    return pending;
+  }
+
   // Shared close path (manual confirm + auto-expiry): status, transcript in the
   // Closed log, DM to the owner, then delete (or lock) after the configured delay.
   async performClose(record, closedBy, channel) {
@@ -653,6 +865,9 @@ ${htmlRows}
       record.deleteAt = null;
       this.records.set(record.channelId, record);
       this.clearExpiry(record.channelId);
+      const closerMember = closedBy ? channel?.guild?.members?.cache?.get(closedBy) : null;
+      const staffCloser = closedBy && (closerMember ? this.isStaffFor(record, closerMember) : true);
+      ticketStats.recordClose(this.app, record, { by: staffCloser ? closedBy : null, auto: Boolean(record.autoDeleted) });
 
       let transcriptFiles = null;
       try {
@@ -665,7 +880,9 @@ ${htmlRows}
         warn('tickets', 'transcript generation failed', err);
       }
       await this.log('Closed', record, closedBy, [], transcriptFiles);
-      await sendTicketDm(this.app, record, 'closed', { closedBy });
+      const ratingToken = this.createRatingToken(record);
+      const dmSent = await sendTicketDm(this.app, record, 'closed', { closedBy, components: this.ratingComponents(ratingToken) });
+      if (!dmSent) this.deleteRatingToken(ratingToken);
 
       if (del) {
         const delay = Math.max(0, Number(cfg.deleteDelaySeconds || 0)) * 1000;
@@ -759,6 +976,9 @@ ${htmlRows}
     // Keep createdAt as the original open time; the fresh expiry window is
     // driven by lastActivityAt (reopen counts as activity).
     record.lastActivityAt = now;
+    record.reopenCount = (Number(record.reopenCount) || 0) + 1;
+    record.reminderSentAt = null;
+    ticketStats.recordReopen(this.app, record);
     this.records.set(channel.id, record);
     this.scheduleExpiry(record);
     try {
@@ -768,6 +988,125 @@ ${htmlRows}
     }
     await this.log('Reopened', record, byId);
     return { ok: true, record };
+  }
+
+  // ---------- staff features (priority, notes, lock, claim transfer) ----------
+  async setPriority(channel, priority, byId = null) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    if (!isPriority(priority)) return { ok: false, reason: `Priority must be one of: ${TICKET_PRIORITIES.join(', ')}.` };
+    const next = String(priority).toLowerCase();
+    const previous = record.priority || 'normal';
+    if (previous === next) return { ok: true, record, changed: false, previous };
+    record.priority = next;
+    record.updatedAt = Date.now();
+    this.records.set(record.channelId, record);
+    await this.refreshTicketMessage(channel, record);
+    await this.log('Priority Changed', record, byId, [{ name: 'Priority', value: `${previous} -> ${next}` }]);
+    return { ok: true, record, changed: true, previous };
+  }
+
+  addNote(channel, text, byId = null) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    const clean = String(text ?? '').trim();
+    if (!clean) return { ok: false, reason: 'Write the note text first.' };
+    if (clean.length > 500) return { ok: false, reason: 'Notes can be at most 500 characters.' };
+    if (!Array.isArray(record.notes)) record.notes = [];
+    if (record.notes.length >= 25) return { ok: false, reason: 'This ticket already has the maximum of 25 notes.' };
+    const note = { by: byId || null, at: Date.now(), text: clean };
+    record.notes.push(note);
+    record.updatedAt = note.at;
+    this.records.set(record.channelId, record);
+    return { ok: true, record, note };
+  }
+
+  removeNote(channel, index) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    const notes = Array.isArray(record.notes) ? record.notes : [];
+    const n = Number(index);
+    if (!Number.isInteger(n) || n < 1 || n > notes.length) {
+      return { ok: false, reason: notes.length ? `Choose a note number from 1 to ${notes.length}.` : 'There are no notes on this ticket.' };
+    }
+    const [note] = notes.splice(n - 1, 1);
+    record.notes = notes;
+    record.updatedAt = Date.now();
+    this.records.set(record.channelId, record);
+    return { ok: true, record, note, index: n };
+  }
+
+  clearNotes(channel) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    const count = Array.isArray(record.notes) ? record.notes.length : 0;
+    if (!count) return { ok: false, reason: 'There are no notes to clear.' };
+    record.notes = [];
+    record.updatedAt = Date.now();
+    this.records.set(record.channelId, record);
+    return { ok: true, record, count };
+  }
+
+  async setLocked(channel, byId, locked) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    const want = Boolean(locked);
+    if (Boolean(record.locked) === want) {
+      return { ok: false, reason: want ? 'This ticket is already locked.' : 'This ticket is not locked.' };
+    }
+    try {
+      await channel.permissionOverwrites.edit(record.userId, { SendMessages: !want });
+    } catch (err) {
+      warn('tickets', `could not ${want ? 'lock' : 'unlock'} ticket`, err);
+      return { ok: false, reason: 'I could not update the ticket channel (missing permissions).' };
+    }
+    record.locked = want;
+    record.updatedAt = Date.now();
+    this.records.set(record.channelId, record);
+    await this.refreshTicketMessage(channel, record);
+    await this.log(want ? 'Locked' : 'Unlocked', record, byId);
+    return { ok: true, record };
+  }
+
+  async refreshTicketMessage(channel, record) {
+    if (!channel || !record?.messageId) return false;
+    try {
+      const message = await channel.messages.fetch(record.messageId);
+      if (!message) return false;
+      await message.edit(await this.ticketMessage(record));
+      return true;
+    } catch (err) {
+      warn('tickets', `could not refresh ticket message ${record.messageId}`, err);
+      return false;
+    }
+  }
+
+  async transferClaim(channel, target, byId) {
+    const record = this.get(channel?.id);
+    if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
+    if (record.status !== 'open') return { ok: false, reason: 'This is not an open ticket.' };
+    if (!target?.id) return { ok: false, reason: 'Member not found.' };
+    if (target.user?.bot) return { ok: false, reason: 'Bots cannot handle tickets.' };
+    if (!this.isStaffFor(record, target.member)) return { ok: false, reason: 'That member is not ticket staff.' };
+    if (record.claimedBy === target.id) return { ok: false, reason: 'Already claimed by that member.' };
+    const previous = record.claimedBy || null;
+    const now = Date.now();
+    record.claimedBy = target.id;
+    record.claimedAt = now;
+    record.updatedAt = now;
+    this.records.set(record.channelId, record);
+    ticketStats.recordClaim(this.app, record, target.id);
+    await this.refreshTicketMessage(channel, record);
+    await this.log('Claim Transferred', record, byId, [
+      { name: 'Previous', value: previous ? `<@${previous}>` : 'Nobody' },
+      { name: 'New', value: `<@${target.id}>` },
+    ]);
+    return { ok: true, record, previous };
   }
 
   async claim(interaction) {
@@ -782,6 +1121,7 @@ ${htmlRows}
     record.claimedAt = now;
     record.updatedAt = now;
     this.records.set(record.channelId, record);
+    ticketStats.recordClaim(this.app, record, interaction.user.id);
     await interaction.update(await this.ticketMessage(record));
     await this.log('Claimed', record, interaction.user.id);
     return record;
@@ -948,6 +1288,7 @@ ${htmlRows}
     record.escalatedAt = now;
     record.updatedAt = now;
     this.records.set(record.channelId, record);
+    ticketStats.recordEscalated(this.app, record);
     await interaction.update(await this.ticketMessage(record));
     try {
       await interaction.channel.send({
@@ -987,6 +1328,8 @@ ${htmlRows}
     this.deleteTimers.clear();
     for (const t of this.expireTimers.values()) clearTimeout(t);
     this.expireTimers.clear();
+    for (const t of this.reminderTimers.values()) clearTimeout(t);
+    this.reminderTimers.clear();
   }
 
   async showPartnerModal(interaction) {
@@ -1040,6 +1383,7 @@ ${htmlRows}
       return this.open(interaction, type);
     }
     if (interaction.isButton?.()) {
+      if (id.startsWith('ticket:rate:')) return this.rateTicket(interaction);
       if (id === 'ticket:close') return this.close(interaction);
       if (id === 'ticket:closeconfirm') return this.closeConfirm(interaction);
       if (id === 'ticket:closecancel') return this.closeCancel(interaction);
