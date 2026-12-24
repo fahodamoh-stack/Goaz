@@ -42,6 +42,8 @@ class Tickets {
     this.app = app;
     this.deleteTimers = new Map();
     this.expireTimers = new Map();
+    this.pendingOpens = new Set();
+    this.closing = new Set();
   }
 
   get records() {
@@ -262,6 +264,10 @@ class Tickets {
     return (Number.isFinite(h) && h > 0 ? h : 4) * 3600 * 1000;
   }
 
+  lastActivityOf(record) {
+    return Number(record.lastActivityAt) || Number(record.createdAt) || Date.now();
+  }
+
   clearExpiry(channelId) {
     const timer = this.expireTimers.get(channelId);
     if (timer) {
@@ -270,11 +276,20 @@ class Tickets {
     }
   }
 
+  clearDeleteTimer(channelId) {
+    const timer = this.deleteTimers.get(channelId);
+    if (timer) {
+      clearTimeout(timer);
+      this.deleteTimers.delete(channelId);
+    }
+  }
+
+  // Auto-close counts from the last user/staff message, not from creation.
   scheduleExpiry(record) {
     if (!record) return null;
     this.clearExpiry(record.channelId);
     if (record.status !== 'open') return null;
-    const delay = (Number(record.createdAt) || Date.now()) + this.expireDelayMs() - Date.now();
+    const delay = this.lastActivityOf(record) + this.expireDelayMs() - Date.now();
     if (delay <= 0) {
       this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
       return null;
@@ -291,6 +306,59 @@ class Tickets {
   // Re-arm expiry for every still-open ticket (called on startup after cleanup).
   restoreExpiryTimers() {
     for (const [, record] of this.records.entries()) this.scheduleExpiry(record);
+  }
+
+  // Re-arm pending deletions for closed tickets after a restart; previously the
+  // timer lived only in memory and closed channels were left behind forever.
+  restoreDeleteTimers() {
+    for (const [, record] of this.records.entries()) {
+      if (record.status !== 'closed') continue;
+      const cfg = this.app.config.tickets || {};
+      const dueAt = Number(record.deleteAt) || (cfg.deleteOnClose ? (Number(record.closedAt) || Date.now()) + Number(cfg.deleteDelaySeconds || 0) * 1000 : 0);
+      if (!dueAt) continue;
+      this.scheduleDelete(record, null, dueAt);
+    }
+  }
+
+  scheduleDelete(record, channel, dueAt) {
+    this.clearDeleteTimer(record.channelId);
+    const delay = Math.max(0, Number(dueAt || Date.now()) - Date.now());
+    const timer = setTimeout(async () => {
+      this.deleteTimers.delete(record.channelId);
+      const closedBy = record.closedBy || null;
+      try {
+        let ch = channel;
+        if (!ch) {
+          ch = this.app.client.channels.cache.get(record.channelId) || (await this.app.client.channels.fetch(record.channelId).catch(() => null));
+        }
+        if (ch) await ch.delete(closedBy ? `Ticket closed by ${closedBy}` : 'Ticket expired');
+        this.records.delete(record.channelId);
+        await this.log('Deleted', record, closedBy);
+      } catch (err) {
+        warn('tickets', `ticket channel ${record.channelId} could not be deleted`, err);
+      }
+    }, delay);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.deleteTimers.set(record.channelId, timer);
+    return timer;
+  }
+
+  // Called for every guild message; keeps a ticket's inactivity clock fresh.
+  noteMessage(message) {
+    if (!message || !message.channelId) return null;
+    const record = this.get(message.channelId);
+    if (!record || record.status !== 'open') return null;
+    const now = Date.now();
+    const member = message.member || null;
+    const staff = Boolean(member && (isTicketStaff(member, this.app) || hasRole(member, this.staffRoleFor(record.type))
+      || (this.app.client.guilds.cache.get(record.guildId)?.ownerId === message.author?.id)));
+    const userActivity = member?.id === record.userId || (record.added || []).includes(message.author?.id);
+    record.lastActivityAt = now;
+    if (staff) record.lastStaffActivityAt = now;
+    if (userActivity || !staff) record.lastUserActivityAt = now;
+    this.records.set(record.channelId, record);
+    this.scheduleExpiry(record);
+    return record;
   }
 
   async expireTicket(channelId) {
@@ -325,7 +393,7 @@ class Tickets {
   // ---------- flows ----------
   findOpenFor(guild, userId) {
     for (const [channelId, rec] of this.records.entries()) {
-      if (rec.userId === userId && rec.status === 'open') {
+      if (rec.userId === userId && rec.status === 'open' && (!rec.guildId || rec.guildId === guild.id)) {
         if (guild.channels.cache.has(channelId)) return rec;
         this.records.delete(channelId); // stale record
       }
@@ -338,10 +406,27 @@ class Tickets {
     if (!TYPE_KEYS[type]) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
     const guild = interaction.guild;
     const user = interaction.user;
+    const lockKey = `${guild.id}:${user.id}`;
+    if (this.pendingOpens.has(lockKey)) {
+      return interaction.reply({ content: 'You already have an open ticket.', flags: 64 });
+    }
     const existing = this.findOpenFor(guild, user.id);
     if (existing) {
       return interaction.reply({ content: `You already have an open ticket: <#${existing.channelId}>`, flags: 64 });
     }
+    // Claim the per-user lock BEFORE the first await; without this two fast
+    // menu selections both pass the check and create two channels.
+    this.pendingOpens.add(lockKey);
+    try {
+      return await this.openLocked(interaction, type, details);
+    } finally {
+      this.pendingOpens.delete(lockKey);
+    }
+  }
+
+  async openLocked(interaction, type, details) {
+    const guild = interaction.guild;
+    const user = interaction.user;
     await interaction.deferReply({ flags: 64 });
     const staffRole = this.staffRoleFor(type);
     // `type` is explicit: without it discord.js guesses from its caches and
@@ -369,6 +454,7 @@ class Tickets {
     }
     const number = (Number(this.app.store.getPath('meta.ticketCounter', 0)) || 0) + 1;
     this.app.store.setPath('meta.ticketCounter', number);
+    const now = Date.now();
     const record = {
       channelId: channel.id,
       channelName: channel.name,
@@ -380,7 +466,9 @@ class Tickets {
       claimedBy: null,
       escalated: false,
       added: [],
-      createdAt: Date.now(),
+      createdAt: now,
+      lastActivityAt: now,
+      lastUserActivityAt: now,
       details: details || null,
     };
     this.records.set(channel.id, record);
@@ -428,63 +516,156 @@ class Tickets {
     return dmed;
   }
 
-  async generateTranscript(channel) {
-    const fetched = await channel.messages.fetch({ limit: 100 });
-    const list = [...fetched.values()].sort((a, b) => {
+  // Paginate through the whole channel history (Discord returns 100 per page),
+  // guarded against stale/repeated pages from fetchers that ignore `before`.
+  async collectMessages(channel, maxMessages = 5000) {
+    const all = [];
+    const seen = new Set();
+    let before = null;
+    while (all.length < maxMessages) {
+      const fetched = await channel.messages.fetch(before ? { limit: 100, before } : { limit: 100 });
+      const page = [...fetched.values()].filter((m) => m && m.id && !seen.has(m.id));
+      if (!page.length) break;
+      for (const m of page) {
+        seen.add(m.id);
+        all.push(m);
+      }
+      if (fetched.size < 100) break;
+      // The oldest message id of this page is the next cursor.
+      before = page.reduce((oldest, m) => (BigInt(m.id) < BigInt(oldest) ? m.id : oldest), page[0].id);
+      if (page.length < 100) break;
+    }
+    all.sort((a, b) => {
       const byTime = (a.createdTimestamp || 0) - (b.createdTimestamp || 0);
       return byTime || String(a.id).localeCompare(String(b.id));
     });
-    return list.map((m) => {
+    return all.slice(-maxMessages);
+  }
+
+  formatTranscript(channel, list, { guild = null } = {}) {
+    const esc = (s) => String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+    const generatedAt = new Date().toISOString();
+    const channelName = channel?.name || channel?.id || 'ticket';
+    const guildName = guild?.name || '';
+    const rows = list.map((m) => {
       const when = new Date(m.createdTimestamp || Date.now()).toISOString();
       const who = m.author?.username || m.author?.id || 'unknown';
-      const att = m.attachments?.size ? ` [attachment: ${[...m.attachments.values()].map((a) => a.name || 'file').join(', ')}]` : '';
-      return `[${when}] ${who}: ${m.content || ''}${att}`;
-    }).join('\n');
+      const authorId = m.author?.id || '';
+      const attachments = m.attachments?.size ? [...m.attachments.values()].map((a) => a.name || 'file') : [];
+      const content = m.content || '';
+      const edited = m.editedTimestamp ? ' (edited)' : '';
+      return { when, who, authorId, content, attachments, edited };
+    });
+    const textLines = [
+      `Ticket transcript: #${channelName} (${channel?.id || ''})`,
+      guildName ? `Guild: ${guildName}` : null,
+      `Messages: ${rows.length}`,
+      `Generated: ${generatedAt}`,
+      '='.repeat(60),
+      ...rows.map((r) => `[${r.when}] ${r.who}${r.authorId ? ` (${r.authorId})` : ''}${r.edited}: ${r.content}${r.attachments.length ? ` [attachment: ${r.attachments.join(', ')}]` : ''}`),
+    ].filter((l) => l !== null);
+    const htmlRows = rows.map((r) => `
+    <article class="msg">
+      <header><strong>${esc(r.who)}</strong>${r.authorId ? ` <span class="id">(${esc(r.authorId)})</span>` : ''} <time>${esc(r.when)}</time>${r.edited ? ' <span class="edited">edited</span>' : ''}</header>
+      <div class="body">${esc(r.content).replace(/\n/g, '<br>')}</div>${r.attachments.length ? `
+      <div class="attachments">Attachments: ${r.attachments.map((a) => `<span>${esc(a)}</span>`).join(', ')}</div>` : ''}
+    </article>`).join('\n');
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket transcript - ${esc(channelName)}</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#1e1f22;color:#dbdee1;margin:0;padding:24px}
+h1{font-size:20px;margin:0 0 4px}
+.meta{color:#949ba4;font-size:13px;margin-bottom:20px}
+.msg{background:#2b2d31;border-radius:8px;padding:10px 14px;margin-bottom:8px}
+.msg header{font-size:13px;color:#949ba4;margin-bottom:4px}
+.msg header strong{color:#f2f3f5}
+.msg .id{color:#6d6f78}
+.msg .edited{color:#f0b232}
+.body{white-space:normal;line-height:1.45;word-wrap:break-word}
+.attachments{margin-top:6px;font-size:12px;color:#b5bac1}
+</style>
+</head>
+<body>
+<h1>Ticket transcript: #${esc(channelName)}</h1>
+<div class="meta">${guildName ? `Guild: ${esc(guildName)} &middot; ` : ''}Messages: ${rows.length} &middot; Generated: ${esc(generatedAt)}</div>
+${htmlRows}
+</body>
+</html>`;
+    return { text: textLines.join('\n'), html, count: rows.length };
+  }
+
+  async generateTranscript(channel) {
+    const list = await this.collectMessages(channel);
+    const guild = channel?.guild || (channel?.guildId ? this.app.client.guilds.cache.get(channel.guildId) : null);
+    return this.formatTranscript(channel, list, { guild });
   }
 
   // Shared close path (manual confirm + auto-expiry): status, transcript in the
   // Closed log, DM to the owner, then delete (or lock) after the configured delay.
   async performClose(record, closedBy, channel) {
-    const cfg = this.app.config.tickets;
-    const del = cfg.deleteOnClose;
-    record.status = 'closed';
-    record.closedBy = closedBy;
-    record.closedAt = Date.now();
-    this.records.set(record.channelId, record);
-    this.clearExpiry(record.channelId);
-
-    let transcriptFile = null;
+    // Idempotent: two concurrent close confirmations (or a confirm racing the
+    // auto-expiry timer) must only close/log/DM once.
+    if (this.closing.has(record.channelId) || record.status !== 'open') return record;
+    this.closing.add(record.channelId);
     try {
-      const text = await this.generateTranscript(channel);
-      if (text) transcriptFile = new AttachmentBuilder(Buffer.from(text, 'utf8'), { name: `transcript-${record.channelId}.txt` });
-    } catch (err) {
-      warn('tickets', 'transcript generation failed', err);
-    }
-    await this.log('Closed', record, closedBy, [], transcriptFile ? [transcriptFile] : null);
-    await sendTicketDm(this.app, record, 'closed', { closedBy });
+      const cfg = this.app.config.tickets;
+      const del = cfg.deleteOnClose;
+      record.status = 'closed';
+      record.closedBy = closedBy;
+      record.closedAt = Date.now();
+      this.records.set(record.channelId, record);
+      this.clearExpiry(record.channelId);
 
-    if (del) {
-      const reason = closedBy ? `Ticket closed by ${closedBy}` : 'Ticket expired';
-      const timer = setTimeout(async () => {
-        this.deleteTimers.delete(record.channelId);
-        try {
-          await channel.delete(reason);
-          this.records.delete(record.channelId);
-          await this.log('Deleted', record, closedBy);
-        } catch (err) {
-          warn('tickets', `ticket channel ${record.channelId} could not be deleted`, err);
-        }
-      }, cfg.deleteDelaySeconds * 1000);
-      if (typeof timer.unref === 'function') timer.unref();
-      this.deleteTimers.set(record.channelId, timer);
-    } else {
+      let transcriptFiles = null;
       try {
-        await channel.permissionOverwrites.edit(record.userId, { SendMessages: false });
+        const transcript = await this.generateTranscript(channel);
+        transcriptFiles = [
+          new AttachmentBuilder(Buffer.from(transcript.text, 'utf8'), { name: `transcript-${record.channelId}.txt` }),
+          new AttachmentBuilder(Buffer.from(transcript.html, 'utf8'), { name: `transcript-${record.channelId}.html` }),
+        ];
       } catch (err) {
-        warn('tickets', 'could not lock closed ticket', err);
+        warn('tickets', 'transcript generation failed', err);
       }
+      await this.log('Closed', record, closedBy, [], transcriptFiles);
+      await sendTicketDm(this.app, record, 'closed', { closedBy });
+
+      if (del) {
+        const delay = Math.max(0, Number(cfg.deleteDelaySeconds || 0)) * 1000;
+        record.deleteAt = Date.now() + delay;
+        this.records.set(record.channelId, record);
+        this.scheduleDelete(record, channel, record.deleteAt);
+      } else {
+        try {
+          await channel.permissionOverwrites.edit(record.userId, { SendMessages: false });
+        } catch (err) {
+          warn('tickets', 'could not lock closed ticket', err);
+        }
+      }
+      return record;
+    } finally {
+      this.closing.delete(record.channelId);
     }
-    return record;
+  }
+
+  isStaffFor(record, member) {
+    return isTicketStaff(member, this.app) || hasRole(member, this.staffRoleFor(record.type));
+  }
+
+  isParticipant(record, userId) {
+    return userId === record.userId || (record.added || []).includes(userId);
+  }
+
+  canCloseTicket(record, interaction) {
+    return this.isParticipant(record, interaction.user?.id) || this.isStaffFor(record, interaction.member);
   }
 
   // Close button: confirmation prompt first (ephemeral, only the presser sees it).
@@ -492,6 +673,9 @@ class Tickets {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') {
       return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
+    }
+    if (!this.canCloseTicket(record, interaction)) {
+      return interaction.reply({ content: "You don't have permission!", flags: 64 });
     }
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
@@ -513,6 +697,12 @@ class Tickets {
     if (!record || record.status !== 'open') {
       return interaction.update({ content: 'This is not an open ticket.', embeds: [], components: [] });
     }
+    if (!this.canCloseTicket(record, interaction)) {
+      return interaction.update({ content: "You don't have permission!", embeds: [], components: [] });
+    }
+    if (this.closing.has(record.channelId)) {
+      return interaction.update({ content: 'This ticket is already being closed.', embeds: [], components: [] });
+    }
     const cfg = this.app.config.tickets;
     await interaction.update({
       content: `Ticket closed by <@${interaction.user.id}>.${cfg.deleteOnClose ? ` This channel will be deleted in ${cfg.deleteDelaySeconds} seconds.` : ''}`,
@@ -527,11 +717,8 @@ class Tickets {
     const record = this.get(channel.id);
     if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
     if (record.status === 'open') return { ok: false, reason: 'This ticket is already open.' };
-    const timer = this.deleteTimers.get(channel.id);
-    if (timer) {
-      clearTimeout(timer);
-      this.deleteTimers.delete(channel.id);
-    }
+    this.clearDeleteTimer(channel.id);
+    delete record.deleteAt;
     record.status = 'open';
     record.reopenedBy = byId;
     delete record.closedAt;
@@ -552,7 +739,7 @@ class Tickets {
   async claim(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app) && !hasRole(interaction.member, this.staffRoleFor(record.type))) {
+    if (!this.isStaffFor(record, interaction.member)) {
       return interaction.reply({ content: 'Only members with a support role can claim this ticket.', flags: 64 });
     }
     if (record.claimedBy) return interaction.reply({ content: `Already claimed by <@${record.claimedBy}>.`, flags: 64 });
@@ -564,20 +751,20 @@ class Tickets {
   }
 
   canManageTicket(record, interaction) {
-    return isTicketStaff(interaction.member, this.app) || interaction.user.id === record.userId;
+    return this.isStaffFor(record, interaction.member) || this.isParticipant(record, interaction.user?.id);
   }
 
-  warningText() {
-    const serverName = this.app.client.guilds.cache.first()?.name || 'Glory';
+  warningText(guild = null) {
+    const serverName = guild?.name || this.app.client.guilds.cache.first()?.name || 'Glory';
     return `⚠️ This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`;
   }
 
-  userIdModal(customId, title, placeholder) {
+  userIdModal(customId, title, placeholder, guild = null) {
     return new ModalBuilder()
       .setCustomId(customId)
       .setTitle(title)
       .addComponents(
-        new TextDisplayBuilder().setContent(this.warningText()),
+        new TextDisplayBuilder().setContent(this.warningText(guild)),
         new LabelBuilder()
           .setLabel('User ID')
           .setTextInputComponent(new TextInputBuilder().setCustomId('userId').setPlaceholder(placeholder).setStyle(TextInputStyle.Short).setRequired(true)),
@@ -587,32 +774,37 @@ class Tickets {
   async showAddModal(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
-    return interaction.showModal(this.userIdModal('ticket:addmodal', 'Add User to Ticket', 'Enter the user ID to add...'));
+    if (!this.isStaffFor(record, interaction.member)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    return interaction.showModal(this.userIdModal('ticket:addmodal', 'Add User to Ticket', 'Enter the user ID to add...', interaction.guild));
   }
 
   async showRemoveModal(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
-    return interaction.showModal(this.userIdModal('ticket:removemodal', 'Remove User from Ticket', 'Enter the user ID to remove...'));
+    if (!this.isStaffFor(record, interaction.member)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    return interaction.showModal(this.userIdModal('ticket:removemodal', 'Remove User from Ticket', 'Enter the user ID to remove...', interaction.guild));
   }
 
   async submitRemove(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    if (!this.isStaffFor(record, interaction.member)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const raw = interaction.fields.getTextInputValue('userId');
     const id = (raw.match(/\d{15,20}/) || [])[0];
     if (!id) return interaction.reply({ content: 'Member not found.', flags: 64 });
     if (id === record.userId) return interaction.reply({ content: 'You cannot remove the ticket owner.', flags: 64 });
+    // Only participants explicitly added to this ticket may be removed. Without
+    // this check any snowflake (a staff role, the guild id, the bot itself,
+    // @everyone) could be edited through the overwrite API.
+    const added = record.added || [];
+    if (!added.includes(id)) return interaction.reply({ content: 'That member is not added to this ticket.', flags: 64 });
     try {
-      await interaction.channel.permissionOverwrites.edit(id, { ViewChannel: null });
+      await interaction.channel.permissionOverwrites.edit(id, { ViewChannel: null, SendMessages: null, ReadMessageHistory: null, AttachFiles: null });
     } catch (err) {
       warn('tickets', `could not remove ${id} from ticket`, err);
       return interaction.reply({ content: 'I could not remove that member (missing permissions).', flags: 64 });
     }
-    record.added = (record.added || []).filter((x) => x !== id);
+    record.added = added.filter((x) => x !== id);
     this.records.set(record.channelId, record);
     await interaction.reply({ content: `Removed <@${id}> from the ticket.`, allowedMentions: { users: [id] } });
     await this.log('Member Removed', record, interaction.user.id, [{ name: 'Removed', value: `<@${id}>` }]);
@@ -627,7 +819,7 @@ class Tickets {
       .setCustomId('ticket:renamemodal')
       .setTitle('Rename Ticket')
       .addComponents(
-        new TextDisplayBuilder().setContent(this.warningText()),
+        new TextDisplayBuilder().setContent(this.warningText(interaction.guild)),
         new LabelBuilder()
           .setLabel('New Channel Name')
           .setTextInputComponent(new TextInputBuilder().setCustomId('name').setPlaceholder('Enter new channel name...').setStyle(TextInputStyle.Short).setRequired(true)),
@@ -661,10 +853,13 @@ class Tickets {
     if (!record) return interaction.reply({ content: 'This is not a ticket.', flags: 64 });
     if (!this.canManageTicket(record, interaction)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
     try {
-      const text = await this.generateTranscript(interaction.channel);
+      const transcript = await this.generateTranscript(interaction.channel);
       return interaction.reply({
         content: 'Ticket transcript:',
-        files: [new AttachmentBuilder(Buffer.from(text, 'utf8'), { name: `transcript-${record.channelId}.txt` })],
+        files: [
+          new AttachmentBuilder(Buffer.from(transcript.text, 'utf8'), { name: `transcript-${record.channelId}.txt` }),
+          new AttachmentBuilder(Buffer.from(transcript.html, 'utf8'), { name: `transcript-${record.channelId}.html` }),
+        ],
         flags: 64,
       });
     } catch (err) {
@@ -676,11 +871,11 @@ class Tickets {
   async submitAdd(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    if (!this.isStaffFor(record, interaction.member)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const raw = interaction.fields.getTextInputValue('userId');
     const id = (raw.match(/\d{15,20}/) || [])[0];
     const member = id ? await interaction.guild.members.fetch(id).catch(() => null) : null;
-    if (!member) return interaction.reply({ content: 'Member not found.', flags: 64 });
+    if (!member || member.user?.bot) return interaction.reply({ content: 'Member not found.', flags: 64 });
     try {
       await interaction.channel.permissionOverwrites.edit(member.id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true });
     } catch (err) {
@@ -698,7 +893,7 @@ class Tickets {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') return interaction.reply({ content: 'This is not an open ticket.', flags: 64 });
     if (record.type !== 'support') return interaction.reply({ content: 'Escalation is only available for Support tickets.', flags: 64 });
-    if (!isTicketStaff(interaction.member, this.app)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
+    if (!this.isStaffFor(record, interaction.member)) return interaction.reply({ content: "You don't have permission!", flags: 64 });
     if (record.escalated) return interaction.reply({ content: 'This ticket is already escalated.', flags: 64 });
     const roleId = this.app.settings.role('escalation');
     try {

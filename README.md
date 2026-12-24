@@ -13,8 +13,9 @@ cp .env.example .env      # then put your bot token in GLORY_BOT_TOKEN (never co
 npm start
 ```
 
-Requirements: Node >= 18.17. The token is read only from `.env`; its shape (3 dot-separated parts, length >= 50)
-is validated before login and it is never printed.
+Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 database; the optional
+`better-sqlite3` package is a fallback on older Node). The token is read only from `.env`; its shape
+(3 dot-separated parts, length >= 50) is validated before login and it is never printed.
 
 ## Scripts
 

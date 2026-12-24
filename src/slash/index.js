@@ -1,6 +1,6 @@
 'use strict';
 
-const { ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
 const { hasRole, isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
@@ -246,6 +246,23 @@ async function registerSlash(app, guild) {
 
 const reply = (interaction, content) => interaction.reply({ content, flags: EPH, allowedMentions: { parse: [] } });
 
+// Destructive admin actions (/rst, /rec restore) require an explicit button
+// press from the same member. Custom id: confirm:<action>:<yes|no>:<requesterId>.
+function confirmRow(action, userId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`confirm:${action}:yes:${userId}`).setLabel('Confirm').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`confirm:${action}:no:${userId}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+  );
+}
+
+function restoreSummary(r) {
+  return [
+    'Snapshot restored:',
+    `Roles: recreated ${r.roles.recreated}, updated ${r.roles.updated}, deleted ${r.roles.deleted}, admin roles skipped ${r.roles.skippedAdmin}${r.roles.failed ? `, failed ${r.roles.failed}` : ''}.`,
+    `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
+  ].join('\n');
+}
+
 const handlers = {
   async vc(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
@@ -427,25 +444,37 @@ const handlers = {
     }
     const snap = backup.getSnapshot(app, i.guild.id);
     if (!snap) return reply(i, 'No snapshot yet — run `/rec save` first (snapshots also save automatically on startup and on role/channel changes).');
-    await i.deferReply({ flags: EPH });
-    const r = await backup.restore(app, i.guild, snap);
-    const text = [
-      'Snapshot restored:',
-      `Roles: recreated ${r.roles.recreated}, updated ${r.roles.updated}, deleted ${r.roles.deleted}, admin roles skipped ${r.roles.skippedAdmin}${r.roles.failed ? `, failed ${r.roles.failed}` : ''}.`,
-      `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
-    ].join('\n');
-    return i.editReply({ content: text, allowedMentions: { parse: [] } });
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('Confirm Restore?')
+      .setDescription(
+        [
+          'Restore roles and channels from the latest snapshot?',
+          '',
+          'Roles that exist now but are not in the snapshot will be deleted (admin and managed roles are never touched).',
+          'Channels are recreated or edited; extra channels are kept.',
+          'A pre-restore backup is saved before anything changes.',
+        ].join('\n'),
+      );
+    return i.reply({ embeds: [embed], components: [confirmRow('rec-restore', i.user.id)], flags: EPH, allowedMentions: { parse: [] } });
   },
 
-  // /rst — reset every member's coins and levels (admins only).
+  // /rst - reset every member's coins and levels (admins only). Shows a
+  // confirmation button first; the actual reset runs in handleAdminConfirm.
   async rst(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
-    await i.deferReply({ flags: EPH });
-    const r = await app.levels.resetGuild(i.guild);
-    return i.editReply({
-      content: `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).`,
-      allowedMentions: { parse: [] },
-    });
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('Confirm Reset?')
+      .setDescription(
+        [
+          'Reset coins and levels for every member?',
+          '',
+          'This wipes every member\'s coins and level progress and removes level roles.',
+          'A data backup is saved before the reset. This cannot be undone from Discord.',
+        ].join('\n'),
+      );
+    return i.reply({ embeds: [embed], components: [confirmRow('rst', i.user.id)], flags: EPH, allowedMentions: { parse: [] } });
   },
 
   async emoji(app, i) {
@@ -735,4 +764,69 @@ async function handleShopComponent(app, interaction) {
   return false;
 }
 
-module.exports = { definitions, registerSlash, handleSlash, handleShopComponent, handlers };
+// Confirmation buttons for destructive admin actions (/rst, /rec restore).
+async function handleAdminConfirm(app, interaction) {
+  const id = interaction.customId || '';
+  if (!id.startsWith('confirm:')) return false;
+  const [, action, decision, requesterId] = id.split(':');
+  if (!['rst', 'rec-restore'].includes(action)) return false;
+  if (interaction.user?.id !== requesterId) {
+    await reply(interaction, 'Only the member who ran the command can confirm this.');
+    return true;
+  }
+  if (decision === 'no') {
+    await interaction.update({ content: 'Cancelled.', embeds: [], components: [] });
+    return true;
+  }
+  if (decision !== 'yes') return false;
+
+  if (action === 'rst') {
+    if (!isAdmin(interaction.member, app)) {
+      await interaction.update({ content: DENIED, embeds: [], components: [] });
+      return true;
+    }
+    await interaction.deferUpdate();
+    try {
+      const r = await app.levels.resetGuild(interaction.guild);
+      const extra = r.backup ? `\nPre-reset backup saved: \`${r.backup}\`.` : '';
+      await interaction.editReply({
+        content: `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).${extra}`,
+        components: [],
+        embeds: [],
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      warn('slash', '/rst confirmation failed', err);
+      await interaction.editReply({ content: 'Reset failed. Check the logs.', components: [], embeds: [], allowedMentions: { parse: [] } }).catch(() => {});
+    }
+    return true;
+  }
+
+  // rec-restore
+  const allowed = interaction.member?.id === interaction.guild.ownerId || hasRole(interaction.member, staffRoleId(app));
+  if (!allowed) {
+    await interaction.update({ content: DENIED, embeds: [], components: [] });
+    return true;
+  }
+  const snap = backup.getSnapshot(app, interaction.guild.id);
+  if (!snap) {
+    await interaction.update({ content: 'No snapshot yet - run `/rec save` first.', embeds: [], components: [] });
+    return true;
+  }
+  await interaction.deferUpdate();
+  try {
+    // Pre-action safety copies: the JSON database file plus the current
+    // guild structure, before restore deletes/edits anything.
+    const backupFile = app.store.backupNow ? app.store.backupNow('pre-rec') : null;
+    backup.savePreRestore(app, interaction.guild);
+    const r = await backup.restore(app, interaction.guild, snap);
+    const extra = backupFile ? `\nPre-restore backup saved: \`${require('path').basename(backupFile)}\`.` : '';
+    await interaction.editReply({ content: `${restoreSummary(r)}${extra}`, components: [], embeds: [], allowedMentions: { parse: [] } });
+  } catch (err) {
+    warn('slash', '/rec restore confirmation failed', err);
+    await interaction.editReply({ content: 'Restore failed. Check the logs.', components: [], embeds: [], allowedMentions: { parse: [] } }).catch(() => {});
+  }
+  return true;
+}
+
+module.exports = { definitions, registerSlash, handleSlash, handleShopComponent, handleAdminConfirm, handlers };

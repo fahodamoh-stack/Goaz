@@ -37,4 +37,14 @@ async function handleMessage(message, app) {
   }
 }
 
-module.exports = { handleMessage, ensureInit: getHandler };
+function shutdown() {
+  if (!_handler) return false;
+  try {
+    const db = require('./database/db');
+    return typeof db.closeDatabase === 'function' ? db.closeDatabase('shutdown') : false;
+  } catch (_) {
+    return false;
+  }
+}
+
+module.exports = { handleMessage, ensureInit: getHandler, shutdown };

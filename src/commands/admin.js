@@ -295,9 +295,20 @@ const rst = {
   usage: 'rst',
   access: 'admin',
   cooldown: 'setup',
-  async run({ app, message }) {
+  async run({ app, message, args }) {
+    // Destructive reset: bare ".rst" only explains the confirmation step.
+    // ".rst confirm" performs the reset and takes a data backup first.
+    const confirmed = String((args || [])[0] || '').toLowerCase() === 'confirm';
+    if (!confirmed) {
+      const e = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle('Confirm reset')
+        .setDescription('This wipes every member\'s coins and level progress, and removes level roles.\nA data backup is saved before the reset.\n\nRun `.rst confirm` (or use `/rst`) to proceed.');
+      return adminReply(message, { embeds: [e], allowedMentions: { parse: [] } });
+    }
     const r = await app.levels.resetGuild(message.guild);
-    await adminReply(message, { embeds: [resultEmbed(message, `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).`, 'rst')] });
+    const backupNote = r.backup ? ` Backup: ${r.backup}.` : '';
+    await adminReply(message, { embeds: [resultEmbed(message, `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).${backupNote}`, 'rst')] });
     await success(app, message);
   },
 };

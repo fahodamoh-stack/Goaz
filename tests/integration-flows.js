@@ -2,6 +2,7 @@
 
 // Integration flows over the in-memory Discord world: commands, moderation, tickets, panels, voice, slash, startup.
 const fs = require('fs');
+const path = require('path');
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
@@ -709,6 +710,9 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   const ch2 = w.created[w.created.length - 1];
   const rec2 = w.app.tickets.get(ch2.id);
   rec2.createdAt = Date.now() - 5 * 3600 * 1000;
+  // Expiry now counts from the last activity, so an old-but-active ticket must
+  // stay open unless both timestamps are stale.
+  rec2.lastActivityAt = rec2.createdAt;
   w.app.tickets.records.set(ch2.id, rec2);
   w.app.tickets.restoreExpiryTimers();
   await w.sleep(250);
@@ -1965,9 +1969,23 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   eq(current.roles.length, w.guild.roles.cache.size, 'every role was recorded');
   eq(current.channels.length, w.guild.channels.cache.size, 'every room was recorded');
   assert(JSON.stringify(current), 'the stored snapshot is JSON-safe');
+  // Restore is destructive (can delete extra roles): it asks for confirmation first.
   i = await slash('rec', logMgr, { sub: 'restore' });
-  assert(i.last().content.includes('Snapshot restored'), 'restore runs against the just-saved snapshot');
-  assert(i.last().content.includes('admin roles skipped'), 'admin roles are reported as skipped, never touched');
+  eq(i.last().embeds[0].data.title, 'Confirm Restore?', 'restore asks for confirmation first');
+  eq(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), undefined, 'nothing happens before confirmation');
+  // Another member cannot press the confirmation buttons.
+  const other = w.interaction('button', { customId: `confirm:rec-restore:yes:${logMgr.id}`, user: w.user.user, member: w.user, channel: w.chat });
+  await act(w, other);
+  assert(/Only the member who ran the command/.test(other.last().content));
+  const cancel = w.interaction('button', { customId: `confirm:rec-restore:no:${logMgr.id}`, user: logMgr.user, member: logMgr, channel: w.chat });
+  await act(w, cancel);
+  eq(cancel.last().content, 'Cancelled.');
+  const confirm = w.interaction('button', { customId: `confirm:rec-restore:yes:${logMgr.id}`, user: logMgr.user, member: logMgr, channel: w.chat });
+  await act(w, confirm);
+  assert(confirm.last().content.includes('Snapshot restored'), 'restore runs against the just-saved snapshot');
+  assert(confirm.last().content.includes('admin roles skipped'), 'admin roles are reported as skipped, never touched');
+  assert(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), 'a pre-restore structure snapshot is saved');
+  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rec-')), 'a pre-restore data file backup is saved');
   w.cleanup();
 });
 
@@ -2052,10 +2070,145 @@ test('/rst (text + slash) wipes coins and levels for every member', async () => 
   // Admin runs it as text (".rst" and the typed "/rst" both work).
   const admin = w.admin || w.owner || w.user;
   await cmd(w, admin, '/rst');
+  eq(w.app.coins.balance(g, w.user.id), 5000, 'bare .rst only warns; it no longer wipes immediately');
+  assert(/rst confirm/.test(lastText(w)), 'warning explains the confirmation step');
+  await cmd(w, admin, '.rst confirm');
   eq(w.app.coins.balance(g, w.user.id), 0, 'coins wiped');
   eq(w.app.coins.balance(g, w.user2.id), 0, 'every member coins wiped');
   const after = w.app.levels.user(g, w.user.id);
   eq([after.level, after.messages, after.rewardsGiven.length], [0, 0, 0], 'levels wiped');
+  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')), 'a pre-reset data backup is saved');
+  w.cleanup();
+});
+
+test('/rst slash asks for confirmation and respects it', async () => {
+  const w = await newWorld();
+  const g = w.guild.id;
+  w.app.coins.set(g, w.user.id, 250);
+  let i = w.interaction('chat', { commandName: 'rst', member: w.admin, user: w.admin.user, options: {}, channel: w.chat });
+  await act(w, i);
+  eq(i.last().embeds[0].data.title, 'Confirm Reset?', 'slash rst asks first');
+  eq(w.app.coins.balance(g, w.user.id), 250, 'nothing wiped before confirmation');
+  let b = w.interaction('button', { customId: `confirm:rst:yes:${w.admin.id}`, user: w.user2.user, member: w.user2, channel: w.chat });
+  await act(w, b);
+  assert(/Only the member who ran the command/.test(b.last().content));
+  eq(w.app.coins.balance(g, w.user.id), 250, 'another member cannot confirm');
+  b = w.interaction('button', { customId: `confirm:rst:no:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat });
+  await act(w, b);
+  eq(b.last().content, 'Cancelled.');
+  eq(w.app.coins.balance(g, w.user.id), 250, 'cancel keeps balances');
+  b = w.interaction('button', { customId: `confirm:rst:yes:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat });
+  await act(w, b);
+  assert(b.last().content.includes('Reset coins and levels'), 'confirmed reset reports the result');
+  eq(w.app.coins.balance(g, w.user.id), 0, 'confirmed reset wipes balances');
+  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')), 'pre-reset backup saved');
+  w.cleanup();
+});
+
+test('tickets: concurrent open, close permission and double-confirm guards', async () => {
+  const w = await newWorld();
+  const a = w.interaction('select', { customId: 'ticket:select', user: w.user.user, member: w.user, values: ['support'], channel: w.ch('ticketPanel') });
+  const b = w.interaction('select', { customId: 'ticket:select', user: w.user.user, member: w.user, values: ['support'], channel: w.ch('ticketPanel') });
+  await Promise.all([act(w, a), act(w, b)]);
+  eq(w.created.length, 1, 'only one ticket channel is created for two fast selections');
+  assert([a, b].some((i) => /already have an open ticket/.test(i.last()?.content || '')), 'the second request is rejected');
+  const ch = w.created[0];
+
+  // A non-participant cannot ask to close or force a close.
+  let i = await btn(w, 'ticket:close', w.user2, ch);
+  eq(i.last().content, "You don't have permission!");
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
+  i = await btn(w, 'ticket:closeconfirm', w.user2, ch);
+  eq(i.last().content, "You don't have permission!");
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
+
+  // Two concurrent confirmations must close/log/delete exactly once.
+  const c1 = w.interaction('button', { customId: 'ticket:closeconfirm', user: w.user.user, member: w.user, channel: ch, message: w.lastSent(ch.id)?.message });
+  const c2 = w.interaction('button', { customId: 'ticket:closeconfirm', user: w.admin.user, member: w.admin, channel: ch, message: w.lastSent(ch.id)?.message });
+  await Promise.all([act(w, c1), act(w, c2)]);
+  const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  eq(titles.filter((t) => t === 'Ticket Closed').length, 1, 'double confirm logs one close');
+  await w.sleep(80);
+  eq(w.channelsDeleted.filter((id) => id === ch.id).length, 1, 'channel deleted once');
+  eq(titles.filter((t) => t === 'Ticket Deleted').length, 0);
+  const after = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  eq(after.filter((t) => t === 'Ticket Deleted').length, 1, 'one delete log');
+  eq(w.store.getPath(`tickets.${ch.id}`), undefined);
+  w.cleanup();
+});
+
+test('tickets: remove only accepts participants explicitly added to the ticket', async () => {
+  const w = await newWorld();
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  const removeModal = (id) => w.interaction('modal', { customId: 'ticket:removemodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: id } });
+  for (const bad of [w.config.roles.support, w.guild.id, w.app.client.user.id, w.config.roles.admin]) {
+    const rm = removeModal(bad);
+    await act(w, rm);
+    assert(/not added/.test(rm.last().content), `rejects ${bad}`);
+    assert(!ch.overwriteEdits.some((e) => e.id === bad), `no overwrite edit for ${bad}`);
+  }
+  const add = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  await act(w, add);
+  eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
+  const rm = removeModal(w.user2.id);
+  await act(w, rm);
+  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null), 'added member removed');
+  eq(w.store.getPath(`tickets.${ch.id}.added`), []);
+  w.cleanup();
+});
+
+test('tickets: transcript paginates past 100 messages and escapes HTML', async () => {
+  const w = await newWorld();
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  for (let n = 1; n <= 118; n += 1) w.say(w.user, ch, `history message ${n}`);
+  w.say(w.user, ch, 'payload <script>alert("xss")</script> & "quoted"');
+  const total = ch.messageStore.size;
+  assert(total > 100, `ticket has more than one transcript page (${total})`);
+  const i = await btn(w, 'ticket:transcript', w.admin, ch);
+  const files = i.last().files || [];
+  const txt = files.find((f) => f.name.endsWith('.txt'));
+  const html = files.find((f) => f.name.endsWith('.html'));
+  assert(txt && html, 'both txt and html transcripts are attached');
+  const text = String(txt.attachment);
+  const page = String(html.attachment);
+  assert(text.includes(`Messages: ${total}`), 'message count includes every page');
+  assert(text.includes('history message 1') && text.includes('history message 118'), 'oldest and newest messages both present');
+  assert(page.includes('history message 1') && page.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'html transcript is escaped');
+  assert(!page.includes('<script>alert'), 'raw script tag never appears');
+  assert(page.includes('&amp; &quot;quoted&quot;'), 'ampersands and quotes escaped');
+  w.cleanup();
+});
+
+test('tickets: closed ticket deletion survives a restart; activity postpones auto-expiry', async () => {
+  const w = await newWorld();
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  const record = w.app.tickets.get(ch.id);
+  record.status = 'closed';
+  record.closedBy = w.admin.id;
+  record.closedAt = Date.now() - 60000;
+  record.deleteAt = Date.now() - 1000;
+  w.app.tickets.records.set(ch.id, record);
+  w.app.tickets.clearTimers();
+  w.app.tickets.restoreDeleteTimers();
+  await w.sleep(120);
+  assert(w.channelsDeleted.includes(ch.id), 'closed ticket deleted after restart restore');
+  eq(w.store.getPath(`tickets.${ch.id}`), undefined, 'closed record removed');
+  const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
+  assert(titles.includes('Ticket Deleted'), 'deletion logged after restart');
+
+  // Activity keeps an open ticket alive past its original expiry time.
+  w.app.config.tickets.autoDeleteAfterHours = 0.0004; // 1.44s
+  await ticketOpen(w, w.user2, 'support');
+  const ch2 = w.created.at(-1);
+  await w.sleep(800);
+  w.app.tickets.noteMessage({ id: 'note', channelId: ch2.id, member: w.user2, author: w.user2.user, content: 'still here' });
+  await w.sleep(900);
+  assert(w.app.tickets.get(ch2.id) && w.app.tickets.get(ch2.id).status === 'open', 'active ticket stays open past original expiry');
+  await w.sleep(1000);
+  assert(w.channelsDeleted.includes(ch2.id), 'inactive ticket expires after the inactivity window');
   w.cleanup();
 });
 

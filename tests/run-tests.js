@@ -1023,4 +1023,147 @@ test('start.js self-update: zip parser + preserved paths (.env/data/node_modules
   eq(isPreservedPath('config.json'), false);
 });
 
+test('store: rotating backups and corrupt-file recovery', () => {
+  const dir = tmp();
+  const dbPath = path.join(dir, 'milan-db.json');
+  const s = new Store(dbPath, { backupIntervalMs: 0, backupKeep: 3 });
+  s.setPath('coins.g.u', 42);
+  s.flush(); // snapshots the previous file, then writes 42
+  const wait = Date.now() + 8;
+  while (Date.now() < wait) { /* ensure a newer mtime for the next backup */ }
+  s.setPath('coins.g.u', 99);
+  s.flush(); // snapshots 42, then writes 99
+  const backupDir = path.join(dir, 'backups');
+  assert(fs.readdirSync(backupDir).some((f) => f.startsWith('milan-db.json.') && f.endsWith('.bak')), 'rotating backup exists');
+
+  // Corrupt the main database: it is moved aside and the newest valid backup is restored.
+  fs.writeFileSync(dbPath, '{not json');
+  const recovered = new Store(dbPath, { backupIntervalMs: 60000, backupKeep: 3 });
+  eq(recovered.getPath('coins.g.u'), 42, 'recovered data comes from the latest valid backup');
+  assert(fs.readdirSync(dir).some((f) => f.startsWith('milan-db.json.corrupt-')), 'corrupt file kept for inspection');
+  eq(JSON.parse(fs.readFileSync(dbPath, 'utf8')).coins.g.u, 42, 'recovered file written back atomically');
+
+  // Rotation keeps only the configured number of snapshots.
+  const backupsApi = require('../src/database/backups');
+  for (const f of fs.readdirSync(dir)) {
+    if (f.startsWith('milan-db.json.corrupt-')) fs.rmSync(path.join(dir, f), { force: true });
+  }
+  for (let i = 0; i < 6; i += 1) backupsApi.createFileBackup(dbPath, { keep: 2 });
+  eq(fs.readdirSync(backupDir).filter((f) => f.endsWith('.bak')).length, 2, 'backup rotation honors keep');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('sqlite backups: snapshot and restore keep the original data', () => {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) {
+    return; // older Node without node:sqlite (engines now requires >=22.5)
+  }
+  const backupsApi = require('../src/database/backups');
+  const dir = tmp();
+  const dbPath = path.join(dir, '777.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('CREATE TABLE kv (k TEXT PRIMARY KEY, v INTEGER)');
+  db.prepare('INSERT INTO kv (k, v) VALUES (?, ?)').run('coins', 10);
+  const dest = backupsApi.backupSqlite(db, dbPath, { label: '777', keep: 2 });
+  assert(dest && fs.existsSync(dest), 'sqlite snapshot created');
+  db.prepare('UPDATE kv SET v = ? WHERE k = ?').run(99, 'coins');
+  db.close();
+  backupsApi.restoreSqliteBackup(dbPath, dest);
+  const db2 = new DatabaseSync(dbPath);
+  const row = db2.prepare('SELECT v FROM kv WHERE k = ?').get('coins');
+  eq(Number(row.v), 10, 'restored sqlite has the snapshot value');
+  db2.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('start.js safe updater: staging, validation, rollback, removed files', () => {
+  const { applyUpdate, normalizeEntryPath } = require('../start');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  const oldJs = 'module.exports = "old";';
+  const newJs = 'module.exports = "new";';
+  const brokenJs = 'module.exports = "broken-update";';
+  fs.writeFileSync(path.join(root, '.env'), 'SECRET=keep');
+  fs.writeFileSync(path.join(root, 'index.js'), oldJs);
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"old"}');
+  const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
+  const quiet = { root, log: () => {} };
+
+  eq(normalizeEntryPath('Goaz-main/src/app.js').rel, 'src/app.js');
+  eq(normalizeEntryPath('Goaz-main/../evil.js'), null, 'traversal rejected');
+  eq(normalizeEntryPath('/abs/evil.js'), null, 'absolute path rejected');
+  eq(normalizeEntryPath('Goaz-main/C:/evil.js'), null, 'drive path rejected');
+
+  let res = applyUpdate(
+    mk([
+      ['index.js', newJs],
+      ['package.json', '{"name":"x"}'],
+      ['config.json', '{"guildId":"1"}'],
+      ['.env', 'HACKED'],
+      ['data/milan-db.json', '{}'],
+      ['src/a.js', 'module.exports = 1;'],
+      ['src/extra.js', 'module.exports = 2;'],
+    ]),
+    quiet,
+  );
+  eq(res.written, 5, 'changed files written; preserved .env/data skipped');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs);
+  eq(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'SECRET=keep', '.env never overwritten');
+  assert(!fs.existsSync(path.join(root, 'data', 'milan-db.json')), 'data files in archive are skipped');
+  assert(JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-manifest.json'), 'utf8'))).includes('src/extra.js'), 'manifest tracks archive files');
+
+  res = applyUpdate(
+    mk([
+      ['index.js', newJs],
+      ['package.json', '{"name":"x"}'],
+      ['config.json', '{"guildId":"1"}'],
+      ['src/a.js', 'module.exports = 3;'],
+    ]),
+    quiet,
+  );
+  eq(res.removed, 1, 'file dropped from the archive is removed');
+  assert(!fs.existsSync(path.join(root, 'src', 'extra.js')), 'removed file cleaned up');
+  eq(fs.readFileSync(path.join(root, 'src', 'a.js'), 'utf8'), 'module.exports = 3;');
+
+  // Invalid JS never reaches the live tree.
+  let threw = false;
+  try {
+    applyUpdate(mk([['index.js', 'function ('], ['package.json', '{}']]), quiet);
+  } catch (err) {
+    threw = true;
+    assert(/syntax check/i.test(err.message), `syntax error reported: ${err.message}`);
+  }
+  assert(threw, 'syntax-invalid update rejected');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs, 'live file untouched after validation failure');
+
+  // Unsafe entry names abort before anything is written.
+  threw = false;
+  try {
+    applyUpdate(
+      [
+        { name: 'Goaz-main/../evil.js', data: Buffer.from('x') },
+        { name: 'Goaz-main/index.js', data: Buffer.from('module.exports = "pwn";') },
+        { name: 'Goaz-main/package.json', data: Buffer.from('{}') },
+      ],
+      quiet,
+    );
+  } catch (_) { threw = true; }
+  assert(threw, 'unsafe archive rejected');
+  assert(!fs.existsSync(path.join(root, '..', 'evil.js')), 'nothing written outside root');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs, 'live tree untouched after path rejection');
+
+  // A failure while committing rolls every applied file back.
+  const manifestPath = path.join(root, 'data', '.update-manifest.json');
+  fs.rmSync(manifestPath, { recursive: true, force: true });
+  fs.mkdirSync(manifestPath);
+  threw = false;
+  try {
+    applyUpdate(mk([['index.js', brokenJs], ['package.json', '{"name":"y"}']]), quiet);
+  } catch (_) { threw = true; }
+  assert(threw, 'commit failure surfaces');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs, 'applied file rolled back');
+  eq(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), '{"name":"x"}', 'second applied file rolled back');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 run('unit tests');

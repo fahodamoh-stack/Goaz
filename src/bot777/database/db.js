@@ -2,8 +2,16 @@
 
 const path = require('path');
 const fs = require('fs');
+const dataBackups = require('../../database/backups');
+
+const MIN_NODE_SQLITE = [22, 13];
+
+function sqliteUnavailableMessage() {
+  return `777 database needs Node >= ${MIN_NODE_SQLITE.join('.')} (built-in node:sqlite) or the optional better-sqlite3 package; running Node ${process.versions.node}.`;
+}
 
 function openDatabase(dbPath) {
+  let builtinError = null;
   // Prefer Node's built-in sqlite (Node 22.5+) to avoid native builds on hosts.
   try {
     const { DatabaseSync } = require('node:sqlite');
@@ -26,10 +34,19 @@ function openDatabase(dbPath) {
       };
     }
     return db;
-  } catch (_) {
-    // Fallback to better-sqlite3 if available
+  } catch (err) {
+    if (err && err.code !== 'ERR_UNKNOWN_BUILTIN_MODULE' && err.code !== 'MODULE_NOT_FOUND') throw err;
+    builtinError = err;
+  }
+  // Fallback to better-sqlite3 if available
+  try {
     const Database = require('better-sqlite3');
     return new Database(dbPath);
+  } catch (fallbackErr) {
+    const e = new Error(sqliteUnavailableMessage());
+    e.cause = builtinError || fallbackErr;
+    e.code = 'ERR_SQLITE_UNAVAILABLE';
+    throw e;
   }
 }
 
@@ -134,6 +151,36 @@ CREATE TABLE IF NOT EXISTS roulette_bags (
   PRIMARY KEY (game_id, user_id, item)
 );
 `);
+
+// Rotating SQLite backup: once on startup (if older than an hour), then hourly.
+// Keeps the 10 newest snapshots in data/backups/.
+const sqliteBackupOpts = { label: '777', keep: 10, minIntervalMs: 60 * 60 * 1000 };
+function snapshotSqlite(force = false) {
+  try {
+    return dataBackups.backupSqlite(db, dbPath, force ? { ...sqliteBackupOpts, minIntervalMs: 0 } : sqliteBackupOpts);
+  } catch (err) {
+    console.warn(`[777] sqlite backup failed: ${err.message}`);
+    return null;
+  }
+}
+
+let sqliteBackupTimer = null;
+let sqliteClosed = false;
+function closeDatabase(reason = 'shutdown') {
+  if (sqliteClosed) return false;
+  sqliteClosed = true;
+  if (sqliteBackupTimer) clearInterval(sqliteBackupTimer);
+  snapshotSqlite(true);
+  try { db.close(); } catch (_) { /* already closed */ }
+  return true;
+}
+
+// Best-effort startup snapshot (throttled to once an hour) and hourly timer.
+if (process.env.GLORY_DISABLE_DATA_BACKUP !== '1') {
+  snapshotSqlite(false);
+  sqliteBackupTimer = setInterval(() => snapshotSqlite(false), 60 * 60 * 1000);
+  if (typeof sqliteBackupTimer.unref === 'function') sqliteBackupTimer.unref();
+}
 
 const stmts = {
   getUser: db.prepare('SELECT * FROM users WHERE id = ?'),
@@ -280,4 +327,8 @@ module.exports = {
   addItem,
   getItem,
   top,
+  snapshotSqlite,
+  closeDatabase,
+  dbPath,
+  openDatabase,
 };

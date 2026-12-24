@@ -15,7 +15,18 @@ async function main() {
   const pkg = require('../package.json');
 
   const [maj, min] = process.versions.node.split('.').map(Number);
-  add(maj > 18 || (maj === 18 && min >= 17) ? 'PASS' : 'FAIL', 'Node version', `${process.version} (needs >= 18.17)`);
+  add(maj > 22 || (maj === 22 && min >= 13) ? 'PASS' : 'FAIL', 'Node version', `${process.version} (needs >= 22.13 for node:sqlite)`);
+  try {
+    require('node:sqlite');
+    add('PASS', 'node:sqlite', 'built-in module available');
+  } catch (_) {
+    try {
+      require('better-sqlite3');
+      add('PASS', 'better-sqlite3', 'optional fallback available');
+    } catch (__) {
+      add('FAIL', 'sqlite driver', 'needs Node >= 22.13 (node:sqlite) or the better-sqlite3 package');
+    }
+  }
 
   for (const dep of Object.keys(pkg.dependencies)) {
     try {

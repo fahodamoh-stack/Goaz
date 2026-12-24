@@ -104,6 +104,19 @@ function getSnapshot(app, guildId) {
   return getBackup(app, guildId)?.current || null;
 }
 
+// Keeps a copy of the live structure right before /rec restore mutates it, so
+// an operator can compare/undo manually. One snapshot per guild (latest).
+function savePreRestore(app, guild) {
+  if (!guild?.id) return null;
+  const snap = capture(guild);
+  app.store.setPath(`backups.${guild.id}.beforeRestore`, snap);
+  return snap;
+}
+
+function getPreRestore(app, guildId) {
+  return getBackup(app, guildId)?.beforeRestore || null;
+}
+
 // Debounced auto-snapshot after structure changes (role/channel events).
 function scheduleSnapshot(app, guild, delayMs = DEBOUNCE_MS) {
   if (!guild?.id) return;
@@ -260,6 +273,8 @@ module.exports = {
   scheduleSnapshot,
   getBackup,
   getSnapshot,
+  savePreRestore,
+  getPreRestore,
   restore,
   restoreRoles,
   restoreChannels,

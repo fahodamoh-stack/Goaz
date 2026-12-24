@@ -1,7 +1,7 @@
 'use strict';
 
 const { Events } = require('discord.js');
-const { handleSlash, handleShopComponent } = require('../slash');
+const { handleSlash, handleShopComponent, handleAdminConfirm } = require('../slash');
 const roleMenu = require('../moderation/roleMenu');
 const { handleHelpInteraction } = require('../commands/general');
 const { handleWarnPanelInteraction } = require('../commands/moderationCommands');
@@ -24,6 +24,7 @@ async function execute(app, interaction) {
     if (id.startsWith('games:')) return await app.gamesPanel.handleToggle(interaction);
     if (id.startsWith('picture:')) return await app.picturePanel.handleToggle(interaction);
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);
+    if (id.startsWith('confirm:')) return await handleAdminConfirm(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);

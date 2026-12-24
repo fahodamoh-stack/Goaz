@@ -2,8 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const backups = require('./backups');
 
 const DEFAULT_DEBOUNCE_MS = 250;
+const DEFAULT_BACKUP_INTERVAL_MS = 5 * 60 * 1000;
+const DEFAULT_BACKUP_KEEP = 10;
 
 function defaultData() {
   return {
@@ -111,30 +114,68 @@ class Store {
     this.timer = null;
     this.dirty = false;
     this.saveCount = 0;
+    this.backupsEnabled = options.backups !== false;
+    this.backupKeep = options.backupKeep ?? DEFAULT_BACKUP_KEEP;
+    this.backupIntervalMs = options.backupIntervalMs ?? DEFAULT_BACKUP_INTERVAL_MS;
+    this.backupDir = options.backupDir || null;
+    this.lastBackupAt = 0;
     this.data = defaultData();
     this.load();
+  }
+
+  backupNow(label = '') {
+    if (!this.backupsEnabled) return null;
+    const dest = backups.createFileBackup(this.filePath, { label, keep: this.backupKeep, dir: this.backupDir });
+    if (dest) this.lastBackupAt = Date.now();
+    return dest;
+  }
+
+  maybeBackup() {
+    if (!this.backupsEnabled) return null;
+    if (Date.now() - this.lastBackupAt < this.backupIntervalMs) return null;
+    return this.backupNow();
   }
 
   load() {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     let parsed = null;
+    let recovered = false;
     if (fs.existsSync(this.filePath)) {
       try {
         parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
         if (!isPlainObject(parsed)) throw new Error('database root is not an object');
+        this.maybeBackup();
       } catch (err) {
-        const backup = `${this.filePath}.corrupt-${Date.now()}`;
+        const corrupt = `${this.filePath}.corrupt-${Date.now()}`;
         try {
-          fs.renameSync(this.filePath, backup);
-          console.warn(`[store] unreadable database moved to ${path.basename(backup)}: ${err.message}`);
+          fs.renameSync(this.filePath, corrupt);
+          console.warn(`[store] unreadable database moved to ${path.basename(corrupt)}: ${err.message}`);
         } catch (renameErr) {
           console.warn(`[store] could not back up unreadable database: ${renameErr.message}`);
         }
         parsed = null;
+        // Try the newest valid rotating backup before falling back to empty defaults.
+        if (this.backupsEnabled) {
+          try {
+            const latest = backups.latestValidJsonBackup(this.filePath, { dir: this.backupDir });
+            if (latest) {
+              parsed = JSON.parse(fs.readFileSync(latest, 'utf8'));
+              if (!isPlainObject(parsed)) parsed = null;
+              if (parsed) {
+                recovered = true;
+                console.warn(`[store] recovered database from ${path.basename(latest)}`);
+              }
+            }
+          } catch (recoverErr) {
+            console.warn(`[store] backup recovery failed: ${recoverErr.message}`);
+            parsed = null;
+          }
+        }
       }
     }
     this.data = mergeDefaults(parsed || {}, defaultData());
     if (!parsed) this.save();
+    else if (recovered) this.save();
     return this.data;
   }
 
@@ -193,7 +234,10 @@ class Store {
   }
 
   // Atomic: write a temp file in the same directory, then rename over the target.
-  save() {
+  save(options = {}) {
+    // Snapshot the previous good copy on the configured rotation interval
+    // (skipped for the very first save of a new file and explicit unsafe saves).
+    if (!options.skipBackup) this.maybeBackup();
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     const json = JSON.stringify(this.data, null, 2);
     fs.writeFileSync(tmp, json, 'utf8');

@@ -3,18 +3,33 @@
 // Hosting launcher (set MAIN_FILE=start.js in the panel): pulls the latest
 // code from GitHub on EVERY start, then boots the bot. Files that must
 // survive updates (.env, data/, node_modules/) are never overwritten.
-// Any update failure is non-fatal: the bot simply
-// boots with the code already on disk. Disable with GLORY_AUTO_UPDATE=0.
+//
+// The update is staged and validated before touching the live tree:
+//   1. download the archive (optional pin via GLORY_UPDATE_COMMIT)
+//   2. reject unsafe paths and oversized entries, validate JSON + JS syntax
+//   3. stage changed files under data/.update-staging-*
+//   4. back up the current files and swap them in; any failure rolls back
+//   5. only files from the previous update manifest that disappeared from
+//      the archive are removed (never .env/config/data/user files)
+// Any update failure is non-fatal: the bot boots with the code already on
+// disk. Disable with GLORY_AUTO_UPDATE=0.
 
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { spawnSync } = require('child_process');
 
 const ROOT = __dirname;
+const MAX_ENTRY_BYTES = 20 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+const MAX_ZIP_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const MANIFEST_REL = path.join('data', '.update-manifest.json');
+const STAGING_PREFIX = '.update-staging-';
+const ROLLBACK_REL = path.join('data', '.update-rollback');
 
 function isPreservedPath(rel) {
-  const norm = String(rel || '').split('\\').join('/');
-  if (norm === '.env') return true;
+  const norm = String(rel || '').split('\\').join('/').replace(/^\/+/, '');
+  if (norm === '.env' || norm.startsWith('.env.')) return norm !== '.env.example';
   if (norm.startsWith('data/')) return true;
   if (norm.startsWith('node_modules/')) return true;
   if (norm.startsWith('.git/')) return true;
@@ -23,6 +38,7 @@ function isPreservedPath(rel) {
 
 // Minimal ZIP reader (central-directory based; stored + deflate entries).
 function parseZip(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) throw new Error('not a zip file (too small)');
   let eocd = -1;
   for (let i = buf.length - 22; i >= 0 && i >= buf.length - 66000; i -= 1) {
     if (buf.readUInt32LE(i) === 0x06054b50) {
@@ -34,6 +50,7 @@ function parseZip(buf) {
   const count = buf.readUInt16LE(eocd + 10);
   let off = buf.readUInt32LE(eocd + 16);
   const entries = [];
+  let total = 0;
   for (let n = 0; n < count; n += 1) {
     if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) break;
     const method = buf.readUInt16LE(off + 10);
@@ -42,78 +59,292 @@ function parseZip(buf) {
     const extraLen = buf.readUInt16LE(off + 30);
     const commentLen = buf.readUInt16LE(off + 32);
     const localOff = buf.readUInt32LE(off + 42);
+    if (localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) {
+      throw new Error('corrupt zip (bad local header)');
+    }
     const name = buf.toString('utf8', off + 46, off + 46 + nameLen);
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length) throw new Error(`corrupt zip (truncated entry ${name})`);
+    if (compSize > MAX_ENTRY_BYTES * 2) throw new Error(`zip entry too large: ${name}`);
     const comp = buf.subarray(dataStart, dataStart + compSize);
     let data;
-    if (method === 0) data = Buffer.from(comp);
-    else if (method === 8) data = zlib.inflateRawSync(comp);
-    else throw new Error(`unsupported zip method ${method} for ${name}`);
+    if (method === 0) {
+      if (compSize > MAX_ENTRY_BYTES) throw new Error(`zip entry too large: ${name}`);
+      data = Buffer.from(comp);
+    } else if (method === 8) {
+      try {
+        data = zlib.inflateRawSync(comp, { maxOutputLength: MAX_ENTRY_BYTES });
+      } catch (err) {
+        throw new Error(`zip entry ${name} could not be extracted safely: ${err.message}`);
+      }
+    } else {
+      throw new Error(`unsupported zip method ${method} for ${name}`);
+    }
+    total += data.length;
+    if (total > MAX_ARCHIVE_BYTES) throw new Error('zip archive expands beyond the size limit');
     entries.push({ name, data });
     off += 46 + nameLen + extraLen + commentLen;
   }
   return entries;
 }
 
-function readDotEnv() {
-  try {
-    const text = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
-    for (const line of text.split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
-      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-    }
-  } catch (_) { /* no .env yet — index.js will report the missing token */ }
+// Turns an archive entry name ("Goaz-main/src/app.js") into a safe path
+// relative to the project root. Returns null for unsafe/root entries.
+function normalizeEntryPath(name) {
+  const raw = String(name || '').replace(/\\/g, '/');
+  if (raw.includes('\0')) return null;
+  const isDir = raw.endsWith('/');
+  const parts = raw.split('/').filter((p) => p !== '' && p !== '.');
+  if (!parts.length) return null;
+  // Absolute paths, drive letters and traversal are never accepted.
+  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return null;
+  if (parts.some((p) => p === '..' || /^[A-Za-z]:/.test(p) || p.includes(':'))) return null;
+  const relParts = parts.slice(1); // drop the archive's top-level folder
+  if (!relParts.length) return null;
+  const rel = relParts.join('/');
+  return { rel, isDir, preserved: isPreservedPath(rel) };
 }
 
-async function selfUpdate() {
-  readDotEnv();
-  if (process.env.GLORY_AUTO_UPDATE === '0') return;
-  const repo = process.env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
-  const branch = process.env.GLORY_UPDATE_BRANCH || 'main';
-  const token = process.env.GITHUB_TOKEN || '';
-  const url = token
-    ? `https://api.github.com/repos/${repo}/zipball/${branch}`
-    : `https://codeload.github.com/${repo}/zip/refs/heads/${branch}`;
-  console.log('[update] checking GitHub for the latest code...');
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: {
-      'User-Agent': 'GloryBot-Updater',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const zip = Buffer.from(await res.arrayBuffer());
-  const entries = parseZip(zip);
-  let written = 0;
-  let skipped = 0;
+function readDotEnv(root = ROOT, env = process.env) {
+  try {
+    const text = fs.readFileSync(path.join(root, '.env'), 'utf8');
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
+      if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    }
+  } catch (_) { /* no .env yet - index.js will report the missing token */ }
+}
+
+function isSafeRelative(rel) {
+  if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel) || rel.includes('\0')) return false;
+  return !rel.split('/').some((p) => p === '' || p === '.' || p === '..');
+}
+
+function buildPlan(entries, root = ROOT) {
+  const files = new Map();
   for (const entry of entries) {
-    const rel = entry.name.split('/').slice(1).join('/').split('\\').join('/');
-    if (!rel || rel.includes('..')) continue;
-    if (isPreservedPath(rel)) {
-      skipped += 1;
-      continue;
+    const parsed = normalizeEntryPath(entry.name);
+    if (!parsed) {
+      // A top-level directory entry has no relative path; everything else
+      // that fails validation is treated as an unsafe archive.
+      const raw = String(entry.name || '').replace(/\\/g, '/');
+      const parts = raw.split('/').filter(Boolean);
+      if (parts.length <= 1) continue;
+      throw new Error(`unsafe path in archive: ${entry.name}`);
     }
-    const dest = path.join(ROOT, ...rel.split('/'));
-    if (entry.name.endsWith('/')) {
-      fs.mkdirSync(dest, { recursive: true });
-      continue;
+    if (parsed.isDir || parsed.preserved) continue;
+    files.set(parsed.rel, entry.data);
+  }
+  if (!files.has('index.js') || !files.has('package.json')) {
+    throw new Error('incomplete archive (index.js or package.json missing)');
+  }
+  try {
+    JSON.parse(files.get('package.json').toString('utf8'));
+  } catch (err) {
+    throw new Error(`invalid package.json in archive: ${err.message}`);
+  }
+  if (files.has('config.json')) {
+    try {
+      JSON.parse(files.get('config.json').toString('utf8'));
+    } catch (err) {
+      throw new Error(`invalid config.json in archive: ${err.message}`);
     }
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
+  }
+
+  const changes = [];
+  let unchanged = 0;
+  for (const [rel, data] of files.entries()) {
+    const dest = path.join(root, ...rel.split('/'));
     let same = false;
     try {
-      same = fs.readFileSync(dest).equals(entry.data);
+      same = fs.readFileSync(dest).equals(data);
     } catch (_) { /* new file */ }
-    if (same) {
-      skipped += 1;
-      continue;
-    }
-    fs.writeFileSync(dest, entry.data);
-    written += 1;
+    if (same) unchanged += 1;
+    else changes.push({ rel, data, existed: fs.existsSync(dest) });
   }
-  console.log(`[update] done: ${written} file(s) updated, ${skipped} unchanged/preserved`);
+
+  // Files installed by the previous update that are no longer in the archive.
+  const removals = [];
+  try {
+    const previous = JSON.parse(fs.readFileSync(path.join(root, MANIFEST_REL), 'utf8'));
+    if (Array.isArray(previous)) {
+      for (const rel of previous) {
+        if (typeof rel !== 'string' || !isSafeRelative(rel)) continue;
+        if (isPreservedPath(rel) || rel === 'config.json' || files.has(rel)) continue;
+        if (fs.existsSync(path.join(root, ...rel.split('/')))) removals.push(rel);
+      }
+    }
+  } catch (_) { /* no previous manifest */ }
+  return { files, changes, unchanged, removals };
+}
+
+function rmrf(target) {
+  try { fs.rmSync(target, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+}
+
+function writeAtomic(dest, data) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.${process.pid}.update.tmp`;
+  try {
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch (_) { /* temp may not exist */ }
+    throw err;
+  }
+}
+
+function validateStaged(stagedRoot, changes, log = () => {}) {
+  for (const change of changes) {
+    const staged = path.join(stagedRoot, ...change.rel.split('/'));
+    if (change.rel.endsWith('.js')) {
+      const r = spawnSync(process.execPath, ['--check', staged], { encoding: 'utf8', timeout: 15000 });
+      if (r.status !== 0) {
+        throw new Error(`syntax check failed for ${change.rel}: ${String(r.stderr || r.error || 'unknown error').split('\n')[0]}`);
+      }
+    }
+  }
+  log(`[update] validated ${changes.length} changed file(s)`);
+}
+
+// Applies already-parsed zip entries to `root` with staging, validation,
+// rollback and a manifest for removed-file cleanup.
+function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false } = {}) {
+  const plan = buildPlan(entries, root);
+  const changedCount = plan.changes.length;
+  if (dryRun) {
+    log(`[update] dry run: ${changedCount} file(s) would change, ${plan.removals.length} removed, ${plan.unchanged} unchanged`);
+    return { written: 0, removed: 0, unchanged: plan.unchanged, changes: changedCount, removals: plan.removals.length, dryRun: true };
+  }
+  if (!changedCount && !plan.removals.length && fs.existsSync(path.join(root, MANIFEST_REL))) {
+    log(`[update] already up to date (${plan.unchanged} unchanged)`);
+    return { written: 0, removed: 0, unchanged: plan.unchanged, changes: 0, removals: 0 };
+  }
+
+  const dataDir = path.join(root, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const stagingDir = path.join(dataDir, `${STAGING_PREFIX}${process.pid}-${Date.now()}`);
+  const rollbackDir = path.join(root, ROLLBACK_REL);
+  const rollbackFiles = path.join(rollbackDir, 'files');
+  const applied = [];
+  const deleted = [];
+  try {
+    // 1. Stage every changed file and validate it there.
+    for (const change of plan.changes) {
+      const staged = path.join(stagingDir, 'new', ...change.rel.split('/'));
+      fs.mkdirSync(path.dirname(staged), { recursive: true });
+      fs.writeFileSync(staged, change.data);
+    }
+    validateStaged(path.join(stagingDir, 'new'), plan.changes, log);
+
+    // 2. Keep a rollback copy of everything that will be replaced or removed.
+    rmrf(rollbackDir);
+    fs.mkdirSync(rollbackFiles, { recursive: true });
+    const rollback = { at: Date.now(), files: [] };
+    for (const change of plan.changes) {
+      if (!change.existed) continue;
+      const src = path.join(root, ...change.rel.split('/'));
+      const dst = path.join(rollbackFiles, ...change.rel.split('/'));
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+      rollback.files.push(change.rel);
+    }
+    for (const rel of plan.removals) {
+      const src = path.join(root, ...rel.split('/'));
+      const dst = path.join(rollbackFiles, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+      rollback.files.push(rel);
+    }
+    fs.writeFileSync(path.join(rollbackDir, 'manifest.json'), JSON.stringify(rollback, null, 2));
+
+    // 3. Swap changed files into place (atomic per file via same-dir temp).
+    for (const change of plan.changes) {
+      const staged = path.join(stagingDir, 'new', ...change.rel.split('/'));
+      const dest = path.join(root, ...change.rel.split('/'));
+      writeAtomic(dest, fs.readFileSync(staged));
+      applied.push(change);
+    }
+    // 4. Remove files that disappeared from the archive (manifest-tracked only).
+    for (const rel of plan.removals) {
+      const dest = path.join(root, ...rel.split('/'));
+      fs.unlinkSync(dest);
+      deleted.push(rel);
+    }
+    // 5. Persist the managed-file manifest for the next update.
+    const manifest = [...plan.files.keys()].filter((rel) => !isPreservedPath(rel)).sort();
+    writeAtomic(path.join(root, MANIFEST_REL), Buffer.from(JSON.stringify(manifest, null, 2), 'utf8'));
+  } catch (err) {
+    // Roll back anything already applied, then rethrow so the caller keeps
+    // running the previous code.
+    for (const rel of deleted) {
+      try {
+        const src = path.join(rollbackFiles, ...rel.split('/'));
+        if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, ...rel.split('/')));
+      } catch (_) { /* best effort */ }
+    }
+    for (const change of applied.reverse()) {
+      try {
+        const dest = path.join(root, ...change.rel.split('/'));
+        if (change.existed) {
+          const src = path.join(rollbackFiles, ...change.rel.split('/'));
+          if (fs.existsSync(src)) fs.copyFileSync(src, dest);
+        } else {
+          fs.unlinkSync(dest);
+        }
+      } catch (_) { /* best effort */ }
+    }
+    rmrf(stagingDir);
+    throw err;
+  }
+  rmrf(stagingDir);
+  if (changedCount) log(`[update] done: ${changedCount} file(s) updated, ${plan.removals.length} removed, ${plan.unchanged} unchanged/preserved`);
+  else log(`[update] done: 0 files updated, ${plan.removals.length} removed, ${plan.unchanged} unchanged/preserved`);
+  return { written: changedCount, removed: plan.removals.length, unchanged: plan.unchanged, changes: changedCount, removals: plan.removals.length };
+}
+
+async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } = {}) {
+  readDotEnv(root, env);
+  if (env.GLORY_AUTO_UPDATE === '0') return { skipped: true, reason: 'GLORY_AUTO_UPDATE=0' };
+  const repo = env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
+  const commit = (env.GLORY_UPDATE_COMMIT || env.GLORY_UPDATE_SHA || '').trim();
+  const ref = commit || env.GLORY_UPDATE_BRANCH || 'main';
+  const token = env.GITHUB_TOKEN || '';
+  const url = token
+    ? `https://api.github.com/repos/${repo}/zipball/${encodeURIComponent(ref)}`
+    : `https://codeload.github.com/${repo}/zip/${encodeURIComponent(ref)}`;
+  console.log(`[update] checking GitHub for ${repo}@${ref}...`);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      redirect: 'follow',
+      signal: controller?.signal,
+      headers: {
+        'User-Agent': 'GloryBot-Updater',
+        Accept: 'application/zip, application/octet-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const declared = Number(res.headers?.get?.('content-length') || 0);
+    if (declared > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${declared} bytes)`);
+    const zip = Buffer.from(await res.arrayBuffer());
+    if (zip.length > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${zip.length} bytes)`);
+    const entries = parseZip(zip);
+    if (commit) {
+      const top = String(entries[0]?.name || '').split('/')[0].toLowerCase();
+      const short = commit.toLowerCase().slice(0, 7);
+      if (short.length >= 7 && !/^[0-9a-f]+$/.test(short)) throw new Error('GLORY_UPDATE_COMMIT must be a hex commit SHA');
+      if (!top.includes(short)) throw new Error(`archive does not match pinned commit ${short} (got ${top || 'empty'})`);
+    }
+    return applyUpdate(entries, { root });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 if (require.main === module) {
@@ -130,4 +361,12 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { parseZip, isPreservedPath, selfUpdate };
+module.exports = {
+  parseZip,
+  isPreservedPath,
+  normalizeEntryPath,
+  buildPlan,
+  applyUpdate,
+  selfUpdate,
+  readDotEnv,
+};

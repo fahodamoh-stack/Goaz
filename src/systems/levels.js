@@ -173,6 +173,8 @@ class Levels {
   // start clean; open voice sessions are dropped too.
   async resetGuild(guild) {
     const guildId = guild.id;
+    // Safety copy of the database file before irreversible deletion.
+    const backupFile = typeof this.app.store.backupNow === 'function' ? this.app.store.backupNow('pre-rst') : null;
     const before = this.app.store.getPath(`levels.${guildId}`) || {};
     const coinsBefore = this.app.store.getPath(`coins.${guildId}`) || {};
     const userIds = new Set([...Object.keys(before), ...Object.keys(coinsBefore)]);
@@ -199,7 +201,7 @@ class Levels {
         if (await this.safeRemove(member, roleId, 'Levels reset')) rolesRemoved += 1;
       }
     }
-    return { users: userIds.size, rolesRemoved };
+    return { users: userIds.size, rolesRemoved, backup: backupFile ? require('path').basename(backupFile) : null };
   }
 
   // ----- voice -----

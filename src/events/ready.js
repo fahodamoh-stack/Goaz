@@ -113,6 +113,7 @@ async function execute(app) {
     const removed = app.tickets.cleanup(guild);
     if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
     app.tickets.restoreExpiryTimers();
+    app.tickets.restoreDeleteTimers();
     app.levels.seedVoice(client);
     await step('forum catch-up', () => catchUpForumThanks(app));
     // Split log rooms in the logs category (idempotent: missing ones only).
