@@ -18,7 +18,10 @@ const lastReplyAt = new Map();
 // Extracts bare IDs from message text: strips existing <@…>/<@&…>/<#> mentions
 // and URLs first, then returns the unique snowflakes in order of appearance.
 function findIds(content) {
-  const cleaned = String(content || '')
+  const text = String(content || '');
+  // Fast path: raw-ID extraction needs at least 17 consecutive digits.
+  if (!/\d{17,20}/.test(text)) return [];
+  const cleaned = text
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/<[@#][!&]?\d+>/g, ' ');
   const found = [...cleaned.matchAll(ID_RE)].map((m) => m[0]);
@@ -72,6 +75,12 @@ async function handleIdMentions(app, message, now = Date.now()) {
   if (!content || isCommandText(app, content)) return 0;
   const ids = findIds(content);
   if (!ids.length) return 0;
+  // Prune expired cooldown entries so the map cannot grow unbounded.
+  if (lastReplyAt.size > 1000) {
+    for (const [k, t] of lastReplyAt) {
+      if (now - t >= COOLDOWN_MS) lastReplyAt.delete(k);
+    }
+  }
 
   const key = `${message.guild.id}:${message.author.id}`;
   const last = lastReplyAt.get(key) || 0;

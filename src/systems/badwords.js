@@ -97,6 +97,7 @@ function addBadWord(app, word) {
   const list = listBadWords(app);
   if (list.some((w) => normalizeText(w) === norm)) return { added: false, duplicate: true };
   list.push(clean);
+  dropNormCache(list);
   app.store.setPath('badwords', list);
   return { added: true, word: clean };
 }
@@ -125,7 +126,10 @@ function addBadWords(app, words) {
       added.push(clean);
     }
   }
-  if (added.length) app.store.setPath('badwords', list);
+  if (added.length) {
+    dropNormCache(list);
+    app.store.setPath('badwords', list);
+  }
   return { added, duplicates };
 }
 
@@ -144,8 +148,35 @@ function removeBadWord(app, word) {
   const idx = list.findIndex((w) => normalizeText(w) === norm);
   if (idx === -1) return false;
   list.splice(idx, 1);
+  dropNormCache(list);
   app.store.setPath('badwords', list);
   return true;
+}
+
+// Lazily normalize the stored list once per array (arrays are mutated in
+// place by add/remove, so key the cache on the array object).
+function normEntries(list) {
+  if (!Array.isArray(list)) return [];
+  if (!list.__gloryNormEntries) {
+    const byNorm = new Map();
+    const entries = [];
+    for (const w of list) {
+      const n = normalizeText(w);
+      if (n && !byNorm.has(n)) {
+        byNorm.set(n, w);
+        entries.push({ norm: n, word: w });
+      }
+    }
+    Object.defineProperty(list, '__gloryNormEntries', { value: entries, enumerable: false, configurable: true, writable: true });
+  }
+  return list.__gloryNormEntries;
+}
+
+// The cached normalized entries are only valid for the current list contents.
+function dropNormCache(list) {
+  if (list && Object.prototype.hasOwnProperty.call(list, '__gloryNormEntries')) {
+    delete list.__gloryNormEntries;
+  }
 }
 
 // Returns the stored word that matched, or null. Matching is by containment:
@@ -155,9 +186,8 @@ function findBadWord(app, content) {
   const list = listBadWords(app);
   if (!list.length || !content) return null;
   const text = normalizeText(content);
-  for (const word of list) {
-    const norm = normalizeText(word);
-    if (norm && text.includes(norm)) return word;
+  for (const entry of normEntries(list)) {
+    if (text.includes(entry.norm)) return entry.word;
   }
   return null;
 }

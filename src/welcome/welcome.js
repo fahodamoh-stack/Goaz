@@ -1,7 +1,7 @@
 'use strict';
 
 const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder } = require('discord.js');
-const { gifBadge, loadAvatar, renderGif } = require('../utils/draw');
+const { gifBadge, loadAvatar, renderGif, createCanvas } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const { resolveEmojiText } = require('../utils/emoji');
 
@@ -25,21 +25,27 @@ async function renderWelcomeGif(app, member, overrides = {}) {
   const radius = size / 2;
   const delay = Number(cfg.delayMs ?? cfg.frameDelayMs) || 70;
 
+  // Pre-render the static background + soft shadow once; only the avatar
+  // bounce changes between frames.
+  let baseCanvas = null;
   return renderGif({ width, height, frames, delay, quality: cfg.quality || 10 }, (ctx, i) => {
+    if (!baseCanvas) {
+      baseCanvas = createCanvas(width, height);
+      const bctx = baseCanvas.getContext('2d');
+      bctx.drawImage(bg, 0, 0, width, height);
+      bctx.save();
+      bctx.globalAlpha = 0.28;
+      bctx.fillStyle = '#000000';
+      bctx.beginPath();
+      bctx.ellipse(cx, cy + radius + 12, radius * 0.66, 10, 0, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.restore();
+    }
     const phase = (i / frames) * Math.PI * 2;
     const offset = Math.round(amplitude * Math.sin(phase));
 
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(bg, 0, 0, width, height);
-
-    // Soft static shadow under the avatar makes the bounce readable.
-    ctx.save();
-    ctx.globalAlpha = 0.28;
-    ctx.fillStyle = '#000000';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + radius + 12, radius * 0.66, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.drawImage(baseCanvas, 0, 0, width, height);
 
     // Avatar (the only animated element) with a white ring.
     const y = cy + offset;

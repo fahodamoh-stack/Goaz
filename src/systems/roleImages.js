@@ -237,6 +237,7 @@ async function saveUploadedImage(app, attachment, roleId) {
   const dest = app.assets.file(fileName);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, buffer);
+  if (app.assets && typeof app.assets.invalidate === 'function') app.assets.invalidate(fileName);
   return fileName;
 }
 

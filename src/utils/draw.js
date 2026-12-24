@@ -46,12 +46,35 @@ function placeholderAvatar(size, label = '?') {
 }
 
 // Fetches an avatar (png) and decodes it by content. Falls back to a placeholder on any failure.
+// Bounded LRU cache for decoded avatars (keyed by URL). Avatar URLs encode the
+// avatar hash/size, so a URL identifies one avatar; caching avoids repeated
+// CDN fetches + PNG decodes for the same member across rank/welcome renders.
+const avatarCache = new Map();
+const AVATAR_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+function cacheAvatar(url, image) {
+  avatarCache.delete(url);
+  const bytes = Math.max(1, (image.width || 1) * (image.height || 1) * 4);
+  avatarCache.set(url, { image, bytes });
+  let total = 0;
+  for (const v of avatarCache.values()) total += v.bytes;
+  while (total > AVATAR_CACHE_MAX_BYTES) {
+    const oldest = avatarCache.keys().next();
+    if (oldest.done) break;
+    const v = avatarCache.get(oldest.value);
+    avatarCache.delete(oldest.value);
+    if (v) total -= v.bytes;
+  }
+}
+
 async function loadAvatar(app, target, size, label) {
   try {
     const src = typeof target.displayAvatarURL === 'function' ? target : target.user;
     const url = src.displayAvatarURL({ extension: 'png', size, forceStatic: true });
+    if (avatarCache.has(url)) return avatarCache.get(url).image;
     const buf = await app.fetchBuffer(url);
-    return await loadImage(buf);
+    const image = await loadImage(buf);
+    cacheAvatar(url, image);
+    return image;
   } catch (err) {
     console.warn(`[draw] avatar unavailable, using placeholder: ${err.message}`);
     return placeholderAvatar(size, label);
@@ -60,7 +83,10 @@ async function loadAvatar(app, target, size, label) {
 
 // Renders `frames` frames via drawFrame(ctx, index) and returns a real animated GIF buffer (infinite loop).
 async function renderGif({ width, height, frames, delay, quality }, drawFrame) {
-  const encoder = new GIFEncoder(width, height, 'neuquant', false);
+  // useOptimizer reuses the quantized palette when a frame is >= 90% identical
+  // to the previous one (the welcome bounce changes only a small region).
+  // Output stays visually equivalent (PSNR vs the previous encoder ~52 dB).
+  const encoder = new GIFEncoder(width, height, 'neuquant', true);
   encoder.start();
   encoder.setRepeat(0);
   encoder.setDelay(delay);

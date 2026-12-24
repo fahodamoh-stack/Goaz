@@ -90,6 +90,11 @@ function parseAfkFor(app, content) {
   const lead = parseAfkCommand(text);
   if (lead) return lead;
 
+  // Fast path: "afk" anywhere is required for the mid-message scan, so skip
+  // the command parsing for the common (no-afk) messages.
+  const cleaned = text.replace(/^<@!?\d{15,25}>\s*/, '');
+  if (!AFK_WORD.test(cleaned)) return null;
+
   let parsed = null;
   try {
     parsed = parseMessage(app, String(content || '').trim(), app.registry);
@@ -97,9 +102,6 @@ function parseAfkFor(app, content) {
     parsed = null;
   }
   if (parsed && (parsed.command || parsed.prefixed)) return null;
-
-  const cleaned = text.replace(/^<@!?\d{15,25}>\s*/, '');
-  if (!AFK_WORD.test(cleaned)) return null;
   const reason = cleaned
     .replace(AFK_WORD_G, '')
     .replace(/\s+/g, ' ')

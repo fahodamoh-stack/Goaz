@@ -58,6 +58,7 @@ class Shop {
     const dest = this.app.assets.file(fileName);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, buffer);
+    if (this.app.assets && typeof this.app.assets.invalidate === 'function') this.app.assets.invalidate(fileName);
     return { kind: 'file', name: fileName };
   }
 

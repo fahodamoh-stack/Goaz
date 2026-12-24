@@ -21,11 +21,14 @@ const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
 const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 
 // The bar PNGs contain a baked fill; sample mid-row pixels to get the fill/track colors.
+// The palette depends only on the decoded image, so cache it per image object.
+const barPaletteCache = new WeakMap();
 async function barPalette(app, band) {
   const fallback = { fill: band.fallbackFill, track: app.config.levelSystem.barTrackFallback, source: 'fallback' };
   try {
     const img = await app.assets.loadImage(band.file);
     if (!img) return fallback;
+    if (barPaletteCache.has(img)) return barPaletteCache.get(img);
     const canvas = createCanvas(img.width, img.height);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(img, 0, 0);
@@ -37,7 +40,9 @@ async function barPalette(app, band) {
     const fill = sample(0.08) || sample(0.12);
     const track = sample(0.96) || sample(0.92);
     if (!fill || !track || dist(fill, track) < 30) return fallback;
-    return { fill, track, source: 'asset' };
+    const result = { fill, track, source: 'asset' };
+    barPaletteCache.set(img, result);
+    return result;
   } catch (err) {
     warn('rank', `bar palette fallback for ${band.file}`, err);
     return fallback;
@@ -61,16 +66,32 @@ function layout(width, height) {
 }
 
 // Loads a custom emoji as a canvas image (static frame) from the CDN; null on any failure.
+// Per-app cache (emoji ids are stable) plus timer cleanup.
+const emojiImageCache = new WeakMap();
 async function loadEmojiImage(app, id) {
   if (!id) return null;
+  let map = emojiImageCache.get(app);
+  if (!map) {
+    map = new Map();
+    emojiImageCache.set(app, map);
+  }
+  if (map.has(id)) return map.get(id);
+  let timer = null;
   try {
     const buf = await Promise.race([
       app.fetchBuffer(`https://cdn.discordapp.com/emojis/${id}.png?size=96`),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('emoji fetch timeout')), 2500)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('emoji fetch timeout')), 2500);
+      }),
     ]);
-    return await loadImage(buf);
+    const img = await loadImage(buf);
+    map.set(id, img);
+    return img;
   } catch (_) {
+    map.set(id, null);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

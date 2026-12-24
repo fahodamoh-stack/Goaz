@@ -6,6 +6,12 @@ const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
+// Decoded-image cache (LRU, byte-capped) so repeated renders do not re-read
+// and re-decode the same asset file. Missing files are cached too, so a
+// missing asset is only checked once per process.
+const MAX_IMAGE_CACHE_ENTRIES = 64;
+const MAX_IMAGE_CACHE_BYTES = 64 * 1024 * 1024;
+
 // Content sniffing by magic bytes: the extension is never trusted.
 function detectImageType(buf) {
   if (!buf || buf.length < 12) return null;
@@ -31,6 +37,9 @@ class Assets {
     this.dir = path.resolve(rootDir, config.assets?.dir || 'assets');
     this.missing = new Set();
     this.fontsRegistered = new Set();
+    this._missingPaths = new Set();
+    this.imageCache = new Map();
+    this._cacheBytes = 0;
   }
 
   file(name) {
@@ -44,26 +53,60 @@ class Assets {
   // Returns {buffer, type} for a verified image, or null (and records the asset as unavailable).
   readImage(name) {
     const p = this.file(name);
+    if (this._missingPaths.has(p)) return null;
     if (!fs.existsSync(p)) {
       this.noteMissing(name, 'file not found');
+      this._missingPaths.add(p);
       return null;
     }
     const buffer = fs.readFileSync(p);
     const type = detectImageType(buffer);
     if (!type) {
       this.noteMissing(name, 'not a valid image (magic bytes)');
+      this._missingPaths.add(p);
       return null;
     }
     return { buffer, type };
   }
 
+  // Bounded LRU decoded-image cache, keyed by the resolved path.
+  _cacheImage(p, image) {
+    this.imageCache.delete(p);
+    const bytes = Math.max(1, (image.width || 1) * (image.height || 1) * 4);
+    this.imageCache.set(p, { image, bytes });
+    this._cacheBytes += bytes;
+    while (this.imageCache.size > MAX_IMAGE_CACHE_ENTRIES || this._cacheBytes > MAX_IMAGE_CACHE_BYTES) {
+      const oldest = this.imageCache.keys().next();
+      if (oldest.done) break;
+      const entry = this.imageCache.get(oldest.value);
+      this.imageCache.delete(oldest.value);
+      if (entry) this._cacheBytes -= entry.bytes;
+    }
+  }
+
+  invalidate(name) {
+    const p = this.file(name);
+    const entry = this.imageCache.get(p);
+    if (entry) {
+      this.imageCache.delete(p);
+      this._cacheBytes -= entry.bytes;
+    }
+    this._missingPaths.delete(p);
+  }
+
   async loadImage(name) {
+    const p = this.file(name);
+    if (this._missingPaths.has(p)) return null;
+    if (this.imageCache.has(p)) return this.imageCache.get(p).image;
     const data = this.readImage(name);
     if (!data) return null;
     try {
-      return await loadImage(data.buffer);
+      const image = await loadImage(data.buffer);
+      this._cacheImage(p, image);
+      return image;
     } catch (err) {
       this.noteMissing(name, `decode failed: ${err.message}`);
+      this._missingPaths.add(p);
       return null;
     }
   }

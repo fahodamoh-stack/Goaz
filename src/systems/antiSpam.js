@@ -18,11 +18,21 @@ function normalize(content) {
   return String(content || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+// The state Map grows with every distinct key; entries older than the window
+// can never match again, so drop them occasionally.
+function pruneState() {
+  const now = Date.now();
+  for (const [k, v] of state) {
+    if (now - v.lastAt > WINDOW_MS) state.delete(k);
+  }
+}
+
 async function handleRepeatedMessages(app, message) {
   try {
     if (!message?.guild || !message.author || message.author.bot) return false;
     const content = normalize(message.content);
     if (!content) return false; // ignore empty/attachment-only for this rule
+    if (state.size > 500) pruneState();
 
     const k = key(message);
     const now = Date.now();
