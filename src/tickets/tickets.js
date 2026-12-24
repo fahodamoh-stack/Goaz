@@ -20,8 +20,25 @@ const { sendDm, sendTicketDm } = require('../moderation/dmEmbeds');
 const { resolveEmojiText, _cache: knownEmojis } = require('../utils/emoji');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
+const {
+  TICKET_SCHEMA_VERSION,
+  canTransition,
+  transition,
+  createTicketRecord,
+  planTicketMigration,
+} = require('./model');
+const {
+  hasType,
+  typeLabel: typeLabelOf,
+  channelPrefix,
+  staffRoleFor: staffRoleOf,
+  displayRoleFor,
+  partnerMentionRoleId,
+  hasExtendedControls,
+  panelTypeKeys,
+  getType,
+} = require('./types');
 
-const TYPE_KEYS = { support: 'support', buy_bot: 'buyBot', partner: 'partner' };
 const TICKET_PERMS = ['ViewChannel', 'SendMessages', 'ReadMessageHistory', 'AttachFiles'];
 
 function slug(text) {
@@ -44,6 +61,7 @@ class Tickets {
     this.expireTimers = new Map();
     this.pendingOpens = new Set();
     this.closing = new Set();
+    this.migration = this.migrateRecords();
   }
 
   get records() {
@@ -54,8 +72,30 @@ class Tickets {
     return this.records.get(channelId);
   }
 
+  // Upgrade legacy (versionless) ticket records to the current schema once.
+  // The file backup is taken before any record is mutated, and a second run
+  // is a no-op with no extra backup.
+  migrateRecords() {
+    const collection = this.records;
+    const current = collection.all();
+    const fallbackGuild = this.app.settings?.guildId || null;
+    const plan = planTicketMigration(current, { now: Date.now(), guildId: fallbackGuild });
+    const result = { changed: plan.changed, total: plan.total, backup: null };
+    if (!plan.changed) return result;
+    try {
+      result.backup = typeof this.app.store.backupNow === 'function' ? this.app.store.backupNow('pre-ticket-migration') : null;
+    } catch (err) {
+      warn('tickets', 'pre-migration backup failed', err);
+    }
+    for (const [id, record] of Object.entries(plan.records)) {
+      if (record !== current[id]) collection.set(id, record);
+    }
+    console.log(`[tickets] migrated ${plan.changed} record(s) to schema v${TICKET_SCHEMA_VERSION}${result.backup ? ` (backup: ${require('path').basename(result.backup)})` : ''}`);
+    return result;
+  }
+
   typeLabel(type) {
-    return this.app.config.ticketOptions[TYPE_KEYS[type]].label;
+    return typeLabelOf(this.app, type);
   }
 
   // ---------- panel ----------
@@ -76,18 +116,16 @@ class Tickets {
   }
 
   panelComponents() {
-    const o = this.app.config.ticketOptions;
-    const option = (spec, value) => {
-      const base = { label: spec.label, value };
+    const option = (type) => {
+      const def = getType(type);
+      const spec = this.app.config.ticketOptions?.[def.configKey] || {};
+      const base = { label: this.typeLabel(type), value: type };
       return this.knownEmoji(spec.emoji) ? { ...base, emoji: { id: String(spec.emoji) } } : base;
     };
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
       .setPlaceholder('Select a ticket type')
-      .addOptions(
-        option(o.support, 'support'),
-        option(o.partner, 'partner'),
-      );
+      .addOptions(...panelTypeKeys().filter((t) => getType(t)).map(option));
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
@@ -173,16 +211,12 @@ class Tickets {
 
   // ---------- ticket message ----------
   staffRoleFor(type) {
-    if (type === 'support') return this.app.settings.role('support');
-    if (type === 'partner') return this.app.config.ticketOptions?.partner?.roleId || null;
-    return this.app.config.buyBotId;
+    return staffRoleOf(this.app, type);
   }
 
   // The role shown (and pinged) as Support Team inside support tickets.
   supportTeamRoleId(type) {
-    return type === 'support'
-      ? (this.app.settings.role('escalation') || '1565446860359868508')
-      : this.staffRoleFor(type);
+    return displayRoleFor(this.app, type);
   }
 
   buttons(record) {
@@ -191,7 +225,7 @@ class Tickets {
     const row = new ActionRowBuilder();
     row.addComponents(mk('ticket:close', 'Close', ButtonStyle.Danger));
     row.addComponents(mk('ticket:claim', record.claimedBy ? 'Claimed' : 'Claim', ButtonStyle.Success, Boolean(record.claimedBy)));
-    if (record.type === 'support') {
+    if (hasExtendedControls(record.type)) {
       row.addComponents(mk('ticket:add', 'Add User', ButtonStyle.Secondary));
       row.addComponents(mk('ticket:remove', 'Remove User', ButtonStyle.Secondary));
       row.addComponents(mk('ticket:escalate', 'Escalation', ButtonStyle.Primary, Boolean(record.escalated)));
@@ -354,6 +388,7 @@ class Tickets {
       || (this.app.client.guilds.cache.get(record.guildId)?.ownerId === message.author?.id)));
     const userActivity = member?.id === record.userId || (record.added || []).includes(message.author?.id);
     record.lastActivityAt = now;
+    record.updatedAt = now;
     if (staff) record.lastStaffActivityAt = now;
     if (userActivity || !staff) record.lastUserActivityAt = now;
     this.records.set(record.channelId, record);
@@ -403,7 +438,7 @@ class Tickets {
 
   // `details` only carries the partner modal answers (members / server link / active).
   async open(interaction, type, details = null) {
-    if (!TYPE_KEYS[type]) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
+    if (!hasType(type)) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
     const guild = interaction.guild;
     const user = interaction.user;
     const lockKey = `${guild.id}:${user.id}`;
@@ -441,7 +476,7 @@ class Tickets {
     let channel;
     try {
       channel = await guild.channels.create({
-        name: `${type === 'support' ? 'support' : type === 'partner' ? 'partner' : 'buy-bot'}-${slug(user.username)}`,
+        name: `${channelPrefix(type)}-${slug(user.username)}`,
         type: ChannelType.GuildText,
         parent: this.app.settings.channel('ticketCategory') || undefined,
         topic: `ticket:${user.id}`,
@@ -455,29 +490,21 @@ class Tickets {
     const number = (Number(this.app.store.getPath('meta.ticketCounter', 0)) || 0) + 1;
     this.app.store.setPath('meta.ticketCounter', number);
     const now = Date.now();
-    const record = {
+    const record = createTicketRecord({
       channelId: channel.id,
       channelName: channel.name,
       guildId: guild.id,
       userId: user.id,
       type,
       number,
-      status: 'open',
-      claimedBy: null,
-      escalated: false,
-      added: [],
-      createdAt: now,
-      lastActivityAt: now,
-      lastUserActivityAt: now,
-      details: details || null,
-    };
+      details,
+      now,
+    });
     this.records.set(channel.id, record);
     this.scheduleExpiry(record);
     try {
       const pingRole = this.supportTeamRoleId(type);
-      const partnerMentionRole = type === 'partner'
-        ? (this.app.config.ticketOptions?.partner?.mentionRoleId || '1580863075307884635')
-        : null;
+      const partnerMentionRole = type === 'partner' ? partnerMentionRoleId(this.app) : null;
       const roleMentions = [pingRole, partnerMentionRole].filter(Boolean);
       const contentParts = [`<@${user.id}>`];
       if (pingRole) contentParts.push(`<@&${pingRole}>`);
@@ -614,14 +641,16 @@ ${htmlRows}
   async performClose(record, closedBy, channel) {
     // Idempotent: two concurrent close confirmations (or a confirm racing the
     // auto-expiry timer) must only close/log/DM once.
-    if (this.closing.has(record.channelId) || record.status !== 'open') return record;
+    if (this.closing.has(record.channelId) || record.status !== 'open' || !canTransition(record.status, 'closed')) return record;
     this.closing.add(record.channelId);
     try {
       const cfg = this.app.config.tickets;
       const del = cfg.deleteOnClose;
-      record.status = 'closed';
+      const now = Date.now();
+      transition(record, 'closed', { at: now });
       record.closedBy = closedBy;
-      record.closedAt = Date.now();
+      record.closedAt = now;
+      record.deleteAt = null;
       this.records.set(record.channelId, record);
       this.clearExpiry(record.channelId);
 
@@ -717,14 +746,19 @@ ${htmlRows}
     const record = this.get(channel.id);
     if (!record) return { ok: false, reason: 'This channel is not a ticket.' };
     if (record.status === 'open') return { ok: false, reason: 'This ticket is already open.' };
+    if (!canTransition(record.status, 'open')) return { ok: false, reason: 'This ticket cannot be reopened.' };
+    const now = Date.now();
+    transition(record, 'open', { at: now });
     this.clearDeleteTimer(channel.id);
-    delete record.deleteAt;
-    record.status = 'open';
+    record.deleteAt = null;
+    record.autoDeleted = false;
     record.reopenedBy = byId;
-    delete record.closedAt;
-    // A reopened ticket gets a fresh auto-delete window; otherwise the old
-    // createdAt would make scheduleExpiry fire immediately and close it again.
-    record.createdAt = Date.now();
+    record.reopenedAt = now;
+    record.closedBy = null;
+    record.closedAt = null;
+    // Keep createdAt as the original open time; the fresh expiry window is
+    // driven by lastActivityAt (reopen counts as activity).
+    record.lastActivityAt = now;
     this.records.set(channel.id, record);
     this.scheduleExpiry(record);
     try {
@@ -743,7 +777,10 @@ ${htmlRows}
       return interaction.reply({ content: 'Only members with a support role can claim this ticket.', flags: 64 });
     }
     if (record.claimedBy) return interaction.reply({ content: `Already claimed by <@${record.claimedBy}>.`, flags: 64 });
+    const now = Date.now();
     record.claimedBy = interaction.user.id;
+    record.claimedAt = now;
+    record.updatedAt = now;
     this.records.set(record.channelId, record);
     await interaction.update(await this.ticketMessage(record));
     await this.log('Claimed', record, interaction.user.id);
@@ -805,6 +842,7 @@ ${htmlRows}
       return interaction.reply({ content: 'I could not remove that member (missing permissions).', flags: 64 });
     }
     record.added = added.filter((x) => x !== id);
+    record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
     await interaction.reply({ content: `Removed <@${id}> from the ticket.`, allowedMentions: { users: [id] } });
     await this.log('Member Removed', record, interaction.user.id, [{ name: 'Removed', value: `<@${id}>` }]);
@@ -842,6 +880,7 @@ ${htmlRows}
       return interaction.reply({ content: 'I could not rename the channel.', flags: 64 });
     }
     record.channelName = name;
+    record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
     await interaction.reply({ content: `Renamed this ticket channel to **${name}**.` });
     await this.log('Renamed', record, interaction.user.id, [{ name: 'New Name', value: name }]);
@@ -883,6 +922,7 @@ ${htmlRows}
       return interaction.reply({ content: 'I could not add that member (missing permissions).', flags: 64 });
     }
     if (!record.added.includes(member.id)) record.added.push(member.id);
+    record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
     await interaction.reply({ content: `Added <@${member.id}> to the ticket.`, allowedMentions: { users: [member.id] } });
     await this.log('Member Added', record, interaction.user.id, [{ name: 'Added', value: `<@${member.id}>` }]);
@@ -902,8 +942,11 @@ ${htmlRows}
       warn('tickets', 'could not add the escalation role', err);
       return interaction.reply({ content: 'I could not add the escalation role (missing permissions).', flags: 64 });
     }
+    const now = Date.now();
     record.escalated = true;
     record.escalatedBy = interaction.user.id;
+    record.escalatedAt = now;
+    record.updatedAt = now;
     this.records.set(record.channelId, record);
     await interaction.update(await this.ticketMessage(record));
     try {

@@ -80,6 +80,13 @@ const RANK_WORD = 'رانك';
 async function execute(app, message) {
   if (!message.guild || message.author?.bot || message.webhookId || message.system) return;
 
+  // Keep open tickets' inactivity clock fresh (captures user + staff activity).
+  try {
+    app.tickets.noteMessage(message);
+  } catch (err) {
+    warn('tickets', 'activity update failed', err);
+  }
+
   if (await handleBadWordMessage(app, message)) return; // filtered words: delete before anything relays/uses it
   if (await handleRepeatedMessages(app, message)) return; // repeated spam: delete same message sent 5 times in a row
 

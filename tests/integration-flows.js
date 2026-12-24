@@ -2212,4 +2212,83 @@ test('tickets: closed ticket deletion survives a restart; activity postpones aut
   w.cleanup();
 });
 
+test('tickets: legacy records migrate once with a pre-migration backup', async () => {
+  const w = await newWorld();
+  const legacy = {
+    channelId: '123456789012345678',
+    channelName: 'support-old',
+    guildId: w.guild.id,
+    userId: w.user.id,
+    type: 'support',
+    number: 9,
+    status: 'open',
+    claimedBy: null,
+    escalated: false,
+    added: [w.user2.id, w.user2.id],
+    createdAt: Date.now() - 60000,
+  };
+  w.store.setPath('tickets.123456789012345678', legacy);
+  w.store.flush();
+  const bdir = path.join(w.dir, 'backups');
+  const before = fs.readdirSync(bdir).length;
+  const res = w.app.tickets.migrateRecords();
+  eq(res.changed, 1);
+  assert(res.backup && res.backup.includes('.pre-ticket-migration-'), 'pre-migration backup created');
+  const rec = w.store.getPath('tickets.123456789012345678');
+  eq(rec.schemaVersion, 2);
+  eq(rec.channelId, '123456789012345678');
+  eq(rec.added, [w.user2.id]);
+  eq(rec.lastActivityAt, rec.createdAt);
+  eq(rec.lastStaffActivityAt, null);
+  const saved = JSON.parse(fs.readFileSync(res.backup, 'utf8'));
+  eq(saved.tickets['123456789012345678'].schemaVersion, undefined, 'backup holds the pre-migration record');
+  eq(fs.readdirSync(bdir).length, before + 1);
+  const again = w.app.tickets.migrateRecords();
+  eq(again.changed, 0);
+  eq(again.backup, null);
+  eq(fs.readdirSync(bdir).length, before + 1, 'no extra backup when nothing changes');
+  w.cleanup();
+});
+
+test('tickets: messageCreate refreshes activity and reopen keeps the original createdAt', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.deleteOnClose = false;
+  await ticketOpen(w, w.user, 'support');
+  const ch = w.created[0];
+  const rec = w.app.tickets.get(ch.id);
+  const stale = Date.now() - 24 * 3600 * 1000;
+  rec.lastActivityAt = stale;
+  rec.updatedAt = stale;
+  w.app.tickets.records.set(ch.id, rec);
+  const m = w.say(w.user, ch, 'still here');
+  await messageCreate.execute(w.app, m);
+  const afterUser = w.app.tickets.get(ch.id);
+  assert(afterUser.lastActivityAt > stale, 'messageCreate updates the ticket activity clock');
+  eq(afterUser.lastUserActivityAt, afterUser.lastActivityAt);
+  eq(afterUser.lastStaffActivityAt, null);
+  const adminMsg = w.say(w.admin, ch, 'on it');
+  await messageCreate.execute(w.app, adminMsg);
+  const afterStaff = w.app.tickets.get(ch.id);
+  assert(afterStaff.lastStaffActivityAt >= afterStaff.lastActivityAt, 'staff message stamps staff activity');
+  eq(afterStaff.lastUserActivityAt, afterUser.lastUserActivityAt, 'staff message does not count as user activity');
+
+  await btn(w, 'ticket:close', w.admin, ch);
+  await btn(w, 'ticket:closeconfirm', w.admin, ch);
+  eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
+  const createdAt = w.store.getPath(`tickets.${ch.id}.createdAt`);
+  const closedAt = w.store.getPath(`tickets.${ch.id}.closedAt`);
+  assert(closedAt >= createdAt);
+  await w.sleep(20);
+  const m2 = await cmd(w, w.admin, '.reopen', { channel: ch });
+  assert(m2.reactionsAdded.length === 1, 'reopen command succeeded');
+  const reopened = w.store.getPath(`tickets.${ch.id}`);
+  eq(reopened.status, 'open');
+  eq(reopened.createdAt, createdAt, 'reopen keeps the original creation time');
+  assert(reopened.reopenedAt >= closedAt, 'reopen timestamp recorded');
+  eq([reopened.closedBy, reopened.closedAt, reopened.deleteAt, reopened.autoDeleted], [null, null, null, false]);
+  assert(reopened.lastActivityAt >= reopened.reopenedAt, 'reopen restarts the inactivity clock');
+  assert(ch.overwriteEdits.at(-1).perms.SendMessages === true, 'reopened channel is writable again');
+  w.cleanup();
+});
+
 run('integration tests');

@@ -1166,4 +1166,93 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('ticket model: schema v2 migration is idempotent and state machine is strict', () => {
+  const model = require('../src/tickets/model');
+  const types = require('../src/tickets/types');
+  const now = 1700000000000;
+  const legacy = {
+    legacy: {
+      channelId: '111',
+      channelName: 'support-old',
+      guildId: 'g1',
+      userId: 'u1',
+      type: 'support',
+      number: 7,
+      status: 'open',
+      claimedBy: null,
+      escalated: false,
+      added: ['u2', 'u2', '', 5],
+      createdAt: now - 5000,
+      details: null,
+    },
+    closedLegacy: {
+      userId: 'u3',
+      status: 'closed',
+      closedBy: 's1',
+      closedAt: now - 1000,
+      deleteAt: now + 2000,
+      createdAt: now - 9000,
+      autoDeleted: true,
+    },
+    invalid: 'not a record',
+  };
+  const plan = model.planTicketMigration(legacy, { now, guildId: 'fallback-g' });
+  eq(plan.changed, 2);
+  eq(plan.total, 3);
+  const rec = plan.records.legacy;
+  eq(rec.schemaVersion, 2);
+  eq(rec.lastActivityAt, now - 5000);
+  eq(rec.added, ['u2']);
+  eq(rec.updatedAt, now - 5000);
+  assert(!('lastActivityAt' in legacy.legacy), 'planning does not mutate input');
+  const closed = plan.records.closedLegacy;
+  eq(closed.channelId, 'closedLegacy');
+  eq(closed.status, 'closed');
+  eq(closed.lastActivityAt, now - 1000);
+  eq(closed.guildId, 'fallback-g');
+  eq(closed.deleteAt, now + 2000);
+  eq(plan.records.invalid, 'not a record', 'invalid values are kept untouched');
+  const again = model.planTicketMigration(plan.records, { now: now + 10 });
+  eq(again.changed, 0, 'second migration is a no-op');
+
+  assert(model.canTransition('open', 'closed'));
+  assert(model.canTransition('closed', 'open'));
+  assert(!model.canTransition('closed', 'closed'));
+  assert(!model.canTransition('deleted', 'open'));
+  const r = model.createTicketRecord({ channelId: 'c', channelName: 'support-x', guildId: 'g', userId: 'u', type: 'support', number: 1, now });
+  eq(r.schemaVersion, 2);
+  eq(r.status, 'open');
+  eq(r.lastActivityAt, now);
+  model.transition(r, 'closed', { at: now + 5 });
+  eq([r.status, r.updatedAt], ['closed', now + 5]);
+  let threw = false;
+  try {
+    model.transition(r, 'deleted');
+    model.transition(r, 'open');
+  } catch (err) {
+    threw = err.code === 'ERR_TICKET_TRANSITION';
+  }
+  assert(threw, 'transition out of deleted is rejected');
+
+  const app = {
+    settings: { role: (k) => (k === 'support' ? 'role-support' : null) },
+    config: {
+      buyBotId: 'role-buy',
+      ticketOptions: {
+        support: { label: 'Support' },
+        buyBot: { label: 'Buy Bot' },
+        partner: { label: 'Partner', roleId: 'role-partner', mentionRoleId: 'role-mention' },
+      },
+    },
+  };
+  eq(types.hasType('support'), true);
+  eq(types.hasType('nope'), false);
+  eq(types.typeLabel(app, 'buy_bot'), 'Buy Bot');
+  eq(types.channelPrefix('buy_bot'), 'buy-bot');
+  eq(types.staffRoleFor(app, 'partner'), 'role-partner');
+  eq(types.displayRoleFor(app, 'support'), '1565446860359868508', 'support keeps its escalation fallback');
+  eq(types.partnerMentionRoleId(app), 'role-mention');
+  eq(types.panelTypeKeys(), ['support', 'partner']);
+});
+
 run('unit tests');
