@@ -1248,27 +1248,29 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   eq(w.store.getPath('gamesPanel.channelId'), w.chat.id);
   eq(panel.payload.components.length, 1, 'one container holds the whole games panel');
   const gameJson = panel.payload.components[0].toJSON();
-  eq(gameJson.components.length, 4, 'header text + roles line + separator + pill row');
+  eq(gameJson.components.length, 5, 'header text + roles line + separator + pill rows');
   eq(gameJson.components[2].type, 14, 'a separator sits between the roles line and the pills');
-  eq(gameJson.components[3].components.length, new Set(w.app.gamesPanel.entries.map((e) => e.roleId)).size, 'one count pill per role, in a single row (a role listed twice is not duplicated)');
-  eq(new Set(gameJson.components[3].components.map((b) => b.custom_id)).size, gameJson.components[3].components.length, 'no duplicated button custom ids');
+  const uniqueRoleIds = new Set(w.app.gamesPanel.entries.map((e) => e.roleId));
+  const pillButtons = gameJson.components.slice(3).flatMap((c) => (c.components || []));
+  eq(pillButtons.length, uniqueRoleIds.size, 'one count pill per unique role, across the pill rows');
+  eq(new Set(pillButtons.map((b) => b.custom_id)).size, pillButtons.length, 'no duplicated button custom ids');
   eq(gameJson.components[1].content.includes('\n'), false, 'roles are listed on one line');
   assert(gameJson.components[1].content.includes('Game 1'), 'the first game role is listed by name (never a mention)');
   // Owner request: no role pings from the games panel either.
   eq(panel.payload.allowedMentions, { parse: [] }, 'the games panel must not ping its roles');
-  eq(w.app.gamesPanel.entries.length, 5, 'seeded from config once');
+  eq(w.app.gamesPanel.entries.length, 10, 'seeded from config once');
 
   // list / add / remove / emoji edits (all admin-only).
   await cmd(w, w.admin, '.games list');
   assert(lastText(w).includes('1563602392958898236'), `list: ${lastText(w)}`);
   await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
-  eq(w.app.gamesPanel.entries.length, 6, 'the seeded five plus the added one');
+  eq(w.app.gamesPanel.entries.length, 11, 'the seeded ten plus the added one');
   assert(lastText(w).includes('Added'), `add: ${lastText(w)}`);
   eq(panel.message.edits.length, 1, 'the live panel re-rendered after the edit');
   await cmd(w, w.admin, `.games add <@&700000000000000004> ${w.config.emojis.check}`);
   assert(/already/.test(lastText(w)), 'duplicate add refused');
   await cmd(w, w.admin, '.games remove <@&700000000000000004>');
-  eq(w.app.gamesPanel.entries.length, 5, 'back to the seeded five');
+  eq(w.app.gamesPanel.entries.length, 10, 'back to the seeded ten');
   assert(lastText(w).includes('Removed'), `remove: ${lastText(w)}`);
   await cmd(w, w.admin, `.games emoji <@&1563602392958898236> ${w.config.emojis.marker}`);
   eq(w.app.gamesPanel.entries[0].emojiId, w.config.emojis.marker);
