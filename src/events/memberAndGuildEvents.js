@@ -2,7 +2,7 @@
 
 const { Events } = require('discord.js');
 const { sendWelcome, applyAutorole } = require('../welcome/welcome');
-const { recordJoin } = require('../systems/invites');
+const { recordJoinDetails } = require('../systems/invites');
 const { handleThreadCreate } = require('../systems/forum');
 const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
@@ -21,7 +21,9 @@ async function onMemberAdd(app, member) {
   }
   let inviterId = null;
   try {
-    inviterId = await recordJoin(app, member);
+    const joined = await recordJoinDetails(app, member);
+    inviterId = joined.inviterId || null;
+    if (inviterId) await logHandlers.inviteUsed(app, member, inviterId, joined.inviteCode);
   } catch (err) {
     warn('invites', 'invite credit failed', err);
   }
@@ -131,6 +133,8 @@ const entries = [
   [Events.GuildBanAdd, logHandlers.guildBanAdd],
   [Events.GuildBanAdd, onBanAddProtection],
   [Events.GuildBanRemove, logHandlers.guildBanRemove],
+  [Events.InviteCreate, logHandlers.inviteCreate],
+  [Events.InviteDelete, logHandlers.inviteDelete],
 ];
 
 module.exports = { entries, onMemberAdd, onMemberRemove, onVoiceState, onThreadCreate, onChannelDelete };

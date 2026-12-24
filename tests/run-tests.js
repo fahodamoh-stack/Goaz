@@ -850,7 +850,7 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
 
 test('logging: every event routes to exactly one of the configured channels', async () => {
   const w = createWorld();
-  eq(Object.keys(ROUTES).length, 18);
+  eq(Object.keys(ROUTES).length, 21);
   for (const key of Object.values(ROUTES)) assert(ROUTE_KEYS.includes(key), key);
   eq(ROUTES.messageDelete, 'deletedMessages');
   eq(ROUTES.messageUpdate, 'editedMessages');
@@ -859,7 +859,10 @@ test('logging: every event routes to exactly one of the configured channels', as
   eq(ROUTES.guildStickersUpdate, 'serverLogs');
   eq(ROUTES.guildBanAdd, 'moderationLogs');
   eq(ROUTES.roleUpdate, 'roleLogs');
-  eq(ROUTES.guildMemberAdd, 'memberLogs');
+  eq(ROUTES.guildMemberAdd, 'joinLogs');
+  eq(ROUTES.inviteCreate, 'inviteLogs');
+  eq(ROUTES.inviteDelete, 'inviteLogs');
+  eq(ROUTES.inviteUsed, 'inviteLogs');
   eq(ROUTES.voiceStateUpdate, 'voiceLogs');
   const { handlers } = require('../src/logs/events');
   const msg = w.say(w.user, w.chat, 'deleted text');
@@ -871,8 +874,14 @@ test('logging: every event routes to exactly one of the configured channels', as
   eq(w.lastSent(w.config.channels.roleLogs).payload.embeds[0].data.title, 'Role Created');
   await handlers.guildBanAdd(w.app, { user: w.user.user, reason: 'r' });
   eq(w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.title, 'Member Banned');
+  w.app.store.setPath('settings.logChannels.joinLogs', w.chat.id);
   await handlers.guildMemberAdd(w.app, w.user);
-  eq(w.lastSent(w.config.channels.memberLogs).payload.embeds[0].data.title, 'Member Joined');
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Member Joined');
+  w.app.store.setPath('settings.logChannels.inviteLogs', w.chat.id);
+  await handlers.inviteCreate(w.app, { guild: w.guild, code: 'abc123', inviter: w.user.user, channel: w.chat, maxUses: 5 });
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Created');
+  await handlers.inviteUsed(w.app, w.user, w.user2.id, 'abc123');
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Used');
   w.app.store.setPath('settings.logChannels.channelLogs', w.chat.id);
   await handlers.channelCreate(w.app, w.chat);
   eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Channel Created', 'DB override wins');

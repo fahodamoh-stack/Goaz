@@ -5,6 +5,7 @@ const { sendLog, logEmbed } = require('./logger');
 const { logEmoji } = require('./logEmojis');
 const { logRoleChange } = require('../moderation/moderation');
 const { recordJoin, recordLeave } = require('../systems/stats');
+const { rememberInvite, forgetInvite } = require('../systems/invites');
 const { warn } = require('../utils/errors');
 const { scheduleSnapshot } = require('../systems/backup');
 
@@ -14,9 +15,12 @@ const ROUTES = {
   messageDelete: 'deletedMessages',
   messageUpdate: 'editedMessages',
   messageBulkDelete: 'bulkDeleteLogs',
-  guildMemberAdd: 'memberLogs',
+  guildMemberAdd: 'joinLogs',
   guildMemberRemove: 'leaveLog',
   guildMemberUpdate: 'moderationLogs',
+  inviteCreate: 'inviteLogs',
+  inviteDelete: 'inviteLogs',
+  inviteUsed: 'inviteLogs',
   roleCreate: 'roleLogs',
   roleDelete: 'roleLogs',
   roleUpdate: 'roleLogs',
@@ -52,6 +56,18 @@ async function auditExecutor(guild, type, targetId) {
   try {
     const logs = await guild.fetchAuditLogs({ type, limit: 5 });
     const entry = logs?.entries?.find?.((e) => String(e.target?.id) === String(targetId));
+    return entry?.executor || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function auditInviteDeleteExecutor(guild, code) {
+  if (!guild || typeof guild.fetchAuditLogs !== 'function') return null;
+  try {
+    const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.InviteDelete, limit: 5 });
+    const entries = [...(logs?.entries?.values?.() || logs?.entries || [])];
+    const entry = entries.find((e) => String(e.target?.code || e.target?.id || '') === String(code)) || entries[0];
     return entry?.executor || null;
   } catch (_) {
     return null;
@@ -151,6 +167,56 @@ const handlers = {
           { name: 'Time', value: `<t:${unix()}:F>` },
         ], 0xfee75c, newMessage.guild),
       ],
+    });
+  },
+
+  async inviteCreate(app, invite) {
+    const guild = invite?.guild;
+    if (!guild) return null;
+    rememberInvite(invite);
+    const creator = invite.inviter || null;
+    const channelId = invite.channel?.id || invite.channelId || null;
+    const expires = Number(invite.expiresAt) || (invite.maxAge ? Date.now() + invite.maxAge * 1000 : 0);
+    return sendLog(app, ROUTES.inviteCreate, {
+      embeds: [logEmbed(await title(app, guild, 'invite', 'Invite Created'), [
+        { name: 'Creator', value: creator ? `<@${creator.id}> (${creator.id})` : 'Unknown' },
+        { name: 'Code', value: `discord.gg/${invite.code}` },
+        { name: 'Channel', value: channelId ? `<#${channelId}>` : 'Unknown' },
+        { name: 'Max Uses', value: invite.maxUses ? String(invite.maxUses) : 'Unlimited' },
+        { name: 'Expires', value: expires ? `<t:${Math.floor(expires / 1000)}:f>` : 'Never' },
+        { name: 'Time', value: `<t:${unix()}:F>` },
+      ], 0x57f287, guild)],
+    });
+  },
+
+  async inviteDelete(app, invite) {
+    const guild = invite?.guild;
+    if (!guild) return null;
+    forgetInvite(invite);
+    const executor = await auditInviteDeleteExecutor(guild, invite.code);
+    const channelId = invite.channel?.id || invite.channelId || null;
+    const inviter = invite.inviter || null;
+    return sendLog(app, ROUTES.inviteDelete, {
+      embeds: [logEmbed(await title(app, guild, 'invite', 'Invite Deleted'), [
+        { name: 'Code', value: `discord.gg/${invite.code}` },
+        { name: 'Channel', value: channelId ? `<#${channelId}>` : 'Unknown' },
+        { name: 'Creator', value: inviter ? `<@${inviter.id}> (${inviter.id})` : 'Unknown' },
+        { name: 'Deleted By', value: executor ? `<@${executor.id}> (${executor.id})` : 'Unknown (audit log unavailable)' },
+        { name: 'Time', value: `<t:${unix()}:F>` },
+      ], 0xed4245, guild)],
+    });
+  },
+
+  async inviteUsed(app, member, inviterId, code) {
+    const guild = member?.guild;
+    if (!guild) return null;
+    return sendLog(app, ROUTES.inviteUsed, {
+      embeds: [logEmbed(await title(app, guild, 'invite', 'Invite Used'), [
+        { name: 'Member', value: `${member.user || `<@${member.id}>`} (${member.id})` },
+        { name: 'Inviter', value: inviterId ? `<@${inviterId}> (${inviterId})` : 'Unknown' },
+        { name: 'Code', value: code ? `discord.gg/${code}` : 'Unknown' },
+        { name: 'Time', value: `<t:${unix()}:F>` },
+      ], 0x2ecc71, guild)],
     });
   },
 

@@ -14,9 +14,13 @@ const { warn } = require('../utils/errors');
 
 const LOG_CHANNELS = [
   { key: 'memberLogs', name: 'member-log' },
+  { key: 'joinLogs', name: 'join-log' },
+  { key: 'leaveLog', name: 'leave-log' },
+  { key: 'inviteLogs', name: 'invite-log' },
   { key: 'moderationLogs', name: 'moderation-log' },
   { key: 'deletedMessages', name: 'message-delete-log' },
   { key: 'editedMessages', name: 'message-edit-log' },
+  { key: 'bulkDeleteLogs', name: 'bulk-delete-log' },
   { key: 'roleLogs', name: 'role-log' },
   { key: 'channelLogs', name: 'channel-log' },
   { key: 'serverLogs', name: 'server-log' },

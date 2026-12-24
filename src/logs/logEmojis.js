@@ -13,6 +13,7 @@ const LOG_EMOJI_IDS = {
   memberJoin: '1581576408088453261', // logJoin
   memberLeave: '1581576410890248292', // logLeave
   memberUpdate: '1581576405043388486', // logEdit
+  invite: '1581576408088453261', // logJoin
   nickname: '1581576486085853254', // tvName
   username: '1580575015898980373', // user_group
   avatar: '1581576457774309428', // pictureIcon

@@ -241,6 +241,12 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
   eq(w.deleted.length, 4); // 3 target messages + مسح's own command message
   assert(m.deleted, 'مسح deletes its own command message too');
   assert(m.reactionsAdded.length === 1, 'success reaction still lands before the delete');
+  // The clear log room gets the summary embed plus a txt transcript with the deleted messages and count.
+  const clearLog = w.sentTo(w.config.channels.bulkDeleteLogs).at(-1)?.payload;
+  assert(clearLog?.files?.[0]?.name?.startsWith('bulk-delete-'), 'txt transcript attached');
+  const transcript = String(clearLog.files[0].attachment);
+  assert(transcript.includes('Messages: 3') && transcript.includes('m2') && transcript.includes('m3') && transcript.includes('m4'), 'deleted messages and count in txt');
+  assert(JSON.stringify(clearLog.embeds[0].data.fields).includes('3'), 'count in the log embed');
   // Every successful command result carries the `### <command>` heading above
   // the outcome text (owner request).
   eq(lastText(w), '### مسح\nDeleted 3 message(s).');
@@ -419,6 +425,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
     assert(chatJson.includes(label), `welcome button: ${label}`);
   }
   w.register();
+  w.app.store.setPath('settings.logChannels.joinLogs', w.chat.id);
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
   w.client.emit('guildMemberAdd', joiner);
@@ -431,7 +438,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   await w.sleep(400);
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
-  assert(w.sentTo(w.config.channels.memberLogs).length >= 1, 'join log');
+  assert(w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'Member Joined'), 'join log');
   w.cleanup();
 });
 
@@ -1979,6 +1986,8 @@ test('expired interactions on deleted messages are ignored quietly', async () =>
 test('event logs: registered events route to their channels', async () => {
   const w = await newWorld();
   w.register();
+  w.app.store.setPath('settings.logChannels.joinLogs', w.config.channels.memberLogs);
+  w.app.store.setPath('settings.logChannels.inviteLogs', w.config.channels.memberLogs);
   const m = w.say(w.user, w.chat, 'to be deleted');
   w.client.emit('messageDelete', m);
   w.client.emit('messageUpdate', { content: 'a' }, { ...m, content: 'b', guild: w.guild });
@@ -1987,8 +1996,10 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('guildBanAdd', { user: w.user.user, reason: 'x' });
   w.client.emit('guildMemberAdd', w.user);
   w.client.emit('guildMemberRemove', w.user);
+  w.client.emit('inviteCreate', { guild: w.guild, code: 'evt1', inviter: w.user.user, channel: w.chat });
   await w.sleep(50);
   for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'memberLogs', 'leaveLog']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  assert(w.sentTo(w.config.channels.memberLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'), 'invite log');
   eq(w.sentTo(w.config.channels.editedMessages).length, 2, 'edited + deleted share a room');
   w.cleanup();
 });

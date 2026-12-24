@@ -11,6 +11,8 @@ const ROUTE_KEYS = [
   'serverLogs',
   'ticketLogs',
   'memberLogs',
+  'joinLogs',
+  'inviteLogs',
   'roleLogs',
   'channelLogs',
   'voiceLogs',
