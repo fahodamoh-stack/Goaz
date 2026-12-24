@@ -4,7 +4,7 @@ const { ChannelType } = require('discord.js');
 const { warn } = require('../utils/errors');
 
 // Split log rooms: one text channel per log type inside the logs category
-// (config.channels.logCategory, default 1581564564628185159). The bot creates
+// (config.channels.logCategory, default 1585560975258689637). The bot creates
 // whichever rooms are missing (at startup and via /logs) and stores each
 // room's ID in settings.logChannels.<key>, which is exactly where sendLog
 // looks first — so after setup every log lands in its own room.
