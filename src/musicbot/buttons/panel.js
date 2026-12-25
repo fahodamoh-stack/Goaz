@@ -20,7 +20,7 @@ module.exports = {
     }
 
     // Voice-required actions need the user in the same voice channel.
-    const voiceActions = new Set(['previous','pause','skip','stop','voldown','volup','looptrack','loopqueue','shuffle','remove','clear','leave']);
+    const voiceActions = new Set(['previous','pause','skip','stop','voldown','volup','looptrack','loopqueue','shuffle','remove','clear','leave','fry','replay']);
     if (voiceActions.has(action)) {
       // If no active voice connection yet, only require user to be in a voice channel.
       if (player.connection) requireSameVoiceChannel(interaction, player);
@@ -88,6 +88,15 @@ module.exports = {
       case 'volup': {
         const applied = await player.setVolume(player.volume + 10);
         await respond(interaction, { embeds: [successEmbed(`Volume **${applied}%**.`)] }, { ephemeral: true });
+        return;
+      }
+      case 'fry': {
+        const on = await player.toggleFry();
+        await respond(
+          interaction,
+          { embeds: [successEmbed(on ? 'Fry: **ON** 🔥 (max volume + amplified echo)' : 'Fry: **OFF**.')] },
+          { ephemeral: true },
+        );
         return;
       }
       case 'looptrack': {

@@ -267,7 +267,7 @@ class YouTubeSource extends AudioSource {
    * yt-dlp writes the audio to stdout, ffmpeg converts it to raw PCM for the
    * voice encoder. Both processes are killed by stop().
    */
-  async createStream(track, { timeoutMs = this.config.streamTimeoutMs } = {}) {
+  async createStream(track, { timeoutMs = this.config.streamTimeoutMs, ffmpegArgs: customFfmpegArgs } = {}) {
     const ytdlpArgs = [
       ...this.baseArgs(),
       '--no-playlist',
@@ -278,7 +278,7 @@ class YouTubeSource extends AudioSource {
       track.url,
     ];
 
-    const ffmpegArgs = FFMPEG_ARGS;
+    const ffmpegArgs = Array.isArray(customFfmpegArgs) && customFfmpegArgs.length ? customFfmpegArgs : FFMPEG_ARGS;
 
     const downloader = startProcess(this.binary, ytdlpArgs, { logger: this.logger, label: 'yt-dlp stream', env: this.childEnv });
     const encoder = startProcess(this.ffmpeg, ffmpegArgs, { logger: this.logger, label: 'ffmpeg' });

@@ -68,11 +68,11 @@ class AudioEngine {
   }
 
   /** Build the AudioResource for a track, with inline volume for live changes. */
-  async createResource(track) {
+  async createResource(track, { ffmpegArgs } = {}) {
     const source = this.registry.get(track.source) || this.registry.get('youtube');
     if (!source) throw new UserError('This track has no playable source.', { code: 'NO_SOURCE' });
 
-    const handle = await source.createStream(track);
+    const handle = await source.createStream(track, { ffmpegArgs });
     const resource = createAudioResource(handle.stream, {
       inputType: StreamType.Raw,
       inlineVolume: true,

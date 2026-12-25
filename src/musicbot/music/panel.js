@@ -115,7 +115,7 @@ function buildPanel(gp, config) {
     );
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**Artist:** ${truncate(track.artist || 'Unknown', 40)}\n**Status:** ${STATUS_LABELS[snapshot.status] || '⏹ Idle'}\n**Queue:** ${snapshot.queueSize} track${snapshot.queueSize === 1 ? '' : 's'} • **Volume:** ${snapshot.volume}% • **Loop:** ${loopLabel(snapshot.loopMode)}`,
+        `**Artist:** ${truncate(track.artist || 'Unknown', 40)}\n**Status:** ${STATUS_LABELS[snapshot.status] || 'Idle'}\n**Queue:** ${snapshot.queueSize} track${snapshot.queueSize === 1 ? '' : 's'} • **Volume:** ${snapshot.volume}% • **Loop:** ${loopLabel(snapshot.loopMode)}${fryOn ? ' • **Fry:** ON' : ''}`,
       ),
     );
   } else {
@@ -170,9 +170,11 @@ function buildPanel(gp, config) {
   container.addActionRowComponents(rowTwo);
   container.addActionRowComponents(rowThree);
 
+  const fryOn = Boolean(gp && gp.fry);
   const rowFour = new ActionRowBuilder().addComponents(
     button('panel:like', 'Like', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('heartFilled') }),
     button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('musicLoop') }),
+    button('panel:fry', 'Fry', fryOn ? ButtonStyle.Danger : ButtonStyle.Secondary, { disabled: busy }),
   );
   container.addActionRowComponents(rowFour);
 

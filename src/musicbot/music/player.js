@@ -5,6 +5,27 @@ const { Queue } = require('./queue');
 const { UserError, describeError } = require('../utils/errors');
 const em = require('../emojis');
 
+// "Fry" mode: intentionally extreme amplification + echo.
+// Note: volume is clipped by audio pipeline; multiplier is capped to a huge but parseable value.
+const FRY_FFMPEG_ARGS = [
+  '-hide_banner',
+  '-loglevel',
+  'error',
+  '-i',
+  'pipe:0',
+  '-analyzeduration',
+  '0',
+  '-af',
+  'volume=999999999,aecho=0.9:0.95:1000|450|180:0.7|0.5|0.35',
+  '-f',
+  's16le',
+  '-ar',
+  '48000',
+  '-ac',
+  '2',
+  'pipe:1',
+];
+
 /**
  * One guild's playback session: queue, audio player, voice connection and
  * panel. Every mutation runs through the guild lock so two commands can never
@@ -36,6 +57,8 @@ class GuildPlayer {
       loopMode: settings.loopMode ?? config.defaultLoopMode,
     });
     this.volume = settings.volume ?? config.defaultVolume;
+    this.fry = false;
+    this.volumeBeforeFry = null;
     this.connection = null;
     this.resourceHandle = null;
     this.textChannelId = settings.panelChannelId || null;
@@ -257,11 +280,11 @@ class GuildPlayer {
     this.refreshPanel();
 
     try {
-      const handle = await this.engine.createResource(track);
+      const handle = await this.engine.createResource(track, this.fry ? { ffmpegArgs: FRY_FFMPEG_ARGS } : undefined);
       this.cleanupResource();
       this.resourceHandle = handle;
       if (handle.resource.volume && typeof handle.resource.volume.setVolume === 'function') {
-        handle.resource.volume.setVolume(this.volume / 100);
+        handle.resource.volume.setVolume((this.fry ? 1 : this.volume / 100));
       }
       this.queue.setCurrent(track);
       this.audioPlayer.play(handle.resource);
@@ -420,6 +443,32 @@ class GuildPlayer {
       if (this.settings) this.settings.setVolume(this.guildId, clamped);
       this.refreshPanel();
       return clamped;
+    });
+  }
+
+  async toggleFry() {
+    return this.lock.run(this.guildId, async () => {
+      this.fry = !this.fry;
+      if (this.fry) {
+        this.volumeBeforeFry = this.volume;
+        this.volume = this.config.maxVolume;
+        if (this.settings) this.settings.setVolume(this.guildId, this.volume);
+      } else {
+        if (Number.isFinite(this.volumeBeforeFry)) this.volume = this.volumeBeforeFry;
+        this.volumeBeforeFry = null;
+        if (this.settings) this.settings.setVolume(this.guildId, this.volume);
+      }
+
+      const track = this.current;
+      if (track && (this.status === 'playing' || this.status === 'paused')) {
+        this.loading = 'play';
+        this.refreshPanel({ immediate: true });
+        this.cleanupResource();
+        await this.startTrack({ ...track }, { loadingMode: 'play' });
+      } else {
+        this.refreshPanel();
+      }
+      return this.fry;
     });
   }
 
