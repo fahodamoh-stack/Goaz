@@ -116,15 +116,23 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   // - chat/firstWelcome room (1560996836808855593): simple mention message with role-based text/emoji.
   // - gifWelcome room (1567429021707538562): the full V2 card.
   const chatRoomId = String(app.config.channels.firstWelcome || '1560996836808855593');
-  const roomIds = [
+  const chatRoomCandidates = [
     app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
-    app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome,
-    app.config.channels.gifWelcome, // explicit fallback: always attempt configured gifWelcome room
   ].filter(Boolean);
+  const primaryGifId = app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome;
+  const fallbackGifId = app.config.channels.gifWelcome;
   const rooms = [];
-  for (const id of [...new Set(roomIds.map(String))]) {
+  for (const id of [...new Set(chatRoomCandidates.map(String))]) {
     const ch = await fetchChannel(app, id);
     if (ch && !rooms.some((r) => r.id === ch.id)) rooms.push(ch);
+  }
+  // gifWelcome room from settings is primary; config gifWelcome is fallback only.
+  const primaryGifRoom = primaryGifId ? await fetchChannel(app, primaryGifId) : null;
+  if (primaryGifRoom && !rooms.some((r) => r.id === primaryGifRoom.id)) rooms.push(primaryGifRoom);
+  let gifFallbackRoom = null;
+  if (!primaryGifRoom && fallbackGifId && String(fallbackGifId) !== String(primaryGifId || '')) {
+    gifFallbackRoom = await fetchChannel(app, fallbackGifId);
+    if (gifFallbackRoom && !rooms.some((r) => r.id === gifFallbackRoom.id)) rooms.push(gifFallbackRoom);
   }
   if (!rooms.length) return { skipped: true, card: false };
 
@@ -213,6 +221,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     allowedMentions: allowed,
   };
   let delivered = 0;
+  let gifDelivered = false;
   for (const room of rooms) {
     try {
       if (String(room.id) === chatRoomId) {
@@ -223,10 +232,26 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
         await room.send({ flags: MessageFlags.IsComponentsV2, components: [chatPanel], allowedMentions: allowed });
       } else {
         await room.send(cardPayload);
+        gifDelivered = true;
       }
       delivered += 1;
     } catch (err) {
       warn('welcome', `welcome message failed in ${room.id}`, err);
+      // Fallback only: if the configured primary gif room failed, try config gifWelcome.
+      const isPrimaryGif = primaryGifId && String(room.id) === String(primaryGifId);
+      const canFallback = isPrimaryGif && fallbackGifId && String(fallbackGifId) !== String(primaryGifId) && !gifDelivered;
+      if (canFallback) {
+        const fallback = gifFallbackRoom || await fetchChannel(app, fallbackGifId);
+        if (fallback && String(fallback.id) !== String(room.id)) {
+          try {
+            await fallback.send(cardPayload);
+            delivered += 1;
+            gifDelivered = true;
+          } catch (fallbackErr) {
+            warn('welcome', `welcome fallback gif room failed in ${fallback.id}`, fallbackErr);
+          }
+        }
+      }
     }
   }
   if (!delivered) return { skipped: true, card: false, gifBuffer };
