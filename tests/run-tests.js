@@ -1220,6 +1220,36 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('start.js updater rejects bad archive versions and never touches .env/data', () => {
+  const { applyUpdate } = require('../start');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.env'), 'SECRET=keep');
+  fs.writeFileSync(path.join(root, 'badwords.json'), '{"seeded":true,"words":["keep"]}');
+  fs.writeFileSync(path.join(root, 'data', 'milan-db.json'), '{"ok":true}');
+  fs.writeFileSync(path.join(root, 'index.js'), 'module.exports = "live";');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"live"}');
+  const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
+  const quiet = { root, log: () => {} };
+
+  const bads = [
+    mk([['index.js', 'module.exports = "broken"'], ['package.json', '{bad json']]),
+    mk([['index.js', 'function('], ['package.json', '{"name":"x"}']]),
+    mk([['index.js', 'module.exports = 1;'], ['package.json', '{"name":"x"}'], ['config.json', '{bad']]),
+  ];
+  for (const entries of bads) {
+    let threw = false;
+    try { applyUpdate(entries, quiet); } catch (_) { threw = true; }
+    assert(threw, 'bad archive must be rejected');
+  }
+
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "live";', 'live code untouched');
+  eq(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'SECRET=keep', '.env untouched');
+  eq(fs.readFileSync(path.join(root, 'badwords.json'), 'utf8'), '{"seeded":true,"words":["keep"]}', 'badwords untouched');
+  eq(fs.readFileSync(path.join(root, 'data', 'milan-db.json'), 'utf8'), '{"ok":true}', 'data untouched');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('ticket model: schema v3 migration is idempotent and state machine is strict', () => {
   const model = require('../src/tickets/model');
   const types = require('../src/tickets/types');
