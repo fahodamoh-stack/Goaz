@@ -114,6 +114,24 @@ async function main() {
   if (!voiceOnly) app.assets.registerFonts();
   registerEvents(client, app);
 
+  // Maintenance: clean stale temp/staging/log/backup files and report sizes.
+  try {
+    const maintenance = require('./src/utils/maintenance');
+    const runCleanup = () => {
+      try {
+        const res = maintenance.runMaintenance({ rootDir: ROOT, dataDir: path.dirname(store.file), logsDir: path.join(ROOT, 'logs') });
+        const cleaned = Object.values(res).reduce((a, b) => a + b, 0);
+        if (cleaned > 0) console.log(`[maintenance] cleanup: ${JSON.stringify(res)}`);
+      } catch (err) {
+        console.error(`[maintenance] cleanup failed: ${err && err.message ? err.message : err}`);
+      }
+    };
+    runCleanup();
+    app.timers.push(setInterval(runCleanup, 6 * 60 * 60 * 1000));
+  } catch (err) {
+    console.error(`[maintenance] unavailable: ${err && err.message ? err.message : err}`);
+  }
+
   let closing = false;
   const stop = async (signal) => {
     if (closing) return;
