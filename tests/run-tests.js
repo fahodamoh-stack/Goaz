@@ -1134,6 +1134,7 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   const newJs = 'module.exports = "new";';
   const brokenJs = 'module.exports = "broken-update";';
   fs.writeFileSync(path.join(root, '.env'), 'SECRET=keep');
+  fs.writeFileSync(path.join(root, 'badwords.json'), JSON.stringify({ seeded: true, words: ['keep-me'] }, null, 2));
   fs.writeFileSync(path.join(root, 'index.js'), oldJs);
   fs.writeFileSync(path.join(root, 'package.json'), '{"name":"old"}');
   const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
@@ -1150,15 +1151,17 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
       ['package.json', '{"name":"x"}'],
       ['config.json', '{"guildId":"1"}'],
       ['.env', 'HACKED'],
+      ['badwords.json', '{"seeded":true,"words":["overwrite-attempt"]}'],
       ['data/milan-db.json', '{}'],
       ['src/a.js', 'module.exports = 1;'],
       ['src/extra.js', 'module.exports = 2;'],
     ]),
     quiet,
   );
-  eq(res.written, 5, 'changed files written; preserved .env/data skipped');
+  eq(res.written, 5, 'changed files written; preserved .env/data/badwords skipped');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs);
   eq(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'SECRET=keep', '.env never overwritten');
+  eq(JSON.parse(fs.readFileSync(path.join(root, 'badwords.json'), 'utf8')).words, ['keep-me'], 'badwords.json never overwritten');
   assert(!fs.existsSync(path.join(root, 'data', 'milan-db.json')), 'data files in archive are skipped');
   assert(JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-manifest.json'), 'utf8'))).includes('src/extra.js'), 'manifest tracks archive files');
 
@@ -1552,6 +1555,25 @@ test('badwords: stored in its own badwords.json file, not in the database, with 
   eq(bw.listBadWords(reloaded), ['legacy two', 'persisted']);
   eq(w2.store.getPath('badwords'), undefined, 'reload does not write the list back to the database');
   w2.cleanup();
+});
+
+test('badwords: third warning note is truthful and does not claim a wipe/role removal', async () => {
+  const bw = require('../src/systems/badwords');
+  const w = createWorld();
+  fs.writeFileSync(w.badwordsFile, JSON.stringify({ seeded: true, words: ['badword'] }, null, 2));
+  const member = w.makeMember('100000000000000555', { name: 'BadUser' });
+  const sendWarning = async (content) => {
+    const msg = w.say(member, w.chat, content);
+    await bw.handleBadWordMessage(w.app, msg);
+    return w.sentTo(w.chat.id).map((s) => s.payload?.embeds?.[0]?.data?.description || '').filter(Boolean).at(-1) || '';
+  };
+  await sendWarning('badword one');
+  await sendWarning('badword two');
+  const third = await sendWarning('badword three');
+  assert(third.includes('Warn #3'), `third warning tagged: ${third}`);
+  assert(!third.includes('تصفير الكوينز'), `no fake wipe claim: ${third}`);
+  assert(third.includes('بدون تصفير بيانات'), `truthful note: ${third}`);
+  w.cleanup();
 });
 
 run('unit tests');

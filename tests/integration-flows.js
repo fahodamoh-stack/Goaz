@@ -1356,7 +1356,7 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   w.cleanup();
 });
 
-test('games panel: config changes re-seed entries; legacy seeds migrate once with a backup; runtime edits survive restarts', async () => {
+test('games panel: fresh seed only; config changes and legacy stores never overwrite runtime/user edits', async () => {
   const w = await newWorld();
   const bdir = path.join(w.dir, 'backups');
   const backups = () => (fs.existsSync(bdir) ? fs.readdirSync(bdir).filter((f) => f.includes('pre-games-seed-sync')) : []);
@@ -1365,7 +1365,7 @@ test('games panel: config changes re-seed entries; legacy seeds migrate once wit
   eq(w.app.gamesPanel.migration.changed, false, 'no migration on a fresh seed');
   eq(backups().length, 0, 'no backup on a fresh seed');
 
-  // A legacy store (old three-role seed, no fingerprint) is re-seeded once with a backup.
+  // A legacy store (old entries, no fingerprint) is preserved as user data.
   const legacyEntries = [
     { roleId: '1563602392958898236', emojiId: '1580708558012420176' },
     { roleId: '1580706760900091984', emojiId: '1580708959223025796' },
@@ -1375,26 +1375,29 @@ test('games panel: config changes re-seed entries; legacy seeds migrate once wit
   w.store.setPath('gamesPanel.seededFrom', null);
   w.store.flush();
   const migrated = new GamesPanel(w.app);
-  eq(migrated.migration.changed, true, 'legacy seed migrated');
-  assert(migrated.migration.backup && migrated.migration.backup.includes('pre-games-seed-sync'), 'pre-sync backup created');
-  eq(migrated.entries.length, 10, 'entries now match the config');
-  const backupFile = JSON.parse(fs.readFileSync(migrated.migration.backup, 'utf8'));
-  eq(backupFile.gamesPanel.entries.length, 3, 'backup holds the legacy entries');
+  eq(migrated.migration.changed, false, 'legacy entries are not overwritten');
+  eq(migrated.migration.preserved, true, 'legacy entries preserved');
+  eq(migrated.entries.length, 3, 'legacy/runtime entries kept');
+  eq(migrated.entries[0].emojiId, '1580708558012420176', 'stored entry kept');
+  assert(w.store.getPath('gamesPanel.seededFrom'), 'fingerprint recorded after preserving legacy entries');
+  eq(backups().length, 0, 'no destructive backup because nothing was overwritten');
   const again = new GamesPanel(w.app);
   eq(again.migration.changed, false, 'second run is a no-op');
-  eq(backups().length, 1, 'no extra backup when nothing changes');
+  eq(again.migration.preserved, false);
 
   // Runtime .games edits survive a restart while the config is unchanged.
   await cmd(w, w.admin, `.games emoji <@&1563602392958898236> ${w.config.emojis.marker}`);
   new GamesPanel(w.app);
   eq(w.store.getPath('gamesPanel.entries')[0].emojiId, w.config.emojis.marker, 'runtime edit kept across restart');
 
-  // Editing config.json's games list re-seeds the stored entries.
+  // Editing config.json's games list must NOT overwrite stored/runtime edits.
   w.config.games.roles = [{ roleId: '111111111111111111', emojiId: '222222222222222222' }];
   const resynced = new GamesPanel(w.app);
-  eq(resynced.migration.changed, true);
-  eq(resynced.entries.length, 1, 'new config list applied');
-  eq(resynced.entries[0].emojiId, '222222222222222222');
+  eq(resynced.migration.changed, false, 'config change does not overwrite stored entries');
+  eq(resynced.migration.preserved, true, 'stored entries preserved on config change');
+  eq(resynced.entries.length, 3, 'stored entries kept after config change');
+  eq(resynced.entries[0].emojiId, w.config.emojis.marker, 'runtime edit still present after config change');
+  assert(w.store.getPath('gamesPanel.seededFrom'), 'new config fingerprint recorded');
   w.cleanup();
 });
 

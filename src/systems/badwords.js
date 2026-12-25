@@ -352,9 +352,8 @@ async function handleBadWordMessage(app, message) {
       warnNote = esc.timedOut ? ' — (Warn #2) تم إعطاء تايم أوت دقيقة.' : ' — (Warn #2).';
     } else {
       await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason, total });
-      const esc = await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
-      const rolesRemoved = esc.wipe?.rolesRemoved || 0;
-      warnNote = ` — (Warn #${total}) تم تصفير الكوينز/اللفلات/البيانات وسحب رولات الإدارة (${rolesRemoved} رول).`;
+      await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
+      warnNote = ` — (Warn #${total}) تم تسجيل التحذير، بدون تصفير بيانات أو سحب رولات تلقائياً.`;
     }
     await mod.logModeration(app, { guild: message.guild, moderator: app.client.user, target: { id: message.author.id }, command: 'وارن (badword)', reason, channel: message.channel, extra: `Total warnings: ${total}` });
   }

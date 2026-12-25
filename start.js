@@ -30,6 +30,7 @@ const ROLLBACK_REL = path.join('data', '.update-rollback');
 function isPreservedPath(rel) {
   const norm = String(rel || '').split('\\').join('/').replace(/^\/+/, '');
   if (norm === '.env' || norm.startsWith('.env.')) return norm !== '.env.example';
+  if (norm === 'badwords.json' || norm.startsWith('badwords.json.')) return true;
   if (norm.startsWith('data/')) return true;
   if (norm.startsWith('node_modules/')) return true;
   if (norm.startsWith('.git/')) return true;

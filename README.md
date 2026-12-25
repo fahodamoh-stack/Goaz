@@ -66,7 +66,7 @@ ticket and log previews in `docs/embed-samples.html`.
 
 Put these files in `assets/`; the bot verifies their real type by magic bytes (the extension is not trusted)
 and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `Awkward.ttf`, `bar.1.png`..`bar.4.png`,
-`lv1.gif`, `shp.gif`, `tic.png`, `wlc.png`. Run `npm run diagnose` to see which are available.
+`lv1.png`, `shp.gif`, `tic.png`, `wlc.png`. Run `npm run diagnose` to see which are available.
 
 ## Notes
 

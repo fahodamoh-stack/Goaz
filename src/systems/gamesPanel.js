@@ -24,18 +24,17 @@ class GamesPanel {
     this.migration = this.syncConfigSeed();
   }
 
-  // Seed the configured role/emoji pairs on first run, and re-seed when the
-  // config.json games list changes (runtime .games edits survive restarts and
-  // config changes are the only thing that re-syncs the list). Legacy stores
-  // seeded before the fingerprint was recorded are re-seeded once after a
-  // pre-migration backup; a second run is a no-op with no extra backup.
+  // Seed the configured role/emoji pairs on first run. Existing stored entries
+  // are user data (possibly edited at runtime via .games) and are never
+  // overwritten when config.json changes; we only record the config fingerprint
+  // so future restarts don't treat the same config as "new".
   syncConfigSeed() {
     const store = this.app.store;
     const seed = configEntries(this.app);
     const seedKey = entryFingerprint(seed);
     const current = store.getPath('gamesPanel.entries');
     const recorded = store.getPath(FINGERPRINT_PATH);
-    const result = { changed: false, backup: null };
+    const result = { changed: false, backup: null, preserved: false };
     if (current == null) {
       store.setPath('gamesPanel.entries', seed);
       store.setPath(FINGERPRINT_PATH, seedKey);
@@ -46,16 +45,11 @@ class GamesPanel {
       store.setPath(FINGERPRINT_PATH, seedKey);
       return result;
     }
-    try {
-      result.backup = typeof store.backupNow === 'function' ? store.backupNow('pre-games-seed-sync') : null;
-    } catch (err) {
-      warn('games', 'pre-sync backup failed', err);
-    }
-    store.setPath('gamesPanel.entries', seed);
+    // Config changed, but the stored list may contain runtime/user edits.
+    // Preserve it and just mark the current config fingerprint as seen.
     store.setPath(FINGERPRINT_PATH, seedKey);
-    result.changed = true;
-    const backup = result.backup ? ` (backup: ${require('path').basename(result.backup)})` : '';
-    console.log(`[games] panel entries synced from config (${(current || []).length} -> ${seed.length})${backup}`);
+    result.preserved = true;
+    console.log(`[games] panel entries preserved (config changed; runtime/user edits kept, ${(current || []).length} entries)`);
     return result;
   }
 
