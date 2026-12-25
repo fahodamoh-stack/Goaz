@@ -115,13 +115,14 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   // Welcome delivery:
   // - chat/firstWelcome room (1560996836808855593): simple mention message with role-based text/emoji.
   // - gifWelcome room (1567429021707538562): the full V2 card.
-  const chatRoomId = '1560996836808855593';
+  const chatRoomId = String(app.config.channels.firstWelcome || '1560996836808855593');
   const roomIds = [
     app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
     app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome,
+    app.config.channels.gifWelcome, // explicit fallback: always attempt configured gifWelcome room
   ].filter(Boolean);
   const rooms = [];
-  for (const id of [...new Set(roomIds)]) {
+  for (const id of [...new Set(roomIds.map(String))]) {
     const ch = await fetchChannel(app, id);
     if (ch && !rooms.some((r) => r.id === ch.id)) rooms.push(ch);
   }
