@@ -25,6 +25,30 @@ Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 data
 | `npm run check` | `node --check` on every JavaScript file + `config.json` validation |
 | `npm test` | Unit tests (`tests/run-tests.js`) then integration flows (`tests/integration-flows.js`) |
 | `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test |
+| `npm run samples` | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent) |
+
+## Embed style
+
+Every embed the bot sends goes through one styling system, `src/utils/embedStyle.js`. The house style is
+a dark, minimal card: title on top, one short intro line, bold section headings with their description
+under each, a blank quoted line between sections and a footer branding line. The global
+`EmbedBuilder.prototype.toJSON` hook folds any existing embed's fields into that quoted body without
+touching titles, descriptions, colors, thumbnails, images, authors, timestamps or URLs.
+
+The identity lives in one place, `config.json` -> `embedStyle` (defaults in `DEFAULT_THEME`):
+
+- `branding` and `footer` (`{branding}` is expanded in the footer);
+- `colors` for the nine variants: `info`, `success`, `error`, `warning`, `moderation`, `log`, `ticket`,
+  `profile`, `paginated`;
+- `emojis` per variant (optional; empty means no extra emoji).
+
+For new or migrated cards use `buildEmbed(variant, spec)` / `buildEmbeds(variant, spec, theme)` where
+`spec` has `title`, `intro`, `sections` (`{ heading, text }`), optional `footer`, `thumbnail`, `image`,
+`author`, `url`, `color`, `timestamp` and `emoji`. Bodies longer than one Discord field are split across
+additional embeds (with page numbers in the footer), never cut; text that cannot fit Discord's limits
+(title 256, intro 4096, footer 2048, field value 1024, 6000 characters per embed, 10 embeds per message)
+throws `EmbedLimitError` instead of truncating silently. `npm run samples` renders the rules, error,
+ticket and log previews in `docs/embed-samples.html`.
 
 ## Layout
 

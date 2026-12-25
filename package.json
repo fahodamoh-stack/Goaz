@@ -13,6 +13,7 @@
     "test": "node tests/run-tests.js && node tests/integration-flows.js",
     "check": "node scripts/check.js",
     "diagnose": "node scripts/diagnose.js",
+    "samples": "node scripts/embed-samples.js",
     "emoji-audit": "node scripts/emoji-audit.js",
     "emoji-inventory": "node scripts/emoji-inventory.js"
   },

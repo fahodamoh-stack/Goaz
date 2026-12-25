@@ -516,5 +516,31 @@
     "color": 2829617,
     "boosterRoleId": "1580289334999908423"
   },
-  "activity": "Glory | .help"
+  "activity": "Glory | .help",
+  "embedStyle": {
+    "branding": "Glory",
+    "footer": "{branding}",
+    "colors": {
+      "info": "#2b2d31",
+      "success": "#57f287",
+      "error": "#ed4245",
+      "warning": "#fee75c",
+      "moderation": "#ed4245",
+      "log": "#2b2d31",
+      "ticket": "#2b2d31",
+      "profile": "#2b2d31",
+      "paginated": "#2b2d31"
+    },
+    "emojis": {
+      "info": "",
+      "success": "",
+      "error": "⚠️",
+      "warning": "⚠️",
+      "moderation": "",
+      "log": "",
+      "ticket": "",
+      "profile": "",
+      "paginated": ""
+    }
+  }
 }

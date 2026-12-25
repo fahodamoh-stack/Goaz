@@ -1,0 +1,112 @@
+{
+  "generatedBy": "scripts/embed-samples.js",
+  "theme": {
+    "branding": "Glory",
+    "footer": "{branding}",
+    "colors": {
+      "info": "#2b2d31",
+      "success": "#57f287",
+      "error": "#ed4245",
+      "warning": "#fee75c",
+      "moderation": "#ed4245",
+      "log": "#2b2d31",
+      "ticket": "#2b2d31",
+      "profile": "#2b2d31",
+      "paginated": "#2b2d31"
+    },
+    "emojis": {
+      "info": "",
+      "success": "",
+      "error": "⚠️",
+      "warning": "⚠️",
+      "moderation": "",
+      "log": "",
+      "ticket": "",
+      "profile": "",
+      "paginated": ""
+    }
+  },
+  "samples": {
+    "rules": {
+      "label": "Rules (info)",
+      "variant": "info",
+      "embeds": [
+        {
+          "color": 2829617,
+          "title": "Rules",
+          "description": "اقرأ القوانين كاملةً قبل البدء في الدردشة — العقوبة مكتوبة تحت كل قانون.\n*Read every rule before you chat — the penalty sits under each rule.*",
+          "fields": [
+            {
+              "name": "​",
+              "value": "> **Respect & Conduct — الاحترام المتبادل**\n> يمنع منعاً باتاً التنمر أو التحرش أو خطاب الكراهية ضد أي عضو.\n> Be respectful to everyone. Bullying, harassment, and hate speech will not be tolerated.\n> العقوبة: `تحذير`\n>\n> **Family-Friendly Content — المحتوى اللائق**\n> يمنع نشر أي محتوى غير لائق (NSFW)، ويجب أن تكون جميع النصوص والصور مناسبة للجميع.\n> No NSFW content. Keep all text, images, and profile features family-friendly.\n> العقوبة: `بان`\n>\n> **Staff Authority — احترام الإدارة**\n> يجب احترام قرارات الإدارة والمشرفين.\n> Follow staff instructions and respect moderation decisions.\n> العقوبة: `تحذير`"
+            }
+          ],
+          "footer": {
+            "text": "Glory"
+          }
+        }
+      ]
+    },
+    "error": {
+      "label": "Error (error)",
+      "variant": "error",
+      "embeds": [
+        {
+          "color": 15548997,
+          "title": "⚠️ Command failed",
+          "description": "Could not run `ban` — the bot is missing a required permission.",
+          "fields": [
+            {
+              "name": "​",
+              "value": "> **Missing permissions**\n> The bot needs **Ban Members** to do this.\n> Ask an administrator to update the bot role, then try again.\n>\n> **Need help?**\n> Use `.help ban` to see how this command works."
+            }
+          ],
+          "footer": {
+            "text": "Glory"
+          }
+        }
+      ]
+    },
+    "ticket": {
+      "label": "Ticket (ticket)",
+      "variant": "ticket",
+      "embeds": [
+        {
+          "color": 2829617,
+          "title": "Ticket #0042",
+          "description": "يرجى كتابة مشكلتك كاملة وبدون منشن وسيتم الرد عليك في أقرب وقت.",
+          "fields": [
+            {
+              "name": "​",
+              "value": "> **Requester**\n> Member (@member)\n>\n> **Type**\n> شراء بوت\n>\n> **Status**\n> Open\n>\n> **Support Team**\n> فريق الدعم\n>\n> **Claimed By**\n> Unclaimed"
+            }
+          ],
+          "footer": {
+            "text": "Use the buttons below to manage this ticket • Glory"
+          }
+        }
+      ]
+    },
+    "log": {
+      "label": "Log (log)",
+      "variant": "log",
+      "embeds": [
+        {
+          "color": 2829617,
+          "title": "Member Joined",
+          "description": "A new member joined the server.",
+          "fields": [
+            {
+              "name": "​",
+              "value": "> **Member**\n> Member (@member · 123456789012345678)\n>\n> **Account created**\n> 12 Jan 2023 (3 years ago)\n>\n> **Invited by**\n> Member\n>\n> **Member count**\n> 1,024"
+            }
+          ],
+          "footer": {
+            "text": "Glory"
+          },
+          "timestamp": "2026-12-25T08:00:00.000Z"
+        }
+      ]
+    }
+  }
+}

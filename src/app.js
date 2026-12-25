@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { installEmbedStyle } = require('./utils/embedStyle');
+const { installEmbedStyle, configureEmbedStyle } = require('./utils/embedStyle');
 const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
@@ -27,6 +27,7 @@ async function defaultFetchBuffer(url) {
 // Wires every system into one container shared by commands, events and slash handlers.
 function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib, badwordsFile }) {
   installEmbedStyle();
+  configureEmbedStyle(config);
   const app = {
     client,
     config,

@@ -1382,6 +1382,118 @@ test('embed style: every EmbedBuilder serializes its fields as one quoted house-
   eq(prequoted.fields, [{ name: '\u200b', value: '> **A**\n> 1' }], 'pre-quoted body is not quoted twice');
 });
 
+test('embed variants: sections have bold headings + description, blank line between them, and survive the global hook', () => {
+  const { buildEmbed } = require('../src/utils/embedStyle');
+  const embed = buildEmbed('error', {
+    title: 'Command failed',
+    intro: 'Could not run `ban`.',
+    sections: [
+      { heading: 'Missing permissions', text: 'The bot needs **Ban Members**.' },
+      { heading: 'Need help?', text: 'Use `.help ban`.' },
+    ],
+    footer: 'Extra note',
+    thumbnail: 'https://example.test/thumb.png',
+    image: 'https://example.test/image.png',
+    author: { name: 'Glory' },
+    url: 'https://example.test/msg',
+    timestamp: '2026-12-25T08:00:00.000Z',
+  }, {});
+  const data = embed.toJSON();
+  eq(data.title, 'Command failed', 'no emoji unless the theme sets one');
+  eq(data.description, 'Could not run `ban`.', 'short intro is the description');
+  eq(data.fields.length, 1, 'all sections live in one quoted field');
+  eq(data.fields[0].name, '\u200b');
+  eq(data.fields[0].value, [
+    '> **Missing permissions**',
+    '> The bot needs **Ban Members**.',
+    '>',
+    '> **Need help?**',
+    '> Use `.help ban`.',
+  ].join('\n'), 'bold headings, description under each, blank quoted line between sections');
+  eq(data.footer.text, 'Extra note • Glory', 'context footer + branding');
+  eq(data.thumbnail.url, 'https://example.test/thumb.png');
+  eq(data.image.url, 'https://example.test/image.png');
+  eq(data.author.name, 'Glory');
+  eq(data.url, 'https://example.test/msg');
+  assert(data.timestamp, 'timestamp kept');
+  eq(embed.toJSON(), data, 'serializing through the global hook never double-quotes a sectioned body');
+  eq(require('../src/utils/embedStyle').applyHouseStyle(embed).toJSON(), data, 'applyHouseStyle is idempotent on sectioned bodies');
+});
+
+test('embed theme: colors, footer, branding and emojis come from one configurable place', () => {
+  const {
+    buildEmbed, configureEmbedStyle, getTheme, resetTheme, EmbedLimitError, LIMITS,
+  } = require('../src/utils/embedStyle');
+  const { validateConfig } = require('../src/utils/config');
+  resetTheme();
+  configureEmbedStyle({
+    embedStyle: {
+      branding: 'GOAZ',
+      footer: '{branding} • House',
+      colors: { info: '#112233', error: '#ff0000' },
+      emojis: { error: '!', info: '' },
+    },
+  });
+  eq(getTheme().colors.info, 0x112233);
+  eq(getTheme().colors.success, 0x57f287, 'unspecified variant colors keep the defaults');
+  const err = buildEmbed('error', { title: 'Boom', intro: 'Short', sections: ['Broken'] }).toJSON();
+  eq(err.color, 0xff0000);
+  eq(err.title, '! Boom', 'variant emoji prefixes the title');
+  eq(err.footer.text, 'GOAZ • House', '{branding} token expands in the footer');
+  const info = buildEmbed('info', { title: 'Rules', sections: [{ heading: 'One', text: 'two' }], footer: 'Context' }).toJSON();
+  eq(info.color, 0x112233);
+  eq(info.title, 'Rules');
+  eq(info.footer.text, 'Context • GOAZ • House');
+
+  // Header limits never truncate silently.
+  const throws = (fn, label) => {
+    let got = null;
+    try { fn(); } catch (e) { got = e; }
+    assert(got instanceof EmbedLimitError, label);
+  };
+  throws(() => buildEmbed('info', { title: 'x'.repeat(LIMITS.title + 1) }), 'oversize title throws');
+  throws(() => buildEmbed('info', { title: 'T', intro: 'x'.repeat(LIMITS.description + 1) }), 'oversize intro throws');
+  throws(() => buildEmbed('nope', { title: 'T' }), 'unknown variant throws');
+
+  // Config validation rejects bad embedStyle entries.
+  const cfg = loadConfig(ROOT);
+  eq(validateConfig(cfg), [], 'repo config passes validation');
+  const bad = validateConfig({ ...cfg, embedStyle: { ...cfg.embedStyle, colors: { info: 'blue' }, emojis: { info: 5 } } });
+  assert(bad.some((p) => p.includes('embedStyle.colors.info')), 'bad color reported');
+  assert(bad.some((p) => p.includes('embedStyle.emojis.info')), 'bad emoji reported');
+  configureEmbedStyle(cfg);
+});
+
+test('embed limits: long bodies split into pages without losing text; overflow throws instead of truncating', () => {
+  const {
+    buildEmbed, buildEmbeds, EmbedLimitError, LIMITS, serializedEmbedSize,
+  } = require('../src/utils/embedStyle');
+  const longText = `start ${'abcdefghij'.repeat(520)} end`;
+  const pages = buildEmbeds('paginated', {
+    title: 'Long card',
+    intro: 'Split across pages.',
+    sections: [{ heading: 'Long section', text: longText }],
+  });
+  assert(pages.length > 1 && pages.length <= LIMITS.embedsPerMessage, 'long text is split across embeds');
+  let rebuilt = '';
+  for (const [i, embed] of pages.entries()) {
+    const data = embed.toJSON();
+    eq(data.fields.length, 1);
+    assert(data.fields[0].value.length <= LIMITS.fieldValue, 'every body fits one field');
+    assert(serializedEmbedSize(data) <= LIMITS.total, 'every embed stays under the 6000-character total');
+    assert(data.footer.text.includes(`Page ${i + 1}/${pages.length}`), 'page indicator shows position');
+    if (i > 0) eq(data.description, undefined, 'intro only appears once');
+    rebuilt += data.fields[0].value.split('\n').map((line) => line.slice(2)).join('');
+  }
+  eq(rebuilt, `**Long section**${longText}`, 'no character is dropped while splitting');
+  let threw = null;
+  try { buildEmbed('paginated', { title: 'Long', sections: [{ heading: 'S', text: longText }] }); } catch (e) { threw = e; }
+  assert(threw instanceof EmbedLimitError, 'single-embed builder refuses to drop extra pages');
+  threw = null;
+  try { buildEmbeds('info', { title: 'Huge', sections: [{ heading: 'S', text: 'z'.repeat(30000) }] }); } catch (e) { threw = e; }
+  assert(threw instanceof EmbedLimitError && /10 embeds/.test(threw.message), 'more than 10 pages throws instead of truncating');
+});
+
 test('badwords: stored in its own badwords.json file, not in the database, with a one-time migration backup', () => {
   const bw = require('../src/systems/badwords');
   const w = createWorld();
