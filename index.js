@@ -132,6 +132,17 @@ async function main() {
     console.error(`[maintenance] unavailable: ${err && err.message ? err.message : err}`);
   }
 
+  // Periodic RAM log (for Orihost measurements; not a guarantee of panel limits).
+  const logMemory = (label = 'periodic') => {
+    try {
+      const m = process.memoryUsage();
+      const mb = (v) => `${Math.round((v / 1024 / 1024) * 10) / 10}MB`;
+      console.log(`[memory:${label}] rss=${mb(m.rss)} heapUsed=${mb(m.heapUsed)} heapTotal=${mb(m.heapTotal)} external=${mb(m.external)} arrayBuffers=${mb(m.arrayBuffers || 0)} uptimeMin=${Math.round(process.uptime() / 60)}`);
+    } catch (_) { /* ignore */ }
+  };
+  logMemory('startup');
+  app.timers.push(setInterval(() => logMemory('periodic'), 5 * 60 * 1000));
+
   let closing = false;
   const stop = async (signal) => {
     if (closing) return;
