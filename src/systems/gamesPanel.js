@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildInlinePayload, handleToggle, sweepDuplicatePanels } = require('../reactionRoles/panelView');
+const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('../reactionRoles/panelView');
 const { warn } = require('../utils/errors');
 
 const TITLE = '🎮 Games — الالعاب';
@@ -69,7 +69,7 @@ class GamesPanel {
   }
 
   async panelPayload(guild) {
-    return buildInlinePayload(this.app, guild, { entries: this.entries, prefix: 'games', title: TITLE });
+    return buildPanelPayload(this.app, guild, { entries: this.entries, prefix: 'games', title: TITLE });
   }
 
   // Button presses: game roles are independent (no exclusivity).
@@ -79,7 +79,7 @@ class GamesPanel {
       prefix: 'games',
       title: TITLE,
       exclusive: false,
-      inline: true,
+      inline: false,
     });
   }
 

@@ -1277,16 +1277,16 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   const panel = w.lastSent(w.chat.id);
   eq(w.store.getPath('gamesPanel.messageId'), panel.message.id);
   eq(w.store.getPath('gamesPanel.channelId'), w.chat.id);
-  eq(panel.payload.components.length, 1, 'one container holds the whole games panel');
-  const gameJson = panel.payload.components[0].toJSON();
-  eq(gameJson.components.length, 5, 'header text + roles line + separator + pill rows');
-  eq(gameJson.components[2].type, 14, 'a separator sits between the roles line and the pills');
   const uniqueRoleIds = new Set(w.app.gamesPanel.entries.map((e) => e.roleId));
-  const pillButtons = gameJson.components.slice(3).flatMap((c) => (c.components || []));
-  eq(pillButtons.length, uniqueRoleIds.size, 'one count pill per unique role, across the pill rows');
-  eq(new Set(pillButtons.map((b) => b.custom_id)).size, pillButtons.length, 'no duplicated button custom ids');
-  eq(gameJson.components[1].content.includes('\n'), false, 'roles are listed on one line');
-  assert(gameJson.components[1].content.includes('Game 1'), 'the first game role is listed by name (never a mention)');
+  eq(panel.payload.components.length, 1 + uniqueRoleIds.size, 'header + one row per game role (like colors)');
+  const gameJson = panel.payload.components[0].toJSON();
+  assert(String(gameJson.components?.[0]?.content || '').includes('Games'), 'games panel header present');
+  const gameRows = panel.payload.components.slice(1).map((c) => c.toJSON());
+  eq(gameRows.length, uniqueRoleIds.size, 'one row per unique role');
+  const panelJsonStr = JSON.stringify(panel.payload.components.map((c) => c.toJSON()));
+  const pillIds = [...panelJsonStr.matchAll(/"custom_id":"(games:toggle:[^"]+)"/g)].map((m) => m[1]);
+  eq(pillIds.length, uniqueRoleIds.size, 'one count pill per unique role');
+  eq(new Set(pillIds).size, pillIds.length, 'no duplicated button custom ids');
   // Owner request: no role pings from the games panel either.
   eq(panel.payload.allowedMentions, { parse: [] }, 'the games panel must not ping its roles');
   eq(w.app.gamesPanel.entries.length, 10, 'seeded from config once');
@@ -1316,7 +1316,10 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   assert(w.user.roles.cache.has(gameRole), 'button grants the game role');
   eq(i.responses[0].type, 'deferUpdate', 'acknowledged first (the 3-second window)');
   eq(i.responses[1].type, 'edit', 'panel re-rendered in place');
-  eq(i.responses[1].components[0].toJSON().components[3].components[0].label, '1', 'count pill bumped to 1');
+  const refreshedJson = JSON.stringify(i.responses[1].components.map((c) => c.toJSON()));
+  const refreshedMatch = refreshedJson.match(new RegExp(`"custom_id":"games:toggle:${gameRole}"[\\s\\S]*?"label":"(\\d+)"`))
+    || refreshedJson.match(new RegExp(`"label":"(\\d+)"[\\s\\S]*?"custom_id":"games:toggle:${gameRole}"`));
+  eq(refreshedMatch ? refreshedMatch[1] : null, '1', 'count pill bumped to 1');
   assert(i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')), 'ephemeral confirmation');
   // Game roles are independent — a second one does not drop the first.
   const gameRole2 = w.app.gamesPanel.entries[1].roleId;
