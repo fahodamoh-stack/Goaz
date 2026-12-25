@@ -72,6 +72,7 @@ function buildPanel(gp, config) {
   const loading = snapshot.loading || null;
   const elapsed = snapshot.elapsedMs || 0;
   const total = track ? track.durationMs : 0;
+  const fryOn = Boolean(gp && gp.fry);
 
   const files = [];
   const img = pickImage(snapshot, config);
@@ -170,7 +171,6 @@ function buildPanel(gp, config) {
   container.addActionRowComponents(rowTwo);
   container.addActionRowComponents(rowThree);
 
-  const fryOn = Boolean(gp && gp.fry);
   const rowFour = new ActionRowBuilder().addComponents(
     button('panel:like', 'Like', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('heartFilled') }),
     button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('musicLoop') }),
