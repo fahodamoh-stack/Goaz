@@ -26,6 +26,8 @@ const MAX_ZIP_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 const MANIFEST_REL = path.join('data', '.update-manifest.json');
 const STAGING_PREFIX = '.update-staging-';
 const ROLLBACK_REL = path.join('data', '.update-rollback');
+const PENDING_BOOT_REL = path.join('data', '.update-pending.json');
+const SKIP_UPDATE_REL = path.join('data', '.update-skip.json');
 
 function isPreservedPath(rel) {
   const norm = String(rel || '').split('\\').join('/').replace(/^\/+/, '');
@@ -116,6 +118,62 @@ function readDotEnv(root = ROOT, env = process.env) {
       if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
     }
   } catch (_) { /* no .env yet - index.js will report the missing token */ }
+}
+
+function readJsonSafe(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+
+function writeJsonSafe(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value, null, 2));
+}
+
+function archiveCommitHint(entries) {
+  const top = String(entries?.[0]?.name || '').split('/')[0];
+  const m = top.match(/-([0-9a-f]{7,40})$/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function markPendingBoot(root, meta = {}) {
+  writeJsonSafe(path.join(root, PENDING_BOOT_REL), { at: Date.now(), ...meta });
+}
+
+function clearPendingBoot(root = ROOT) {
+  try { fs.unlinkSync(path.join(root, PENDING_BOOT_REL)); } catch (_) { /* ignore */ }
+}
+
+function readSkipUpdate(root = ROOT) {
+  return readJsonSafe(path.join(root, SKIP_UPDATE_REL));
+}
+
+function markSkipUpdate(root, meta = {}) {
+  writeJsonSafe(path.join(root, SKIP_UPDATE_REL), { at: Date.now(), ...meta });
+}
+
+function rollbackPendingBoot(root = ROOT, log = console.warn) {
+  const pending = readJsonSafe(path.join(root, PENDING_BOOT_REL));
+  if (!pending) return { rolledBack: false, reason: 'no-pending' };
+  const rollbackDir = path.join(root, ROLLBACK_REL);
+  const manifest = readJsonSafe(path.join(rollbackDir, 'manifest.json'));
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
+  for (const rel of files) {
+    if (typeof rel !== 'string' || !isSafeRelative(rel)) continue;
+    const src = path.join(rollbackDir, 'files', ...rel.split('/'));
+    const dest = path.join(root, ...rel.split('/'));
+    try {
+      if (fs.existsSync(src)) {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(src, dest);
+      } else {
+        fs.rmSync(dest, { force: true });
+      }
+    } catch (_) { /* best effort */ }
+  }
+  markSkipUpdate(root, { reason: 'runtime-crash-after-update', ...pending });
+  clearPendingBoot(root);
+  log(`[update] rolled back previous update after failed boot${pending.commit ? ` (commit ${pending.commit})` : ''}`);
+  return { rolledBack: true, pending };
 }
 
 function isSafeRelative(rel) {
@@ -308,10 +366,19 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
 
 async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } = {}) {
   readDotEnv(root, env);
+  // If the previous updated version crashed before boot completed, roll it back.
+  rollbackPendingBoot(root, console.warn);
+
   if (env.GLORY_AUTO_UPDATE === '0') return { skipped: true, reason: 'GLORY_AUTO_UPDATE=0' };
   const repo = env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
   const commit = (env.GLORY_UPDATE_COMMIT || env.GLORY_UPDATE_SHA || '').trim();
   const ref = commit || env.GLORY_UPDATE_BRANCH || 'main';
+  const skip = readSkipUpdate(root);
+  if (commit && skip?.commit && commit.toLowerCase().startsWith(String(skip.commit).toLowerCase())) {
+    console.warn(`[update] skipping previously bad commit ${skip.commit}`);
+    return { skipped: true, reason: 'skipped-bad-commit', commit: skip.commit };
+  }
+
   const token = env.GITHUB_TOKEN || '';
   const url = token
     ? `https://api.github.com/repos/${repo}/zipball/${encodeURIComponent(ref)}`
@@ -336,13 +403,24 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
     const zip = Buffer.from(await res.arrayBuffer());
     if (zip.length > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${zip.length} bytes)`);
     const entries = parseZip(zip);
+    const archiveCommit = archiveCommitHint(entries);
     if (commit) {
       const top = String(entries[0]?.name || '').split('/')[0].toLowerCase();
       const short = commit.toLowerCase().slice(0, 7);
       if (short.length >= 7 && !/^[0-9a-f]+$/.test(short)) throw new Error('GLORY_UPDATE_COMMIT must be a hex commit SHA');
       if (!top.includes(short)) throw new Error(`archive does not match pinned commit ${short} (got ${top || 'empty'})`);
     }
-    return applyUpdate(entries, { root });
+    if (skip?.commit && archiveCommit && String(skip.commit).toLowerCase().startsWith(archiveCommit.slice(0, 7))) {
+      console.warn(`[update] skipping previously bad archive commit ${archiveCommit}`);
+      return { skipped: true, reason: 'skipped-bad-commit', commit: archiveCommit };
+    }
+
+    const result = applyUpdate(entries, { root });
+    if (result && result.written > 0) {
+      markPendingBoot(root, { repo, ref, commit: commit || archiveCommit, archiveCommit, at: Date.now() });
+      console.log('[update] update applied; boot marker set (will roll back automatically if startup fails)');
+    }
+    return result;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -370,4 +448,10 @@ module.exports = {
   applyUpdate,
   selfUpdate,
   readDotEnv,
+  markPendingBoot,
+  clearPendingBoot,
+  rollbackPendingBoot,
+  readSkipUpdate,
+  markSkipUpdate,
+  archiveCommitHint,
 };

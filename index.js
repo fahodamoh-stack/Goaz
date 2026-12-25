@@ -170,6 +170,7 @@ async function main() {
   client.on('warn', (msg) => console.warn(`[client] ${msg}`));
 
   await client.login(token.trim());
+  try { require('./start').clearPendingBoot(ROOT); } catch (_) { /* start.js helper unavailable */ }
 }
 
 if (require.main === module) {

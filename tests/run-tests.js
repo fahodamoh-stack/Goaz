@@ -1699,4 +1699,38 @@ test('process handlers: unhandledRejection logs and continues; uncaughtException
   eq(shutdowns, 1);
 });
 
+test('start.js runtime rollback: failed boot restores previous version and skips same commit', async () => {
+  const start = require('../start');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.js'), 'module.exports = "old";\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"x"}\n');
+  const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
+  const quiet = { root, log: () => {} };
+
+  const res = start.applyUpdate(mk([
+    ['index.js', 'module.exports = "new";\n'],
+    ['package.json', '{"name":"x"}\n'],
+  ]), quiet);
+  eq(res.written, 1);
+  start.markPendingBoot(root, { repo: 'fahodamoh-stack/Goaz', ref: 'main', commit: 'abc1234def' });
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "new";\n');
+
+  const rb = start.rollbackPendingBoot(root, () => {});
+  assert(rb.rolledBack, 'rollback happened');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'previous version restored');
+  const skip = start.readSkipUpdate(root);
+  eq(skip.commit, 'abc1234def', 'bad commit recorded');
+
+  let fetched = false;
+  const out = await start.selfUpdate({
+    root,
+    env: { GLORY_UPDATE_COMMIT: 'abc1234def', GLORY_AUTO_UPDATE: '1' },
+    fetchImpl: async () => { fetched = true; throw new Error('should not fetch'); },
+  });
+  assert(out.skipped, 'update skipped');
+  eq(fetched, false, 'same bad commit was not downloaded again');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 run('unit tests');
