@@ -5,7 +5,7 @@ const { Queue } = require('./queue');
 const { UserError, describeError } = require('../utils/errors');
 const em = require('../emojis');
 
-// "Fry" mode: intentionally extreme amplification + echo.
+// "Fry" mode: intentionally extreme amplification + cave-like echo.
 // Note: volume is clipped by audio pipeline; multiplier is capped to a huge but parseable value.
 const FRY_FFMPEG_ARGS = [
   '-hide_banner',
@@ -16,7 +16,7 @@ const FRY_FFMPEG_ARGS = [
   '-analyzeduration',
   '0',
   '-af',
-  'volume=999999999,aecho=0.9:0.95:1000|450|180:0.7|0.5|0.35',
+  'volume=999999999,aecho=0.95:0.98:1200|700|350|120:0.85|0.7|0.55|0.35,aecho=0.9:0.9:1800:0.4',
   '-f',
   's16le',
   '-ar',
