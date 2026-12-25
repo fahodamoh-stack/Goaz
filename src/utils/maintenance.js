@@ -55,6 +55,19 @@ function cleanupTempFiles(dataDir, { maxAgeMs = DAY_MS, now = Date.now() } = {})
   return removed;
 }
 
+function isValidBackupFile(entry) {
+  try {
+    if (!entry?.stat?.isFile() || (entry.stat.size || 0) <= 0) return false;
+    if (entry.name.includes('.json')) {
+      const parsed = JSON.parse(fs.readFileSync(entry.full, 'utf8'));
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+    }
+    return (entry.stat.size || 0) > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
 function pruneBackupsDir(backupsDir, { keepPerGroup = 10, maxAgeMs = 30 * DAY_MS } = {}) {
   const entries = listFiles(backupsDir).filter((e) => e.stat.isFile() && e.name.endsWith('.bak'));
   const groups = new Map();
@@ -70,7 +83,9 @@ function pruneBackupsDir(backupsDir, { keepPerGroup = 10, maxAgeMs = 30 * DAY_MS
   const now = Date.now();
   for (const list of groups.values()) {
     list.sort((a, b) => (b.stat.mtimeMs || 0) - (a.stat.mtimeMs || 0) || b.name.localeCompare(a.name));
+    const newestValid = list.find((entry) => isValidBackupFile(entry));
     for (const [i, entry] of list.entries()) {
+      if (newestValid && entry.full === newestValid.full) continue; // always keep newest valid copy
       if (i < keepPerGroup && (now - (entry.stat.mtimeMs || 0)) <= maxAgeMs) continue;
       try { fs.unlinkSync(entry.full); removed += 1; } catch (_) { /* ignore */ }
     }

@@ -1619,10 +1619,10 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   fs.mkdirSync(path.join(data, '.update-staging-old'), { recursive: true });
   fs.writeFileSync(path.join(data, '.update-staging-old', 'x.txt'), 'x');
   fs.writeFileSync(path.join(data, 'milan-db.json.123.tmp'), 'tmp');
-  // old backup + recent backup
+  // old backup + recent backup (all valid JSON objects)
   for (let i = 0; i < 12; i += 1) {
     const p = path.join(backups, `milan-db.json.pre-${String(i).padStart(2, '0')}-2026-01-01T00-00-00-000Z.bak`);
-    fs.writeFileSync(p, String(i));
+    fs.writeFileSync(p, JSON.stringify({ i }));
     const t = Date.now() - (i * DAY_MS);
     fs.utimesSync(p, t / 1000, t / 1000);
   }
@@ -1647,6 +1647,26 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   assert(backupFiles.length <= 10, `backups pruned: ${backupFiles.length}`);
   const logFiles = fs.readdirSync(logs);
   assert(logFiles.length <= 14, `logs pruned: ${logFiles.length}`);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('maintenance: keeps newest valid backup per data file even when very old', () => {
+  const maintenance = require('../src/utils/maintenance');
+  const root = tmp();
+  const backups = path.join(root, 'data', 'backups');
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  fs.mkdirSync(backups, { recursive: true });
+  const old = path.join(backups, 'milan-db.json.pre-old-2020-01-01T00-00-00-000Z.bak');
+  fs.writeFileSync(old, JSON.stringify({ ok: true }));
+  const veryOld = (Date.now() - (365 * DAY_MS)) / 1000;
+  fs.utimesSync(old, veryOld, veryOld);
+  // corrupted newer backup should not be treated as the kept valid one
+  const bad = path.join(backups, 'milan-db.json.pre-bad-2026-01-01T00-00-00-000Z.bak');
+  fs.writeFileSync(bad, '{broken');
+  const newer = (Date.now() - (10 * DAY_MS)) / 1000;
+  fs.utimesSync(bad, newer, newer);
+  maintenance.runMaintenance({ rootDir: root, dataDir: path.join(root, 'data'), logsDir: path.join(root, 'logs') });
+  assert(fs.existsSync(old), 'oldest valid backup is kept');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
