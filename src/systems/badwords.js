@@ -337,16 +337,17 @@ async function handleBadWordMessage(app, message) {
     return true;
   }
   const caution = await resolveEmojiText(app.client, app.config.emojis?.caution, message.guild);
+  const cautionPrefix = caution ? `${caution} ` : '';
 
   let warnNote = '';
   if (app.settings.warnsEnabled !== false && message.member) {
     const reason = `Bad word: ${String(hit).slice(0, 100)}`;
     const { total } = mod.addWarning(app, message.guild.id, message.author.id, app.client.user?.id || 'system', reason);
     if (total === 1) {
-      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n⚠️ تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
-      warnNote = ' — ⚠️ تحذير: الوارن الجاي هتاخد تايم.';
+      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
+      warnNote = ` — ${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم.`;
     } else if (total === 2) {
-      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n⚠️ هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
+      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
       const esc = await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
       warnNote = esc.timedOut ? ' — (Warn #2) تم إعطاء تايم أوت دقيقة.' : ' — (Warn #2).';
     } else {
@@ -361,7 +362,7 @@ async function handleBadWordMessage(app, message) {
   // The warning stays in chat (never auto-deleted) and is sent as an embed.
   const warning = new EmbedBuilder()
     .setColor(0xed4245)
-    .setDescription(`${caution || '⚠️'} <@${message.author.id}> لا تستخدم ألفاظ غير لائقة${warnNote}`.slice(0, 4096));
+    .setDescription(`${cautionPrefix}<@${message.author.id}> لا تستخدم ألفاظ غير لائقة${warnNote}`.slice(0, 4096));
   try {
     await message.channel.send({ embeds: [warning], allowedMentions: { users: [message.author.id] } });
   } catch (err) {

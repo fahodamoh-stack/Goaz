@@ -142,26 +142,26 @@ async function sendTicketDm(app, record, kind, { closedBy = null, components = n
   let embed;
 
   if (kind === 'opened') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'sparkleHearts', `❗ Ticket #${num} Opened`, `Ticket #${num} Opened`))
+    embed = styledEmbed(guild, `Ticket #${num} Opened`)
       .setDescription(`Your ticket in **${server}** is now open — the support team will reply in the ticket channel.`)
       .addFields(
-        { name: 'ⓘ Server', value: server },
-        { name: 'ⓘ Type', value: type },
-        { name: 'ⓘ Channel', value: `<#${record.channelId}>` },
-        { name: 'ⓘ Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
+        { name: 'Server', value: server },
+        { name: 'Type', value: type },
+        { name: 'Channel', value: `<#${record.channelId}>` },
+        { name: 'Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
       )
       .setFooter({ text: 'You will be notified here when the ticket is closed' });
   } else {
     const closedAt = record.closedAt || Date.now();
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'blackHeart', `🔒 Ticket #${num} Closed`, `Ticket #${num} Closed`))
+    embed = styledEmbed(guild, `Ticket #${num} Closed`)
       .setDescription(`Your ticket in **${server}** has been closed.`)
       .addFields(
-        { name: 'ⓘ Server', value: server },
-        { name: 'ⓘ Type', value: type },
-        { name: 'ⓘ Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
-        { name: 'ⓘ Closed', value: `<t:${Math.floor(closedAt / 1000)}:F>` },
-        { name: 'ⓘ Closed By', value: closedBy ? `<@${closedBy}>` : 'System' },
-        { name: 'ⓘ Open For', value: formatOpenFor(closedAt - record.createdAt) },
+        { name: 'Server', value: server },
+        { name: 'Type', value: type },
+        { name: 'Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
+        { name: 'Closed', value: `<t:${Math.floor(closedAt / 1000)}:F>` },
+        { name: 'Closed By', value: closedBy ? `<@${closedBy}>` : 'System' },
+        { name: 'Open For', value: formatOpenFor(closedAt - record.createdAt) },
       )
       .setFooter({ text: 'Thanks for reaching out' });
   }

@@ -49,6 +49,10 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.roles.admin, '1576700291892384065');
   assert(config.permissions.roleManagerRoles.includes(config.buyBotId), 'buyBotId is still an active manager role');
   eq(config.commandSuccessEmoji, '1580923175489896448');
+  eq(config.emojis.caution, '1579914731689345105', 'the owner-chosen caution emoji is the warning emoji');
+  assert(config.embedStyle.emojis.warning.includes('1579914731689345105'), 'embed theme warning uses the caution emoji');
+  assert(!/[\u2600-\u27BF\u{1F000}-\u{1FAFF}]/u.test(config.embedStyle.emojis.warning), 'no unicode warning symbol remains in the theme');
+  assert(Object.values(config.ticketOptions).every((o) => !o.emoji), 'ticket options carry no emojis');
   eq(config.sticker.welcome, '749054660769218631');
   eq(Object.keys(config.reactionRoles).length, 5);
   eq(Object.keys(config.shop.items).length, 5);
@@ -56,6 +60,17 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.levelSystem.voiceXpEnabled, true);
   assert(config.levelSystem.voiceXpPerMinute > 0, 'voiceXpPerMinute is configurable');
   eq(validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length, 1);
+});
+
+test('warning emoji map: config, 777 bot, log timeout and embed theme all use the owner-chosen emoji', () => {
+  const { EMOJIS } = require('../src/bot777/utils/emojis');
+  const { LOG_EMOJI_IDS } = require('../src/logs/logEmojis');
+  eq(EMOJIS.warning.id, config.emojis.caution);
+  eq(EMOJIS.warning.name, '687088kawaiicaution');
+  eq(LOG_EMOJI_IDS.timeout, config.emojis.caution);
+  for (const key of ['error', 'warning']) {
+    eq(config.embedStyle.emojis[key], `<:687088kawaiicaution:${config.emojis.caution}>`);
+  }
 });
 
 test('store: get/set/collection/debounce/flush/atomic save/reload', async () => {
@@ -780,19 +795,22 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: select menu ticket:select with Support + Partner options; unknown emoji ids are dropped', async () => {
+test('tickets panel: select menu ticket:select with Support + Partner options and no emojis', async () => {
   const w = createWorld();
-  // No emoji loaded yet: the menu must still ship — a bad config id can
-  // never break the panel with 50035 — the options simply carry no emoji.
+  // Ticket UI carries no emojis at all, even after application emojis are loaded.
   let menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
   // The panel offers Support + Partner (Buy Bot was dropped when the owner
   // asked to keep Support only, then to add Partner next to it).
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
-  // Once the emojis are known, they are attached again.
   await w.loadEmojis();
   menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji.id]), [['Support', 'support', '1575883561393848462'], ['Partner', 'partner', '1579914626231967955']]);
+  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
+  const data = w.app.tickets.panelPayload().embeds[0].data;
+  eq(data.title, 'Tickets');
+  assert(!/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}]/u.test(JSON.stringify(data)), 'panel embed has no emoji');
+  assert(!String(w.app.tickets.warningText(w.guild)).includes('\u26A0'), 'ticket modal notice has no warning symbol');
+  eq(w.app.tickets.warningText(w.guild), `This form will be submitted to **${w.guild.name}**. Do not share passwords or other sensitive information.`);
   w.cleanup();
 });
 

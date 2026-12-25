@@ -18,7 +18,6 @@ const {
 } = require('discord.js');
 const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
-const { resolveEmojiText, _cache: knownEmojis } = require('../utils/emoji');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
 const {
@@ -150,29 +149,11 @@ class Tickets {
   }
 
   // ---------- panel ----------
-  // A config emoji id Discord does not recognize (deleted emoji, or a wrong
-  // id pasted into config.json) makes the whole select menu fail with 50035
-  // COMPONENT_INVALID_EMOJI. Only attach an emoji we can actually resolve —
-  // the option itself always ships, just without the picture.
-  knownEmoji(id) {
-    if (!id) return false;
-    const key = String(id);
-    if (knownEmojis.has(key)) return true;
-    const client = this.app.client;
-    if (client?.application?.emojis?.cache?.has?.(key)) return true;
-    for (const g of client?.guilds?.cache?.values?.() || []) {
-      if (g?.emojis?.cache?.has?.(key)) return true;
-    }
-    return false;
-  }
-
+  // Ticket UI carries no emojis (owner request): select options are plain
+  // labels/values and never touch config emoji ids, so an invalid id can no
+  // longer break the panel with 50035 COMPONENT_INVALID_EMOJI either.
   panelComponents() {
-    const option = (type) => {
-      const def = getType(type);
-      const spec = this.app.config.ticketOptions?.[def.configKey] || {};
-      const base = { label: this.typeLabel(type), value: type };
-      return this.knownEmoji(spec.emoji) ? { ...base, emoji: { id: String(spec.emoji) } } : base;
-    };
+    const option = (type) => ({ label: this.typeLabel(type), value: type });
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
       .setPlaceholder('Select a ticket type')
@@ -292,25 +273,21 @@ class Tickets {
   async ticketMessage(record) {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const typeAr = record.type === 'support' ? 'مساعده' : record.type === 'partner' ? 'شراكة' : 'شراء بوت';
-    const guild = this.app.client.guilds.cache.get(record.guildId);
-    const heart = await resolveEmojiText(this.app.client, this.app.config.emojis?.pinkHeart, guild);
-    const modEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis?.moderator, guild);
-    const memberEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis?.member, guild);
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle(`${heart || '💗'} Ticket #${num}`)
+      .setTitle(`Ticket #${num}`)
       .setDescription('ياريت تكتب مشكلتك كامله و بدون منشن و في اقرب وقت هيكون معاك اداري')
       .addFields(
-        { name: 'ⓘ Requester', value: `${memberEmoji ? `${memberEmoji} ` : ''}<@${record.userId}>` },
-        { name: 'ⓘ Type', value: typeAr },
-        { name: 'ⓘ Status', value: 'Open' },
-        { name: 'ⓘ Created', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
-        { name: 'ⓘ Support Team', value: `${modEmoji ? `${modEmoji} ` : ''}<@&${this.supportTeamRoleId(record.type)}>` },
-        { name: 'ⓘ Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
-        { name: 'ⓘ Priority', value: String(record.priority || 'normal') },
+        { name: 'Requester', value: `<@${record.userId}>` },
+        { name: 'Type', value: typeAr },
+        { name: 'Status', value: 'Open' },
+        { name: 'Created', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
+        { name: 'Support Team', value: `<@&${this.supportTeamRoleId(record.type)}>` },
+        { name: 'Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
+        { name: 'Priority', value: String(record.priority || 'normal') },
       )
       .setFooter({ text: 'Use the buttons below to manage this ticket' });
-    if (record.locked) embed.addFields({ name: 'ⓘ Locked', value: 'Yes' });
+    if (record.locked) embed.addFields({ name: 'Locked', value: 'Yes' });
     if (record.details && record.type === 'partner') {
       const d = record.details;
       embed.addFields(
@@ -319,7 +296,7 @@ class Tickets {
         { name: '?? ??????? ???????', value: String(d.active || '?').slice(0, 1024), inline: true },
       );
     }
-    if (record.escalated) embed.addFields({ name: 'ⓘ Escalated', value: 'Yes' });
+    if (record.escalated) embed.addFields({ name: 'Escalated', value: 'Yes' });
     try {
       const requester = this.app.client.guilds.cache.get(record.guildId)?.members?.cache?.get(record.userId);
       const url = requester?.user?.displayAvatarURL?.({ size: 128, forceStatic: false }) || requester?.displayAvatarURL?.({ size: 128, forceStatic: false });
@@ -671,7 +648,7 @@ class Tickets {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('🤝 تذكرة شراكة جديدة')
+      .setTitle('تذكرة شراكة جديدة')
       .setDescription(`اتفتحت تذكرة شراكة جديدة في السيرفر: <#${record.channelId}>\nالمتقدِّم: <@${record.userId}>`)
       .addFields(
         { name: 'عدد التذكرة', value: `#${num}` },
@@ -1133,7 +1110,7 @@ ${htmlRows}
 
   warningText(guild = null) {
     const serverName = guild?.name || this.app.client.guilds.cache.first()?.name || 'Glory';
-    return `⚠️ This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`;
+    return `This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`;
   }
 
   userIdModal(customId, title, placeholder, guild = null) {

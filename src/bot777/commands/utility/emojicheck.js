@@ -27,7 +27,7 @@ module.exports = {
     const chunk2 = lines.slice(40).join('\n');
     const embed = mainEmbed()
       .setTitle(`${e('info')} Emoji Check`)
-      .setDescription(`✅ OK: **${ok.length}** | ⚠️ Missing/Fallback: **${bad.length}** | Total: **${report.length}**\n\n${chunk}`);
+      .setDescription(`✅ OK: **${ok.length}** | ${e('warning')} Missing/Fallback: **${bad.length}** | Total: **${report.length}**\n\n${chunk}`);
     const embeds = [embed];
     if (chunk2) embeds.push(mainEmbed().setDescription(chunk2));
     return message.reply({ embeds });

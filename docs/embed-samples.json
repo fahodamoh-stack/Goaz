@@ -17,8 +17,8 @@
     "emojis": {
       "info": "",
       "success": "",
-      "error": "⚠️",
-      "warning": "⚠️",
+      "error": "<:687088kawaiicaution:1579914731689345105>",
+      "warning": "<:687088kawaiicaution:1579914731689345105>",
       "moderation": "",
       "log": "",
       "ticket": "",
@@ -53,7 +53,7 @@
       "embeds": [
         {
           "color": 15548997,
-          "title": "⚠️ Command failed",
+          "title": "<:687088kawaiicaution:1579914731689345105> Command failed",
           "description": "Could not run `ban` — the bot is missing a required permission.",
           "fields": [
             {

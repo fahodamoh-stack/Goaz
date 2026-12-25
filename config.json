@@ -210,16 +210,13 @@
   },
   "ticketOptions": {
     "support": {
-      "label": "Support",
-      "emoji": "1575883561393848462"
+      "label": "Support"
     },
     "buyBot": {
-      "label": "Buy Bot",
-      "emoji": "1570690002839539742"
+      "label": "Buy Bot"
     },
     "partner": {
       "label": "Partner",
-      "emoji": "1579914626231967955",
       "roleId": "1579914535022628955",
       "mentionRoleId": "1580863075307884635"
     }
@@ -534,8 +531,8 @@
     "emojis": {
       "info": "",
       "success": "",
-      "error": "⚠️",
-      "warning": "⚠️",
+      "error": "<:687088kawaiicaution:1579914731689345105>",
+      "warning": "<:687088kawaiicaution:1579914731689345105>",
       "moderation": "",
       "log": "",
       "ticket": "",

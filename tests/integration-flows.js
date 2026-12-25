@@ -28,6 +28,7 @@ const lastText = (w, channel) => {
   return p.embeds?.[0]?.data?.description ?? '';
 };
 const act = (w, i) => interactionCreate.execute(w.app, i);
+const hasEmoji = (value) => /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}\u{24D8}]/u.test(String(value)) || /<a?:\w+:\d+>/.test(String(value));
 const newWorld = async (opts) => {
   const w = createWorld(opts);
   await w.loadEmojis();
@@ -587,11 +588,13 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   assert(first.components[0].toJSON().components.every((c) => !c.emoji), 'ticket buttons carry no emoji');
   eq(first.components.length, 2, 'second button row (Rename/Transcript)');
   const welcomeEmbed = first.embeds[0].data;
-  assert(welcomeEmbed.title.includes('Ticket #0001'), `ticket embed title: ${welcomeEmbed.title}`);
+  eq(welcomeEmbed.title, 'Ticket #0001', `ticket embed title: ${welcomeEmbed.title}`);
+  assert(!hasEmoji(JSON.stringify(welcomeEmbed)), 'ticket welcome embed carries no emojis at all');
+  assert(welcomeEmbed.fields.every((f) => !f.name.startsWith('ⓘ')), 'ticket field names carry no info icons');
   assert(welcomeEmbed.description.includes('ياريت تكتب مشكلتك كامله'), 'ticket instructions from the reference');
-  assert(welcomeEmbed.fields.some((f) => f.value.includes(`<@${w.user.id}>`)), 'requester field');
-  assert(welcomeEmbed.fields.some((f) => f.name.includes('Support Team') && f.value.includes('1565446860359868508')), 'support team field mentions the escalation role');
-  assert(welcomeEmbed.fields.some((f) => f.name.includes('Claimed By') && f.value === 'Unclaimed'));
+  assert(welcomeEmbed.fields.some((f) => f.name === 'Requester' && f.value === `<@${w.user.id}>`), 'requester field');
+  assert(welcomeEmbed.fields.some((f) => f.name === 'Support Team' && f.value === '<@&1565446860359868508>'), 'support team field mentions the escalation role');
+  assert(welcomeEmbed.fields.some((f) => f.name === 'Claimed By' && f.value === 'Unclaimed'));
   eq(welcomeEmbed.footer.text, 'Use the buttons below to manage this ticket');
   assert(first.content.includes('<@&1565446860359868508>'), 'escalation role pinged on open');
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
@@ -661,7 +664,8 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   assert(first.content.includes(`<@&${roleId}>`), 'partner role pinged on open');
   const dm = w.sentTo(`dm:${ownerMember.id}`);
   eq(dm.length, 1, 'the owner got exactly one DM');
-  assert(dm[0].payload.embeds[0].data.title.includes('تذكرة شراكة جديدة'), 'owner DM announces the partner ticket');
+  assert(dm[0].payload.embeds[0].data.title === 'تذكرة شراكة جديدة', 'owner DM announces the partner ticket without emoji');
+  assert(!hasEmoji(JSON.stringify(dm[0].payload.embeds[0].data)), 'partner owner DM has no emojis');
   assert(dm[0].payload.embeds[0].data.description.includes(ch.id), 'owner DM links the ticket channel');
   eq(w.store.getPath(`tickets.${ch.id}.type`), 'partner');
   w.cleanup();
@@ -811,6 +815,7 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   assert(m.deleted, 'message containing a bad word is deleted');
   const warning = w.sentTo(w.chat.id).find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة'));
   assert(warning, 'warning embed posted');
+  assert(String(warning.payload.embeds[0].data.description).startsWith('<:e45105:1579914731689345105> '), 'warning embed starts with the configured caution emoji, not unicode');
   assert(String(warning.payload.embeds[0].data.description).includes(w.user2.id), 'warning embed pings the author');
   await w.sleep(60);
   assert(!warning.message.deleted, 'bad word warning embed is not auto-deleted after the quick-reply delay');
@@ -1045,7 +1050,7 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
 
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
   let e = lastEmbed(w.user2);
-  assert(e.title.includes('New Warning'), `warn title: ${e.title}`);
+  assert(e.title.startsWith('<:e45105:1579914731689345105> New Warning'), `warn title uses the custom caution emoji: ${e.title}`);
   assert(e.description.includes('You received a warning in **Glory**'));
   assert(e.description.includes('**Reason:** spamming'));
   assert(e.description.includes('**Your warnings:** 1'));
@@ -1076,15 +1081,17 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   e = lastEmbed(w.user);
-  assert(e.title.includes('Ticket #0001 Opened'), `ticket open title: ${e.title}`);
+  eq(e.title, 'Ticket #0001 Opened', `ticket open title: ${e.title}`);
+  assert(!hasEmoji(JSON.stringify(e)), 'ticket opened DM has no emojis');
   assert(e.description.includes('is now open'));
-  assert(e.fields.some((f) => f.name.includes('Type') && f.value.includes('مساعده')));
+  assert(e.fields.some((f) => f.name === 'Type' && f.value.includes('مساعده')));
   await btn(w, 'ticket:close', w.admin, ch);
   await btn(w, 'ticket:closeconfirm', w.admin, ch);
   e = lastEmbed(w.user);
-  assert(e.title.includes('Ticket #0001 Closed'), `ticket closed title: ${e.title}`);
-  assert(e.fields.some((f) => f.value === `<@${w.admin.id}>`), 'closed-by field');
-  assert(e.fields.some((f) => f.name.includes('Open For')), 'open-for field');
+  eq(e.title, 'Ticket #0001 Closed', `ticket closed title: ${e.title}`);
+  assert(!hasEmoji(JSON.stringify(e)), 'ticket closed DM has no emojis');
+  assert(e.fields.some((f) => f.name === 'Closed By' && f.value === `<@${w.admin.id}>`), 'closed-by field');
+  assert(e.fields.some((f) => f.name === 'Open For'), 'open-for field');
   eq(e.footer.text, 'Thanks for reaching out');
   w.cleanup();
 });

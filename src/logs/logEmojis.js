@@ -17,7 +17,7 @@ const LOG_EMOJI_IDS = {
   nickname: '1581576486085853254', // tvName
   username: '1580575015898980373', // user_group
   avatar: '1581576457774309428', // pictureIcon
-  timeout: '1582727911822200912', // warning
+  timeout: '1579914731689345105', // 687088kawaiicaution
   boost: '1581576396050792660', // logBoost
   // messages
   messageDelete: '1581576401952186438', // logDelete

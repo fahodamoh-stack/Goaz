@@ -17,7 +17,9 @@ function* walkIds(config) {
   for (const [k, v] of Object.entries(config.sticker || {})) yield [`sticker.${k}`, v];
   yield ['commandSuccessEmoji', config.commandSuccessEmoji];
   yield ['buyBotId', config.buyBotId];
-  for (const [k, v] of Object.entries(config.ticketOptions || {})) yield [`ticketOptions.${k}.emoji`, v.emoji];
+  for (const [k, v] of Object.entries(config.ticketOptions || {})) {
+    if (v && v.emoji) yield [`ticketOptions.${k}.emoji`, v.emoji];
+  }
   for (const [r, e] of Object.entries(config.reactionRoles || {})) {
     yield [`reactionRoles.role.${r}`, r];
     yield [`reactionRoles.emoji.${r}`, e];

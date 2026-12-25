@@ -6,7 +6,7 @@ const EMOJIS = {
   weapon_staff: { name: 'weapon_staff', id: '1582727919694909501', fallback: '🪄' },
   weapon_shield: { name: 'weapon_shield', id: '1582727917408878652', fallback: '🛡️' },
   weapon_bow: { name: 'weapon_bow', id: '1582727914208890951', fallback: '🏹' },
-  warning: { name: 'warning', id: '1582727911822200912', fallback: '⚠️' },
+  warning: { name: '687088kawaiicaution', id: '1579914731689345105', fallback: '⚠️' },
   vote: { name: 'vote', id: '1582727909444030496', fallback: '🗳️' },
   unicorn: { name: 'unicorn', id: '1582727906717736990', fallback: '🦄' },
   uncommon: { name: 'uncommon', id: '1582727903508959303', fallback: '🟢' },

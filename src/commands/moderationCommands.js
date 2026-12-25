@@ -7,6 +7,7 @@ const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time'
 const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
 const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
+const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 
 const cat = 'Moderation';
@@ -388,6 +389,8 @@ async function handleWarnPanelInteraction(app, interaction) {
   }
   const guild = interaction.guild;
   const target = guild.members.cache.get(targetId)?.user || (await app.client.users.fetch(targetId).catch(() => ({ id: targetId, username: targetId })));
+  const caution = await resolveEmojiText(app.client, app.config.emojis?.caution, guild);
+  const cautionPrefix = caution ? `${caution} ` : '';
 
   if (action === 'add') {
     const serverName = guild.name || 'Glory';
@@ -395,7 +398,7 @@ async function handleWarnPanelInteraction(app, interaction) {
       .setCustomId(`warnpanel:addmodal:${targetId}:${requesterId}`)
       .setTitle('Add Warning')
       .addComponents(
-        new TextDisplayBuilder().setContent(`⚠️ This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`),
+        new TextDisplayBuilder().setContent(`${cautionPrefix}This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`),
         new LabelBuilder()
           .setLabel('Reason')
           .setTextInputComponent(new TextInputBuilder().setCustomId('reason').setPlaceholder('Warning reason...').setStyle(TextInputStyle.Short).setRequired(true)),
@@ -408,9 +411,9 @@ async function handleWarnPanelInteraction(app, interaction) {
     const { total } = mod.addWarning(app, guild.id, targetId, interaction.user.id, reason);
     const member = guild.members.cache.get(targetId) || (await guild.members.fetch(targetId).catch(() => null));
     if (total === 1) {
-      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n⚠️ تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
+      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
     } else if (total === 2) {
-      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n⚠️ هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
+      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
     } else {
       await sendModerationDm(app, { guild, user: target, kind: 'warn', reason, total });
     }
