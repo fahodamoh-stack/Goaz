@@ -2093,8 +2093,6 @@ test('expired interactions on deleted messages are ignored quietly', async () =>
 test('event logs: registered events route to their channels', async () => {
   const w = await newWorld();
   w.register();
-  w.app.store.setPath('settings.logChannels.joinLogs', w.config.channels.memberLogs);
-  w.app.store.setPath('settings.logChannels.inviteLogs', w.config.channels.memberLogs);
   const m = w.say(w.user, w.chat, 'to be deleted');
   w.client.emit('messageDelete', m);
   w.client.emit('messageUpdate', { content: 'a' }, { ...m, content: 'b', guild: w.guild });
@@ -2105,9 +2103,10 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('guildMemberRemove', w.user);
   w.client.emit('inviteCreate', { guild: w.guild, code: 'evt1', inviter: w.user.user, channel: w.chat });
   await w.sleep(50);
-  for (const key of ['deletedMessages', 'serverLogs', 'moderationLogs', 'memberLogs', 'leaveLog']) assert(w.sentTo(w.config.channels[key]).length >= 1, key);
-  assert(w.sentTo(w.config.channels.memberLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'), 'invite log');
-  eq(w.sentTo(w.config.channels.editedMessages).length, 2, 'edited + deleted share a room');
+  for (const key of ['deletedMessages', 'editedMessages', 'roleLogs', 'channelLogs', 'moderationLogs', 'joinLogs', 'leaveLog', 'inviteLogs']) {
+    assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  }
+  assert(w.sentTo(w.config.channels.inviteLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'), 'invite log');
   w.cleanup();
 });
 

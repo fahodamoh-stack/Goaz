@@ -43,7 +43,8 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.channels.relay, '1560996806345629706');
   eq(config.channels.badwordLogs, '1585587676457734215');
   eq(config.channels.rankRoom, '1579929924712669416');
-  eq(config.channels.deletedMessages, config.channels.editedMessages);
+  assert(/^\d{15,20}$/.test(String(config.channels.deletedMessages)), 'deletedMessages channel id configured');
+  assert(/^\d{15,20}$/.test(String(config.channels.editedMessages)), 'editedMessages channel id configured');
   // The owner moved the bot-control role; buyBotId still points at an active
   // manager role (it is listed in roleManagerRoles), so they are no longer equal.
   eq(config.roles.admin, '1576700291892384065');
