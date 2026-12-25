@@ -113,6 +113,12 @@ class TempVoice {
     }
   }
 
+  // Clears every scheduled TIME-expiry timer (called on shutdown).
+  clearTimers() {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
+
   scheduleExpiry(rec) {
     this.clearTimer(rec.channelId);
     if (!rec.expiresAt) return null;

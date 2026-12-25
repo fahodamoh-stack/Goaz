@@ -284,7 +284,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
 
   world.reset = () => { emojiUtil._clear(); moderation._resetRoleDedupe(); moderation._clearBanTimers(); };
   world.reset();
-  world.cleanup = () => { app.voice.stop(); app.tickets.clearTimers(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  world.cleanup = () => { app.voice.stop(); app.tickets.clearTimers(); app.tempVoice.clearTimers(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); };
   world.sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   world.lastSent = (channelId) => [...world.sent].reverse().find((s) => s.channelId === channelId);
   world.sentTo = (channelId) => world.sent.filter((s) => s.channelId === channelId);

@@ -112,13 +112,16 @@ const say = {
   async run({ message, rest }) {
     const text = rest.trim();
     const files = [...(message.attachments?.values?.() || [])].slice(0, 10).map((a) => ({ attachment: a.url, name: a.name || 'file' }));
-    const attached = [...(message.stickers?.values?.() || [])][0];
+    const attached = [...(message.stickers?.values?.() || [])].map((s) => s.id);
     const payload = { allowedMentions: { parse: [] } };
     const stickers = [];
     if (/^\d{15,20}$/.test(text)) stickers.push(text);
     else if (text) payload.content = text;
-    if (attached) stickers.push(attached.id);
-    if (stickers.length) payload.stickers = stickers.slice(0, 3);
+    for (const id of attached) {
+      if (stickers.length >= 3 || stickers.includes(id)) continue;
+      stickers.push(id);
+    }
+    if (stickers.length) payload.stickers = stickers;
     if (files.length) payload.files = files;
     if (!payload.content && !payload.files && !payload.stickers) return quick(message, 'Write something to say.');
     if (message.reference?.messageId) payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };

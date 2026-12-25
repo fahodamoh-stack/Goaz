@@ -4,6 +4,16 @@ const { buildInlinePayload, handleToggle, sweepDuplicatePanels } = require('../r
 const { warn } = require('../utils/errors');
 
 const TITLE = '🎮 Games — الالعاب';
+const FINGERPRINT_PATH = 'gamesPanel.seededFrom';
+
+function configEntries(app) {
+  return (app.config.games?.roles || []).map((e) => ({ roleId: String(e.roleId), emojiId: String(e.emojiId) }));
+}
+
+// Stable key for a games list (the config keeps intentional duplicates).
+function entryFingerprint(entries) {
+  return JSON.stringify((entries || []).map((e) => [String(e.roleId), String(e.emojiId)]));
+}
 
 // The games roles panel: every role on one line with all the count pills side
 // by side underneath (the color panel keeps one row per role). Entries live in
@@ -11,14 +21,42 @@ const TITLE = '🎮 Games — الالعاب';
 class GamesPanel {
   constructor(app) {
     this.app = app;
-    // Seed the configured role/emoji pairs exactly once; after that the stored
-    // list is the source of truth (so clearing it stays cleared).
-    if (app.store.getPath('gamesPanel.entries') == null) {
-      app.store.setPath(
-        'gamesPanel.entries',
-        (app.config.games?.roles || []).map((e) => ({ roleId: String(e.roleId), emojiId: String(e.emojiId) })),
-      );
+    this.migration = this.syncConfigSeed();
+  }
+
+  // Seed the configured role/emoji pairs on first run, and re-seed when the
+  // config.json games list changes (runtime .games edits survive restarts and
+  // config changes are the only thing that re-syncs the list). Legacy stores
+  // seeded before the fingerprint was recorded are re-seeded once after a
+  // pre-migration backup; a second run is a no-op with no extra backup.
+  syncConfigSeed() {
+    const store = this.app.store;
+    const seed = configEntries(this.app);
+    const seedKey = entryFingerprint(seed);
+    const current = store.getPath('gamesPanel.entries');
+    const recorded = store.getPath(FINGERPRINT_PATH);
+    const result = { changed: false, backup: null };
+    if (current == null) {
+      store.setPath('gamesPanel.entries', seed);
+      store.setPath(FINGERPRINT_PATH, seedKey);
+      return result;
     }
+    if (recorded === seedKey) return result;
+    if (entryFingerprint(current) === seedKey) {
+      store.setPath(FINGERPRINT_PATH, seedKey);
+      return result;
+    }
+    try {
+      result.backup = typeof store.backupNow === 'function' ? store.backupNow('pre-games-seed-sync') : null;
+    } catch (err) {
+      warn('games', 'pre-sync backup failed', err);
+    }
+    store.setPath('gamesPanel.entries', seed);
+    store.setPath(FINGERPRINT_PATH, seedKey);
+    result.changed = true;
+    const backup = result.backup ? ` (backup: ${require('path').basename(result.backup)})` : '';
+    console.log(`[games] panel entries synced from config (${(current || []).length} -> ${seed.length})${backup}`);
+    return result;
   }
 
   get entries() {

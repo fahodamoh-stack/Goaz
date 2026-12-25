@@ -13,6 +13,7 @@ const { definitions } = require('../src/slash');
 const { shutdown } = require('../index');
 const { NOT_OWNER_TEXT } = require('../src/moderation/roleMenu');
 const afk = require('../src/systems/afk');
+const { GamesPanel } = require('../src/systems/gamesPanel');
 
 const cmd = async (w, member, content, opts = {}) => {
   w.app.cooldowns.clear();
@@ -120,6 +121,10 @@ test('say: admin only, needs prefix, no delete, no success reaction, copies atta
   await cmd(w, w.admin, '.say files', { extra: { attachments: atts, stickers: [{ id: '555555555555555555' }] } });
   const p = w.lastSent(w.chat.id).payload;
   eq([p.files.length, p.stickers], [10, ['555555555555555555']]);
+  await cmd(w, w.admin, '.say three stickers', { extra: { stickers: [{ id: '555555555555555555' }, { id: '666666666666666666' }, { id: '777777777777777777' }, { id: '888888888888888888' }] } });
+  eq(w.lastSent(w.chat.id).payload.stickers, ['555555555555555555', '666666666666666666', '777777777777777777'], 'up to three attached stickers are copied');
+  await cmd(w, w.admin, '.say 123456789012345678', { extra: { stickers: [{ id: '123456789012345678' }, { id: '666666666666666666' }] } });
+  eq(w.lastSent(w.chat.id).payload.stickers, ['123456789012345678', '666666666666666666'], 'explicit sticker id is kept and not duplicated');
   await cmd(w, w.user, '.say nope');
   eq(lastText(w), "You don't have permission!");
   void noPrefix;
@@ -1322,6 +1327,59 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   await cmd(w, w.admin, '.games', { channel: chan2 });
   assert(panel.message.deleted, 'previous games panel removed');
   eq(w.store.getPath('gamesPanel.channelId'), chan2.id);
+  w.cleanup();
+});
+
+test('games panel: config changes re-seed entries; legacy seeds migrate once with a backup; runtime edits survive restarts', async () => {
+  const w = await newWorld();
+  const bdir = path.join(w.dir, 'backups');
+  const backups = () => (fs.existsSync(bdir) ? fs.readdirSync(bdir).filter((f) => f.includes('pre-games-seed-sync')) : []);
+  eq(w.app.gamesPanel.entries.length, 10, 'fresh store seeds the ten configured pairs');
+  assert(w.store.getPath('gamesPanel.seededFrom'), 'seed fingerprint recorded');
+  eq(w.app.gamesPanel.migration.changed, false, 'no migration on a fresh seed');
+  eq(backups().length, 0, 'no backup on a fresh seed');
+
+  // A legacy store (old three-role seed, no fingerprint) is re-seeded once with a backup.
+  const legacyEntries = [
+    { roleId: '1563602392958898236', emojiId: '1580708558012420176' },
+    { roleId: '1580706760900091984', emojiId: '1580708959223025796' },
+    { roleId: '1580706703614279901', emojiId: '1580708365829410927' },
+  ];
+  w.store.setPath('gamesPanel.entries', legacyEntries);
+  w.store.setPath('gamesPanel.seededFrom', null);
+  w.store.flush();
+  const migrated = new GamesPanel(w.app);
+  eq(migrated.migration.changed, true, 'legacy seed migrated');
+  assert(migrated.migration.backup && migrated.migration.backup.includes('pre-games-seed-sync'), 'pre-sync backup created');
+  eq(migrated.entries.length, 10, 'entries now match the config');
+  const backupFile = JSON.parse(fs.readFileSync(migrated.migration.backup, 'utf8'));
+  eq(backupFile.gamesPanel.entries.length, 3, 'backup holds the legacy entries');
+  const again = new GamesPanel(w.app);
+  eq(again.migration.changed, false, 'second run is a no-op');
+  eq(backups().length, 1, 'no extra backup when nothing changes');
+
+  // Runtime .games edits survive a restart while the config is unchanged.
+  await cmd(w, w.admin, `.games emoji <@&1563602392958898236> ${w.config.emojis.marker}`);
+  new GamesPanel(w.app);
+  eq(w.store.getPath('gamesPanel.entries')[0].emojiId, w.config.emojis.marker, 'runtime edit kept across restart');
+
+  // Editing config.json's games list re-seeds the stored entries.
+  w.config.games.roles = [{ roleId: '111111111111111111', emojiId: '222222222222222222' }];
+  const resynced = new GamesPanel(w.app);
+  eq(resynced.migration.changed, true);
+  eq(resynced.entries.length, 1, 'new config list applied');
+  eq(resynced.entries[0].emojiId, '222222222222222222');
+  w.cleanup();
+});
+
+test('tempVoice: clearTimers cancels every scheduled expiry timer', async () => {
+  const w = await newWorld();
+  const tv = w.app.tempVoice;
+  tv.scheduleExpiry({ channelId: '900000000000000010', guildId: w.guild.id, ownerId: w.user.id, expiresAt: Date.now() + 60000 });
+  tv.scheduleExpiry({ channelId: '900000000000000011', guildId: w.guild.id, ownerId: w.user.id, expiresAt: Date.now() + 60000 });
+  eq(tv.timers.size, 2);
+  tv.clearTimers();
+  eq(tv.timers.size, 0, 'all expiry timers cleared');
   w.cleanup();
 });
 

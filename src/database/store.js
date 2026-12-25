@@ -35,7 +35,7 @@ function defaultData() {
     inventories: {},
     shopItems: [],
     colorsPanel: { messageId: null, channelId: null, roles: [] },
-    gamesPanel: { messageId: null, channelId: null, entries: null },
+    gamesPanel: { messageId: null, channelId: null, entries: null, seededFrom: null },
     // Dedicated table for role-image settings: roleId ->
     // {roleId, file, path, updatedAt} (user:<id> keys hold special-person
     // images). This is the primary source; assets/ holds only the files.

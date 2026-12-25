@@ -8,6 +8,9 @@ const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 // free hosting plan has very little disk, and the full log is on the console.
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 const KEEP_LOG_FILES = 5;
+// Bytes written per daily file in this process. Child loggers share one file,
+// so this map lives at module scope; it removes the per-line statSync.
+const fileSizes = new Map();
 
 class Logger {
   constructor({ dir, level = 'info', name = 'bot', console: useConsole = true } = {}) {
@@ -55,16 +58,29 @@ class Logger {
     }
   }
 
+  // Called once per write: seeds the tracked size on the first write of a file
+  // (one statSync), then rotates purely from the in-memory counter.
   rotate(file) {
+    let size = fileSizes.get(file);
+    if (size === undefined) {
+      try {
+        size = fs.statSync(file).size;
+      } catch {
+        size = 0;
+      }
+    }
+    if (size < MAX_LOG_BYTES) {
+      fileSizes.set(file, size);
+      return;
+    }
     try {
-      const { size } = fs.statSync(file);
-      if (size < MAX_LOG_BYTES) return;
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       fs.renameSync(file, file.replace(/\.log$/, `.${stamp}.log`));
       this.prune();
     } catch {
       // Log rotation must never throw into the caller.
     }
+    fileSizes.set(file, 0);
   }
 
   write(level, message, meta) {
@@ -84,6 +100,7 @@ class Logger {
     this.rotate(file);
     try {
       fs.appendFileSync(file, `${line}\n`, 'utf8');
+      fileSizes.set(file, (fileSizes.get(file) || 0) + Buffer.byteLength(line, 'utf8') + 1);
     } catch {
       // Disk problems must not take the bot down.
     }

@@ -32,6 +32,7 @@ async function shutdown(app, client, reason = 'shutdown') {
   try {
     app.levels.flushVoice();
     app.tickets.clearTimers();
+    app.tempVoice.clearTimers();
     app.voice.stop();
     for (const t of app.timers) clearInterval(t);
     try { require('./src/bot777').shutdown(); } catch (_) { /* 777 was never loaded */ }

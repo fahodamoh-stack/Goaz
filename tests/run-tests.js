@@ -24,6 +24,7 @@ const { barPalette, renderRankCard, buildRankMessage } = require('../src/systems
 const { ROUTES } = require('../src/logs/events');
 const { logModeration } = require('../src/moderation/moderation');
 const { ROUTE_KEYS } = require('../src/logs/logger');
+const { createLogger } = require('../src/musicbot/utils/logger');
 const { handleThreadCreate, catchUpForumThanks } = require('../src/systems/forum');
 const { recordJoin, recordLeave, recordMessage, sendDailyStats } = require('../src/systems/stats');
 const roleImages = require('../src/systems/roleImages');
@@ -1051,6 +1052,36 @@ test('store: rotating backups and corrupt-file recovery', () => {
   for (let i = 0; i < 6; i += 1) backupsApi.createFileBackup(dbPath, { keep: 2 });
   eq(fs.readdirSync(backupDir).filter((f) => f.endsWith('.bak')).length, 2, 'backup rotation honors keep');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('music logger: rotates the daily file and stats it once per file, not once per line', () => {
+  const dir = tmp();
+  const today = new Date().toISOString().slice(0, 10);
+  const file = path.join(dir, `bot-${today}.log`);
+  fs.writeFileSync(file, 'x'.repeat(2 * 1024 * 1024)); // already at the cap before the first write
+  const logger = createLogger({ dir, level: 'info', console: false });
+  const realStat = fs.statSync;
+  let stats = 0;
+  fs.statSync = function (p, ...rest) {
+    if (String(p).startsWith(dir)) stats += 1;
+    return realStat.call(fs, p, ...rest);
+  };
+  try {
+    logger.info('after rotate');
+    const rotated = fs.readdirSync(dir).filter((f) => /^bot-\d{4}-\d{2}-\d{2}\.\d{4}-/.test(f));
+    eq(rotated.length, 1, 'oversized day file rotated once');
+    eq(fs.readFileSync(path.join(dir, rotated[0]), 'utf8').length, 2 * 1024 * 1024, 'rotated file keeps the earlier bytes');
+    assert(fs.statSync(file).size < 1024, 'fresh file starts small');
+    assert(fs.readFileSync(file, 'utf8').includes('after rotate'), 'new line goes to the fresh file');
+    const afterRotate = stats;
+    for (let i = 0; i < 20; i += 1) logger.info(`line ${i}`);
+    eq(stats - afterRotate, 0, 'no statSync per log line once the file size is tracked');
+    eq(fs.readFileSync(file, 'utf8').trim().split('\n').length, 21, 'every line reached the fresh file');
+    fs.statSync = realStat;
+  } finally {
+    fs.statSync = realStat;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('sqlite backups: snapshot and restore keep the original data', () => {
