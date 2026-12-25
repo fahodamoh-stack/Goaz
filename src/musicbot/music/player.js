@@ -160,6 +160,9 @@ class GuildPlayer {
         this.logger.info('queue finished', { guildId: this.guildId });
         this.scheduleAutoLeave();
         this.refreshPanel();
+        if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
+          await this.panel.cleanupPanelMessage(this).catch(() => {});
+        }
         return;
       }
       await this.startTrack(next);
@@ -427,8 +430,12 @@ class GuildPlayer {
       this.queue.current = null;
       if (clear) this.queue.clear();
       this.scheduleAutoLeave();
-      this.refreshPanel();
       this.syncVoiceStatus().catch(() => {});
+      if (clear && this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
+        await this.panel.cleanupPanelMessage(this).catch(() => {});
+      } else {
+        this.refreshPanel();
+      }
       return stopped;
     });
   }
@@ -625,7 +632,9 @@ class GuildPlayer {
       const channel = this.voiceChannel;
       if (channel && typeof channel.setStatus === 'function') await channel.setStatus('');
     } catch (_) {}
-    if (this.panel) this.panel.flush(this).catch(() => {});
+    if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
+      await this.panel.cleanupPanelMessage(this).catch(() => {});
+    }
     if (leave) this.voice.destroy(this.guildId);
     if (this.settings && this.textChannelId) {
       this.settings.setPanel(this.guildId, this.textChannelId, this.panelMessageId);

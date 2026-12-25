@@ -251,6 +251,44 @@ class PanelManager {
     }
   }
 
+  async pinMessage(message) {
+    try {
+      if (!message || typeof message.pin !== 'function') return false;
+      if (message.pinned) return true;
+      await message.pin().catch(() => null);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async cleanupPanelMessage(gp, { deleteMessage = true, clearStored = true } = {}) {
+    if (!gp) return false;
+    const channel = await this.resolveChannel(gp);
+    if (!channel || !gp.panelMessageId) {
+      if (clearStored && gp) {
+        gp.panelMessageId = null;
+        if (gp.settings) gp.settings.setPanel(gp.guildId, gp.textChannelId || channel?.id || null, null);
+      }
+      return false;
+    }
+    try {
+      const message = await channel.messages.fetch(gp.panelMessageId).catch(() => null);
+      if (deleteMessage && message && typeof message.delete === 'function') {
+        await message.delete().catch(() => null);
+      } else if (message && message.pinned && typeof message.unpin === 'function') {
+        await message.unpin().catch(() => null);
+      }
+    } catch (_) {
+      // best-effort cleanup
+    }
+    if (clearStored) {
+      gp.panelMessageId = null;
+      if (gp.settings) gp.settings.setPanel(gp.guildId, gp.textChannelId || channel?.id || null, null);
+    }
+    return true;
+  }
+
   async update(gp) {
     if (!gp || gp.destroyed) return null;
     if (this.inFlight.has(gp.guildId)) return null;
@@ -269,6 +307,7 @@ class PanelManager {
         try {
           const message = await channel.messages.fetch(gp.panelMessageId);
           await message.edit(editPayload);
+          await this.pinMessage(message);
           return message;
         } catch (error) {
           this.logger.debug('panel message gone, sending a new one', {
@@ -282,6 +321,7 @@ class PanelManager {
       const message = await channel.send(payload);
       gp.panelMessageId = message.id;
       if (gp.settings) gp.settings.setPanel(gp.guildId, channel.id, message.id);
+      await this.pinMessage(message);
       return message;
     } catch (error) {
       this.logger.warn('panel send/edit failed', { guildId: gp.guildId, error: describeError(error) });
