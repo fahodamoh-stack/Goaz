@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { Client, GatewayIntentBits, Partials } = require('discord.js');
 const { loadConfig, validateConfig } = require('./src/utils/config');
@@ -9,6 +10,34 @@ const { createApp } = require('./src/app');
 const { registerEvents } = require('./src/events');
 
 const ROOT = __dirname;
+const CRASH_GUARD_REL = path.join('data', '.crash-guard.json');
+const CRASH_WINDOW_MS = 5 * 60 * 1000;
+const CRASH_LIMIT = 3;
+const CRASH_LOOP_DELAY_MS = 60 * 1000;
+
+function readCrashGuard(root = ROOT) {
+  try {
+    const p = path.join(root, CRASH_GUARD_REL);
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const crashes = Array.isArray(raw.crashes) ? raw.crashes.filter((n) => Number.isFinite(n)) : [];
+    return { crashes };
+  } catch (_) {
+    return { crashes: [] };
+  }
+}
+
+function noteCrash(root = ROOT) {
+  const now = Date.now();
+  const p = path.join(root, CRASH_GUARD_REL);
+  const guard = readCrashGuard(root);
+  const crashes = guard.crashes.filter((t) => now - t <= CRASH_WINDOW_MS);
+  crashes.push(now);
+  try {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ crashes }, null, 2));
+  } catch (_) { /* do not block fatal handling */ }
+  return { count: crashes.length, windowMs: CRASH_WINDOW_MS };
+}
 
 function createClient() {
   return new Client({
@@ -26,22 +55,29 @@ function createClient() {
   });
 }
 
-// Flushes voice sessions and the database, then disconnects.
-async function shutdown(app, client, reason = 'shutdown') {
-  console.log(`[main] ${reason}: flushing data`);
-  try {
-    app.levels.flushVoice();
-    app.tickets.clearTimers();
-    app.tempVoice.clearTimers();
-    app.voice.stop();
-    for (const t of app.timers) clearInterval(t);
-    try { require('./src/bot777').shutdown(); } catch (_) { /* 777 was never loaded */ }
-    app.store.flush();
-  } finally {
+// Flushes runtime state, then disconnects. On fatal crashes we skip persisting
+// store data because in-memory state may be suspect (better to keep last good DB).
+async function shutdown(app, client, reason = 'shutdown', options = {}) {
+  const { persistStore = true, timeoutMs = 5000 } = options;
+  console.log(`[main] ${reason}: shutting down (persistStore=${persistStore})`);
+  const work = (async () => {
     try {
-      await client.destroy();
-    } catch (_) { /* already closed */ }
-  }
+      try { app.levels.flushVoice(); } catch (_) { /* best effort */ }
+      try { app.tickets.clearTimers(); } catch (_) { /* best effort */ }
+      try { app.tempVoice.clearTimers(); } catch (_) { /* best effort */ }
+      try { app.voice.stop(); } catch (_) { /* best effort */ }
+      for (const t of app.timers || []) { try { clearInterval(t); } catch (_) { /* ignore */ } }
+      try { require('./src/bot777').shutdown(); } catch (_) { /* 777 was never loaded */ }
+      if (persistStore) {
+        try { app.store.flush(); } catch (err) { console.error(`[main] store flush failed: ${err && err.message ? err.message : err}`); }
+      } else {
+        console.error('[main] skipping store flush after fatal error to avoid overwriting healthy data with suspect state');
+      }
+    } finally {
+      try { await client.destroy(); } catch (_) { /* already closed */ }
+    }
+  })();
+  await Promise.race([work, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
 }
 
 async function main() {
@@ -82,13 +118,28 @@ async function main() {
   const stop = async (signal) => {
     if (closing) return;
     closing = true;
-    await shutdown(app, client, signal);
+    await shutdown(app, client, signal, { persistStore: true, timeoutMs: 5000 });
     process.exit(0);
   };
-  process.once('SIGINT', () => stop('SIGINT'));
-  process.once('SIGTERM', () => stop('SIGTERM'));
-  process.on('unhandledRejection', (err) => console.error(`[main] unhandled rejection: ${err && err.message ? err.message : err}`));
-  process.on('uncaughtException', (err) => console.error(`[main] uncaught exception: ${err.message}`));
+  const fatal = async (kind, err) => {
+    if (closing) return;
+    closing = true;
+    const message = err && err.stack ? err.stack : (err && err.message ? err.message : String(err));
+    console.error(`[main] ${kind}: ${message}`);
+    const crash = noteCrash(ROOT);
+    console.error(`[main] crash ${crash.count}/${CRASH_LIMIT} within ${Math.round(CRASH_WINDOW_MS / 1000)}s`);
+    // Do not persist store after a fatal error: in-memory state may be suspect.
+    await shutdown(app, client, kind, { persistStore: false, timeoutMs: 5000 });
+    if (crash.count >= CRASH_LIMIT) {
+      console.error(`[main] crash loop detected; delaying exit ${CRASH_LOOP_DELAY_MS}ms to slow restarts`);
+      await new Promise((resolve) => setTimeout(resolve, CRASH_LOOP_DELAY_MS));
+    }
+    process.exit(1);
+  };
+  process.once('SIGINT', () => { void stop('SIGINT'); });
+  process.once('SIGTERM', () => { void stop('SIGTERM'); });
+  process.on('unhandledRejection', (err) => { void fatal('unhandledRejection', err); });
+  process.on('uncaughtException', (err) => { void fatal('uncaughtException', err); });
   client.on('error', (err) => console.error(`[client] ${err.message}`));
   client.on('warn', (msg) => console.warn(`[client] ${msg}`));
 
