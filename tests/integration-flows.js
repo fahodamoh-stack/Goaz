@@ -806,7 +806,11 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
 
   const m = await cmd(w, w.user2, 'هذه كلمة سيئة هنا');
   assert(m.deleted, 'message containing a bad word is deleted');
-  assert(w.sentTo(w.chat.id).some((s) => String(s.payload.content || '').includes('لا تستخدم ألفاظ غير لائقة')), 'warning posted');
+  const warning = w.sentTo(w.chat.id).find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة'));
+  assert(warning, 'warning embed posted');
+  assert(String(warning.payload.embeds[0].data.description).includes(w.user2.id), 'warning embed pings the author');
+  await w.sleep(60);
+  assert(!warning.message.deleted, 'bad word warning embed is not auto-deleted after the quick-reply delay');
 
   // Containment matching: the word glued inside a bigger word still gets deleted.
   const glued = await cmd(w, w.user2, 'يا ابن الbadword');
@@ -849,6 +853,15 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   w.app.config.badwordsExemptChannels = [w.chat.id];
   const exemptMsg = await cmd(w, w.user2, 'badword هنا');
   assert(!exemptMsg.deleted, 'exempt channel is not filtered');
+
+  // Exempt users are never filtered (configured list), while others still are.
+  w.app.config.badwordsExemptChannels = [];
+  w.app.config.badwordsExemptUsers = [w.user2.id];
+  const exemptUserMsg = await cmd(w, w.user2, 'badword من مستخدم مستثنى');
+  assert(!exemptUserMsg.deleted, 'exempt user is not filtered');
+  assert(!w.sentTo(w.chat.id).some((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة') && s.payload.embeds[0].data.description.includes(w.user2.id) && s.payload.embeds[0].data.description.includes('مستثنى')), 'no warning for exempt user');
+  const otherMsg = await cmd(w, w.user, 'badword من مستخدم تاني');
+  assert(otherMsg.deleted, 'other users are still filtered');
   w.cleanup();
 });
 

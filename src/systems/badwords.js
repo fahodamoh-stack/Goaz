@@ -1,7 +1,6 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
-const { quick } = require('../utils/reply');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const mod = require('../moderation/moderation');
@@ -238,6 +237,10 @@ async function handleBadWordMessage(app, message) {
   if (app.settings && app.settings.badwordsEnabled === false) return false;
   const exempt = (app.config.badwordsExemptChannels || []).map(String);
   if (exempt.includes(String(message.channelId || message.channel?.id))) return false;
+  // Per-user exemptions (config.json badwordsExemptUsers): the filter never
+  // touches their messages — no delete, no warn, no log.
+  const exemptUsers = (app.config.badwordsExemptUsers || []).map(String);
+  if (exemptUsers.includes(String(message.author?.id))) return false;
   const hit = findBadWord(app, message.content);
   if (!hit) return false;
   const repliedToId = await repliedAuthorId(message);
@@ -269,10 +272,15 @@ async function handleBadWordMessage(app, message) {
     await mod.logModeration(app, { guild: message.guild, moderator: app.client.user, target: { id: message.author.id }, command: 'وارن (badword)', reason, channel: message.channel, extra: `Total warnings: ${total}` });
   }
 
-  await quick(message, {
-    content: `${caution || '⚠️'} <@${message.author.id}> لا تستخدم ألفاظ غير لائقة${warnNote}`,
-    allowedMentions: { users: [message.author.id] },
-  });
+  // The warning stays in chat (never auto-deleted) and is sent as an embed.
+  const warning = new EmbedBuilder()
+    .setColor(0xed4245)
+    .setDescription(`${caution || '⚠️'} <@${message.author.id}> لا تستخدم ألفاظ غير لائقة${warnNote}`.slice(0, 4096));
+  try {
+    await message.channel.send({ embeds: [warning], allowedMentions: { users: [message.author.id] } });
+  } catch (err) {
+    warn('badwords', 'could not send bad word warning', err);
+  }
   await logBadWord(app, message, hit, repliedToId);
   return true;
 }
