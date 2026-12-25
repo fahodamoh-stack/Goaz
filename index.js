@@ -8,6 +8,7 @@ const { isValidToken } = require('./src/utils/token');
 const { Store } = require('./src/database/store');
 const { createApp } = require('./src/app');
 const { registerEvents } = require('./src/events');
+const { handleUnhandledRejection, handleUncaughtException } = require('./src/utils/processHandlers');
 
 const ROOT = __dirname;
 const CRASH_GUARD_REL = path.join('data', '.crash-guard.json');
@@ -150,25 +151,21 @@ async function main() {
     await shutdown(app, client, signal, { persistStore: true, timeoutMs: 5000 });
     process.exit(0);
   };
-  const fatal = async (kind, err) => {
-    if (closing) return;
-    closing = true;
-    const message = err && err.stack ? err.stack : (err && err.message ? err.message : String(err));
-    console.error(`[main] ${kind}: ${message}`);
-    const crash = noteCrash(ROOT);
-    console.error(`[main] crash ${crash.count}/${CRASH_LIMIT} within ${Math.round(CRASH_WINDOW_MS / 1000)}s`);
-    // Do not persist store after a fatal error: in-memory state may be suspect.
-    await shutdown(app, client, kind, { persistStore: false, timeoutMs: 5000 });
-    if (crash.count >= CRASH_LIMIT) {
-      console.error(`[main] crash loop detected; delaying exit ${CRASH_LOOP_DELAY_MS}ms to slow restarts`);
-      await new Promise((resolve) => setTimeout(resolve, CRASH_LOOP_DELAY_MS));
-    }
-    process.exit(1);
-  };
   process.once('SIGINT', () => { void stop('SIGINT'); });
   process.once('SIGTERM', () => { void stop('SIGTERM'); });
-  process.on('unhandledRejection', (err) => { void fatal('unhandledRejection', err); });
-  process.on('uncaughtException', (err) => { void fatal('uncaughtException', err); });
+  process.on('unhandledRejection', (err) => { handleUnhandledRejection(err, console); });
+  process.on('uncaughtException', (err) => {
+    if (closing) return;
+    closing = true;
+    void handleUncaughtException(err, {
+      logger: console,
+      noteCrashFn: () => noteCrash(ROOT),
+      crashLimit: CRASH_LIMIT,
+      crashWindowMs: CRASH_WINDOW_MS,
+      crashLoopDelayMs: CRASH_LOOP_DELAY_MS,
+      shutdownFn: () => shutdown(app, client, 'uncaughtException', { persistStore: false, timeoutMs: 5000 }),
+    });
+  });
   client.on('error', (err) => console.error(`[client] ${err.message}`));
   client.on('warn', (msg) => console.warn(`[client] ${msg}`));
 

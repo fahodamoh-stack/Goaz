@@ -1650,4 +1650,33 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('process handlers: unhandledRejection logs and continues; uncaughtException exits', async () => {
+  const { handleUnhandledRejection, handleUncaughtException } = require('../src/utils/processHandlers');
+  const logs = [];
+  const logger = { error: (...a) => logs.push(a.join(' ')) };
+  const unknown = Object.assign(new Error('Unknown Message'), { code: 10008 });
+  const missing = Object.assign(new Error('Missing Permissions'), { code: 50013 });
+  const r1 = handleUnhandledRejection(unknown, logger);
+  const r2 = handleUnhandledRejection(missing, logger);
+  eq(r1.exited, false);
+  eq(r2.exited, false);
+  assert(logs.some((l) => l.includes('unhandledRejection') && l.includes('Unknown Message')));
+  assert(logs.some((l) => l.includes('Missing Permissions')));
+
+  let exited = null;
+  let shutdowns = 0;
+  await handleUncaughtException(new Error('boom'), {
+    logger,
+    noteCrashFn: () => ({ count: 1 }),
+    crashLimit: 3,
+    crashWindowMs: 5000,
+    crashLoopDelayMs: 0,
+    shutdownFn: async () => { shutdowns += 1; },
+    exit: (code) => { exited = code; },
+    setTimeoutFn: (fn) => fn(),
+  });
+  eq(exited, 1);
+  eq(shutdowns, 1);
+});
+
 run('unit tests');
