@@ -120,7 +120,8 @@ async function main() {
     const maintenance = require('./src/utils/maintenance');
     const runCleanup = () => {
       try {
-        const res = maintenance.runMaintenance({ rootDir: ROOT, dataDir: path.dirname(store.file), logsDir: path.join(ROOT, 'logs') });
+        const dataDir = path.dirname(store.filePath || path.join(ROOT, 'data', 'milan-db.json'));
+        const res = maintenance.runMaintenance({ rootDir: ROOT, dataDir, logsDir: path.join(ROOT, 'logs') });
         const cleaned = Object.values(res).reduce((a, b) => a + b, 0);
         if (cleaned > 0) console.log(`[maintenance] cleanup: ${JSON.stringify(res)}`);
       } catch (err) {
