@@ -364,6 +364,8 @@ const handlers = {
   },
   async channelDelete(app, channel) {
     if (!channel.guild) return null;
+    // Ticket channels have their own ticket logs; don't duplicate as "channel deleted".
+    if (app.tickets?.get?.(channel.id)) return null;
     scheduleSnapshot(app, channel.guild);
     return sendLog(app, ROUTES.channelDelete, { embeds: [logEmbed(await title(app, channel.guild, 'channel', 'Channel Deleted'), [{ name: 'Channel', value: `${channel.name} (${channel.id})` }, { name: 'Time', value: `<t:${unix()}:F>` }], 0xed4245, channel.guild)] });
   },
