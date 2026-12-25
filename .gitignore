@@ -3,6 +3,8 @@ node_modules/
 .env.*
 !.env.example
 data/
+badwords.json
+badwords.json.*
 assets/shop/
 *.log
 bot_output.txt

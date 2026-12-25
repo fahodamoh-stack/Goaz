@@ -68,6 +68,11 @@ async function main() {
   );
   const client = createClient();
   const app = createApp({ client, config, store, rootDir: ROOT });
+  try {
+    require('./src/systems/badwords').initBadWords(app);
+  } catch (err) {
+    console.error(`[badwords] failed to initialize badwords storage: ${err && err.message ? err.message : err}`);
+  }
   app.voiceOnly = voiceOnly;
   app.voiceOnlyChannelId = voiceOnlyChannelId;
   if (!voiceOnly) app.assets.registerFonts();

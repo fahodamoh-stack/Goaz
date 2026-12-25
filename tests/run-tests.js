@@ -41,6 +41,7 @@ test('config: valid snowflakes and spec IDs', () => {
   eq(config.guildId, '0');
   eq(config.prefix, '.');
   eq(config.channels.relay, '1560996806345629706');
+  eq(config.channels.badwordLogs, '1585587676457734215');
   eq(config.channels.rankRoom, '1579929924712669416');
   eq(config.channels.deletedMessages, config.channels.editedMessages);
   // The owner moved the bot-control role; buyBotId still points at an active
@@ -1352,6 +1353,75 @@ test('ticket stats: aggregates by type/staff/rating and normalizes missing field
   eq(bad.ratings.byStars[5], 2);
   eq(bad.ratings.byStars[1], 0);
   eq(Object.keys(bad.byType).sort(), ['buy_bot', 'partner', 'support']);
+});
+
+test('embed style: every EmbedBuilder serializes its fields as one quoted house-style block', () => {
+  const { EmbedBuilder } = require('discord.js');
+  const { applyHouseStyle } = require('../src/utils/embedStyle');
+  const e = new EmbedBuilder()
+    .setTitle('Rules')
+    .setDescription('Short line')
+    .setColor(0xf0b232)
+    .setFooter({ text: 'Glory' })
+    .addFields({ name: 'First', value: 'one', inline: true }, { name: 'Second', value: 'two' });
+  const expected = '> **First**\n> one\n> **Second**\n> two';
+  const j1 = e.toJSON();
+  eq(j1.title, 'Rules', 'title kept');
+  eq(j1.description, 'Short line', 'description kept');
+  eq(j1.color, 0xf0b232, 'color kept');
+  eq(j1.footer.text, 'Glory', 'footer kept');
+  eq(j1.fields, [{ name: '\u200b', value: expected }], 'fields folded into one quoted body');
+  eq(e.toJSON(), j1, 'serializing again never double-quotes');
+  const styled = applyHouseStyle(e);
+  eq(styled.toJSON(), j1, 'applyHouseStyle matches the serializer');
+  eq(applyHouseStyle(styled).toJSON(), j1, 'applyHouseStyle is idempotent');
+  const plain = new EmbedBuilder().setDescription('only text').toJSON();
+  eq(plain.description, 'only text', 'description-only embed untouched');
+  eq(plain.fields, undefined);
+  const prequoted = new EmbedBuilder().addFields({ name: '\u200b', value: '> **A**\n> 1' }).toJSON();
+  eq(prequoted.fields, [{ name: '\u200b', value: '> **A**\n> 1' }], 'pre-quoted body is not quoted twice');
+});
+
+test('badwords: stored in its own badwords.json file, not in the database, with a one-time migration backup', () => {
+  const bw = require('../src/systems/badwords');
+  const w = createWorld();
+  const fresh = bw.listBadWords(w.app);
+  assert(fresh.length > 0, 'configured defaults are seeded');
+  assert(fs.existsSync(w.badwordsFile), 'badwords.json created in the bot folder location');
+  const doc = JSON.parse(fs.readFileSync(w.badwordsFile, 'utf8'));
+  eq(doc.seeded, true);
+  eq(doc.words, fresh);
+  eq(w.store.getPath('badwords'), undefined, 'fresh world stores nothing in the database');
+  eq(bw.addBadWord(w.app, 'tmpword').added, true);
+  assert(JSON.parse(fs.readFileSync(w.badwordsFile, 'utf8')).words.includes('tmpword'), 'add writes the file');
+  eq(w.store.getPath('badwords'), undefined, 'add does not touch the database');
+  assert(bw.removeBadWord(w.app, 'tmpword'), 'remove works');
+  assert(!JSON.parse(fs.readFileSync(w.badwordsFile, 'utf8')).words.includes('tmpword'), 'remove writes the file');
+  w.cleanup();
+
+  // Legacy database entries migrate once into the file, with a backup, then leave the database.
+  const w2 = createWorld();
+  w2.store.setPath('badwords', ['legacyone', 'legacy two']);
+  w2.store.setPath('meta.badwordsSeeded', true);
+  w2.store.flush();
+  eq(bw.listBadWords(w2.app), ['legacyone', 'legacy two']);
+  eq(JSON.parse(fs.readFileSync(w2.badwordsFile, 'utf8')).words, ['legacyone', 'legacy two']);
+  eq(w2.store.getPath('badwords'), undefined, 'legacy list removed from the database');
+  eq(w2.store.getPath('meta.badwordsSeeded'), undefined);
+  const bdir = path.join(path.dirname(w2.dbPath), 'backups');
+  const migrations = () => fs.readdirSync(bdir).filter((f) => f.includes('pre-badwords-file-migration'));
+  eq(migrations().length, 1, 'a pre-migration backup is kept');
+  const backup = JSON.parse(fs.readFileSync(path.join(bdir, migrations()[0]), 'utf8'));
+  eq(backup.badwords, ['legacyone', 'legacy two']);
+  // Idempotent: a second load makes no further backup, and file changes survive a reload.
+  eq(bw.listBadWords(w2.app), ['legacyone', 'legacy two']);
+  eq(migrations().length, 1);
+  bw.addBadWord(w2.app, 'persisted');
+  bw.removeBadWord(w2.app, 'legacyone');
+  const reloaded = { badwordsFile: w2.badwordsFile, config: w2.app.config, store: w2.store };
+  eq(bw.listBadWords(reloaded), ['legacy two', 'persisted']);
+  eq(w2.store.getPath('badwords'), undefined, 'reload does not write the list back to the database');
+  w2.cleanup();
 });
 
 run('unit tests');

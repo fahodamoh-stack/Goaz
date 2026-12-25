@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { installEmbedStyle } = require('./utils/embedStyle');
 const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
@@ -24,12 +25,17 @@ async function defaultFetchBuffer(url) {
 }
 
 // Wires every system into one container shared by commands, events and slash handlers.
-function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib }) {
+function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib, badwordsFile }) {
+  installEmbedStyle();
   const app = {
     client,
     config,
     store,
     rootDir,
+    badwordsFile: badwordsFile
+      || (process.env.GLORY_BADWORDS_FILE
+        ? path.resolve(rootDir, process.env.GLORY_BADWORDS_FILE)
+        : path.join(rootDir, 'badwords.json')),
     _guildId: null,
     readyDone: false,
     timers: [],

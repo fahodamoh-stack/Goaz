@@ -49,9 +49,10 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   config.tickets = { ...config.tickets, deleteDelaySeconds: 0.01 };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-test-'));
   const dbPath = path.join(dir, 'milan-db.json');
+  const badwordsFile = path.join(dir, 'badwords.json');
   const store = new Store(dbPath, { debounceMs });
 
-  const world = { config, store, dbPath, dir, sent: [], deleted: [], logs: [], roleFail: new Set(), botPerms: new Set(['ManageRoles', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ManageChannels', 'ManageNicknames', 'SendMessages']), failSend: new Set() };
+  const world = { config, store, dbPath, badwordsFile, dir, sent: [], deleted: [], logs: [], roleFail: new Set(), botPerms: new Set(['ManageRoles', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ManageChannels', 'ManageNicknames', 'SendMessages']), failSend: new Set() };
   const client = new EventEmitter();
   client.user = { id: BOT_ID, tag: 'Glory#0001', setPresence(p) { client.presence = p; } };
   client.channels = { cache: new Collection(), async fetch(id) { const c = client.channels.cache.get(id); if (!c) { const e = new Error('Unknown Channel'); e.code = 10003; throw e; } return c; } };
@@ -258,7 +259,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   // ----- app -----
   const voiceLib = makeVoiceLib(world);
   world.voiceLib = voiceLib;
-  const app = createApp({ client, config, store, rootDir: ROOT, fetchBuffer: async () => pngBuffer(), voiceLib });
+  const app = createApp({ client, config, store, rootDir: ROOT, badwordsFile, fetchBuffer: async () => pngBuffer(), voiceLib });
   world.app = app;
   world.register = () => registerEvents(client, app);
 

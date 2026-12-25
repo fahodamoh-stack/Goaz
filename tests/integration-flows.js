@@ -78,6 +78,9 @@ test('help: single categorized embed like the reference, details by name', async
   eq(detail.title, '.ban');
   assert(detail.description.length > 0, 'detail description present');
   assert(detail.fields.some((f) => f.name === 'Usage'));
+  const detailJson = w.lastSent(w.chat.id).payload.embeds[0].toJSON();
+  eq(detailJson.fields.length, 1, 'help detail serialized in the house style');
+  assert(detailJson.fields[0].value.startsWith('> ') && detailJson.fields[0].value.includes('**Usage**'), 'help detail is a quoted body');
 
   await cmd(w, w.user, '.help nosuchcmd');
   eq(lastText(w), 'Unknown command!');
@@ -822,6 +825,9 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   assert(logEmbed.fields.some((f) => f.name === 'Deleted Message' && f.value.includes('يا ابن الbadword')));
   assert(logEmbed.fields.some((f) => f.name === 'Member' && f.value.includes(w.user2.id)));
   assert(logEmbed.fields.some((f) => f.name === 'Time' && f.value.startsWith('<t:')));
+  const logJson = logs.at(-1).payload.embeds[0].toJSON();
+  eq(logJson.fields.length, 1, 'bad word log serialized as one house-style body');
+  assert(logJson.fields[0].value.startsWith('> ') && logJson.fields[0].value.includes('**Bad Word**'), 'bad word log is a quoted body');
 
   // Replying with a bad word logs who was replied to.
   const hello = await cmd(w, w.admin, 'hello there');

@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { EmbedBuilder } = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
@@ -7,6 +9,111 @@ const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
 
 const BADWORD_TIMEOUT_1M_MS = 60 * 1000;
+
+// Bad-word data lives in its own file inside the bot folder (badwords.json by
+// default), not inside data/milan-db.json, so resets of the main database
+// cannot wipe the word list.
+function badwordsFile(app) {
+  if (app && app.badwordsFile) return app.badwordsFile;
+  const root = (app && app.rootDir) || path.join(__dirname, '..', '..');
+  return path.join(root, 'badwords.json');
+}
+
+function writeBadWordsFile(app, list, seeded = true) {
+  const file = badwordsFile(app);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ seeded: seeded !== false, words: list }, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function storedWords(parsed) {
+  const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.words) ? parsed.words : []);
+  return list.map((w) => String(w || '').trim()).filter(Boolean);
+}
+
+function seedWords(base, includeDefaults, defaults) {
+  const merged = [];
+  const seen = new Set();
+  const push = (raw) => {
+    for (const piece of parseWordList(raw)) {
+      const norm = normalizeText(piece);
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      merged.push(piece);
+    }
+  };
+  (base || []).forEach(push);
+  if (includeDefaults) (defaults || []).forEach(push);
+  return merged;
+}
+
+function saveBadWords(app, list) {
+  app._badwords = list;
+  try {
+    writeBadWordsFile(app, list, true);
+  } catch (err) {
+    warn('badwords', 'could not save badwords file', err);
+  }
+  return list;
+}
+
+function loadBadWords(app) {
+  if (app._badwords) return app._badwords;
+  const file = badwordsFile(app);
+
+  if (fs.existsSync(file)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      let seeded = Array.isArray(parsed) ? true : parsed?.seeded !== false;
+      let list = seedWords(storedWords(parsed), false);
+      if (!seeded) {
+        list = seedWords(list, true, app.config.defaultBadwords);
+        seeded = true;
+        writeBadWordsFile(app, list, true);
+      }
+      app._badwords = list;
+      return list;
+    } catch (err) {
+      const corrupt = `${file}.corrupt-${Date.now()}`;
+      try { fs.renameSync(file, corrupt); } catch (_) { /* keep going, legacy/defaults still load */ }
+      warn('badwords', `unreadable badwords file moved to ${path.basename(corrupt)}`, err);
+    }
+  }
+
+  // One-time migration from the old location inside data/milan-db.json.
+  const legacyRaw = app.store?.getPath ? app.store.getPath('badwords', []) : [];
+  const legacy = Array.isArray(legacyRaw) ? legacyRaw : [];
+  const legacySeeded = Boolean(app.store?.getPath && app.store.getPath('meta.badwordsSeeded'));
+  let list = seedWords(legacy, !legacySeeded, app.config.defaultBadwords);
+  // One-time seed: explode any dot-joined blob already stored (a whole list pasted
+  // as one entry) into individual words, then merge the configured defaults.
+  try {
+    writeBadWordsFile(app, list, true);
+  } catch (err) {
+    // Keep working from memory if the file cannot be written; the legacy keys
+    // stay in the database so no words are lost.
+    warn('badwords', 'could not write badwords file', err);
+    app._badwords = list;
+    return list;
+  }
+  if (legacy.length || legacySeeded) {
+    try {
+      const backup = app.store?.backupNow ? app.store.backupNow('pre-badwords-file-migration') : null;
+      app.store?.deletePath?.('badwords');
+      app.store?.deletePath?.('meta.badwordsSeeded');
+      console.log(`[badwords] moved ${list.length} word(s) to ${file}${backup ? ` (backup: ${path.basename(backup)})` : ''}`);
+    } catch (err) {
+      warn('badwords', 'could not clear old badwords keys from the database', err);
+    }
+  }
+  app._badwords = list;
+  return list;
+}
+
+function initBadWords(app) {
+  return loadBadWords(app);
+}
 
 function managementRoleIds(app) {
   const ids = new Set();
@@ -65,28 +172,7 @@ function normalizeText(text) {
 }
 
 function listBadWords(app) {
-  let list = app.store.getPath('badwords', []);
-  if (!Array.isArray(list)) list = [];
-  // One-time seed: explode any dot-joined blob already stored (a whole list pasted
-  // as one entry) into individual words, then merge the configured defaults.
-  if (!app.store.getPath('meta.badwordsSeeded')) {
-    const merged = [];
-    const seen = new Set();
-    const push = (raw) => {
-      for (const piece of parseWordList(raw)) {
-        const norm = normalizeText(piece);
-        if (!norm || seen.has(norm)) continue;
-        seen.add(norm);
-        merged.push(piece);
-      }
-    };
-    list.forEach(push);
-    (app.config.defaultBadwords || []).forEach(push);
-    app.store.setPath('badwords', merged);
-    app.store.setPath('meta.badwordsSeeded', true);
-    return merged;
-  }
-  return list;
+  return loadBadWords(app);
 }
 
 function addBadWord(app, word) {
@@ -97,7 +183,7 @@ function addBadWord(app, word) {
   if (list.some((w) => normalizeText(w) === norm)) return { added: false, duplicate: true };
   list.push(clean);
   dropNormCache(list);
-  app.store.setPath('badwords', list);
+  saveBadWords(app, list);
   return { added: true, word: clean };
 }
 
@@ -127,7 +213,7 @@ function addBadWords(app, words) {
   }
   if (added.length) {
     dropNormCache(list);
-    app.store.setPath('badwords', list);
+    saveBadWords(app, list);
   }
   return { added, duplicates };
 }
@@ -148,7 +234,7 @@ function removeBadWord(app, word) {
   if (idx === -1) return false;
   list.splice(idx, 1);
   dropNormCache(list);
-  app.store.setPath('badwords', list);
+  saveBadWords(app, list);
   return true;
 }
 
@@ -287,6 +373,8 @@ async function handleBadWordMessage(app, message) {
 
 module.exports = {
   listBadWords,
+  initBadWords,
+  badwordsFile,
   addBadWord,
   addBadWords,
   removeBadWord,
