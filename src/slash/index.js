@@ -226,6 +226,13 @@ function definitions() {
         { name: 'Tic Tac Toe (2 players)', value: 'ttt' },
         { name: 'Rock Paper Scissors (2 players)', value: 'rps' },
         { name: 'Math Challenge (solo)', value: 'math' },
+        { name: 'Word Scramble (solo)', value: 'scramble' },
+        { name: 'Reverse Word (solo)', value: 'reverse' },
+        { name: 'True or False (solo)', value: 'tf' },
+        { name: 'Capital Quiz (solo)', value: 'capital' },
+        { name: 'Emoji Quiz (solo)', value: 'emoji' },
+        { name: 'Missing Word (solo)', value: 'missing' },
+        { name: 'Number Sequence (solo)', value: 'sequence' },
       ))
       .addStringOption((o) => o.setName('difficulty').setDescription('Math difficulty').addChoices(
         { name: 'Easy', value: 'easy' }, { name: 'Medium', value: 'medium' }, { name: 'Hard', value: 'hard' },
