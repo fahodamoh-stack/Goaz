@@ -322,6 +322,9 @@ test('parseMessage: prefix, mention prefix, no-prefix, two-word, say rules', asy
   eq(p('.nothing').command, null);
   eq(p('.r').command.name, 'رول');
   eq(p('.say!').command.name, 'say');
+  eq(p('.ban, @x').command.name, 'ban');
+  eq(p('.help.').command.name, 'help');
+  eq(p('.ban?').command.name, 'ban');
   eq(p('.lv2').command.name, 'lvl');
   eq(p('.color').command.name, 'clr');
   assert(p('hello there').command === null && p('hello there').prefixed === false);
