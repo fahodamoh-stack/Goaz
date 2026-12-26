@@ -121,3 +121,31 @@
 3. Confirm guild/channel IDs for future game features (none invented). New IDs should go in `config.json` empty + feature disabled until filled.
 4. Confirm whether music system is now an intentional supported feature (code has it) despite old spec text saying removed.
 5. For Orihost: confirm Node/start command/AUTO_UPDATE/disk+RAM limits and whether you want git-pull deploy or manual zip deploy.
+
+## Session (2026-12-26) - Phase 2 stability (partial, safe fixes)
+
+### Branch
+- goaz/phase-2-stability (from goaz/phase-1-audit)
+
+### Changes
+- 60c47fd admin panel confirmation message (carried from phase 1 local change).
+- 8e031dc maintenance cleans stale data/tmp files (approved during audit).
+- e04db71 command parser trailing-punctuation cleanup hardened; JSON store now seeds meta.schemaVersion=1.
+- 27237e2 music player stops repeated loop retries after 3 failed start attempts for same track (prevents log spam / restart loops on bad streams).
+
+### Verified
+- 
+ode scripts/check.js OK (199 files, 0 problems)
+- 
+ode tests/run-tests.js OK (60/60)
+- 
+ode tests/integration-flows.js OK (64/64)
+
+### Not done yet (needs next phase/work)
+- In-process mutex/idempotency for coins/xp/shop/ticket counters.
+- Transaction log (capped) for coin/xp grants/removals.
+- Disk-usage startup report/threshold warning.
+- Broader music temp/cache caps.
+- Full 777+main economy decision/migration (owner decision required).
+- Game engine and all new /games features.
+- AutoMod/moderation/community/progression/dashboard per spec.
