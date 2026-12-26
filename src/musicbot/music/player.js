@@ -59,6 +59,8 @@ class GuildPlayer {
     this.volume = settings.volume ?? config.defaultVolume;
     this.fry = false;
     this.volumeBeforeFry = null;
+    this.failedTrackKey = null;
+    this.failedTrackCount = 0;
     this.connection = null;
     this.resourceHandle = null;
     this.textChannelId = settings.panelChannelId || null;
@@ -146,8 +148,27 @@ class GuildPlayer {
 
       if (loopMode === 'track' && this.queue.current) {
         const track = this.queue.current;
+        const key = track.url || track.title || 'unknown';
+        if (this.failedTrackKey === key && this.failedTrackCount >= 3) {
+          this.logger.warn('stopping track loop after repeated failures', { guildId: this.guildId, track: track.title, failures: this.failedTrackCount });
+          this.queue.current = null;
+          this.failedTrackKey = null;
+          this.failedTrackCount = 0;
+          this.scheduleAutoLeave();
+          this.refreshPanel();
+          this.syncVoiceStatus().catch(() => {});
+          return;
+        }
         this.logger.info('looping track', { guildId: this.guildId, track: track.title });
-        await this.startTrack(track);
+        try {
+          await this.startTrack(track);
+        } catch (_) {
+          // Failure counter is tracked in startTrack; next idle/end will stop after limit.
+          this.stopPlayerSilently();
+          this.scheduleAutoLeave();
+          this.refreshPanel();
+          this.syncVoiceStatus().catch(() => {});
+        }
         return;
       }
 
@@ -293,6 +314,8 @@ class GuildPlayer {
       this.audioPlayer.play(handle.resource);
       if (this.connection) this.connection.subscribe(this.audioPlayer);
       this.loading = null;
+      this.failedTrackKey = null;
+      this.failedTrackCount = 0;
       this.logger.info('playing', {
         guildId: this.guildId,
         track: track.title,
@@ -304,9 +327,13 @@ class GuildPlayer {
       return true;
     } catch (error) {
       this.loading = null;
+      const failKey = track ? (track.url || track.title || 'unknown') : 'unknown';
+      this.failedTrackCount = this.failedTrackKey === failKey ? (this.failedTrackCount + 1) : 1;
+      this.failedTrackKey = failKey;
       this.logger.error('start track failed', {
         guildId: this.guildId,
         track: track ? track.title : null,
+        failures: this.failedTrackCount,
         error: describeError(error),
       });
 
