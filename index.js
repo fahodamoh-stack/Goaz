@@ -124,6 +124,8 @@ async function main() {
         const res = maintenance.runMaintenance({ rootDir: ROOT, dataDir, logsDir: path.join(ROOT, 'logs') });
         const cleaned = Object.values(res).reduce((a, b) => a + b, 0);
         if (cleaned > 0) console.log(`[maintenance] cleanup: ${JSON.stringify(res)}`);
+        const stats = maintenance.collectStorageStats({ rootDir: ROOT, dataDir, logsDir: path.join(ROOT, 'logs') });
+        console.log(`[storage] data=${maintenance.formatBytes(stats.dataBytes)} logs=${maintenance.formatBytes(stats.logsBytes)} assets=${maintenance.formatBytes(stats.assetsBytes)} node_modules=${maintenance.formatBytes(stats.nodeModulesBytes)}`);
       } catch (err) {
         console.error(`[maintenance] cleanup failed: ${err && err.message ? err.message : err}`);
       }
