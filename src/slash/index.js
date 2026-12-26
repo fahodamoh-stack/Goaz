@@ -215,7 +215,25 @@ function definitions() {
     .setDescription('Send a picture in a big embed')
     .addStringOption((o) => o.setName('url').setDescription('Image URL').setRequired(true));
 
-  return [vc, add, level, emoji, shop, badwords, warnToggle, bost, off, on, all, xp, lvl, logs, rec, rst, gif, pic].map((b) => b.toJSON());
+  const games = new SlashCommandBuilder()
+    .setName('games')
+    .setDescription('Play mini games')
+    .addSubcommand((s) => s.setName('menu').setDescription('Open games menu'))
+    .addSubcommand((s) => s
+      .setName('play')
+      .setDescription('Start a game')
+      .addStringOption((o) => o.setName('game').setDescription('Game').setRequired(true).addChoices(
+        { name: 'Tic Tac Toe (2 players)', value: 'ttt' },
+        { name: 'Rock Paper Scissors (2 players)', value: 'rps' },
+        { name: 'Math Challenge (solo)', value: 'math' },
+      ))
+      .addStringOption((o) => o.setName('difficulty').setDescription('Math difficulty').addChoices(
+        { name: 'Easy', value: 'easy' }, { name: 'Medium', value: 'medium' }, { name: 'Hard', value: 'hard' },
+      )))
+    .addSubcommand((s) => s.setName('profile').setDescription('Show your game stats').addUserOption((o) => o.setName('user').setDescription('User')))
+    .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top game winners'));
+
+  return [vc, add, level, emoji, shop, badwords, warnToggle, bost, off, on, all, xp, lvl, logs, rec, rst, gif, pic, games].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -264,6 +282,10 @@ function restoreSummary(r) {
 }
 
 const handlers = {
+  async games(app, i) {
+    if (!app.games) return reply(i, 'Games are not available.');
+    return app.games.handleSlash(i);
+  },
   async vc(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     await i.deferReply({ flags: EPH });

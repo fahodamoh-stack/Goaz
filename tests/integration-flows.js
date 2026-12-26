@@ -1584,8 +1584,8 @@ test('.tstdel deletes the tst voice channels, admin only, and never touches othe
 test('slash: coins, staff, level add, emoji, shop, vc with permissions', async () => {
   const w = await newWorld();
   const defs = definitions();
-  // /warn, /gif and /pic were added on owner request.
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'warn', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst', 'gif', 'pic']);
+  // /warn, /gif, /pic and /games were added on owner request.
+  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'warn', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst', 'gif', 'pic', 'games']);
   eq(defs[11].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
   eq(defs[12].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
   eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
@@ -2123,7 +2123,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 36, 'the original 15 + /warn + /gif + /pic + the 18 music commands');
+  eq(w.slashDefs.length, 37, 'the original 15 + /warn + /gif + /pic + /games + the 18 music commands');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
