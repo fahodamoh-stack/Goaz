@@ -189,3 +189,19 @@ ode tests/integration-flows.js OK (64/64) after updating slash-count expectation
 ### Remaining
 - Full Phase 3 hardening: restart resume/cancel persistence, outsider/turn tests, solo/abandon reward rules per spec, more robust session storage.
 - Phase 4-10 features from spec.
+### Phase 3/4 continued
+- c083e3c Expanded /games single-player set: Math, Word Scramble, Reverse Word, True/False, Capital Quiz, Emoji Quiz, Missing Word, Number Sequence (+ existing TTT/RPS multiplayer). Menu buttons added.
+
+### Verification
+- 
+ode scripts/check.js OK (200 files, 0 problems)
+- 
+ode tests/run-tests.js OK (60/60)
+- 
+ode tests/integration-flows.js OK (64/64)
+
+### Still not implemented from full spec (needs follow-up phases)
+- Full 27-game catalog (remaining: Fastest Typing image mode, Flag/Logo image modes, Number Sorting interactive, Who Is It progressive clues, Memory Game grid, Roulette, Mafia, Auction, Hot Potato, Musical Chairs, Guess The Number, Hide and Seek, Imposter, Spy Game, Woodle).
+- Tournaments, persistent restart-resume for active game sessions, full anti-farm/abandonment rules, rich per-game stats/history.
+- Moderation/AutoMod full suite, tickets extensions, community features, progression/achievements dashboard.
+- Economy merge decision (777 vs main coins).
