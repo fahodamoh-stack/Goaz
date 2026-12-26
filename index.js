@@ -66,6 +66,7 @@ async function shutdown(app, client, reason = 'shutdown', options = {}) {
       try { app.levels.flushVoice(); } catch (_) { /* best effort */ }
       try { app.tickets.clearTimers(); } catch (_) { /* best effort */ }
       try { app.tempVoice.clearTimers(); } catch (_) { /* best effort */ }
+      try { app.games?.clearTimers?.(); } catch (_) { /* best effort */ }
       try { app.voice.stop(); } catch (_) { /* best effort */ }
       for (const t of app.timers || []) { try { clearInterval(t); } catch (_) { /* ignore */ } }
       try { require('./src/bot777').shutdown(); } catch (_) { /* 777 was never loaded */ }
