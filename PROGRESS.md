@@ -149,3 +149,15 @@ ode tests/integration-flows.js OK (64/64)
 - Full 777+main economy decision/migration (owner decision required).
 - Game engine and all new /games features.
 - AutoMod/moderation/community/progression/dashboard per spec.
+### Phase 2 continued (safe)
+- 33dec3 startup/maintenance logs storage usage (data/logs/assets/node_modules).
+- 4fae194 hardened sqlite backup path handling.
+- 419bbb7 persist schema version stamp for existing stores.
+
+### Verification after phase 2 continued
+- 
+ode scripts/check.js OK (199 files, 0 problems)
+- 
+ode tests/run-tests.js OK (60/60)
+- 
+ode tests/integration-flows.js OK (64/64) (last full run before this batch)
