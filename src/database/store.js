@@ -175,8 +175,11 @@ class Store {
       }
     }
     this.data = mergeDefaults(parsed || {}, defaultData());
+    const needsSchemaStamp = !this.getPath('meta.schemaVersion');
+    if (needsSchemaStamp) this.setPath('meta.schemaVersion', SCHEMA_VERSION);
     if (!parsed) this.save();
     else if (recovered) this.save();
+    else if (needsSchemaStamp) this.save();
     return this.data;
   }
 
