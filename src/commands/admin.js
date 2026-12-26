@@ -104,7 +104,7 @@ async function sendAllPanels({ app, message }, { includeTickets = false } = {}) 
   }
   if (failed.length) return quick(message, `Sent most panels, but failed: ${failed.join(', ')}.`);
   await success(app, message);
-  return undefined;
+  return quick(message, 'Panels sent/refreshed in this channel.');
 }
 
 const clr = {
