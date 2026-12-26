@@ -1619,6 +1619,10 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   fs.mkdirSync(path.join(data, '.update-staging-old'), { recursive: true });
   fs.writeFileSync(path.join(data, '.update-staging-old', 'x.txt'), 'x');
   fs.writeFileSync(path.join(data, 'milan-db.json.123.tmp'), 'tmp');
+  // old yt-dlp/music temp files in data/tmp
+  fs.mkdirSync(path.join(data, 'tmp'), { recursive: true });
+  fs.writeFileSync(path.join(data, 'tmp', 'old-audio.part'), 'abc');
+  fs.writeFileSync(path.join(data, 'tmp', 'new-audio.part'), 'def');
   // old backup + recent backup (all valid JSON objects)
   for (let i = 0; i < 12; i += 1) {
     const p = path.join(backups, `milan-db.json.pre-${String(i).padStart(2, '0')}-2026-01-01T00-00-00-000Z.bak`);
@@ -1637,12 +1641,16 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   const old = (Date.now() - (2 * DAY_MS)) / 1000;
   fs.utimesSync(path.join(data, '.update-staging-old'), old, old);
   fs.utimesSync(path.join(data, 'milan-db.json.123.tmp'), old, old);
+  fs.utimesSync(path.join(data, 'tmp', 'old-audio.part'), old, old);
 
   const res = maintenance.runMaintenance({ rootDir: root, dataDir: data, logsDir: logs });
   assert(res.stagingRemoved >= 1, 'stale staging removed');
   assert(res.tempRemoved >= 1, 'stale tmp removed');
+  assert(res.dataTmpRemoved >= 1, 'stale data/tmp removed');
   assert(fs.existsSync(path.join(data, 'milan-db.json.123.tmp')) === false, 'tmp gone');
   assert(fs.existsSync(path.join(data, '.update-staging-old')) === false, 'staging gone');
+  assert(fs.existsSync(path.join(data, 'tmp', 'old-audio.part')) === false, 'old data/tmp gone');
+  assert(fs.existsSync(path.join(data, 'tmp', 'new-audio.part')) === true, 'new data/tmp kept');
   const backupFiles = fs.readdirSync(backups).filter((f) => f.endsWith('.bak'));
   assert(backupFiles.length <= 10, `backups pruned: ${backupFiles.length}`);
   const logFiles = fs.readdirSync(logs);

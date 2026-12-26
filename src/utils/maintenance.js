@@ -55,6 +55,23 @@ function cleanupTempFiles(dataDir, { maxAgeMs = DAY_MS, now = Date.now() } = {})
   return removed;
 }
 
+function cleanupOldFiles(dir, { maxAgeMs = 6 * 60 * 60 * 1000, now = Date.now(), match = null } = {}) {
+  let removed = 0;
+  for (const entry of listFiles(dir)) {
+    if (entry.stat.isDirectory()) continue;
+    if (typeof match === 'function' && !match(entry.name, entry)) continue;
+    if (now - (entry.stat.mtimeMs || 0) < maxAgeMs) continue;
+    try { fs.unlinkSync(entry.full); removed += 1; } catch (_) { /* ignore */ }
+  }
+  return removed;
+}
+
+function cleanupDataTmp(dataDir, { maxAgeMs = 6 * 60 * 60 * 1000, now = Date.now() } = {}) {
+  const tmpDir = path.join(dataDir, 'tmp');
+  if (!fs.existsSync(tmpDir)) return 0;
+  return cleanupOldFiles(tmpDir, { maxAgeMs, now });
+}
+
 function isValidBackupFile(entry) {
   try {
     if (!entry?.stat?.isFile() || (entry.stat.size || 0) <= 0) return false;
@@ -118,6 +135,7 @@ function runMaintenance({ rootDir, dataDir, logsDir } = {}) {
   return {
     stagingRemoved: cleanupStaging(data),
     tempRemoved: cleanupTempFiles(data),
+    dataTmpRemoved: cleanupDataTmp(data),
     backupsRemoved: fs.existsSync(path.join(data, 'backups')) ? pruneBackupsDir(path.join(data, 'backups')) : 0,
     logsRemoved: fs.existsSync(logs) ? cleanupLogs(logs) : 0,
   };
@@ -149,6 +167,8 @@ module.exports = {
   collectStorageStats,
   cleanupStaging,
   cleanupTempFiles,
+  cleanupOldFiles,
+  cleanupDataTmp,
   pruneBackupsDir,
   cleanupLogs,
   dirSizeBytes,
