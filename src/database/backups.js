@@ -143,7 +143,9 @@ function backupSqlite(db, dbPath, { label = '', keep = DEFAULT_KEEP, dir, minInt
   const dest = uniquePath(targetDir, backupName(dbPath, label));
   let done = false;
   try {
-    const escaped = dest.replace(/'/g, "''");
+    const safeDest = String(dest);
+    if (/[\x00\r\n]/.test(safeDest)) throw new Error('unsafe backup path');
+    const escaped = safeDest.replace(/'/g, "''");
     db.exec(`VACUUM INTO '${escaped}'`);
     done = fs.existsSync(dest);
   } catch (_) {
