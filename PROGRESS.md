@@ -205,3 +205,6 @@ ode tests/integration-flows.js OK (64/64)
 - Tournaments, persistent restart-resume for active game sessions, full anti-farm/abandonment rules, rich per-game stats/history.
 - Moderation/AutoMod full suite, tickets extensions, community features, progression/achievements dashboard.
 - Economy merge decision (777 vs main coins).
+### Economy merge (requested)
+- 2860793 777 coin wallet bridged to main JSON coins store (single visible wallet for supported coin ops). One-time migration copies 777 balance only when main balance is empty. 777 non-coin data (animals/items/weapons/quests) remains in SQLite.
+- Needs live verification (777 commands and main coins commands show same balance).
