@@ -62,7 +62,7 @@ function parseMessage(app, content, registry) {
   const m = text.match(/^(\S+)(?:[ \t]+(\S+))?/);
   if (!m) return null;
   // Forgiving command names: a trailing "." or "," (common at sentence ends) is ignored.
-  const cleanToken = (t) => t.replace(/[.,،;!?]+$/, '');
+  const cleanToken = (t) => String(t || '').replace(/[.,!?;:??????\uFF0E]+$/u, '');
   let command = null;
   let consumed = m[1].length;
   let name = cleanToken(m[1]);

@@ -7,6 +7,7 @@ const backups = require('./backups');
 const DEFAULT_DEBOUNCE_MS = 250;
 const DEFAULT_BACKUP_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_BACKUP_KEEP = 10;
+const SCHEMA_VERSION = 1;
 
 function defaultData() {
   return {
@@ -42,7 +43,7 @@ function defaultData() {
     roleImages: {},
     tempVoice: {},
     invites: {},
-    meta: {},
+    meta: { schemaVersion: SCHEMA_VERSION },
   };
 }
 
