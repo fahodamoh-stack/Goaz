@@ -161,3 +161,31 @@ ode scripts/check.js OK (199 files, 0 problems)
 ode tests/run-tests.js OK (60/60)
 - 
 ode tests/integration-flows.js OK (64/64) (last full run before this batch)
+## Session (2026-12-26) - Phase 3 games (started)
+
+### Branch
+- goaz/phase-3-games (from goaz/phase-2-stability)
+
+### Changes
+- 76c296f Added minimal games engine + /games slash command (menu/play/profile/leaderboard) and first 3 games:
+  - Tic Tac Toe (2 players, lobby, turn validation, timeout)
+  - Rock Paper Scissors (2 players, best-of-3, hidden picks)
+  - Math Challenge (solo, difficulty, 20s timeout)
+  - Rewards: idempotent per session/user, daily cap, coins via existing Coins; XP best-effort via Levels.addXp if present.
+  - Custom IDs namespaced as g:<game>:<sessionId>:<action>:...
+- ebaa83e clear game engine timers on shutdown.
+
+### Verified
+- 
+ode scripts/check.js OK (200 files, 0 problems)
+- 
+ode tests/run-tests.js OK (60/60)
+- 
+ode tests/integration-flows.js OK (64/64) after updating slash-count expectations.
+
+### Not verified on live Discord
+- /games registration/visibility, button interactions, message edits, timeout behavior, permissions, reward persistence under real usage.
+
+### Remaining
+- Full Phase 3 hardening: restart resume/cancel persistence, outsider/turn tests, solo/abandon reward rules per spec, more robust session storage.
+- Phase 4-10 features from spec.
