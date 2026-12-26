@@ -3,6 +3,53 @@
 // 777-bot integration (runs inside Glory bot). Prefix is strictly "777".
 let _handler = null;
 let _loadError = null;
+let _bridgeSet = false;
+
+function configureBridge(app) {
+  if (_bridgeSet || !app || !app.coins || !app.store) return;
+  try {
+    const db = require('./database/db');
+    if (typeof db.setCoinBridge !== 'function') return;
+    const guildId = () => app.guildId || app.config?.guildId || '0';
+    db.setCoinBridge({
+      getBalance(userId) { return app.coins.balance(guildId(), userId); },
+      addCoins(userId, amount) { return app.coins.add(guildId(), userId, amount); },
+      removeCoins(userId, amount) { return app.coins.remove(guildId(), userId, amount); },
+      setCoins(userId, amount) { return app.coins.set(guildId(), userId, amount); },
+      transferCoins(fromId, toId, amount) {
+        const fromBal = app.coins.balance(guildId(), fromId);
+        const amt = Math.max(0, Math.floor(Number(amount) || 0));
+        if (fromBal < amt) return { ok: false, reason: 'insufficient' };
+        app.coins.remove(guildId(), fromId, amt);
+        app.coins.add(guildId(), toId, amt);
+        return { ok: true, fromBalance: app.coins.balance(guildId(), fromId), toBalance: app.coins.balance(guildId(), toId) };
+      },
+    });
+    // One-time migration: import existing 777 cowoncy into main wallet when main balance is missing.
+    try {
+      const marker = 'meta.migrated777CoinsToMain';
+      if (!app.store.getPath(marker)) {
+        const rows = db.db.prepare('SELECT id, cowoncy FROM users WHERE cowoncy > 0').all();
+        for (const row of rows) {
+          const uid = String(row.id);
+          const amount = Math.max(0, Math.floor(Number(row.cowoncy) || 0));
+          if (!uid || !amount) continue;
+          const current = app.coins.balance(guildId(), uid);
+          if (current <= 0) app.coins.set(guildId(), uid, amount);
+        }
+        app.store.setPath(marker, { at: Date.now(), users: rows.length });
+        console.log('[777] coin bridge enabled (migrated existing 777 balances where main balance was empty)');
+      } else {
+        console.log('[777] coin bridge enabled');
+      }
+    } catch (mErr) {
+      console.warn('[777] coin migration skipped:', mErr && mErr.message ? mErr.message : mErr);
+    }
+    _bridgeSet = true;
+  } catch (err) {
+    console.warn('[777] coin bridge not set:', err && err.message ? err.message : err);
+  }
+}
 
 function getHandler() {
   if (_handler) return _handler;
@@ -23,6 +70,7 @@ function getHandler() {
 
 async function handleMessage(message, app) {
   try {
+    configureBridge(app);
     if (!message?.content) return false;
     // fast path: ignore anything not starting with 777
     if (!String(message.content).trim().toLowerCase().startsWith('777')) return false;

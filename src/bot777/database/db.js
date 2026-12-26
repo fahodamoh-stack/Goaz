@@ -214,37 +214,54 @@ function getUser(id) {
   return ensureUser(id);
 }
 
+let coinBridge = null;
+function setCoinBridge(bridge) { coinBridge = bridge && typeof bridge.getBalance === 'function' ? bridge : null; return coinBridge; }
+function getCoinBridge() { return coinBridge; }
+
 function getBalance(id) {
+  if (coinBridge) return coinBridge.getBalance(String(id));
   return ensureUser(id).cowoncy;
 }
 
-const addCoins = db.transaction((id, amount) => {
-  ensureUser(id);
-  stmts.addCowoncy.run(amount, id);
-  return getBalance(id);
-});
+const addCoins = (id, amount) => {
+  if (coinBridge) return coinBridge.addCoins(String(id), amount);
+  return db.transaction((uid, amt) => {
+    ensureUser(uid);
+    stmts.addCowoncy.run(amt, uid);
+    return ensureUser(uid).cowoncy;
+  })(id, amount);
+};
 
-const removeCoins = db.transaction((id, amount) => {
-  const u = ensureUser(id);
-  const take = Math.min(amount, u.cowoncy);
-  stmts.addCowoncy.run(-take, id);
-  return { taken: take, balance: getBalance(id) };
-});
+const removeCoins = (id, amount) => {
+  if (coinBridge) return coinBridge.removeCoins(String(id), amount);
+  return db.transaction((uid, amt) => {
+    const u = ensureUser(uid);
+    const take = Math.min(amt, u.cowoncy);
+    stmts.addCowoncy.run(-take, uid);
+    return { taken: take, balance: ensureUser(uid).cowoncy };
+  })(id, amount);
+};
 
-const setCoins = db.transaction((id, amount) => {
-  ensureUser(id);
-  stmts.setCowoncy.run(Math.max(0, Math.floor(amount)), id);
-  return getBalance(id);
-});
+const setCoins = (id, amount) => {
+  if (coinBridge) return coinBridge.setCoins(String(id), amount);
+  return db.transaction((uid, amt) => {
+    ensureUser(uid);
+    stmts.setCowoncy.run(Math.max(0, Math.floor(amt)), uid);
+    return ensureUser(uid).cowoncy;
+  })(id, amount);
+};
 
-const transferCoins = db.transaction((fromId, toId, amount) => {
-  const from = ensureUser(fromId);
-  if (from.cowoncy < amount) return { ok: false, reason: 'insufficient' };
-  ensureUser(toId);
-  stmts.addCowoncy.run(-amount, fromId);
-  stmts.addCowoncy.run(amount, toId);
-  return { ok: true, fromBalance: getBalance(fromId), toBalance: getBalance(toId) };
-});
+const transferCoins = (fromId, toId, amount) => {
+  if (coinBridge) return coinBridge.transferCoins(String(fromId), String(toId), amount);
+  return db.transaction((from, to, amt) => {
+    const fromUser = ensureUser(from);
+    if (fromUser.cowoncy < amt) return { ok: false, reason: 'insufficient' };
+    ensureUser(to);
+    stmts.addCowoncy.run(-amt, from);
+    stmts.addCowoncy.run(amt, to);
+    return { ok: true, fromBalance: ensureUser(from).cowoncy, toBalance: ensureUser(to).cowoncy };
+  })(fromId, toId, amount);
+};
 
 function logCoin(adminId, targetId, amount, type) {
   stmts.logCoin.run(adminId, targetId, amount, type, Date.now());
@@ -308,6 +325,8 @@ function top(type, limit = 10, offset = 0) {
 }
 
 module.exports = {
+  setCoinBridge,
+  getCoinBridge,
   db,
   ensureUser,
   getUser,
