@@ -176,17 +176,23 @@ class GuildPlayer {
         this.queue.requeueCurrent();
       }
 
-      const next = this.queue.shift();
-      if (!next) {
-        this.logger.info('queue finished', { guildId: this.guildId });
-        this.scheduleAutoLeave();
-        this.refreshPanel();
-        if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
-          await this.panel.cleanupPanelMessage(this).catch(() => {});
+      let next = this.queue.shift();
+      while (next) {
+        try {
+          await this.startTrack(next);
+          return;
+        } catch (err) {
+          this.logger.warn('skipping unplayable track', { guildId: this.guildId, track: next.title, error: describeError(err) });
+          next = this.queue.shift();
         }
-        return;
       }
-      await this.startTrack(next);
+      this.logger.info('queue finished', { guildId: this.guildId });
+      this.scheduleAutoLeave();
+      this.refreshPanel();
+      if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
+        await this.panel.cleanupPanelMessage(this).catch(() => {});
+      }
+      return;
     });
   }
 
@@ -361,13 +367,6 @@ class GuildPlayer {
 
   /** Add tracks and start playback if nothing is playing. */
   async enqueue(tracks, { channel, textChannelId, allowDuplicate = false, sourceUrl = null } = {}) {
-    if (sourceUrl) {
-      const now = Date.now();
-      const last = this._lastEnqueueUrls?.[sourceUrl] || 0;
-      if (now - last < 60000) throw new UserError('This playlist/link was just added recently. Wait a bit before adding it again.', { code: 'DUPLICATE_PLAYLIST' });
-      this._lastEnqueueUrls = this._lastEnqueueUrls || {};
-      this._lastEnqueueUrls[sourceUrl] = now;
-    }
     return this.lock.run(this.guildId, async () => {
       if (this.destroyed) throw new UserError('This player is closed. Use /play again.', { code: 'PLAYER_DESTROYED' });
       if (channel) await this.connect(channel);
@@ -451,7 +450,7 @@ class GuildPlayer {
       this.loading = 'play';
       this.refreshPanel({ immediate: true });
       this.cleanupResource();
-      await this.startTrack({ ...track }, { loadingMode: 'play' });
+      await this.startTrack(track, { loadingMode: 'play' });
       return track;
     });
   }
@@ -505,7 +504,7 @@ class GuildPlayer {
         this.loading = 'play';
         this.refreshPanel({ immediate: true });
         this.cleanupResource();
-        await this.startTrack({ ...track }, { loadingMode: 'play' });
+        await this.startTrack(track, { loadingMode: 'play' });
       } else {
         this.refreshPanel();
       }

@@ -25,6 +25,7 @@ module.exports = {
   cooldownMs: 800,
   async execute({ interaction, services }) {
     const player = requirePlayer(services.players, interaction.guildId);
+    requireSameVoiceChannel(interaction, player);
     const mode = interaction.options.getString('mode');
     if (!mode) {
       const next = await player.cycleLoop();

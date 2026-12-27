@@ -13,12 +13,20 @@ function configureBridge(app) {
     const guildId = () => app.guildId || app.config?.guildId || '0';
     db.setCoinBridge({
       getBalance(userId) { return app.coins.balance(guildId(), userId); },
-      addCoins(userId, amount) { return app.coins.add(guildId(), userId, amount); },
-      removeCoins(userId, amount) { return app.coins.remove(guildId(), userId, amount); },
+      addCoins(userId, amount) {
+        const amt = Math.floor(Number(amount) || 0);
+        if (amt < 0) return app.coins.remove(guildId(), userId, Math.abs(amt)).balance;
+        return app.coins.add(guildId(), userId, amt);
+      },
+      removeCoins(userId, amount) {
+        const res = app.coins.remove(guildId(), userId, amount);
+        return { taken: res.removed, balance: res.balance };
+      },
       setCoins(userId, amount) { return app.coins.set(guildId(), userId, amount); },
       transferCoins(fromId, toId, amount) {
         const fromBal = app.coins.balance(guildId(), fromId);
         const amt = Math.max(0, Math.floor(Number(amount) || 0));
+        if (amt <= 0) return { ok: false, reason: 'invalid_amount' };
         if (fromBal < amt) return { ok: false, reason: 'insufficient' };
         app.coins.remove(guildId(), fromId, amt);
         app.coins.add(guildId(), toId, amt);

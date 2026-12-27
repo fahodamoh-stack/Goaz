@@ -177,7 +177,7 @@ class YouTubeSource extends AudioSource {
   // Spotify supplies the metadata (title, artist, cover); the audio itself
   // comes from SoundCloud, because Spotify does not stream audio to bots.
   _spotifyIdFromUrl(url, type) {
-    const m = String(url || '').match(new RegExp(`spotify\\.com/${type}/([A-Za-z0-9]+)`, 'i'));
+    const m = String(url || '').match(new RegExp(`spotify\\.com/(?:intl-[a-z-]+/)?${type}/([A-Za-z0-9]+)`, 'i'));
     return m ? m[1] : null;
   }
 
@@ -300,7 +300,7 @@ class YouTubeSource extends AudioSource {
 
   async resolveSpotifyPlaylist(playlistId, requester = {}) {
     const pl = await this._spotifyApi(`playlists/${encodeURIComponent(playlistId)}?fields=name,images,tracks.total`);
-    const items = await this._spotifyPaged(`playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&fields=items(track(id,name,duration_ms,is_local,track_number,disc_number,artists(name),album(name,images,release_date),external_urls)),next,total`, (d) => d.items || [], 5000);
+    const items = await this._spotifyPaged(`playlists/${encodeURIComponent(playlistId)}/items?limit=50&fields=items(item(id,name,duration_ms,is_local,track_number,disc_number,artists(name),album(name,images,release_date),external_urls)),next,total`, (d) => d.items || [], 5000);
     const tracks = []; const seen = new Set();
     for (const it of items) {
       const meta = this._spotifyTrackToMeta(it);
@@ -352,7 +352,11 @@ class YouTubeSource extends AudioSource {
     for (const al of albumList) {
       let items = [];
       try { items = await this._spotifyPaged(`albums/${encodeURIComponent(al.id)}/tracks?limit=50`, (d)=>d.items||[], 500); }
-      catch (e) { this.logger.warn('spotify album tracks fetch failed', { album: al?.name, error: e.message }); continue; }
+      catch (e) {
+        this.logger.warn('spotify album tracks fetch failed', { album: al?.name, error: e.message });
+        if (e && (e.code === 'SPOTIFY_API_ERROR' || e.code === 'SPOTIFY_AUTH_FAILED')) throw e;
+        continue;
+      }
       const albumMeta = { artist: artist?.name || null, images: al.images || [], release_date: al.release_date || null, name: al.name || null };
       const albumTracks = [];
       for (const it of items) {
