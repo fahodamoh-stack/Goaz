@@ -16,14 +16,6 @@ const interactionCreate = require('../src/events/interactionCreate');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'glory-sec-'));
 
-function throws(fn, code, label) {
-  let err = null;
-  try { fn(); } catch (e) { err = e; }
-  assert(err, `${label || 'call'} should throw`);
-  if (code) eq(err.code, code, `${label || 'call'} error code`);
-  return err;
-}
-
 async function rejects(promise, code, label) {
   let err = null;
   try { await promise; } catch (e) { err = e; }

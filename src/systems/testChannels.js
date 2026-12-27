@@ -86,7 +86,7 @@ async function removeTestChannels(guild) {
     try {
       await ch.delete('Test voice channels removed (.tstdel)');
       deleted.push(ch.name);
-    } catch (err) {
+    } catch {
       failed.push(ch.name);
     }
   }

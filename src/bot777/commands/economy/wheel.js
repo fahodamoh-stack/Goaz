@@ -57,7 +57,7 @@ module.exports = {
           db.setWheelLast(id, now);
           result = prize.run(id);
         });
-      } catch (err) {
+      } catch {
         return message.reply({ embeds: [errorEmbed('حصلت مشكلة في العجلة. جرّب تاني.')] });
       }
     }

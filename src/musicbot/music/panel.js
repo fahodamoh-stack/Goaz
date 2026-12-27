@@ -50,7 +50,7 @@ const IDLE_GIF = path.join(ASSETS_DIR, 'music-idle.gif');
 const LOADING_GIF = path.join(ASSETS_DIR, 'music-loading.gif');
 const SKIP_GIF = path.join(ASSETS_DIR, 'music-skip.gif');
 
-function pickImage(snapshot, config) {
+function pickImage(snapshot) {
   const loading = snapshot.loading; // 'play' | 'skip' | null
   if (loading === 'skip') return { file: SKIP_GIF, name: 'music-skip.gif' };
   if (loading === 'play') return { file: LOADING_GIF, name: 'music-loading.gif' };
@@ -75,7 +75,7 @@ function buildPanel(gp, config) {
   const fryOn = Boolean(gp && gp.fry);
 
   const files = [];
-  const img = pickImage(snapshot, config);
+  const img = pickImage(snapshot);
   let imageUrl = null;
   if (img.url) {
     imageUrl = img.url;

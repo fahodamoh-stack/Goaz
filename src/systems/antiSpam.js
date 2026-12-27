@@ -67,7 +67,7 @@ async function handleRepeatedMessages(app, message) {
             || await message.channel?.messages?.fetch?.(id).catch(() => null);
           if (msg?.deletable) await msg.delete().catch(() => {});
         }
-      } catch (_) {}
+      } catch { /* timeout is best-effort; the warning message still goes out */ }
     }
 
     // Optional gentle notice (auto-deleted by quick reply style not used here; keep silent to avoid more spam).

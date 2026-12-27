@@ -1,7 +1,6 @@
 ﻿'use strict';
 
 const path = require('node:path');
-const { Client } = require('discord.js');
 const { createLogger } = require('./utils/logger');
 const { AudioEngine } = require('./music/engine');
 const { VoiceManager } = require('./music/voice-manager');
@@ -12,9 +11,7 @@ const { ComponentRouter } = require('./managers/ComponentRouter');
 const { CooldownManager } = require('./managers/CooldownManager');
 const { SearchSessionStore } = require('./managers/SearchSessionStore');
 const { PlaylistStore } = require('./managers/PlaylistStore');
-const { loadEvents } = require('./events');
 const { buildMusicConfig, JsonSettingsStore } = require('./compat');
-const { warn } = require('../utils/errors');
 
 const SRC = __dirname;
 

@@ -19,7 +19,6 @@ class CommandRegistry {
 
     for (const file of files) {
       const fullPath = path.resolve(dir, file);
-      // eslint-disable-next-line global-require, import/no-dynamic-require
       const module = require(fullPath);
       const command = module.default || module;
 

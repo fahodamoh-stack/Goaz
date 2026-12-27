@@ -95,10 +95,10 @@ function parseAfkFor(app, content) {
   const cleaned = text.replace(/^<@!?\d{15,25}>\s*/, '');
   if (!AFK_WORD.test(cleaned)) return null;
 
-  let parsed = null;
+  let parsed;
   try {
     parsed = parseMessage(app, String(content || '').trim(), app.registry);
-  } catch (_) {
+  } catch {
     parsed = null;
   }
   if (parsed && (parsed.command || parsed.prefixed)) return null;

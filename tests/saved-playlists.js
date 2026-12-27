@@ -73,7 +73,7 @@ test('playlist CRUD, name validation and persistence survive a restart', async (
 test('track limits, duplicate handling and ownership checks', async () => {
   await withTempDir(async (dir) => {
     const store = new PlaylistStore({ config: { databaseDir: dir, maxPlaylistTracks: 2 }, logger: log });
-    const p = store.create('g1', 'owner', 'Mix');
+    store.create('g1', 'owner', 'Mix');
 
     const first = store.addTracks('g1', 'owner', 'Mix', [plain('a'), plain('a', { url: 'https://other.test/a' }), plain('b'), plain('c')]);
     eq(first.added.map((t) => t.id), ['a', 'b'], 'duplicate by source:id skipped, full limit enforced');

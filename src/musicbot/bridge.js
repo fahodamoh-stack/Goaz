@@ -125,7 +125,7 @@ async function onMusicVoiceState(app, oldState, newState) {
 async function shutdownMusic(app) {
   const music = app.music;
   if (!music) return;
-  try { await music.services.players.destroyAll(); } catch (e) { /* ignore */ }
+  try { await music.services.players.destroyAll(); } catch { /* best-effort shutdown */ }
 }
 
 module.exports = { isMusicInteraction, handleMusicInteraction, onMusicReady, onMusicVoiceState, shutdownMusic, MUSIC_COMMANDS };

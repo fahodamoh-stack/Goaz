@@ -45,7 +45,7 @@ class AudioEngine {
       if (!q) return null;
       const results = await this.search(q, { limit: 1, requester });
       if (results.length) return { tracks: [results[0]], playlistTitle: null, fallback: true, query: q };
-    } catch (_) {}
+    } catch { /* fall through to "no track found" */ }
     return null;
   }
 

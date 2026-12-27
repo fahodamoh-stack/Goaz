@@ -1,6 +1,6 @@
 ﻿function parseTargetAmount(message, args) {
   let target = message.mentions.users.first();
-  let amountArg = null;
+  let amountArg;
   if (target) {
     amountArg = args.find((a) => !a.includes(target.id) && !a.startsWith('<@'));
   } else {

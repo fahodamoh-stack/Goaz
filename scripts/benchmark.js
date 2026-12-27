@@ -56,7 +56,7 @@ async function runChildStartup() {
 async function runParent() {
   const { createWorld } = require('../tests/helpers/mocks');
   const messageCreate = require('../src/events/messageCreate');
-  const { renderRankCard, buildRankMessage, barPalette } = require('../src/systems/rankCard');
+  const { renderRankCard, barPalette } = require('../src/systems/rankCard');
   const { renderWelcomeGif } = require('../src/welcome/welcome');
   const { Store } = require('../src/database/store');
 

@@ -226,7 +226,6 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
     warn('panelView', `could not acknowledge the ${prefix} panel toggle`, err);
     // 40060 = already acknowledged (double delivery/race). Still confirm via followUp.
     if (err && Number(err.code) === 40060) {
-      acked = true;
       await interaction.followUp(confirm).catch(() => {});
       return true;
     }

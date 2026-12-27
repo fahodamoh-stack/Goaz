@@ -13,7 +13,7 @@ const {
   SeparatorBuilder,
   TextDisplayBuilder,
 } = require('discord.js');
-const { createCanvas, roundRectPath, drawCircleImage, drawCover, loadImage, placeholderAvatar, loadAvatar, renderGif, hexToRgb, fitText } = require('../utils/draw');
+const { createCanvas, roundRectPath, drawCircleImage, drawCover, loadImage, loadAvatar, hexToRgb, fitText } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const roleImages = require('./roleImages');
 
@@ -49,7 +49,7 @@ async function barPalette(app, band) {
   }
 }
 
-function layout(width, height) {
+function layout(width) {
   const left = 40;
   const right = width - 40;
   return {
@@ -95,31 +95,19 @@ async function loadEmojiImage(app, id) {
   }
 }
 
-async function loadGuildIcon(app, guild) {
-  try {
-    if (!guild || typeof guild.iconURL !== 'function') return null;
-    const url = guild.iconURL({ extension: 'png', size: 128, dynamic: false });
-    if (!url) return null;
-    return await loadImage(await app.fetchBuffer(url));
-  } catch (_) {
-    return null;
-  }
-}
-
 // Static PNG rank card (reference layout): our banner artwork at the top with the member
 // avatar inside it, then Name/Level/Tier rows with pills, a thin progress line,
 // its caption, and "Rewards you earned" (lifetime level coins + current level role).
 async function renderRankCard(app, member) {
   const { width, height, background } = app.config.rankCard;
   const frames = Number(app.config.rankCard.gifFrames) || 14;
-  const delay = Number(app.config.rankCard.gifDelayMs) || 90;
   const guildId = member.guild.id;
   const rec = app.levels.user(guildId, member.id);
   const prog = app.levels.math.progress(rec.messages);
   const tier = app.levels.math.statusTier(prog.level);
   const band = app.levels.math.barBand(prog.pct);
   const color = tier.color;
-  const L = layout(width, height);
+  const L = layout(width);
   const palette = await barPalette(app, band);
   const fontOf = (size, text) => app.assets.font(size, text);
   const nf = (n) => Number(n).toLocaleString('en-US');
@@ -299,60 +287,6 @@ async function renderRankCard(app, member) {
     earnedCoins,
     roleImage: rolePick ? { file: rolePick.file, roleId: rolePick.roleId, special: rolePick.special } : null,
   };
-}
-
-// Static banner PNG for the Components V2 rank message: our artwork with the
-// member avatar inside it (the owner dropped the animated GIF from rank cards).
-async function renderBannerImage(app, member) {
-  const width = Number(app.config.rankCard.width) || 1000;
-  const height = 280;
-  const guildId = member.guild.id;
-  const rec = app.levels.user(guildId, member.id);
-  const prog = app.levels.math.progress(rec.messages);
-  const tier = app.levels.math.statusTier(prog.level);
-  const color = tier.color;
-  const bg = await app.assets.loadImage(app.config.assets.levelUpBackground).catch(() => null);
-  const avatar = await loadAvatar(app, member, 256, member.displayName);
-  const fontOf = (size, text, weight = '') => app.assets.font(size, text, weight);
-  const A = { cx: 150, cy: 150, d: 150 };
-
-  const canvas = createCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, width, height);
-  ctx.clip();
-  if (bg) drawCover(ctx, bg, width, height);
-  else {
-    ctx.fillStyle = '#1e1f22';
-    ctx.fillRect(0, 0, width, height);
-  }
-  ctx.fillStyle = 'rgba(0,0,0,0.30)';
-  ctx.fillRect(0, 0, width, height);
-  ctx.restore();
-
-  // White name tag in the banner's top-left corner (member name, Glory font).
-  ctx.font = fontOf(20, member.displayName || member.user?.username || 'Member');
-  const tagText = fitText(ctx, member.displayName || member.user?.username || 'Member', 360);
-  const gifW = ctx.measureText(tagText).width + 22;
-  roundRectPath(ctx, 14, 14, gifW, 30, 8);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.fillStyle = '#1e1f22';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText(tagText, 14 + gifW / 2, 36);
-  ctx.textAlign = 'left';
-
-  const avCy = A.cy;
-  ctx.beginPath();
-  ctx.arc(A.cx, avCy, A.d / 2 + 7, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
-  drawCircleImage(ctx, avatar, A.cx, avCy, A.d);
-
-  const buffer = canvas.toBuffer('image/png');
-  return { buffer, progress: prog, tier };
 }
 
 // Final rank message: Components V2 container — stat sections with disabled

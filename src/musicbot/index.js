@@ -134,7 +134,6 @@ async function start() {
 if (require.main === module) {
   start().catch((error) => {
     // Last line of defence: never leave the process in a half-started state.
-    // eslint-disable-next-line no-console
     console.error('fatal startup error:', error);
     process.exit(1);
   });

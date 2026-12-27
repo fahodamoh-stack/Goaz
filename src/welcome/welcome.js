@@ -103,11 +103,11 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   if (!force) {
     const cooldownMs = (Number(app.config.welcome?.cooldownSeconds) || 60) * 1000;
     const key = `welcomeCooldowns.${guildId}.${member.id}`;
-    try { if (typeof app.store.reload === 'function') app.store.reload(); } catch (_) {}
+    try { if (typeof app.store.reload === 'function') app.store.reload(); } catch { /* cooldown read falls back to cached store */ }
     const last = Number(app.store.getPath(key, 0)) || 0;
     if (last && Date.now() - last < cooldownMs) return { skipped: true, cooldown: true };
     app.store.setPath(key, Date.now());
-    try { if (typeof app.store.flush === 'function') app.store.flush(); } catch (_) {}
+    try { if (typeof app.store.flush === 'function') app.store.flush(); } catch { /* flush is best-effort; the store keeps the value in memory */ }
   }
   if (!force) _welcomeInFlight.add(inflightKey);
   try {
@@ -149,7 +149,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     ? `Welcome back ${mention} ${welcomeEmoji}`
     : `Welcome ${mention} ${welcomeEmoji}`;
   app.store.setPath(seenKey, Date.now());
-  try { if (typeof app.store.flush === 'function') app.store.flush(); } catch (_) {}
+  try { if (typeof app.store.flush === 'function') app.store.flush(); } catch { /* flush is best-effort; the store keeps the value in memory */ }
 
   const welcomeButtons = new ActionRowBuilder().addComponents(
     new ButtonBuilder()

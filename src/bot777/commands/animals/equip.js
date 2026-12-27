@@ -1,6 +1,6 @@
 'use strict';
 const { e } = require('../../utils/emojis');
-const { errorEmbed, successEmbed, mainEmbed } = require('../../utils/embed');
+const { errorEmbed, successEmbed } = require('../../utils/embed');
 const db = require('../../database/db');
 
 const WEAPONS = {

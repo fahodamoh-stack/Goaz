@@ -301,7 +301,7 @@ class YouTubeSource extends AudioSource {
           return { tracks: [track], playlistTitle: null };
         }
       }
-    } catch (_) {}
+    } catch { /* fall through to the resolve error below */ }
     throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', { code: 'SPOTIFY_RESOLVE_FAILED' });
   }
 
@@ -357,7 +357,7 @@ class YouTubeSource extends AudioSource {
     const tracks = [];
     const seenTrack = new Set();
     for (const al of albumList) {
-      let items = [];
+      let items;
       try { items = await this._spotifyPaged(`albums/${encodeURIComponent(al.id)}/tracks?limit=50`, (d)=>d.items||[], 500); }
       catch (e) {
         this.logger.warn('spotify album tracks fetch failed', { album: al?.name, error: e.message });

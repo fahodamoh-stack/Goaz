@@ -134,7 +134,7 @@ function gifBadge(ctx, { width, height, app, label = 'GIF', corner = 'left' }) {
   ctx.save();
   try {
     if (app?.assets?.font) ctx.font = app.assets.font(24, label, 'bold');
-  } catch (err) {
+  } catch {
     /* keep the previous font */
   }
   if (!/\d+px/.test(ctx.font)) ctx.font = 'bold 24px sans-serif';

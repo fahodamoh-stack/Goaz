@@ -34,7 +34,14 @@ const lastText = (w, channel) => {
   return p.embeds?.[0]?.data?.description ?? '';
 };
 const act = (w, i) => interactionCreate.execute(w.app, i);
-const hasEmoji = (value) => /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}\u{24D8}]/u.test(String(value)) || /<a?:\w+:\d+>/.test(String(value));
+const hasEmoji = (value) => {
+  const text = String(value);
+  return (
+    /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{24D8}]/u.test(text) ||
+    text.includes('\uFE0F') ||
+    /<a?:\w+:\d+>/.test(text)
+  );
+};
 const newWorld = async (opts) => {
   const w = createWorld(opts);
   await w.loadEmojis();
@@ -149,7 +156,7 @@ test('permissions: members, bot permissions, hierarchy; failures never add a suc
   m = await cmd(w, w.mod, `.ban <@${w.admin.id}>`);
   assert(/equal to or higher/.test(lastText(w)) && !w.bans?.has(w.admin.id) && m.reactionsAdded.length === 0);
   w.botPerms.delete('BanMembers');
-  m = await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
+  await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
   eq(lastText(w), "You don't have permission!");
   w.botPerms.add('BanMembers');
   const guildBan = w.guild.members.ban;
@@ -157,7 +164,7 @@ test('permissions: members, bot permissions, hierarchy; failures never add a suc
   m = await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
   assert(/failed/.test(lastText(w)) && m.reactionsAdded.length === 0, 'API failure -> no success reaction');
   w.guild.members.ban = guildBan;
-  m = await cmd(w, w.mod, '.ban');
+  await cmd(w, w.mod, '.ban');
   assert(/Mention a member/.test(lastText(w)));
   const first = await cmd(w, w.mod, '.help');
   const again = w.say(w.mod, w.chat, '.help');
@@ -287,9 +294,9 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
 test('role commands: toggle, reasons, logging with dedupe, role-manager permission', async () => {
   const w = await newWorld();
   const role = '1566541164138594324';
-  let m = await cmd(w, w.user, `.رول <@${w.user2.id}> <@&${role}>`);
+  await cmd(w, w.user, `.رول <@${w.user2.id}> <@&${role}>`);
   eq(lastText(w), "You don't have permission!");
-  m = await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&${role}>`);
+  const m = await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&${role}>`);
   assert(w.user2.roles.cache.has(role) && m.reactionsAdded.length === 1);
   const log = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data;
   eq(log.title, 'Role Add');
@@ -624,7 +631,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel), 'member added');
   eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
 
-  i = await btn(w, 'ticket:escalate', w.admin, ch);
+  await btn(w, 'ticket:escalate', w.admin, ch);
   assert(ch.overwriteEdits.some((e) => e.id === w.config.roles.escalation), 'escalation role added');
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), true);
   assert(w.lastSent(ch.id).payload.content.includes(`<@&${w.config.roles.escalation}>`));
@@ -707,7 +714,7 @@ test('tickets: remove user, rename, transcript and close-cancel controls', async
 
   i = await btn(w, 'ticket:close', w.user, ch);
   eq(i.last().embeds[0].data.title, 'Close Ticket?');
-  i = await btn(w, 'ticket:closecancel', w.user, ch);
+  await btn(w, 'ticket:closecancel', w.user, ch);
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open', 'cancel keeps the ticket open');
   w.cleanup();
 });
@@ -1605,7 +1612,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   const g = w.guild.id;
   let i = await slash('add', w.user, { sub: 'coins', user: w.user2.user, amount: 10, action: 'add' });
   eq(i.last().content, "You don't have permission!");
-  i = await slash('add', w.admin, { sub: 'coins', user: w.user2.user, amount: 50, action: 'add' });
+  await slash('add', w.admin, { sub: 'coins', user: w.user2.user, amount: 50, action: 'add' });
   eq(w.app.coins.balance(g, w.user2.id), 50);
   await slash('add', w.admin, { sub: 'coins', user: w.user2.user, amount: 80, action: 'remove' });
   eq(w.app.coins.balance(g, w.user2.id), 0);
@@ -1741,7 +1748,7 @@ test('/xp controls XP+level speed, /lvl manages role images (level managers only
     fs.rmSync(uploaded, { force: true });
     try { fs.rmdirSync('assets/role-images'); } catch (_) { /* not empty or already gone */ }
   }
-  i = await slash('lvl', lm, { sub: 'remove', role: plain });
+  await slash('lvl', lm, { sub: 'remove', role: plain });
   eq(w.store.getPath(`roleImages.${plain.id}`), undefined, 'remove deletes the DB record');
   i = await slash('lvl', lm, { sub: 'list' });
   assert(i.last().embeds[0].data.description.includes('admins.png'), 'list shows the configured role images');
@@ -1867,9 +1874,9 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
     await act(w, m);
     return m;
   };
-  i = await submit('limit', owner, { value: '5' });
+  await submit('limit', owner, { value: '5' });
   eq(created.userLimit, 5, 'limit modal applied the user limit');
-  i = await submit('block', owner, { value: stranger.id });
+  await submit('block', owner, { value: stranger.id });
   assert(w.app.tempVoice.getRecord(created.id).blocked.includes(stranger.id), 'blocked member recorded');
 
   // Waiting room: switch it on, then an untrusted member gets parked there.

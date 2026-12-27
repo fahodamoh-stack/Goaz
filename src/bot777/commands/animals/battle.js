@@ -22,7 +22,7 @@ module.exports = {
     const playerPower = (rarityInfo(info.rarity).points || 1) * 10 + Math.floor(Math.random() * 20) + Math.floor(luck / 5);
     const enemyPower = (rarityInfo(enemy.rarityKey).points || 1) * 10 + Math.floor(Math.random() * 20);
     const win = playerPower >= enemyPower;
-    let rewardText = '';
+    let rewardText;
     if (win) {
       const coins = 50 + (rarityInfo(enemy.rarityKey).sell || 25);
       // Coins + XP are credited together.

@@ -42,7 +42,7 @@ function readJsonFile(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') return null;
-    throw new Error(`Cannot read ${path.basename(file)}: ${error.message}`);
+    throw new Error(`Cannot read ${path.basename(file)}: ${error.message}`, { cause: error });
   }
 }
 
@@ -87,7 +87,6 @@ function buildConfig(env = process.env, fileConfig = {}) {
   const merged = {
     ...DEFAULTS,
     ...fileConfig,
-    panel,
     defaultVolume: toInt(env.DEFAULT_VOLUME, toInt(fileConfig.defaultVolume, DEFAULTS.defaultVolume)),
     maxVolume: toInt(env.MAX_VOLUME, toInt(fileConfig.maxVolume, DEFAULTS.maxVolume)),
     emptyChannelTimeout: toInt(

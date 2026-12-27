@@ -377,13 +377,13 @@ test('777 bridge mode: wallet moves are compensated on rollback and nested savep
   eq(coins.balance(guild, 'p1'), 100, 'credit reversed on rollback');
 
   // setCoins rolled back -> previous balance restored.
-  err = null;
   try {
     db.atomic(() => {
       db.setCoins('p1', 40);
       throw new Error('boom');
     });
   } catch (e) { err = e; }
+  assert(err && err.message === 'boom', 'setCoins error propagated');
   eq(coins.balance(guild, 'p1'), 100, 'setCoins restored on rollback');
 
   // spendCoins failure after the bridge debit: money and SQLite work both undone.
@@ -729,14 +729,14 @@ test('777 admin commands: wallet change and coin_logs row commit together', asyn
   eq(logsFor()[0].type, 'add');
   eq(Number(logsFor()[0].amount), 50);
 
-  ({ message, replies } = mk());
+  ({ message } = mk());
   await require('../src/bot777/commands/economy/removecoins').execute(message, ['30'], client);
   eq(coins.balance(guild, targetId), 120);
   eq(logsFor().length, 2);
   eq(logsFor()[1].type, 'remove');
   eq(Number(logsFor()[1].amount), 30);
 
-  ({ message, replies } = mk());
+  ({ message } = mk());
   await require('../src/bot777/commands/economy/setcoins').execute(message, ['777'], client);
   eq(coins.balance(guild, targetId), 777);
   eq(logsFor().length, 3);
@@ -744,7 +744,7 @@ test('777 admin commands: wallet change and coin_logs row commit together', asyn
   eq(Number(logsFor()[2].amount), 777);
 
   // Non-admin callers are rejected before any wallet or log change.
-  ({ message, replies } = mk());
+  ({ message } = mk());
   message.member = { roles: { cache: { has: () => false } } };
   await require('../src/bot777/commands/economy/setcoins').execute(message, ['5'], client);
   eq(coins.balance(guild, targetId), 777);

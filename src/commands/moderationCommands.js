@@ -1,7 +1,7 @@
 'use strict';
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
-const { quick, adminReply, success, scheduleDelete, timings } = require('../utils/reply');
+const { quick, success, scheduleDelete, timings } = require('../utils/reply');
 const { isAdmin } = require('../utils/permissions');
 const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time');
 const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
@@ -46,7 +46,6 @@ async function wipeMemberPunishment(app, { guild, member, moderator, channel, to
   app.coins.set(guild.id, member.id, 0);
 
   // Reset levels/xp/messages/voice progress and remove level roles
-  const rec = app.levels.user(guild.id, member.id);
   const levelRoleIds = new Set(Object.values(app.settings.levelSystem?.levelRoles || app.config.levelSystem?.levelRoles || {}).filter(Boolean));
   for (const key of ['levelPermanent', 'max']) {
     const id = app.settings.role(key);
@@ -126,7 +125,7 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
         reason: `Reached ${total} warnings: your admin/management roles, levels, coins, and saved data were reset.`,
         total,
       });
-    } catch (_) {}
+    } catch { /* DM failure must not abort the punishment flow */ }
     return { action: 'warn3', wipe };
   }
 

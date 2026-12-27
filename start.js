@@ -97,7 +97,7 @@ function parseZip(buf) {
       try {
         data = zlib.inflateRawSync(comp, { maxOutputLength: MAX_ENTRY_BYTES });
       } catch (err) {
-        throw new Error(`zip entry ${name} could not be extracted safely: ${err.message}`);
+        throw new Error(`zip entry ${name} could not be extracted safely: ${err.message}`, { cause: err });
       }
     } else {
       throw new Error(`unsupported zip method ${method} for ${name}`);
@@ -284,13 +284,13 @@ function buildPlan(entries, root = ROOT) {
   try {
     JSON.parse(files.get('package.json').toString('utf8'));
   } catch (err) {
-    throw new Error(`invalid package.json in archive: ${err.message}`);
+    throw new Error(`invalid package.json in archive: ${err.message}`, { cause: err });
   }
   if (files.has('config.json')) {
     try {
       JSON.parse(files.get('config.json').toString('utf8'));
     } catch (err) {
-      throw new Error(`invalid config.json in archive: ${err.message}`);
+      throw new Error(`invalid config.json in archive: ${err.message}`, { cause: err });
     }
   }
 
@@ -349,7 +349,7 @@ function validateStaged(stagedRoot, changes, log = () => {}) {
       try {
         JSON.parse(fs.readFileSync(staged, 'utf8'));
       } catch (err) {
-        throw new Error(`invalid JSON in ${change.rel}: ${err.message}`);
+        throw new Error(`invalid JSON in ${change.rel}: ${err.message}`, { cause: err });
       }
     }
   }

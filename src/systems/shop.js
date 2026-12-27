@@ -116,7 +116,7 @@ class Shop {
     return items[idx];
   }
 
-  async panelPayload(guild) {
+  async panelPayload() {
     // Minimal panel: banner gif, the word Shop, and the Shop button below. No item list here.
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)

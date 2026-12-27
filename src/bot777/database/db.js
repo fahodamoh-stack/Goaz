@@ -11,7 +11,7 @@ function sqliteUnavailableMessage() {
 }
 
 function openDatabase(dbPath) {
-  let builtinError = null;
+  let builtinError;
   // Prefer Node's built-in sqlite (Node 22.5+) to avoid native builds on hosts.
   try {
     const { DatabaseSync } = require('node:sqlite');
@@ -196,7 +196,7 @@ function snapshotSqlite(force = false) {
 
 let sqliteBackupTimer = null;
 let sqliteClosed = false;
-function closeDatabase(reason = 'shutdown') {
+function closeDatabase(_reason = 'shutdown') {
   if (sqliteClosed) return false;
   sqliteClosed = true;
   if (sqliteBackupTimer) clearInterval(sqliteBackupTimer);

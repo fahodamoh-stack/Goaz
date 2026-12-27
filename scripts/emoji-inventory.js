@@ -183,6 +183,8 @@ const ascii = (s) => s
   .replace(/\u2014/g, '-')
   .replace(/\u2192/g, '->')
   .replace(/\u2026/g, '...')
-  .replace(/[^\x00-\x7F]/g, '?');
+  .split('')
+  .map((ch) => (ch.charCodeAt(0) > 0x7f ? '?' : ch))
+  .join('');
 fs.writeFileSync(OUT, `${ascii(lines.join('\n'))}\n`, 'utf8');
 console.log(`wrote ${path.relative(ROOT, OUT).replace(/\\/g, '/')} (${a.emojiRows.length} config keys, ${a.registryRows.length} registry keys, ${a.literals.size} literals, ${hasApp ? appIds.size : 0} application emojis)`);

@@ -48,7 +48,7 @@ module.exports = {
     });
     collector.on('end', async (_, reason) => {
       if (reason === 'time') {
-        try { await msg.edit({ components: [new ActionRowBuilder().addComponents(row.components.map((b) => ButtonBuilder.from(b).setDisabled(true)))] }); } catch {}
+        try { await msg.edit({ components: [new ActionRowBuilder().addComponents(row.components.map((b) => ButtonBuilder.from(b).setDisabled(true)))] }); } catch { /* best-effort button disable after timeout */ }
       }
     });
   },

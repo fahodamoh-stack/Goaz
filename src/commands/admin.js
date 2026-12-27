@@ -421,7 +421,7 @@ const tvpanel = {
     const mode = String(args[0] || '').toLowerCase();
     if (mode && mode !== 'hide' && mode !== 'show') return quick(message, 'Usage: `.tvpanel`, `.tvpanel hide`, or `.tvpanel show`.');
     if (mode) app.store.setPath('settings.tempVoicePanelHidden', mode === 'hide');
-    let r = null;
+    let r;
     try {
       r = await app.tempVoice.ensurePanelChannel();
     } catch (err) {

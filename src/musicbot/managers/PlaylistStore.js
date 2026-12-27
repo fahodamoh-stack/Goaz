@@ -69,7 +69,11 @@ function validateName(name) {
   if (cleaned.length > NAME_MAX_LENGTH) {
     throw new UserError(`Playlist name must be at most ${NAME_MAX_LENGTH} characters.`, { code: 'INVALID_NAME' });
   }
-  if (/[\u0000-\u001f\u007f]/.test(cleaned)) {
+  const hasControlChar = [...cleaned].some((ch) => {
+    const code = ch.codePointAt(0);
+    return code < 0x20 || code === 0x7f;
+  });
+  if (hasControlChar) {
     throw new UserError('Playlist name contains invalid characters.', { code: 'INVALID_NAME' });
   }
   return cleaned;
@@ -283,12 +287,8 @@ class PlaylistStore {
     const guildMap = this._guild(all, guildId);
     const playlist = this._requireOwner(guildMap, ownerId, nameOrId);
     if (!Array.isArray(playlist.tracks)) playlist.tracks = [];
-    let index = -1;
-    if (typeof indexOrId === 'number') {
-      index = indexOrId - 1;
-    } else {
-      index = playlist.tracks.findIndex((t) => t.id === indexOrId);
-    }
+    const index =
+      typeof indexOrId === 'number' ? indexOrId - 1 : playlist.tracks.findIndex((t) => t.id === indexOrId);
     if (!Number.isInteger(index) || index < 0 || index >= playlist.tracks.length) {
       throw new UserError('Track number is out of range.', { code: 'INVALID_INDEX' });
     }

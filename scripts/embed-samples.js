@@ -7,7 +7,6 @@ const path = require('path');
 const { loadConfig } = require('../src/utils/config');
 const {
   configureEmbedStyle,
-  getTheme,
   buildPayload,
   serializedEmbedSize,
 } = require('../src/utils/embedStyle');

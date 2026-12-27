@@ -17,7 +17,6 @@ function loadEvents(client, services, dir = __dirname) {
   let count = 0;
   for (const file of files) {
     const fullPath = path.resolve(dir, file);
-    // eslint-disable-next-line global-require, import/no-dynamic-require
     const event = require(fullPath);
     if (!event || typeof event.name !== 'string' || typeof event.execute !== 'function') {
       services.logger.warn('skipping invalid event module', { file });

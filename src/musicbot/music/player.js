@@ -296,7 +296,7 @@ class GuildPlayer {
           });
         }
       }
-    } catch (_) {}
+    } catch { /* presence update is best-effort */ }
 
     // Voice channel status (best-effort).
     if (!channel || typeof channel.setStatus !== 'function') return;
@@ -689,7 +689,7 @@ class GuildPlayer {
     try {
       const channel = this.voiceChannel;
       if (channel && typeof channel.setStatus === 'function') await channel.setStatus('');
-    } catch (_) {}
+    } catch { /* channel status cleanup is best-effort */ }
     if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
       await this.panel.cleanupPanelMessage(this).catch(() => {});
     }

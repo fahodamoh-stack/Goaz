@@ -23,7 +23,7 @@ module.exports = {
     if (!user) return message.reply({ embeds: [errorEmbed(lang.invalidUser)] });
 
     // Wallet change + audit-log row commit together.
-    const newBal = db.atomic(() => {
+    db.atomic(() => {
       const bal = db.setCoins(user.id, amount);
       db.logCoin(message.author.id, user.id, amount, 'set');
       return bal;

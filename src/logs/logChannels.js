@@ -1,7 +1,6 @@
 'use strict';
 
 const { ChannelType } = require('discord.js');
-const { warn } = require('../utils/errors');
 
 // Split log rooms: one text channel per log type inside the logs category
 // (config.channels.logCategory, default 1585560975258689637). The bot creates

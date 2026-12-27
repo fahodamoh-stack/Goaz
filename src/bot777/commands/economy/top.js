@@ -30,7 +30,7 @@ async function buildPage(client, type, page) {
     const rank = offset + i + 1;
     const row = rows[i];
     let name = row.id;
-    try { const u = await client.users.fetch(row.id); name = u.username; } catch {}
+    try { const u = await client.users.fetch(row.id); name = u.username; } catch { /* fall back to raw user id */ }
     lines.push(`**#${rank}** — ${name} — **${Number(row.value || 0).toLocaleString()}** ${meta.emoji()}`);
   }
   const embed = new EmbedBuilder()
@@ -65,7 +65,7 @@ module.exports = {
       await i.update({ embeds: [em], components: [row()] });
     });
     collector.on('end', async () => {
-      try { await msg.edit({ components: [] }); } catch {}
+      try { await msg.edit({ components: [] }); } catch { /* collector ended; message may be gone */ }
     });
   },
 };

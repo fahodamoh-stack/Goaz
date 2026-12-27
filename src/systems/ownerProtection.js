@@ -45,7 +45,7 @@ async function inviteIfKicked(app, member) {
       const logs = await guild.fetchAuditLogs({ type: 20, limit: 5 }); // MEMBER_KICK
       const entry = logs.entries.find((e) => String(e.target?.id) === String(member.id) && (Date.now() - (e.createdTimestamp || 0)) < 15000);
       if (entry) wasKick = true;
-    } catch (_) {}
+    } catch { /* without audit-log access we cannot confirm a kick, so do nothing */ }
 
     if (!wasKick) return;
 
@@ -58,7 +58,7 @@ async function inviteIfKicked(app, member) {
       try {
         const invite = await channel.createInvite({ maxAge: 86400, maxUses: 1, unique: true, reason: 'Protected owner re-invite after kick' });
         inviteUrl = invite?.url || null;
-      } catch (_) {}
+      } catch { /* fall back to the vanity URL below */ }
     }
     if (!inviteUrl) {
       // Fallback: try vanity or just send a message without invite

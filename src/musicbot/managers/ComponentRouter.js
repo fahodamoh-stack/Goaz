@@ -18,7 +18,6 @@ class ComponentRouter {
     let loaded = 0;
     for (const file of files) {
       const fullPath = path.resolve(dir, file);
-      // eslint-disable-next-line global-require, import/no-dynamic-require
       const module = require(fullPath);
       const handler = module.default || module;
       if (!handler || typeof handler.handle !== 'function' || typeof handler.prefix !== 'string') {

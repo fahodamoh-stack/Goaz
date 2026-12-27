@@ -2,7 +2,6 @@
 
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const { requirePlayer } = require('../utils/guards');
-const { respond } = require('../utils/respond');
 const { infoEmbed } = require('../utils/embeds');
 
 module.exports = {

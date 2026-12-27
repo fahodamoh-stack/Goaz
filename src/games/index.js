@@ -11,7 +11,6 @@ const {
 const { warn } = require('../utils/errors');
 
 const EPH = MessageFlags.Ephemeral;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const DAILY_CAP = 500;
 const SESSION_TTL_MS = 15 * 60 * 1000;
 
@@ -93,7 +92,7 @@ class GameEngine {
     const grant = Math.min(Math.floor(amount), left);
     if (grant <= 0) return { granted: 0, reason: 'cap' };
     this.app.coins.add(session.guildId, userId, grant);
-    try { if (this.app.levels?.addXp) await this.app.levels.addXp(userId, Math.max(1, Math.floor(grant / 10)), { guildId: session.guildId }); } catch (_) {}
+    try { if (this.app.levels?.addXp) await this.app.levels.addXp(userId, Math.max(1, Math.floor(grant / 10)), { guildId: session.guildId }); } catch { /* XP bonus is best-effort; the coin reward already succeeded */ }
     this.app.store.setPath(recPath, { amount: grant, reason, at: now() });
     this.app.store.setPath(dayPath, used + grant);
     this.bumpStats(session.guildId, userId, { coinsEarned: grant, gamesPlayed: 0, wins: 0 });
@@ -149,7 +148,7 @@ function makeSingleState(code, difficulty='easy') {
 function tttWinner(board){ const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]; for(const [a,b,c] of lines) if(board[a]&&board[a]===board[b]&&board[a]===board[c]) return board[a]; if(board.every(Boolean)) return 'draw'; return null; }
 function endPayload(session, text){ const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle(`${GAMES[session.game]?.name||'Game'} — Ended`).setDescription(String(text).slice(0,3900)); return { embeds:[embed], components:[] }; }
 function lobbyRender(session){ const game=GAMES[session.game]; const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle(`🎮 ${game.name}`).setDescription(`Host: ${userLabel(session.ownerId)}\nPlayers: ${session.players.map(userLabel).join(', ')||'—'}\nNeed: ${game.minPlayers}-${game.maxPlayers}`).setFooter({text:`Session ${session.sessionId}`}); const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(mkId(session.game,session.sessionId,'join')).setLabel('Join').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId(mkId(session.game,session.sessionId,'start')).setLabel('Start').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId(mkId(session.game,session.sessionId,'cancel')).setLabel('Cancel').setStyle(ButtonStyle.Danger)); return {embeds:[embed],components:[row]}; }
-function tttRender(session){ const {board,turn,marks}=session.state; const players=session.players; const rows=[]; for(let r=0;r<3;r++){ const row=new ActionRowBuilder(); for(let c=0;c<3;c++){ const i=r*3+c; const v=board[i]; row.addComponents(new ButtonBuilder().setCustomId(mkId('ttt',session.sessionId,'cell',String(i))).setLabel(v? v:'·').setStyle(v==='X'?ButtonStyle.Primary:v==='O'?ButtonStyle.Danger:ButtonStyle.Secondary).setDisabled(session.status!=='active'||Boolean(v))); } rows.push(row);} const turnUser=players[turn]; const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle(session.status==='active'?`Tic Tac Toe — turn: ${turnUser?userLabel(turnUser):'...'}`:'Tic Tac Toe').setDescription(`X: ${userLabel(players[0])}\nO: ${userLabel(players[1]||'0')}`); return {embeds:[embed],components:rows}; }
+function tttRender(session){ const {board,turn}=session.state; const players=session.players; const rows=[]; for(let r=0;r<3;r++){ const row=new ActionRowBuilder(); for(let c=0;c<3;c++){ const i=r*3+c; const v=board[i]; row.addComponents(new ButtonBuilder().setCustomId(mkId('ttt',session.sessionId,'cell',String(i))).setLabel(v? v:'·').setStyle(v==='X'?ButtonStyle.Primary:v==='O'?ButtonStyle.Danger:ButtonStyle.Secondary).setDisabled(session.status!=='active'||Boolean(v))); } rows.push(row);} const turnUser=players[turn]; const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle(session.status==='active'?`Tic Tac Toe — turn: ${turnUser?userLabel(turnUser):'...'}`:'Tic Tac Toe').setDescription(`X: ${userLabel(players[0])}\nO: ${userLabel(players[1]||'0')}`); return {embeds:[embed],components:rows}; }
 function rpsWinner(a,b){ if(a===b) return 'draw'; if((a==='rock'&&b==='scissors')||(a==='paper'&&b==='rock')||(a==='scissors'&&b==='paper')) return 'a'; return 'b'; }
 function rpsRender(session){ const {round,score,picks,bestOf}=session.state; const [p1,p2]=session.players; const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle('Rock Paper Scissors').setDescription(`Round ${round}/${bestOf}\n${userLabel(p1)}: **${score[p1]||0}**\n${userLabel(p2)}: **${score[p2]||0}**\n\nPicks: ${picks[p1]?'✅':'⏳'} / ${picks[p2]?'✅':'⏳'}`); const row=new ActionRowBuilder().addComponents(['rock','paper','scissors'].map(v=>new ButtonBuilder().setCustomId(mkId('rps',session.sessionId,'pick',v)).setLabel(v).setStyle(ButtonStyle.Secondary).setDisabled(session.status!=='active'))); return {embeds:[embed],components:[row]}; }
 function singleRender(session){ const s=session.state; const embed=new EmbedBuilder().setColor(0x2b2d31).setTitle(GAMES[session.game].name).setDescription(`${s.prompt}\n\nDifficulty: **${s.difficulty}**\nTime: 20s`); if(s.kind==='tf'){ const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(mkId(session.game,session.sessionId,'ans','true')).setLabel('True').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId(mkId(session.game,session.sessionId,'ans','false')).setLabel('False').setStyle(ButtonStyle.Danger)); return {embeds:[embed],components:[row]}; }
@@ -267,7 +266,7 @@ module.exports = class Games {
 
   async handleSingle(interaction, session, extra){
     if(interaction.user.id!==session.players[0]) return interaction.reply({content:'Only the player can answer.', flags:EPH});
-    let correct=false;
+    let correct;
     if(session.state.kind==='tf'){ correct = (String(extra[0])==='true') === Boolean(session.state.answer); }
     else { const idx=Number(extra[0]); const choice=session.state.choices[idx]; correct = norm(choice) === norm(session.state.answer); }
     session.status='ended';

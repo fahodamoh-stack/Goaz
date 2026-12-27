@@ -1,7 +1,7 @@
 ﻿'use strict';
 
 const path = require('node:path');
-const { config: musicConfigDefaults, buildConfig, DEFAULTS, LOOP_MODES } = require('./config');
+const { buildConfig, LOOP_MODES } = require('./config');
 
 function buildMusicConfig(rootDir, env = process.env) {
   // Reuse musicbot defaults/env, but anchor paths to the main bot's data dir.

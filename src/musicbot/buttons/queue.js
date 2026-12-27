@@ -1,7 +1,6 @@
 'use strict';
 
 const { requirePlayer } = require('../utils/guards');
-const { respond } = require('../utils/respond');
 const { infoEmbed } = require('../utils/embeds');
 const { formatDuration, truncate } = require('../utils/format');
 

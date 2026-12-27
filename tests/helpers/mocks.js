@@ -277,7 +277,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   world.interaction = makeInteraction;
 
   // ----- app -----
-  const voiceLib = makeVoiceLib(world);
+  const voiceLib = makeVoiceLib();
   world.voiceLib = voiceLib;
   const app = createApp({ client, config, store, rootDir: ROOT, badwordsFile, fetchBuffer: async () => pngBuffer(), voiceLib });
   world.app = app;
@@ -312,7 +312,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   return world;
 }
 
-function makeVoiceLib(world) {
+function makeVoiceLib() {
   const status = { Ready: 'ready', Destroyed: 'destroyed', Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' };
   const connections = new Map();
   const lib = {
@@ -329,7 +329,7 @@ function makeVoiceLib(world) {
       return conn;
     },
     getVoiceConnection: (gid) => connections.get(gid),
-    async entersState(conn, st) { if (lib.failEnter) throw new Error('timed out'); return conn; },
+    async entersState(conn) { if (lib.failEnter) throw new Error('timed out'); return conn; },
     connections,
   };
   return lib;

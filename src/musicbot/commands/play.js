@@ -2,7 +2,6 @@
 
 const { SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
 const { requireUserVoice, requireBotVoicePermissions } = require('../utils/guards');
-const { respond } = require('../utils/respond');
 const { infoEmbed, successEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
 const { formatDuration, truncate } = require('../utils/format');

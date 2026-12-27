@@ -174,7 +174,7 @@ module.exports = {
           if (!list.some((x) => x && x.url && x.url === item.url)) {
             list.unshift(item);
             store.setPath(key, list.slice(0, 25));
-            try { if (typeof store.flush === 'function') store.flush(); } catch (_) {}
+            try { if (typeof store.flush === 'function') store.flush(); } catch { /* flush is best-effort; store debounces the write */ }
           }
         }
         await respond(interaction, { embeds: [successEmbed(`Saved **${truncate(track.title, 60)}** to your likes.`)] }, { ephemeral: true });

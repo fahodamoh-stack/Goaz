@@ -105,7 +105,6 @@ test('store: prototype keys cannot be read, written or polluted through paths or
   const dir = tmp();
   const file = path.join(dir, 'milan-db.json');
   const store = new Store(file, { debounceMs: 10 });
-  const clean = {};
   // Inherited members are not data: reads fall back instead of leaking functions.
   eq(store.getPath('settings.toString', 'fb'), 'fb');
   eq(store.getPath('constructor', 'fb'), 'fb');
@@ -900,7 +899,9 @@ test('tickets panel: select menu ticket:select with Support + Partner options an
   eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
   const data = w.app.tickets.panelPayload().embeds[0].data;
   eq(data.title, 'Tickets');
-  assert(!/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}]/u.test(JSON.stringify(data)), 'panel embed has no emoji');
+  const serializedPanel = JSON.stringify(data);
+  const hasEmojiChar = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u.test(serializedPanel) || serializedPanel.includes('\uFE0F');
+  assert(!hasEmojiChar, 'panel embed has no emoji');
   assert(!String(w.app.tickets.warningText(w.guild)).includes('\u26A0'), 'ticket modal notice has no warning symbol');
   eq(w.app.tickets.warningText(w.guild), `This form will be submitted to **${w.guild.name}**. Do not share passwords or other sensitive information.`);
   w.cleanup();

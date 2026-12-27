@@ -6,7 +6,7 @@ const { EmbedBuilder } = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const mod = require('../moderation/moderation');
-const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
+const { sendModerationDm, recordTimeout } = require('../moderation/dmEmbeds');
 
 const BADWORD_TIMEOUT_1M_MS = 60 * 1000;
 
@@ -113,28 +113,6 @@ function loadBadWords(app) {
 
 function initBadWords(app) {
   return loadBadWords(app);
-}
-
-function managementRoleIds(app) {
-  const ids = new Set();
-  const roles = app.config.roles || {};
-  for (const k of ['admin', 'support', 'escalation', 'levelManager', 'staffManagerRole', 'shopManagerRole', 'coinsManagerRole']) {
-    if (roles[k]) ids.add(String(roles[k]));
-  }
-  const perms = app.config.permissions || {};
-  for (const arr of [perms.roleManagerRoles]) {
-    if (Array.isArray(arr)) for (const id of arr) if (id) ids.add(String(id));
-  }
-  for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
-    if (perms[k]) ids.add(String(perms[k]));
-  }
-  for (const id of (app.settings.roleManagers || [])) if (id) ids.add(String(id));
-  return [...ids].filter(Boolean);
-}
-
-async function wipeMemberPunishment(app, { guild, member, total }) {
-  // Safety: bad-word auto punishment must NOT wipe data or remove admin/management roles.
-  return { coinsReset: 0, rolesRemoved: 0, skipped: true };
 }
 
 async function escalateBadWordWarn(app, { guild, member, total, channel }) {

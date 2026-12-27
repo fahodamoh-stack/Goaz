@@ -45,7 +45,7 @@ function download(url, dest) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const file = fs.createWriteStream(dest);
     const fail = (err) => {
-      try { file.close(); fs.unlinkSync(dest); } catch {}
+      try { file.close(); fs.unlinkSync(dest); } catch { /* partial download cleanup is best-effort */ }
       reject(err);
     };
     const get = (u) => {
@@ -159,7 +159,7 @@ async function ensureYtDlp(config, logger) {
       config.ytdlpPath = dest;
       return dest;
     }
-    try { fs.unlinkSync(dest); } catch {}
+    try { fs.unlinkSync(dest); } catch { /* nothing to remove */ }
     logger?.warn?.('saved yt-dlp is not runnable, downloading again', { dest });
   }
 
@@ -184,7 +184,7 @@ async function ensureYtDlp(config, logger) {
     await download(url, dest);
   }
   if (process.platform !== 'win32') {
-    try { fs.chmodSync(dest, 0o755); } catch {}
+    try { fs.chmodSync(dest, 0o755); } catch { /* best-effort executable bit; a non-executable binary is caught by the runnable check */ }
   }
   // Fail early with a clear message instead of a 127 at the first song. A
   // binary that cannot run is deleted, so the next boot retries instead of
@@ -194,7 +194,7 @@ async function ensureYtDlp(config, logger) {
     const detail = String(check.stderr || check.error?.message || '').trim().slice(0, 300);
     // Extraction failures are usually a full disk, so report the free space.
     logger?.error?.('downloaded yt-dlp is not runnable', { dest, status: check.status, freeMb: freeMb(tmpDir), detail });
-    try { fs.unlinkSync(dest); } catch {}
+    try { fs.unlinkSync(dest); } catch { /* nothing to remove */ }
     return configured;
   }
   config.ytdlpPath = dest;

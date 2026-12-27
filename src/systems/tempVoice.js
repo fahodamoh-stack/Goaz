@@ -16,7 +16,7 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { warn } = require('../utils/errors');
-const { resolveVoiceCategory, VOICE_CATEGORY_ID } = require('./voiceCategory');
+const { resolveVoiceCategory } = require('./voiceCategory');
 
 // Temporary voice channels ("TempVoice"):
 // - Joining the creator voice channel (config.channels.tempVoiceCreator)
@@ -719,7 +719,7 @@ class TempVoice {
     return false;
   }
 
-  showModal(interaction, action, channelId, rec) {
+  showModal(interaction, action, channelId) {
     const modal = new ModalBuilder().setCustomId(`tvmodal:${action}:${channelId}`).setTitle(`${action.toUpperCase()} — TempVoice`);
     const input = (customId, label, opts = {}) => {
       const field = new TextInputBuilder()
@@ -824,7 +824,7 @@ class TempVoice {
     }
 
     if (MODAL_ACTIONS.has(action)) {
-      await this.showModal(interaction, action, channelId, rec);
+      await this.showModal(interaction, action, channelId);
       return true;
     }
 

@@ -33,7 +33,7 @@ class LevelUp {
     }
   }
 
-  async buildRewardLines({ guild, level, result }) {
+  async buildRewardLines({ guild, result }) {
     const lines = [];
     const s = this.app.settings;
     const r = result.rewards;

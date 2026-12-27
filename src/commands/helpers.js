@@ -31,7 +31,7 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
 }
 
 // Hierarchy guard. Returns true when allowed; otherwise replies with the reason.
-async function guardHierarchy({ app, message }, target) {
+async function guardHierarchy({ message }, target) {
   if (target && isProtectedOwner(target.id || target.user?.id)) {
     await quick(message, 'دا صاحب البوت يا حبيبي');
     return false;

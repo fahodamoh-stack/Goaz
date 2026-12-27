@@ -74,7 +74,7 @@ async function handleMessage(message, client) {
     return true;
   } catch (err) {
     console.error('[777 command error]', err);
-    try { await message.reply({ content: `${e('error')} ${lang.genericError}` }); } catch (_) {}
+    try { await message.reply({ content: `${e('error')} ${lang.genericError}` }); } catch { /* reply failure must not mask the original error */ }
     return true;
   }
 }

@@ -373,10 +373,10 @@ class Tickets {
     const now = Date.now();
     const last = this.lastActivityOf(record);
     if (record.reminderSentAt && Number(record.reminderSentAt) >= last) return false;
-    let channel = null;
+    let channel;
     try {
       channel = this.app.client.channels.cache.get(channelId) || (await this.app.client.channels.fetch(channelId));
-    } catch (_) { channel = null; }
+    } catch { channel = null; }
     if (!channel) return false;
     const expiryAt = last + this.expireDelayMs();
     const remaining = Math.max(0, expiryAt - now);
@@ -512,10 +512,10 @@ class Tickets {
     record.autoDeleted = true;
     this.records.set(record.channelId, record);
 
-    let channel = null;
+    let channel;
     try {
       channel = this.app.client.channels.cache.get(channelId) || (await this.app.client.channels.fetch(channelId));
-    } catch (_) { channel = null; }
+    } catch { channel = null; }
     if (!channel) {
       this.records.delete(channelId);
       return true;
