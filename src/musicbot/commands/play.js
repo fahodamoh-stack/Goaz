@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
 const { requireUserVoice, requireBotVoicePermissions } = require('../utils/guards');
@@ -12,16 +12,29 @@ module.exports = {
     .setName('play')
     .setDescription('Play a song by name or link (YouTube, Spotify, SoundCloud, etc.)')
     .addStringOption((option) =>
-      option.setName('query').setDescription('Song name or link (YouTube/Spotify/SoundCloud/...)').setRequired(true).setMaxLength(500),
+      option.setName('query').setDescription('Song name or link').setRequired(false).setMaxLength(500),
+    )
+    .addStringOption((option) =>
+      option.setName('playlist').setDescription('Playlist/album URL to enqueue fully').setRequired(false).setMaxLength(500),
     ),
   cooldownMs: 1500,
 
   async execute({ interaction, services }) {
     const { config, engine, players, searchSessions, logger } = services;
-    const query = interaction.options.getString('query', true).trim();
-    if (!query) throw new UserError('Write a song name or a link.', { code: 'EMPTY_QUERY' });
+    const playlistInput = interaction.options.getString('playlist');
+    const queryInput = interaction.options.getString('query');
+    const query = String(playlistInput || queryInput || '').trim();
+    if (!query) throw new UserError('Provide a song name/link or a playlist URL.', { code: 'EMPTY_QUERY' });
 
-    const channel = requireUserVoice(interaction);
+    let channel;
+    try { channel = requireUserVoice(interaction); } catch (e) {
+      const fixedId = String(services.config.fixedVoiceChannelId || '');
+      if (fixedId) {
+        const fixed = interaction.guild.channels.cache.get(fixedId) || await interaction.guild.channels.fetch(fixedId).catch(()=>null);
+        if (fixed && fixed.isVoiceBased && fixed.isVoiceBased()) channel = fixed;
+      }
+      if (!channel) throw e;
+    }
     requireBotVoicePermissions(channel, interaction.guild.members.me);
 
     if (!interaction.deferred && !interaction.replied) {
@@ -33,27 +46,32 @@ module.exports = {
     const isUrl = Boolean(engine.registry.forUrl(query));
 
     if (isUrl) {
-      const { tracks, playlistTitle } = await engine.resolve(query, { requester });
+      const resolved = await engine.resolve(query, { requester });
+      const tracks = resolved.tracks || [];
+      const playlistTitle = resolved.playlistTitle || null;
       const { added, skipped } = await player.enqueue(tracks, {
         channel,
         textChannelId: interaction.channelId,
+        sourceUrl: query,
       });
 
       if (added.length === 0) {
         const reason = skipped[0] ? skipped[0].reason : 'unknown';
-        if (reason === 'duplicate') throw new UserError('That song is already in the queue.', { code: 'DUPLICATE' });
+        if (reason === 'duplicate') throw new UserError('That song/playlist is already in the queue (or all tracks were duplicates).', { code: 'DUPLICATE' });
         if (reason === 'full') throw new UserError(`The queue is full (${config.queueLimit} tracks).`, { code: 'QUEUE_FULL' });
         throw new UserError('I could not add that link.', { code: 'ADD_FAILED' });
       }
 
       const label = playlistTitle ? `playlist **${truncate(playlistTitle, 60)}**` : `**${truncate(added[0].title, 80)}**`;
-      const extra = skipped.length > 0 ? `\nSkipped ${skipped.length} duplicate/full entries.` : '';
+      const reasonCounts = {};
+      for (const s of skipped) reasonCounts[s.reason || 'unknown'] = (reasonCounts[s.reason || 'unknown'] || 0) + 1;
+      const skippedText = skipped.length > 0 ? `\nSkipped: ${Object.entries(reasonCounts).map(([k,v])=>`${v} ${k}`).join(', ')}` : '';
       const description =
-        added.length === 1
-          ? `Added ${label} ? \`${formatDuration(added[0].durationMs)}\`${extra}`
-          : `Added **${added.length}** tracks from ${label}.${extra}`;
+        added.length === 1 && !playlistTitle
+          ? `Added ${label} • \`${formatDuration(added[0].durationMs)}\`${skippedText}`
+          : `Added **${added.length}** tracks${playlistTitle ? ` from ${label}` : ''}.${skippedText}\nSource items detected: **${tracks.length}**.`;
       await interaction.editReply({ embeds: [successEmbed(description, 'Added to queue')] });
-      logger.info('play url', { guildId: interaction.guildId, query, added: added.length });
+      logger.info('play url', { guildId: interaction.guildId, query, added: added.length, skipped: skipped.length, playlist: Boolean(playlistTitle) });
       return;
     }
 
@@ -72,7 +90,7 @@ module.exports = {
 
     const lines = results.map(
       (track, index) =>
-        `**${index + 1}.** ${truncate(track.title, 70)}\n> ${truncate(track.artist || 'Unknown artist', 40)} ? \`${formatDuration(track.durationMs)}\``,
+        `**${index + 1}.** ${truncate(track.title, 70)}\n> ${truncate(track.artist || 'Unknown artist', 40)} • \`${formatDuration(track.durationMs)}\``,
     );
 
     const embed = infoEmbed(lines.join('\n'), `Results for “${truncate(query, 60)}”`).setFooter({
@@ -85,7 +103,7 @@ module.exports = {
       .addOptions(
         results.map((track, index) => ({
           label: truncate(track.title, 95),
-          description: `${formatDuration(track.durationMs)}${track.artist ? ` ? ${truncate(track.artist, 40)}` : ''}`,
+          description: `${formatDuration(track.durationMs)}${track.artist ? ` • ${truncate(track.artist, 40)}` : ''}`,
           value: String(index),
         })),
       );

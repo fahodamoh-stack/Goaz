@@ -89,6 +89,24 @@ async function onMusicReady(app) {
   } catch (err) {
     warn('music', `health check failed: ${describeError(err)}`);
   }
+  // Auto-join fixed music voice channel (if configured)
+  const fixedId = String(services.config.fixedVoiceChannelId || '');
+  if (fixedId) {
+    try {
+      const ch = await app.client.channels.fetch(fixedId).catch(() => null);
+      if (ch && ch.isVoiceBased && ch.isVoiceBased()) {
+        const guildId = ch.guildId;
+        const player = services.players.getOrCreate(guildId, { textChannelId: services.settings.get(guildId).panelChannelId || null });
+        await player.connect(ch);
+        logger.info('music fixed voice connected', { guildId, channelId: fixedId });
+      } else {
+        logger.warn('music fixed voice channel not found or not voice', { channelId: fixedId });
+      }
+    } catch (err) {
+      logger.warn('music fixed voice auto-join failed', { channelId: fixedId, error: describeError(err) });
+    }
+  }
+
   logger.info('music system ready', { commands: services.registry.size });
 }
 
@@ -111,3 +129,4 @@ async function shutdownMusic(app) {
 }
 
 module.exports = { isMusicInteraction, handleMusicInteraction, onMusicReady, onMusicVoiceState, shutdownMusic, MUSIC_COMMANDS };
+

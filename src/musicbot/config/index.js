@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,7 +13,7 @@ const DEFAULTS = {
   defaultVolume: 70,
   maxVolume: 200,
   emptyChannelTimeout: 60,
-  queueLimit: 100,
+  queueLimit: 1000,
   searchResultsLimit: 5,
   autoLeave: true,
   autoLeaveDelay: 30,
@@ -29,7 +29,7 @@ const DEFAULTS = {
     showThumbnail: true,
     showProgressBar: true,
     footer: 'Music Bot',
-    credit: 'Made by اسد السجون',
+    credit: 'Made by Ø§Ø³Ø¯ Ø§Ù„Ø³Ø¬ÙˆÙ†',
   },
 };
 
@@ -126,7 +126,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
   // Validation keeps a bad config from crashing the bot at runtime.
   merged.maxVolume = clamp(merged.maxVolume, 1, 200);
   merged.defaultVolume = clamp(merged.defaultVolume, 0, merged.maxVolume);
-  merged.queueLimit = clamp(merged.queueLimit, 1, 1000);
+  merged.queueLimit = clamp(merged.queueLimit, 1, 5000);
   merged.searchResultsLimit = clamp(merged.searchResultsLimit, 1, 10);
   merged.emptyChannelTimeout = clamp(merged.emptyChannelTimeout, 0, 3600);
   merged.autoLeaveDelay = clamp(merged.autoLeaveDelay, 0, 600);
@@ -137,6 +137,9 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.token = env.DISCORD_TOKEN || '';
   merged.clientId = env.CLIENT_ID || '';
   merged.guildId = env.GUILD_ID || '';
+  merged.fixedVoiceChannelId = env.MUSIC_VOICE_CHANNEL_ID || env.FIXED_VOICE_CHANNEL_ID || merged.fixedVoiceChannelId || '';
+  merged.spotifyClientId = env.SPOTIFY_CLIENT_ID || merged.spotifyClientId || '';
+  merged.spotifyClientSecret = env.SPOTIFY_CLIENT_SECRET || merged.spotifyClientSecret || '';
   merged.ytdlpPath = env.YTDLP_PATH || 'yt-dlp';
   merged.ytdlpCookiesFile = env.YTDLP_COOKIES_FILE || '';
   merged.ytdlpExtractorArgs = env.YTDLP_EXTRACTOR_ARGS || '';
@@ -164,3 +167,6 @@ module.exports = {
   CONFIG_DIR,
   ROOT,
 };
+
+
+

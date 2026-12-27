@@ -360,7 +360,14 @@ class GuildPlayer {
   }
 
   /** Add tracks and start playback if nothing is playing. */
-  async enqueue(tracks, { channel, textChannelId, allowDuplicate = false } = {}) {
+  async enqueue(tracks, { channel, textChannelId, allowDuplicate = false, sourceUrl = null } = {}) {
+    if (sourceUrl) {
+      const now = Date.now();
+      const last = this._lastEnqueueUrls?.[sourceUrl] || 0;
+      if (now - last < 60000) throw new UserError('This playlist/link was just added recently. Wait a bit before adding it again.', { code: 'DUPLICATE_PLAYLIST' });
+      this._lastEnqueueUrls = this._lastEnqueueUrls || {};
+      this._lastEnqueueUrls[sourceUrl] = now;
+    }
     return this.lock.run(this.guildId, async () => {
       if (this.destroyed) throw new UserError('This player is closed. Use /play again.', { code: 'PLAYER_DESTROYED' });
       if (channel) await this.connect(channel);
@@ -616,8 +623,14 @@ class GuildPlayer {
     this.panel.schedule(this, { immediate });
   }
 
+  isFixedVoice() {
+    const fixed = String(this.config.fixedVoiceChannelId || '');
+    return Boolean(fixed && this.voiceChannel && String(this.voiceChannel.id) === fixed);
+  }
+
   scheduleAutoLeave() {
     this.syncVoiceStatus().catch(() => {});
+    if (this.isFixedVoice()) return; // fixed music room: stay connected
     if (!this.config.autoLeave || this.destroyed) return;
     this.cancelAutoLeave();
     const delayMs = Math.max(0, this.config.autoLeaveDelay) * 1000;
