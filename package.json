@@ -13,6 +13,8 @@
     "test": "node tests/run-tests.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/artist-playlist.js && node tests/saved-playlists.js && node tests/security-hardening.js && node tests/bot777-atomicity.js",
     "check": "node scripts/check.js",
     "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "diagnose": "node scripts/diagnose.js",
     "samples": "node scripts/embed-samples.js",
     "emoji-audit": "node scripts/emoji-audit.js",
@@ -31,6 +33,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.17.0",
-    "globals": "17.15.1"
+    "globals": "17.15.1",
+    "prettier": "3.10.3"
   }
 }

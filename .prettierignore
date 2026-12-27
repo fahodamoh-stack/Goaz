@@ -1,0 +1,16 @@
+# Dependencies and generated output
+node_modules/
+dist/
+data/
+assets/
+package-lock.json
+
+# Local data / secrets (never read or format these)
+.env
+.env.*
+badwords.json
+bot_output.txt
+CHAT-SUMMARY.md
+
+# Generated documentation artifacts
+docs/emoji-inventory.md
