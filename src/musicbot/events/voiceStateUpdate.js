@@ -24,10 +24,32 @@ module.exports = {
     if (isBotState) {
       if (newState.channelId === null) {
         logger.warn('bot was disconnected from voice', { guildId: guild.id });
+        const fixedId = String(config.fixedVoiceChannelId || '');
+        if (fixedId) {
+          // fixed room: try to reconnect instead of destroying player
+          try {
+            const ch = await guild.client.channels.fetch(fixedId).catch(() => null);
+            if (ch && ch.isVoiceBased && ch.isVoiceBased()) {
+              await player.connect(ch);
+              logger.info('reconnected fixed voice channel', { guildId: guild.id, channelId: fixedId });
+              return;
+            }
+          } catch (err) {
+            logger.warn('fixed voice reconnect failed', { guildId: guild.id, error: describeError(err) });
+          }
+        }
         await players.destroy(guild.id, { leave: false });
         return;
       }
       if (oldState.channelId && newState.channelId && oldState.channelId !== newState.channelId) {
+        // if moved away from fixed channel, try to move back
+        const fixedId = String(config.fixedVoiceChannelId || '');
+        if (fixedId && newState.channelId !== fixedId) {
+          try {
+            const ch = await guild.client.channels.fetch(fixedId).catch(() => null);
+            if (ch && ch.isVoiceBased && ch.isVoiceBased()) await player.connect(ch);
+          } catch (_) {}
+        }
         player.refreshPanel();
       }
       return;
@@ -42,6 +64,8 @@ module.exports = {
     const humans = channel.members.filter((member) => !member.user.bot).size;
 
     if (humans === 0) {
+      const fixedId = String(config.fixedVoiceChannelId || '');
+      if (fixedId && botChannelId === fixedId) return; // fixed music room: stay connected
       player.cancelAutoLeave();
       if (player.emptyTimer) return;
       player.emptyTimer = setTimeout(async () => {

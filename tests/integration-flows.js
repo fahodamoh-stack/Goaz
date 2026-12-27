@@ -2123,7 +2123,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 36, 'the original 15 + /warn + /gif + /pic + the 18 music commands');
+  eq(w.slashDefs.length, 38, 'the original 15 + /warn + /gif + /pic + the 20 music commands');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
