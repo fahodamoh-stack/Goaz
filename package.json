@@ -15,6 +15,7 @@
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "diagnose": "node scripts/diagnose.js",
     "samples": "node scripts/embed-samples.js",
     "emoji-audit": "node scripts/emoji-audit.js",
@@ -32,8 +33,10 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
     "eslint": "10.17.0",
     "globals": "17.15.1",
-    "prettier": "3.10.3"
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
   }
 }

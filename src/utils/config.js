@@ -5,21 +5,54 @@ const path = require('path');
 
 const SNOWFLAKE = /^\d{15,25}$/;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * @typedef {Record<string, unknown>} JsonObject
+ * @typedef {[label: string, value: unknown]} IdEntry
+ */
+
+/**
+ * @param {unknown} v
+ * @returns {v is JsonObject}
+ */
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * @param {unknown} v
+ * @returns {v is number}
+ */
 const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * @param {unknown} v
+ * @returns {boolean}
+ */
 const isSnowflakeLike = (v) => (typeof v === 'string' || typeof v === 'number') && SNOWFLAKE.test(String(v));
+
+/**
+ * @param {unknown} v
+ * @returns {boolean}
+ */
 const hasValue = (v) => v !== undefined && v !== null && v !== '';
 
+/**
+ * @param {string} rootDir
+ * @returns {unknown}
+ */
 function loadConfig(rootDir) {
   const file = path.join(rootDir, 'config.json');
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+/**
+ * @param {JsonObject} config
+ * @returns {Generator<IdEntry>}
+ */
 function* walkIds(config) {
-  for (const [k, v] of Object.entries(config.channels || {})) yield [`channels.${k}`, v];
-  for (const [k, v] of Object.entries(config.roles || {})) yield [`roles.${k}`, v];
-  for (const [k, v] of Object.entries(config.emojis || {})) yield [`emojis.${k}`, v];
-  for (const [k, v] of Object.entries(config.sticker || {})) yield [`sticker.${k}`, v];
+  for (const key of ['channels', 'roles', 'emojis', 'sticker']) {
+    const map = isObject(config[key]) ? config[key] : {};
+    for (const [k, v] of Object.entries(map)) yield [`${key}.${k}`, v];
+  }
   yield ['commandSuccessEmoji', config.commandSuccessEmoji];
   yield ['buyBotId', config.buyBotId];
   for (const key of ['autoroleId', 'botAutoroleId', 'allRoleId', 'pictureRoleId']) {
@@ -33,13 +66,15 @@ function* walkIds(config) {
     if (hasValue(v.roleId)) yield [`ticketOptions.${k}.roleId`, v.roleId];
     if (hasValue(v.mentionRoleId)) yield [`ticketOptions.${k}.mentionRoleId`, v.mentionRoleId];
   }
-  for (const [r, e] of Object.entries(config.reactionRoles || {})) {
+  for (const [r, e] of Object.entries(isObject(config.reactionRoles) ? config.reactionRoles : {})) {
     yield [`reactionRoles.role.${r}`, r];
     yield [`reactionRoles.emoji.${r}`, e];
   }
-  for (const r of Object.keys(config.shop?.items || {})) yield [`shop.items.${r}`, r];
-  if (Array.isArray(config.games?.roles)) {
-    for (const [i, entry] of config.games.roles.entries()) {
+  const shop = isObject(config.shop) ? config.shop : {};
+  for (const r of Object.keys(isObject(shop.items) ? shop.items : {})) yield [`shop.items.${r}`, r];
+  const games = isObject(config.games) ? config.games : {};
+  if (Array.isArray(games.roles)) {
+    for (const [i, entry] of games.roles.entries()) {
       if (!isObject(entry)) continue;
       yield [`games.roles[${i}].roleId`, entry.roleId];
       yield [`games.roles[${i}].emojiId`, entry.emojiId];
@@ -58,20 +93,30 @@ function* walkIds(config) {
       for (const [i, id] of config[key].entries()) yield [`${key}[${i}]`, id];
     }
   }
-  for (const [lv, r] of Object.entries(config.levelSystem?.levelRoles || {})) yield [`levelSystem.levelRoles.${lv}`, r];
-  if (Array.isArray(config.levelSystem?.statusTiers)) {
-    for (const t of config.levelSystem.statusTiers) {
-      if (t && typeof t === 'object') yield [`levelSystem.statusTiers.${t.name}`, t.roleId];
+  const levelSystem = isObject(config.levelSystem) ? config.levelSystem : {};
+  for (const [lv, r] of Object.entries(isObject(levelSystem.levelRoles) ? levelSystem.levelRoles : {}))
+    yield [`levelSystem.levelRoles.${lv}`, r];
+  if (Array.isArray(levelSystem.statusTiers)) {
+    for (const t of levelSystem.statusTiers) {
+      if (isObject(t)) yield [`levelSystem.statusTiers.${String(t.name)}`, t.roleId];
     }
   }
-  for (const r of config.permissions?.roleManagerRoles || []) yield ['permissions.roleManagerRoles', r];
+  const permissions = isObject(config.permissions) ? config.permissions : {};
+  if (Array.isArray(permissions.roleManagerRoles)) {
+    for (const r of permissions.roleManagerRoles) yield ['permissions.roleManagerRoles', r];
+  }
   for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
-    yield [`permissions.${k}`, config.permissions?.[k]];
+    yield [`permissions.${k}`, permissions[k]];
   }
 }
 
-// Returns a list of problems (empty = valid).
+/**
+ * Returns a list of problems (empty = valid).
+ * @param {unknown} config
+ * @returns {string[]}
+ */
 function validateConfig(config) {
+  /** @type {string[]} */
   const problems = [];
   if (!isObject(config)) return ['config must be an object'];
 
@@ -85,6 +130,12 @@ function validateConfig(config) {
     problems.push('tempVoicePanelHidden must be a boolean');
   }
 
+  /**
+   * @param {string} label
+   * @param {unknown} value
+   * @param {boolean} [required]
+   * @returns {boolean}
+   */
   const needObject = (label, value, required = false) => {
     if (value === undefined || value === null) {
       if (required) problems.push(`${label} is missing`);
@@ -96,6 +147,12 @@ function validateConfig(config) {
     }
     return true;
   };
+  /**
+   * @param {string} label
+   * @param {unknown} value
+   * @param {boolean} [required]
+   * @returns {boolean}
+   */
   const needArray = (label, value, required = false) => {
     if (value === undefined || value === null) {
       if (required) problems.push(`${label} is missing`);
@@ -107,24 +164,43 @@ function validateConfig(config) {
     }
     return true;
   };
+  /**
+   * @param {string} label
+   * @param {unknown} obj
+   * @param {readonly string[]} keys
+   * @param {{ min?: number, integer?: boolean, max?: number }} [options]
+   */
   const checkNumbers = (label, obj, keys, { min = 0, integer = false, max = Infinity } = {}) => {
     if (!isObject(obj)) return;
     for (const key of keys) {
       if (obj[key] === undefined) continue;
       const v = obj[key];
-      const ok = integer ? Number.isInteger(v) && v >= min && v <= max : isNumber(v) && v >= min && v <= max;
+      const ok = integer
+        ? isNumber(v) && Number.isInteger(v) && v >= min && v <= max
+        : isNumber(v) && v >= min && v <= max;
       if (!ok)
         problems.push(
           `${label}.${key} must be a ${integer ? 'whole number' : 'number'} between ${min} and ${max === Infinity ? 'infinity' : max}`,
         );
     }
   };
+  /**
+   * @param {string} label
+   * @param {unknown} obj
+   * @param {readonly string[]} keys
+   */
   const checkBooleans = (label, obj, keys) => {
     if (!isObject(obj)) return;
     for (const key of keys) {
       if (obj[key] !== undefined && typeof obj[key] !== 'boolean') problems.push(`${label}.${key} must be a boolean`);
     }
   };
+  /**
+   * @param {string} label
+   * @param {unknown} obj
+   * @param {readonly string[]} keys
+   * @param {{ nonEmpty?: boolean }} [options]
+   */
   const checkStrings = (label, obj, keys, { nonEmpty = false } = {}) => {
     if (!isObject(obj)) return;
     for (const key of keys) {
@@ -235,7 +311,10 @@ function validateConfig(config) {
   if (config.levelSystem !== undefined && !isObject(config.levelSystem)) {
     problems.push('levelSystem must be an object');
   }
-  if (!config.levelSystem?.milestones?.length) problems.push('levelSystem.milestones is missing');
+  const milestoneValue = isObject(config.levelSystem) ? config.levelSystem.milestones : undefined;
+  const milestoneCount =
+    Array.isArray(milestoneValue) || typeof milestoneValue === 'string' ? milestoneValue.length : 0;
+  if (!milestoneCount) problems.push('levelSystem.milestones is missing');
   if (isObject(config.levelSystem)) {
     const ls = config.levelSystem;
     checkBooleans('levelSystem', ls, ['enabled', 'voiceXpEnabled']);
@@ -305,9 +384,10 @@ function validateConfig(config) {
           }
           if (typeof tier.name !== 'string' || !tier.name)
             problems.push(`levelSystem.statusTiers[${i}].name must be a non-empty string`);
-          if (tier.color !== undefined) {
-            const isNum = Number.isInteger(tier.color) && tier.color >= 0 && tier.color <= 0xffffff;
-            if (!isNum && !(typeof tier.color === 'string' && HEX_COLOR.test(tier.color))) {
+          const tierColor = tier.color;
+          if (tierColor !== undefined) {
+            const isNum = isNumber(tierColor) && Number.isInteger(tierColor) && tierColor >= 0 && tierColor <= 0xffffff;
+            if (!isNum && !(typeof tierColor === 'string' && HEX_COLOR.test(tierColor))) {
               problems.push(`levelSystem.statusTiers[${i}].color must be a #rrggbb color`);
             }
           }
@@ -398,14 +478,15 @@ function validateConfig(config) {
     }
   }
   if (isObject(config.forum) && config.forum.color !== undefined) {
-    if (!Number.isInteger(config.forum.color) || config.forum.color < 0 || config.forum.color > 0xffffff) {
+    const forumColor = config.forum.color;
+    if (!isNumber(forumColor) || !Number.isInteger(forumColor) || forumColor < 0 || forumColor > 0xffffff) {
       problems.push('forum.color must be an integer color between 0 and 0xffffff');
     }
   }
 
   const style = config.embedStyle;
   if (style !== undefined) {
-    if (!style || typeof style !== 'object' || Array.isArray(style)) {
+    if (!isObject(style)) {
       problems.push('embedStyle must be an object');
     } else {
       for (const key of ['branding', 'footer']) {
@@ -413,18 +494,20 @@ function validateConfig(config) {
           problems.push(`embedStyle.${key} must be a string`);
       }
       if (style.colors !== undefined) {
-        if (!style.colors || typeof style.colors !== 'object' || Array.isArray(style.colors)) {
+        if (!isObject(style.colors)) {
           problems.push('embedStyle.colors must be an object');
         } else {
           for (const [name, value] of Object.entries(style.colors)) {
-            const isNumber = typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffff;
+            const isColorNumber =
+              typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffff;
             const isHex = typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
-            if (!isNumber && !isHex) problems.push(`embedStyle.colors.${name}: "${value}" must be a #rrggbb hex color`);
+            if (!isColorNumber && !isHex)
+              problems.push(`embedStyle.colors.${name}: "${value}" must be a #rrggbb hex color`);
           }
         }
       }
       if (style.emojis !== undefined) {
-        if (!style.emojis || typeof style.emojis !== 'object' || Array.isArray(style.emojis)) {
+        if (!isObject(style.emojis)) {
           problems.push('embedStyle.emojis must be an object');
         } else {
           for (const [name, value] of Object.entries(style.emojis)) {

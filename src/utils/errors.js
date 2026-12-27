@@ -9,10 +9,22 @@ const IGNORABLE_CODES = new Set([
   10015, // Unknown Webhook
 ]);
 
+/**
+ * @typedef {{ code?: number, status?: number, message?: string }} DiscordLikeError
+ */
+
+/**
+ * @param {DiscordLikeError | null | undefined} err
+ * @returns {boolean}
+ */
 function isIgnorableDiscordError(err) {
-  return Boolean(err && IGNORABLE_CODES.has(err.code));
+  return Boolean(err && typeof err.code === 'number' && IGNORABLE_CODES.has(err.code));
 }
 
+/**
+ * @param {DiscordLikeError | null | undefined} err
+ * @returns {string}
+ */
 function describeError(err) {
   if (!err) return 'unknown error';
   const code = err.code ? ` (code ${err.code})` : '';
@@ -22,6 +34,11 @@ function describeError(err) {
   return `${err.message || String(err)}${code}`;
 }
 
+/**
+ * @param {string} scope
+ * @param {string} message
+ * @param {DiscordLikeError | null | undefined} [err]
+ */
 function warn(scope, message, err) {
   console.warn(`[${scope}] ${message}${err ? `: ${describeError(err)}` : ''}`);
 }

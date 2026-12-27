@@ -20,13 +20,30 @@ Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 data
 
 ## Scripts
 
-| Script             | What it does                                                                                                                                                                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm start`        | Starts the bot (`node index.js`)                                                                                                                                                                                                                                                            |
-| `npm run check`    | `node --check` on every JavaScript file + `config.json` validation                                                                                                                                                                                                                          |
-| `npm test`         | Unit tests, integration flows, economy bridge, artist/playlist, saved-playlist, security hardening and 777 atomicity suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`, `security-hardening.js`, `bot777-atomicity.js`) |
-| `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test                                                                                                                                                                                          |
-| `npm run samples`  | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent)                                                                                                                                                                                           |
+| Script                 | What it does                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm start`            | Starts the bot (`node index.js`)                                                                                                                                                                                                                                                            |
+| `npm run check`        | `node --check` on every JavaScript file + `config.json` validation                                                                                                                                                                                                                          |
+| `npm test`             | Unit tests, integration flows, economy bridge, artist/playlist, saved-playlist, security hardening and 777 atomicity suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`, `security-hardening.js`, `bot777-atomicity.js`) |
+| `npm run diagnose`     | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test                                                                                                                                                                                          |
+| `npm run samples`      | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent)                                                                                                                                                                                           |
+| `npm run lint`         | ESLint 10 flat config (`eslint.config.js`): CommonJS + Node globals, recommended rules and security rules, zero warnings allowed                                                                                                                                                            |
+| `npm run format:check` | Prettier check (`printWidth` 120, single quotes, trailing commas, LF line endings)                                                                                                                                                                                                          |
+| `npm run typecheck`    | TypeScript `--noEmit` with `allowJs`/`checkJs` on the documented Phase 1 scope                                                                                                                                                                                                              |
+
+### Type checking scope (Phase 1)
+
+`npm run typecheck` runs `tsc --noEmit -p tsconfig.json` (CommonJS, strict, JSDoc types, no emit). The initial
+scope is deliberately small and documented in `tsconfig.json`:
+
+- `src/utils/permissions.js` - role/member authorization guards
+- `src/utils/config.js` - `config.json` validation
+- `src/utils/token.js` - token shape check
+- `src/utils/errors.js` - Discord error helpers
+- `src/utils/cooldown.js` - per-user command cooldowns
+
+New or heavily edited critical files should be added to this list incrementally; files outside the scope are
+still syntax-checked by `npm run check` and linted by `npm run lint`.
 
 ## Music & saved playlists
 
