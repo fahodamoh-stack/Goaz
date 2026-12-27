@@ -1,0 +1,41 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: '/'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:00'
+      timezone: UTC
+    open-pull-requests-limit: 5
+    versioning-strategy: increase
+    commit-message:
+      prefix: chore(deps)
+    labels:
+      - dependencies
+    ignore:
+      # Major upgrades need manual compatibility review (Node >= 22.13, discord.js v14, CommonJS).
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      # Keep discord.js on v14 until a planned migration; never auto-bump its major version.
+      - dependency-name: discord.js
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:00'
+      timezone: UTC
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(ci)
+    labels:
+      - dependencies
+      - github-actions
+    ignore:
+      # Action major versions are pinned by commit SHA and reviewed manually.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
