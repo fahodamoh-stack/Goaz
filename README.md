@@ -45,6 +45,24 @@ scope is deliberately small and documented in `tsconfig.json`:
 New or heavily edited critical files should be added to this list incrementally; files outside the scope are
 still syntax-checked by `npm run check` and linted by `npm run lint`.
 
+## Dependency updates
+
+Runtime dependencies must stay compatible with Node >= 22.13 (CommonJS) and discord.js v14. Dependabot opens
+weekly PRs for npm and GitHub Actions; major updates are intentionally ignored and handled manually. Tooling
+devDependencies (`eslint`, `@eslint/js`, `globals`, `prettier`, `typescript`, `@types/node`) are pinned to exact
+versions. To apply an update:
+
+1. Read the package changelog / release notes and confirm Node >= 22.13, discord.js v14 and CommonJS compatibility.
+2. Apply the update (for example `npm install --save-exact <package>@<version>` for pinned tooling, or check out
+   the Dependabot branch).
+3. Review the `package.json` and `package-lock.json` diff: lockfile version 3, integrity hashes, and no
+   unexpected transitive, engine or platform-specific changes.
+4. Run `npm ci` to verify a clean install from the lockfile.
+5. Run `npm run check`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`,
+   `npm audit --omit=dev` and `node scripts/diagnose.js`.
+6. Review the full diff and let CI (including the secret scan) pass before merge. Never auto-merge major upgrades;
+   live Discord/voice verification remains manual.
+
 ## Music & saved playlists
 
 The music system is mounted on the main client (`src/musicbot/system.js`) and shares the main JSON store.
