@@ -12,6 +12,7 @@
     "start": "node index.js",
     "test": "node tests/run-tests.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/artist-playlist.js && node tests/saved-playlists.js && node tests/security-hardening.js && node tests/bot777-atomicity.js",
     "check": "node scripts/check.js",
+    "lint": "eslint . --max-warnings=0",
     "diagnose": "node scripts/diagnose.js",
     "samples": "node scripts/embed-samples.js",
     "emoji-audit": "node scripts/emoji-audit.js",
@@ -26,5 +27,10 @@
     "gif-encoder-2": "^1.0.3",
     "libsodium-wrappers": "^0.8.4",
     "opusscript": "^0.0.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1"
   }
 }
