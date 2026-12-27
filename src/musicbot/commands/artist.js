@@ -18,7 +18,7 @@ module.exports = {
   async execute({ interaction, services }) {
     const { engine, players, logger, config } = services;
     const url = interaction.options.getString('url', true).trim();
-    if (!/^https?:\/\/open\.spotify\.com\/artist\/[A-Za-z0-9]+/i.test(url)) {
+    if (!/^https?:\/\/open\.spotify\.com\/(intl-[a-z-]+\/)?artist\/[A-Za-z0-9]+/i.test(url)) {
       throw new UserError('Please provide a valid Spotify artist URL.', { code: 'BAD_ARTIST_URL' });
     }
 

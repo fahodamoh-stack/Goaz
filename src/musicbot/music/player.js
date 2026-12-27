@@ -66,6 +66,7 @@ class GuildPlayer {
     this.textChannelId = settings.panelChannelId || null;
     this.panelMessageId = settings.panelMessageId || null;
     this.destroyed = false;
+    this._lastEnqueueUrls = new Map();
     this.idleTimer = null;
     // Set while we stop the player ourselves, so the Idle transition we cause
     // is not mistaken for a track that finished.
@@ -176,24 +177,37 @@ class GuildPlayer {
         this.queue.requeueCurrent();
       }
 
-      let next = this.queue.shift();
-      while (next) {
-        try {
-          await this.startTrack(next);
-          return;
-        } catch (err) {
-          this.logger.warn('skipping unplayable track', { guildId: this.guildId, track: next.title, error: describeError(err) });
-          next = this.queue.shift();
+      const next = await this.startNext();
+      if (!next) {
+        this.logger.info('queue finished', { guildId: this.guildId });
+        this.scheduleAutoLeave();
+        this.refreshPanel();
+        if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
+          await this.panel.cleanupPanelMessage(this).catch(() => {});
         }
       }
-      this.logger.info('queue finished', { guildId: this.guildId });
-      this.scheduleAutoLeave();
-      this.refreshPanel();
-      if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
-        await this.panel.cleanupPanelMessage(this).catch(() => {});
-      }
-      return;
     });
+  }
+
+  /**
+   * Start the next queued track, stepping over unplayable ones so one bad entry
+   * does not stall the queue. Gives up after 5 failures in a row (source down).
+   * Assumes the lock is held. Returns the track that started, or null.
+   */
+  async startNext(options) {
+    for (let failures = 0; failures < 5; failures += 1) {
+      const next = this.queue.shift();
+      if (!next) break;
+      try {
+        await this.startTrack(next, options);
+        return this.queue.current;
+      } catch (error) {
+        this.logger.warn('skipping unplayable track', { guildId: this.guildId, track: next.title, error: describeError(error) });
+      }
+    }
+    this.stopPlayerSilently();
+    this.queue.current = null;
+    return null;
   }
 
   async handleFailure() {
@@ -369,6 +383,10 @@ class GuildPlayer {
   async enqueue(tracks, { channel, textChannelId, allowDuplicate = false, sourceUrl = null } = {}) {
     return this.lock.run(this.guildId, async () => {
       if (this.destroyed) throw new UserError('This player is closed. Use /play again.', { code: 'PLAYER_DESTROYED' });
+      // Checked inside the lock, recorded only after success, so a failed add can be retried.
+      if (sourceUrl && Date.now() - (this._lastEnqueueUrls.get(sourceUrl) || 0) < 60000) {
+        throw new UserError('This playlist/link was just added recently. Wait a bit before adding it again.', { code: 'DUPLICATE_PLAYLIST' });
+      }
       if (channel) await this.connect(channel);
 
       const list = Array.isArray(tracks) ? tracks : [tracks];
@@ -378,11 +396,11 @@ class GuildPlayer {
       if (textChannelId) this.textChannelId = textChannelId;
 
       if (added.length > 0 && (wasIdle || this.status === 'idle')) {
-        const next = this.queue.shift();
-        if (next) await this.startTrack(next);
+        if (!(await this.startNext())) throw new UserError('I could not play that. Try another link.', { code: 'PLAY_FAILED' });
       } else {
         this.refreshPanel();
       }
+      if (sourceUrl && added.length > 0) this._lastEnqueueUrls.set(sourceUrl, Date.now());
 
       return { added, skipped };
     });
@@ -417,10 +435,8 @@ class GuildPlayer {
       this.loading = 'skip';
       this.refreshPanel();
       this.cleanupResource();
-      const next = this.queue.shift();
-      if (next) {
-        await this.startTrack(next, { loadingMode: 'skip' });
-      } else {
+      const next = await this.startNext({ loadingMode: 'skip' });
+      if (!next) {
         this.loading = null;
         this.stopPlayerSilently();
         this.queue.current = null;
@@ -461,7 +477,10 @@ class GuildPlayer {
       this.cleanupResource();
       this.stopPlayerSilently();
       this.queue.current = null;
-      if (clear) this.queue.clear();
+      if (clear) {
+        this.queue.clear();
+        this._lastEnqueueUrls.clear();
+      }
       this.scheduleAutoLeave();
       this.syncVoiceStatus().catch(() => {});
       if (clear && this.panel && typeof this.panel.cleanupPanelMessage === 'function') {

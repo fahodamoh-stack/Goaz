@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { AudioSource } = require('./base');
 const { Track } = require('../track');
@@ -192,6 +192,7 @@ class YouTubeSource extends AudioSource {
       method: 'POST',
       headers: { Authorization: 'Basic ' + Buffer.from(id + ':' + secret).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new UserError('Spotify authentication failed. Check SPOTIFY_CLIENT_ID/SECRET.', { code: 'SPOTIFY_AUTH_FAILED' });
     const data = await res.json();
@@ -202,12 +203,18 @@ class YouTubeSource extends AudioSource {
   async _spotifyApi(pathname) {
     const token = await this._spotifyToken();
     const url = pathname.startsWith('http') ? pathname : `https://api.spotify.com/v1/${pathname.replace(/^\//, '')}`;
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    let res;
+    for (let attempt = 0; ; attempt += 1) {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+      if (res.status !== 429 || attempt >= 2) break;
+      const wait = Math.min(Number(res.headers?.get?.('retry-after')) || 1, 10);
+      await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new UserError(`Spotify API error (${res.status}).`, { code: 'SPOTIFY_API_ERROR', meta: { status: res.status, body: text.slice(0, 200) } });
     }
-    return res.json();
+    return await res.json();
   }
 
   async _spotifyPaged(firstUrl, pickItems, limit = 5000) {
@@ -223,7 +230,7 @@ class YouTubeSource extends AudioSource {
   }
 
   _spotifyTrackToMeta(item, fallbackArtist = null, albumMeta = null) {
-    const t = item?.track || item;
+    const t = item?.item || (typeof item?.track === 'object' ? item.track : item);
     if (!t || !t.name || t.is_local) return null;
     const artists = Array.isArray(t.artists) ? t.artists.map(a => a.name).filter(Boolean) : [];
     const artist = artists.join(', ') || fallbackArtist || (albumMeta?.artist || null);
@@ -299,8 +306,8 @@ class YouTubeSource extends AudioSource {
   }
 
   async resolveSpotifyPlaylist(playlistId, requester = {}) {
-    const pl = await this._spotifyApi(`playlists/${encodeURIComponent(playlistId)}?fields=name,images,tracks.total`);
-    const items = await this._spotifyPaged(`playlists/${encodeURIComponent(playlistId)}/items?limit=50&fields=items(item(id,name,duration_ms,is_local,track_number,disc_number,artists(name),album(name,images,release_date),external_urls)),next,total`, (d) => d.items || [], 5000);
+    const pl = await this._spotifyApi(`playlists/${encodeURIComponent(playlistId)}?fields=name`);
+    const items = await this._spotifyPaged(`playlists/${encodeURIComponent(playlistId)}/items?limit=50`, (d) => d.items || [], 5000);
     const tracks = []; const seen = new Set();
     for (const it of items) {
       const meta = this._spotifyTrackToMeta(it);
@@ -334,7 +341,7 @@ class YouTubeSource extends AudioSource {
 
   async resolveSpotifyArtist(artistId, requester = {}) {
     const artist = await this._spotifyApi(`artists/${encodeURIComponent(artistId)}`);
-    const albums = await this._spotifyPaged(`artists/${encodeURIComponent(artistId)}/albums?include_groups=album,single&limit=50&market=US`, (d)=>d.items||[], 5000);
+    const albums = await this._spotifyPaged(`artists/${encodeURIComponent(artistId)}/albums?include_groups=album,single&limit=10&market=US`, (d)=>d.items||[], 5000);
     const seenAlbum = new Set();
     const albumList = [];
     for (const al of albums) {

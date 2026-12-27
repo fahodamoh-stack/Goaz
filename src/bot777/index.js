@@ -103,4 +103,4 @@ function shutdown() {
   }
 }
 
-module.exports = { handleMessage, ensureInit: getHandler, shutdown };
+module.exports = { handleMessage, ensureInit: getHandler, shutdown, configureBridge };
