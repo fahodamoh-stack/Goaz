@@ -12,11 +12,14 @@
 //   5. only files from the previous update manifest that disappeared from
 //      the archive are removed (never .env/config/data/user files)
 // Any update failure is non-fatal: the bot boots with the code already on
-// disk. Disable with GLORY_AUTO_UPDATE=0.
+// disk. Disable with GLORY_AUTO_UPDATE=0. For a stricter operator-controlled
+// policy, pin a commit (GLORY_UPDATE_COMMIT) and optionally the exact archive
+// digest (GLORY_UPDATE_SHA256); a mismatch aborts before any file is staged.
 
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('node:crypto');
 const { spawnSync } = require('child_process');
 
 const ROOT = __dirname;
@@ -378,6 +381,10 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
     console.warn(`[update] skipping previously bad commit ${skip.commit}`);
     return { skipped: true, reason: 'skipped-bad-commit', commit: skip.commit };
   }
+  const expectedSha256 = (env.GLORY_UPDATE_SHA256 || '').trim().toLowerCase();
+  if (expectedSha256 && !/^[0-9a-f]{64}$/.test(expectedSha256)) {
+    throw new Error('GLORY_UPDATE_SHA256 must be a 64-character hex SHA-256 digest');
+  }
 
   const token = env.GITHUB_TOKEN || '';
   const url = token
@@ -402,6 +409,12 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
     if (declared > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${declared} bytes)`);
     const zip = Buffer.from(await res.arrayBuffer());
     if (zip.length > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${zip.length} bytes)`);
+    if (expectedSha256) {
+      const actualSha256 = crypto.createHash('sha256').update(zip).digest('hex');
+      if (actualSha256 !== expectedSha256) {
+        throw new Error(`archive SHA-256 mismatch (expected ${expectedSha256}, got ${actualSha256})`);
+      }
+    }
     const entries = parseZip(zip);
     const archiveCommit = archiveCommitHint(entries);
     if (commit) {

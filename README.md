@@ -1,6 +1,7 @@
 # Glory Bot
 
-Single-server Discord bot (Node.js, discord.js v14, CommonJS): moderation, role tools, welcome GIFs,
+Discord bot (Node.js, discord.js v14, CommonJS) with an integrated music system (queue, artist/album/playlist
+URLs, persistent saved playlists), the 777 SQLite economy/games module, plus moderation, role tools, welcome GIFs,
 message relay, forum thanks, message-based levels with rank card, coins and shop, tickets, color reaction roles,
 24/7 voice presence and routed logs.
 
@@ -23,9 +24,55 @@ Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 data
 | --- | --- |
 | `npm start` | Starts the bot (`node index.js`) |
 | `npm run check` | `node --check` on every JavaScript file + `config.json` validation |
-| `npm test` | Unit tests (`tests/run-tests.js`) then integration flows (`tests/integration-flows.js`) |
+| `npm test` | Unit tests, integration flows, economy bridge, artist/playlist and saved-playlist suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`) |
 | `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test |
 | `npm run samples` | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent) |
+
+## Music & saved playlists
+
+The music system is mounted on the main client (`src/musicbot/system.js`) and shares the main JSON store.
+
+- Slash commands: `/play` (song or playlist URL), `/queue`, `/nowplaying`, `/pause`, `/resume`, `/skip`,
+  `/previous`, `/stop`, `/leave`, `/clear`, `/loop`, `/repeat`, `/shuffle`, `/move`, `/remove`, `/jump`,
+  `/volume`, `/panel`, `/help`, `/artist` and `/playlist`.
+- `/playlist` subcommands: `create`, `list`, `view [page]`, `add` (song search, track URL or playlist URL),
+  `remove`, `clear`, `rename`, `delete`, `play` and `share <public:true|false>`. Each user may keep up to
+  25 playlists of up to 500 tracks each. Names are unique per owner (case-insensitive), tracks with the same
+  `source:id` are skipped as duplicates, and `view` is paginated 10 tracks per page.
+- Ownership and isolation: playlists are stored per Discord server under `musicPlaylists.<guildId>` in
+  `data/milan-db.json` (standalone music entry point: `database/playlists.json`). Only the owner can add,
+  remove, rename, share or delete; other members can view/play a playlist only after the owner explicitly
+  shares it inside that server. Sharing never grants write access and is scoped to that server.
+- Spotify URLs are metadata/discovery inputs only; playback resolves through supported sources (e.g.
+  SoundCloud/YouTube via yt-dlp). Spotify API access needs `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`.
+- Set `MUSIC_VOICE_CHANNEL_ID` for the fixed-room mode; otherwise users must join a voice channel first.
+- Live Discord voice playback, real yt-dlp/ffmpeg streaming and Spotify credentials have not been verified in
+  an authorized test guild; see `tests/artist-playlist.js` and `tests/saved-playlists.js` for mocked coverage.
+
+## Environment variables
+
+Never commit `.env`; copy `.env.example` and fill values there.
+
+- `GLORY_BOT_TOKEN` (or `DISCORD_TOKEN`): required bot token.
+- `GLORY_AUTO_UPDATE=0`: disables the `start.js` self-updater.
+- `GLORY_UPDATE_BRANCH`, `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_REPO`: updater policy
+  (see below). `GLORY_UPDATE_COMMIT` pins a commit; `GLORY_UPDATE_SHA256` pins the exact zipball digest.
+- `MUSIC_VOICE_CHANNEL_ID`: optional fixed music voice channel.
+- `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`: optional Spotify metadata credentials.
+- `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
+- `GLORY_VOICE_ONLY=1`, `GLORY_VOICE_CHANNEL_ID`: voice-only worker mode for extra copies.
+- `GLORY_DATA_FILE`, `GLORY_BADWORDS_FILE`, `OWNER_ID`: optional data file overrides and 777 owner/admin checks.
+
+## Updater & deployment security
+
+`start.js` downloads a GitHub zipball on every start and applies it after path validation, size limits,
+staging, `node --check` validation and a rollback copy. Any failure keeps the current working tree. To pin
+trust, set `GLORY_UPDATE_COMMIT` and, when you can pre-compute it, `GLORY_UPDATE_SHA256` for the downloaded
+zip; a digest mismatch aborts before any file is staged. The updater still trusts the configured GitHub
+repository/ref by default (no release signature verification), and it does not run `npm install`, so
+dependency changes need a manual `npm install`/redeploy. **On this branch (`goaz/phase-3-games`), the default
+`GLORY_UPDATE_BRANCH=main` points at an older divergent tree**; set the branch explicitly or disable/pin
+updates before deploying. Updating from an untrusted repository or moving branch is unsafe.
 
 ## Embed style
 
@@ -56,7 +103,9 @@ ticket and log previews in `docs/embed-samples.html`.
 - `config.json` – every ID and tunable. Overridable from the database (`settings.*`)
 - `src/database` – JSON `Store` (`data/milan-db.json`): `getPath/setPath`, `collection`, 250 ms debounce, atomic tmp+rename, `flush`
 - `src/commands` – prefix / no-prefix / mention-prefix text commands
-- `src/slash` – `/vc /add /level /emoji /shop` (registered in the discovered server only)
+- `src/musicbot` – integrated music system (`commands`, `music` player/queue/sources, `managers/PlaylistStore.js`)
+- `src/bot777` – `node:sqlite` economy/games module (prefix `777`)
+- `src/slash` – `/vc /add /level /emoji /shop` and other Glory slash commands (plus music commands)
 - `src/systems` – levels, rank card, level-up GIF, coins, shop, relay, forum thanks, auto emoji
 - `src/tickets`, `src/reactionRoles`, `src/welcome`, `src/voice`, `src/logs`, `src/moderation`, `src/events`, `src/utils`
 - `scripts` – `check.js`, `diagnose.js`
@@ -67,6 +116,16 @@ ticket and log previews in `docs/embed-samples.html`.
 Put these files in `assets/`; the bot verifies their real type by magic bytes (the extension is not trusted)
 and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `Awkward.ttf`, `bar.1.png`..`bar.4.png`,
 `lv1.png`, `shp.gif`, `tic.png`, `wlc.png`. Run `npm run diagnose` to see which are available.
+
+## Known limitations
+
+- The original core systems (moderation, tickets, welcome, levels, logs, shop) still read single-guild
+  configuration from `config.json` / `settings.*`; full per-server configuration and data isolation across
+  all core systems is not implemented. Music players, music settings and saved playlists are per-guild.
+- Live Discord/voice/Spotify/yt-dlp integration is not verified by the automated (mocked) test suites.
+- The 777 SQLite store and main JSON store are single-process stores; do not run two bot processes against
+  the same data files concurrently.
+- Playlist command messages and most music replies are English; the bot is not fully Arabic-first yet.
 
 ## Notes
 

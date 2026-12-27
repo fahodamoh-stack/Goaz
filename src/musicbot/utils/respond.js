@@ -10,7 +10,13 @@ function isEphemeralAllowed(interaction) {
 
 /** Reply to an interaction whatever state it is in (new, deferred, replied). */
 async function respond(interaction, payload, { ephemeral = false } = {}) {
-  const body = ephemeral ? { ...payload, flags: MessageFlags.Ephemeral } : payload;
+  // User-derived text (playlist names, track titles, search queries) is echoed
+  // in these embeds; never let it trigger @everyone/@here/role/user pings.
+  const body = {
+    ...payload,
+    allowedMentions: payload.allowedMentions || { parse: [] },
+    ...(ephemeral ? { flags: MessageFlags.Ephemeral } : {}),
+  };
   if (interaction.deferred || interaction.replied) return interaction.editReply(body);
   return interaction.reply(body);
 }

@@ -62,7 +62,7 @@ Generated from the live command objects (`src/commands`, `src/slash`, `src/bot77
 | `logs` | - | Admin | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Set log channels. Keys: logs, moderationLogs, deletedMessages, editedMessages, serverLogs, ticketLogs, memberLogs, joinLogs, inviteLogs, roleLogs, channelLogs, voiceLogs, protectionLogs, bulkDeleteLogs, leaveLog. Use "reset" to go back to the default. | referenced in suite |
 | `rules` | قوانين | Admin | Admin (Administrator / ManageGuild / admin role) | - | setup (3s) | Send the server rules embeds in this channel (replaces the previous rules message). | referenced in suite |
 
-## Slash commands registered by Glory (18, plus 18 music slash commands = 36 guild commands)
+## Slash commands registered by Glory (19, plus 21 music slash commands = 40 guild commands)
 
 All definitions set no `defaultMemberPermissions` today (authorization is checked inside each handler with `You don't have permission!`).
 
@@ -87,9 +87,9 @@ All definitions set no `defaultMemberPermissions` today (authorization is checke
 | `/gif` | url (required) | hard-coded channel 1583509729496404240 | rejected outside channel | not directly asserted |
 | `/pic` | url (required) | hard-coded channel 1583509751495532784 | rejected outside channel | not directly asserted |
 
-### Music slash commands (18, separate registry `src/musicbot/commands`)
+### Music slash commands (21, separate registry `src/musicbot/commands`)
 
-`/play`, `/queue`, `/nowplaying`, `/pause`, `/resume`, `/skip`, `/previous`, `/stop`, `/leave`, `/clear`, `/loop`, `/shuffle`, `/move`, `/remove`, `/jump`, `/volume`, `/panel`, `/help`. Voice/permission guards live in `src/musicbot/utils/guards.js`; all are available to everyone in the guild and use the player for the member's voice channel. Tested indirectly by music unit tests; real Discord playback is not verified.
+`/play`, `/queue`, `/nowplaying`, `/pause`, `/resume`, `/skip`, `/previous`, `/stop`, `/leave`, `/clear`, `/loop`, `/repeat`, `/shuffle`, `/move`, `/remove`, `/jump`, `/volume`, `/panel`, `/help`, `/artist`, and `/playlist` (`create`, `list`, `view`, `add`, `remove`, `clear`, `rename`, `delete`, `play`, `share`). Voice/permission guards live in `src/musicbot/utils/guards.js`; all are available to everyone in the guild and use the player for the member's voice channel. Saved playlists are stored per guild (`musicPlaylists.<guildId>`) and enforce per-owner ownership; sharing is explicit per playlist. Tested by `tests/artist-playlist.js` and `tests/saved-playlists.js`; real Discord playback and Spotify credentials are not live-verified.
 
 ## 777 commands (37, prefix `777`, SQLite economy/games)
 

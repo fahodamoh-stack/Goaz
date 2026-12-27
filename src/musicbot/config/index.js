@@ -15,6 +15,8 @@ const DEFAULTS = {
   emptyChannelTimeout: 60,
   queueLimit: 1000,
   searchResultsLimit: 5,
+  maxPlaylists: 25,
+  maxPlaylistTracks: 500,
   autoLeave: true,
   autoLeaveDelay: 30,
   autoResume: true,
@@ -97,6 +99,8 @@ function buildConfig(env = process.env, fileConfig = {}) {
       env.SEARCH_RESULTS_LIMIT,
       toInt(fileConfig.searchResultsLimit, DEFAULTS.searchResultsLimit),
     ),
+    maxPlaylists: toInt(env.PLAYLIST_MAX_PER_USER, toInt(fileConfig.maxPlaylists, DEFAULTS.maxPlaylists)),
+    maxPlaylistTracks: toInt(env.PLAYLIST_MAX_TRACKS, toInt(fileConfig.maxPlaylistTracks, DEFAULTS.maxPlaylistTracks)),
     autoLeave: toBool(env.AUTO_LEAVE, toBool(fileConfig.autoLeave, DEFAULTS.autoLeave)),
     autoLeaveDelay: toInt(fileConfig.autoLeaveDelay, DEFAULTS.autoLeaveDelay),
     autoResume: toBool(env.AUTO_RESUME, toBool(fileConfig.autoResume, DEFAULTS.autoResume)),
@@ -128,6 +132,8 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.defaultVolume = clamp(merged.defaultVolume, 0, merged.maxVolume);
   merged.queueLimit = clamp(merged.queueLimit, 1, 5000);
   merged.searchResultsLimit = clamp(merged.searchResultsLimit, 1, 10);
+  merged.maxPlaylists = clamp(merged.maxPlaylists, 1, 100);
+  merged.maxPlaylistTracks = clamp(merged.maxPlaylistTracks, 1, 5000);
   merged.emptyChannelTimeout = clamp(merged.emptyChannelTimeout, 0, 3600);
   merged.autoLeaveDelay = clamp(merged.autoLeaveDelay, 0, 600);
   merged.cooldownMs = clamp(merged.cooldownMs, 0, 60000);

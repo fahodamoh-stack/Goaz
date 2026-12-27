@@ -11,6 +11,7 @@ const { CommandRegistry } = require('./managers/CommandRegistry');
 const { ComponentRouter } = require('./managers/ComponentRouter');
 const { CooldownManager } = require('./managers/CooldownManager');
 const { SearchSessionStore } = require('./managers/SearchSessionStore');
+const { PlaylistStore } = require('./managers/PlaylistStore');
 const { loadEvents } = require('./events');
 const { buildMusicConfig, JsonSettingsStore } = require('./compat');
 const { warn } = require('../utils/errors');
@@ -26,6 +27,7 @@ function createMusicSystem(app) {
 
   const logger = createLogger({ dir: config.logsDir, level: config.logLevel, name: 'music' });
   const settings = new JsonSettingsStore({ store: app.store, config, logger: logger.child('settings') });
+  const playlists = new PlaylistStore({ store: app.store, config, logger: logger.child('playlists') });
   const engine = new AudioEngine({ config, logger: logger.child('engine') });
   const voice = new VoiceManager({ config, logger: logger.child('voice') });
   // panel needs a client; we set it after app.client exists.
@@ -53,6 +55,7 @@ function createMusicSystem(app) {
     config,
     logger,
     settings,
+    playlists,
     engine,
     voice,
     panel,

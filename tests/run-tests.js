@@ -1744,4 +1744,50 @@ test('start.js runtime rollback: failed boot restores previous version and skips
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('start.js updater: optional SHA-256 pin rejects mismatched archives and accepts matching ones', async () => {
+  const start = require('../start');
+  const crypto = require('node:crypto');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.js'), 'module.exports = "old";\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"x"}\n');
+  const zip = storedZip([
+    ['Goaz-main/index.js', 'module.exports = "new";\n'],
+    ['Goaz-main/package.json', '{"name":"x"}\n'],
+  ]);
+  const good = crypto.createHash('sha256').update(zip).digest('hex');
+  let fetchCount = 0;
+  const fetchImpl = async () => {
+    fetchCount += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength),
+    };
+  };
+
+  // Malformed digest is rejected before any network request.
+  let badFormat = null;
+  try {
+    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_SHA256: 'not-a-sha' }, fetchImpl });
+  } catch (err) { badFormat = err; }
+  assert(badFormat && /64-character hex/.test(badFormat.message), 'invalid digest format rejected');
+  eq(fetchCount, 0, 'no download for malformed digest');
+
+  // A mismatched digest aborts before any file is touched.
+  let rejected = null;
+  try {
+    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: '0'.repeat(64) }, fetchImpl });
+  } catch (err) { rejected = err; }
+  assert(rejected && /SHA-256 mismatch/.test(rejected.message), 'mismatched digest rejected');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'files untouched after mismatch');
+
+  // The matching digest applies the update.
+  const ok = await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: good }, fetchImpl });
+  eq(ok.written, 1, 'matching digest applies update');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "new";\n');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 run('unit tests');

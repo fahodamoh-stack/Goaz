@@ -7,7 +7,7 @@ const { humanizeMs } = require('./utils/format');
 const { warn } = require('../utils/errors');
 
 const MUSIC_COMMANDS = new Set([
-  'play','pause','resume','skip','previous','stop','leave','queue','remove','clear','shuffle','jump','move','loop','nowplaying','volume','panel','help','artist','repeat'
+  'play','pause','resume','skip','previous','stop','leave','queue','remove','clear','shuffle','jump','move','loop','nowplaying','volume','panel','help','artist','repeat','playlist'
 ]);
 
 function isMusicInteraction(interaction) {

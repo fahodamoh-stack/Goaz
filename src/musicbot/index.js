@@ -17,6 +17,7 @@ const { CommandRegistry } = require('./managers/CommandRegistry');
 const { ComponentRouter } = require('./managers/ComponentRouter');
 const { CooldownManager } = require('./managers/CooldownManager');
 const { SearchSessionStore } = require('./managers/SearchSessionStore');
+const { PlaylistStore } = require('./managers/PlaylistStore');
 const { loadEvents } = require('./events');
 const { describeError } = require('./utils/errors');
 
@@ -25,6 +26,7 @@ const SRC = __dirname;
 function buildServices({ client, logger }) {
   const db = openDatabase({ file: config.databaseFile, logger });
   const settings = new SettingsStore({ db, config, logger: logger.child('settings') });
+  const playlists = new PlaylistStore({ config, logger: logger.child('playlists') });
   const engine = new AudioEngine({ config, logger: logger.child('engine') });
   const voice = new VoiceManager({ config, logger: logger.child('voice') });
   const panel = new PanelManager({ config, logger: logger.child('panel'), client });
@@ -51,6 +53,7 @@ function buildServices({ client, logger }) {
     logger,
     db,
     settings,
+    playlists,
     engine,
     voice,
     panel,
