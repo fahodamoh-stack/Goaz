@@ -8,7 +8,13 @@ const path = require('path');
 const tmp777 = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-int-777-'));
 process.env.GLORY_777_DB_PATH = path.join(tmp777, '777.db');
 process.env.GLORY_DISABLE_DATA_BACKUP = '1';
-process.on('exit', () => { try { fs.rmSync(tmp777, { recursive: true, force: true }); } catch (_) { /* best effort */ } });
+process.on('exit', () => {
+  try {
+    fs.rmSync(tmp777, { recursive: true, force: true });
+  } catch (_) {
+    /* best effort */
+  }
+});
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
@@ -51,10 +57,74 @@ const newWorld = async (opts) => {
 test('text command registry: every command, alias and access rule', async () => {
   const w = await newWorld();
   const r = w.app.registry;
-  const names = ['help', 'a', 'ban', 'unban', 'كيك', 'تايم', 'انتايم', 'وارن', 'ورنات', 'انوارن', 'وارن كلو', 'سوفت', 'مسح', 'ق', 'ف', 'سلو', 'اخفي', 'اظهر', 'say', 'embed', 'رول', 'شيل', 'nick', 'reopen', 'tct', 'tpriority', 'tnote', 'ttransfer', 'tlock', 'tunlock', 'tcategory', 'tblacklist', 'tstats', 'clr', 'panels', 'games', 'p', 'lvl', 'rst', 'wlc', 'setprefix', 'autorole', 'welcome', 'logs', 'joinvc', 'tst', 'tstdel', 'tvpanel', 'leavevc', 'rules', 'bost', 'top', 'i'];
+  const names = [
+    'help',
+    'a',
+    'ban',
+    'unban',
+    'كيك',
+    'تايم',
+    'انتايم',
+    'وارن',
+    'ورنات',
+    'انوارن',
+    'وارن كلو',
+    'سوفت',
+    'مسح',
+    'ق',
+    'ف',
+    'سلو',
+    'اخفي',
+    'اظهر',
+    'say',
+    'embed',
+    'رول',
+    'شيل',
+    'nick',
+    'reopen',
+    'tct',
+    'tpriority',
+    'tnote',
+    'ttransfer',
+    'tlock',
+    'tunlock',
+    'tcategory',
+    'tblacklist',
+    'tstats',
+    'clr',
+    'panels',
+    'games',
+    'p',
+    'lvl',
+    'rst',
+    'wlc',
+    'setprefix',
+    'autorole',
+    'welcome',
+    'logs',
+    'joinvc',
+    'tst',
+    'tstdel',
+    'tvpanel',
+    'leavevc',
+    'rules',
+    'bost',
+    'top',
+    'i',
+  ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
-  const aliases = { say: ['say!'], رول: ['rol', 'r', 'role'], شيل: ['remove-role', 'roleremove'], nick: ['nickname', 'نك'], clr: ['color'], panels: ['allpanels'], p: ['picture'], lvl: ['lv2'], joinvc: ['join'] };
+  const aliases = {
+    say: ['say!'],
+    رول: ['rol', 'r', 'role'],
+    شيل: ['remove-role', 'roleremove'],
+    nick: ['nickname', 'نك'],
+    clr: ['color'],
+    panels: ['allpanels'],
+    p: ['picture'],
+    lvl: ['lv2'],
+    joinvc: ['join'],
+  };
   for (const [name, list] of Object.entries(aliases)) {
     for (const a of list) eq(r.get(a).name, name);
     eq(r.get(name).aliases, list, `aliases of ${name} are exactly the known ones`);
@@ -94,7 +164,10 @@ test('help: single categorized embed like the reference, details by name', async
   assert(detail.fields.some((f) => f.name === 'Usage'));
   const detailJson = w.lastSent(w.chat.id).payload.embeds[0].toJSON();
   eq(detailJson.fields.length, 1, 'help detail serialized in the house style');
-  assert(detailJson.fields[0].value.startsWith('> ') && detailJson.fields[0].value.includes('**Usage**'), 'help detail is a quoted body');
+  assert(
+    detailJson.fields[0].value.startsWith('> ') && detailJson.fields[0].value.includes('**Usage**'),
+    'help detail is a quoted body',
+  );
 
   await cmd(w, w.user, '.help nosuchcmd');
   eq(lastText(w), 'Unknown command!');
@@ -138,10 +211,29 @@ test('say: admin only, needs prefix, no delete, no success reaction, copies atta
   await cmd(w, w.admin, '.say files', { extra: { attachments: atts, stickers: [{ id: '555555555555555555' }] } });
   const p = w.lastSent(w.chat.id).payload;
   eq([p.files.length, p.stickers], [10, ['555555555555555555']]);
-  await cmd(w, w.admin, '.say three stickers', { extra: { stickers: [{ id: '555555555555555555' }, { id: '666666666666666666' }, { id: '777777777777777777' }, { id: '888888888888888888' }] } });
-  eq(w.lastSent(w.chat.id).payload.stickers, ['555555555555555555', '666666666666666666', '777777777777777777'], 'up to three attached stickers are copied');
-  await cmd(w, w.admin, '.say 123456789012345678', { extra: { stickers: [{ id: '123456789012345678' }, { id: '666666666666666666' }] } });
-  eq(w.lastSent(w.chat.id).payload.stickers, ['123456789012345678', '666666666666666666'], 'explicit sticker id is kept and not duplicated');
+  await cmd(w, w.admin, '.say three stickers', {
+    extra: {
+      stickers: [
+        { id: '555555555555555555' },
+        { id: '666666666666666666' },
+        { id: '777777777777777777' },
+        { id: '888888888888888888' },
+      ],
+    },
+  });
+  eq(
+    w.lastSent(w.chat.id).payload.stickers,
+    ['555555555555555555', '666666666666666666', '777777777777777777'],
+    'up to three attached stickers are copied',
+  );
+  await cmd(w, w.admin, '.say 123456789012345678', {
+    extra: { stickers: [{ id: '123456789012345678' }, { id: '666666666666666666' }] },
+  });
+  eq(
+    w.lastSent(w.chat.id).payload.stickers,
+    ['123456789012345678', '666666666666666666'],
+    'explicit sticker id is kept and not duplicated',
+  );
   await cmd(w, w.user, '.say nope');
   eq(lastText(w), "You don't have permission!");
   void noPrefix;
@@ -160,7 +252,9 @@ test('permissions: members, bot permissions, hierarchy; failures never add a suc
   eq(lastText(w), "You don't have permission!");
   w.botPerms.add('BanMembers');
   const guildBan = w.guild.members.ban;
-  w.guild.members.ban = async () => { throw new Error('boom'); };
+  w.guild.members.ban = async () => {
+    throw new Error('boom');
+  };
   m = await cmd(w, w.mod, `.ban <@${w.user2.id}>`);
   assert(/failed/.test(lastText(w)) && m.reactionsAdded.length === 0, 'API failure -> no success reaction');
   w.guild.members.ban = guildBan;
@@ -183,7 +277,8 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   const log = logs().at(-1);
   // House style: one quoted body holding every detail.
   const logBody = log.fields.map((f) => f.value).join('\n');
-  for (const f of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']) assert(logBody.includes(`**${f}**`), f);
+  for (const f of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time'])
+    assert(logBody.includes(`**${f}**`), f);
   assert(logBody.includes('being rude'));
   await cmd(w, w.mod, `.unban ${u.id}`);
   assert(!w.bans.has(u.id));
@@ -234,7 +329,10 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   await cmd(w, w.mod, `.ورنات <@${u.id}>`);
   assert(w.lastSent(w.chat.id).payload.embeds[0].data.description.includes('second'));
   await cmd(w, w.mod, `.انوارن <@${u.id}> 1`);
-  eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`).map((x) => x.reason), ['second']);
+  eq(
+    w.store.getPath(`warnings.${w.guild.id}.${u.id}`).map((x) => x.reason),
+    ['second'],
+  );
   await cmd(w, w.mod, `.وارن كلو <@${u.id}>`);
   eq(w.store.getPath(`warnings.${w.guild.id}.${u.id}`), []);
   await cmd(w, w.mod, `.سوفت <@${u.id}> test`);
@@ -268,7 +366,13 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
   const clearLog = w.sentTo(w.config.channels.bulkDeleteLogs).at(-1)?.payload;
   assert(clearLog?.files?.[0]?.name?.startsWith('bulk-delete-'), 'txt transcript attached');
   const transcript = String(clearLog.files[0].attachment);
-  assert(transcript.includes('Messages: 3') && transcript.includes('m2') && transcript.includes('m3') && transcript.includes('m4'), 'deleted messages and count in txt');
+  assert(
+    transcript.includes('Messages: 3') &&
+      transcript.includes('m2') &&
+      transcript.includes('m3') &&
+      transcript.includes('m4'),
+    'deleted messages and count in txt',
+  );
   assert(JSON.stringify(clearLog.embeds[0].data.fields).includes('3'), 'count in the log embed');
   // Every successful command result carries the `### <command>` heading above
   // the outcome text (owner request).
@@ -302,7 +406,11 @@ test('role commands: toggle, reasons, logging with dedupe, role-manager permissi
   eq(log.title, 'Role Add');
   const before = w.sentTo(w.config.channels.moderationLogs).length;
   const oldRoles = new Map([...w.user2.roles.cache].filter(([id]) => id !== role));
-  await require('../src/logs/events').handlers.guildMemberUpdate(w.app, { roles: { cache: oldRoles }, guild: w.guild }, { roles: { cache: w.user2.roles.cache }, guild: w.guild, id: w.user2.id });
+  await require('../src/logs/events').handlers.guildMemberUpdate(
+    w.app,
+    { roles: { cache: oldRoles }, guild: w.guild },
+    { roles: { cache: w.user2.roles.cache }, guild: w.guild, id: w.user2.id },
+  );
   eq(w.sentTo(w.config.channels.moderationLogs).length, before, 'dedupe of the same change');
   await cmd(w, w.admin, `.رول <@${w.user2.id}> Shop 1`);
   assert(!w.user2.roles.cache.has(role), 'toggle removes');
@@ -330,7 +438,14 @@ test('role commands: toggle, reasons, logging with dedupe, role-manager permissi
 
 test('role menu: single select, pagination wraps, requester-only, toggle then close and delete', async () => {
   const w = await newWorld();
-  for (let i = 0; i < 30; i += 1) w.guild.roles.cache.set(`71000000000000${String(i).padStart(4, '0')}`, { id: `71000000000000${String(i).padStart(4, '0')}`, name: `Extra ${i}`, position: 1 + i / 100, managed: false, permissions: { bitfield: 0n } });
+  for (let i = 0; i < 30; i += 1)
+    w.guild.roles.cache.set(`71000000000000${String(i).padStart(4, '0')}`, {
+      id: `71000000000000${String(i).padStart(4, '0')}`,
+      name: `Extra ${i}`,
+      position: 1 + i / 100,
+      managed: false,
+      permissions: { bitfield: 0n },
+    });
   await cmd(w, w.admin, `.رول <@${w.user2.id}>`);
   const sent = w.lastSent(w.chat.id);
   const [selectRow, buttonRow] = sent.payload.components.map((r) => r.toJSON());
@@ -339,14 +454,31 @@ test('role menu: single select, pagination wraps, requester-only, toggle then cl
   eq(selectRow.components[0].custom_id, `roleselect:rolepick:${w.user2.id}:${w.admin.id}:0`);
   const embedDesc = sent.payload.embeds[0].data.description;
   eq(embedDesc, `اختار رول\n<@${w.user2.id}>\nصفحة 1 من 3`);
-  eq(buttonRow.components.map((b) => b.custom_id.split(':')[0]), ['rolepage', 'roleindicator', 'rolepage', 'roleclose']);
+  eq(
+    buttonRow.components.map((b) => b.custom_id.split(':')[0]),
+    ['rolepage', 'roleindicator', 'rolepage', 'roleclose'],
+  );
   eq([buttonRow.components[1].label, buttonRow.components[1].disabled], ['1/3', true]);
   const positions = selectRow.components[0].options.map((o) => w.guild.roles.cache.get(o.value).position);
-  eq(positions, [...positions].sort((a, b) => b - a), 'sorted by position descending');
-  assert(!selectRow.components[0].options.some((o) => ['700000000000000001', '700000000000000002', w.guild.id].includes(o.value)), 'managed / higher / everyone excluded');
+  eq(
+    positions,
+    [...positions].sort((a, b) => b - a),
+    'sorted by position descending',
+  );
+  assert(
+    !selectRow.components[0].options.some((o) =>
+      ['700000000000000001', '700000000000000002', w.guild.id].includes(o.value),
+    ),
+    'managed / higher / everyone excluded',
+  );
 
   const nav = async (dir, page, user = w.admin) => {
-    const i = w.interaction('button', { customId: `rolepage:${dir}:rolepick:${w.user2.id}:${w.admin.id}:${page}`, user: user.user, member: user, message: sent.message });
+    const i = w.interaction('button', {
+      customId: `rolepage:${dir}:rolepick:${w.user2.id}:${w.admin.id}:${page}`,
+      user: user.user,
+      member: user,
+      message: sent.message,
+    });
     await act(w, i);
     return i;
   };
@@ -357,7 +489,14 @@ test('role menu: single select, pagination wraps, requester-only, toggle then cl
   i = await nav('next', 0, w.user);
   eq([i.last().content, i.last().flags], [NOT_OWNER_TEXT, 64]);
 
-  const pick = (user, value) => w.interaction('select', { customId: selectRow.components[0].custom_id, user: user.user, member: user, values: [value], message: sent.message });
+  const pick = (user, value) =>
+    w.interaction('select', {
+      customId: selectRow.components[0].custom_id,
+      user: user.user,
+      member: user,
+      values: [value],
+      message: sent.message,
+    });
   const stranger = pick(w.user, '1566541164138594324');
   await act(w, stranger);
   eq(stranger.last().content, 'القائمة دي للي طلبها بس.');
@@ -372,13 +511,27 @@ test('role menu: single select, pagination wraps, requester-only, toggle then cl
   await cmd(w, w.admin, `.شيل <@${w.user2.id}>`);
   const rem = w.lastSent(w.chat.id);
   const remRow = rem.payload.components[0].toJSON().components[0];
-  eq(remRow.options.map((o) => o.value), ['1566541164138594324', '700000000000000004']);
+  eq(
+    remRow.options.map((o) => o.value),
+    ['1566541164138594324', '700000000000000004'],
+  );
   eq(rem.payload.components.length, 2);
   eq(rem.payload.components[1].toJSON().components.length, 1, 'single page: close only');
-  const rpick = w.interaction('select', { customId: remRow.custom_id, user: w.admin.user, member: w.admin, values: ['1566541164138594324'], message: rem.message });
+  const rpick = w.interaction('select', {
+    customId: remRow.custom_id,
+    user: w.admin.user,
+    member: w.admin,
+    values: ['1566541164138594324'],
+    message: rem.message,
+  });
   await act(w, rpick);
   assert(!w.user2.roles.cache.has('1566541164138594324'), 'roleremove removes');
-  const close = w.interaction('button', { customId: `roleclose:roleremove:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: rem.message });
+  const close = w.interaction('button', {
+    customId: `roleclose:roleremove:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    message: rem.message,
+  });
   await act(w, close);
   await w.sleep(60);
   assert(rem.message.deleted);
@@ -461,7 +614,10 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   await w.sleep(400);
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
-  assert(w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'Member Joined'), 'join log');
+  assert(
+    w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'Member Joined'),
+    'join log',
+  );
   w.cleanup();
 });
 
@@ -486,7 +642,10 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   assert(inviteCard.allowedMentions.users.includes(inviter.id), 'the inviter is pinged');
   const plainRoom = w.sentTo(w.config.channels.gifWelcome);
   eq(plainRoom.length, 1, 'the gif welcome room gets the same single card too');
-  assert(!JSON.stringify(gif[gif.length - 1].payload.components[0].toJSON()).includes('undefined'), 'the card never leaks undefined');
+  assert(
+    !JSON.stringify(gif[gif.length - 1].payload.components[0].toJSON()).includes('undefined'),
+    'the card never leaks undefined',
+  );
 
   // .i works only inside the rank room.
   await cmd(w, w.user, '.i');
@@ -506,10 +665,19 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   );
   eq(countFor(w.app, w.user.id), 0, 'store still knows nothing about the pre-bot joins');
   await cmd(w, w.user, '.i', { channel: room });
-  assert(w.lastSent(room.id).payload.embeds[0].data.description.includes('**7** member'), 'real lifetime invite total from Discord');
+  assert(
+    w.lastSent(room.id).payload.embeds[0].data.description.includes('**7** member'),
+    'real lifetime invite total from Discord',
+  );
 
   // /all: denied for a normal member, works for an admin.
-  let i = w.interaction('chat', { commandName: 'all', member: w.user, user: w.user.user, options: {}, channel: w.chat });
+  let i = w.interaction('chat', {
+    commandName: 'all',
+    member: w.user,
+    user: w.user.user,
+    options: {},
+    channel: w.chat,
+  });
   await act(w, i);
   eq(i.last().content, "You don't have permission!");
   const lateBot = w.makeMember('100000000000000051', { name: 'LateBot', bot: true });
@@ -538,7 +706,10 @@ test('relay room: member messages are re-sent by the bot, commands do not run, n
   eq(lastText(w, relay), '.ban someone');
   assert(!w.sent.some((s) => s.payload.content === "You don't have permission!"), 'command not executed');
   eq(w.app.levels.user(w.guild.id, w.user.id).messages, 0, 'relay messages earn no XP');
-  assert(!w.sent.some((s) => s.channelId === w.config.channels.deletedMessages), 'relay deletions are not logged as deleted messages');
+  assert(
+    !w.sent.some((s) => s.channelId === w.config.channels.deletedMessages),
+    'relay deletions are not logged as deleted messages',
+  );
   const botMsg = w.say(w.bot, relay, 'from bot');
   const count = w.sentTo(relay.id).length;
   await messageCreate.execute(w.app, botMsg);
@@ -554,7 +725,10 @@ test('rank: only the word رانك, only in the rank room, no banner image, comm
   const m = await cmd(w, w.user, 'رانك', { channel: room });
   const out = w.lastSent(room.id).payload;
   assert(!out.files.some((f) => f.name === 'rank-banner.png'), 'no banner image in rank');
-  assert(!out.embeds && JSON.stringify(out.components[0].toJSON()).includes(`<@${w.user.id}>`), 'rank mentions the member inside the cv2 container');
+  assert(
+    !out.embeds && JSON.stringify(out.components[0].toJSON()).includes(`<@${w.user.id}>`),
+    'rank mentions the member inside the cv2 container',
+  );
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
   await cmd(w, w.user, '.رانك', { channel: room });
@@ -579,12 +753,24 @@ test('message order: commands earn no XP, normal chat does, auto emoji reacts', 
 });
 
 const ticketOpen = async (w, member, type) => {
-  const i = w.interaction('select', { customId: 'ticket:select', user: member.user, member, values: [type], channel: w.ch('ticketPanel') });
+  const i = w.interaction('select', {
+    customId: 'ticket:select',
+    user: member.user,
+    member,
+    values: [type],
+    channel: w.ch('ticketPanel'),
+  });
   await act(w, i);
   return i;
 };
 const btn = (w, customId, member, channel) => {
-  const i = w.interaction('button', { customId, user: member.user, member, channel, message: w.lastSent(channel.id)?.message });
+  const i = w.interaction('button', {
+    customId,
+    user: member.user,
+    member,
+    channel,
+    message: w.lastSent(channel.id)?.message,
+  });
   return act(w, i).then(() => i);
 };
 const ids = (payload) => payload.components[0].toJSON().components.map((c) => c.custom_id);
@@ -598,15 +784,27 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.roles.support));
   const first = w.lastSent(ch.id).payload;
   eq(ids(first), ['ticket:close', 'ticket:claim', 'ticket:add', 'ticket:remove', 'ticket:escalate']);
-  assert(first.components[0].toJSON().components.every((c) => !c.emoji), 'ticket buttons carry no emoji');
+  assert(
+    first.components[0].toJSON().components.every((c) => !c.emoji),
+    'ticket buttons carry no emoji',
+  );
   eq(first.components.length, 2, 'second button row (Rename/Transcript)');
   const welcomeEmbed = first.embeds[0].data;
   eq(welcomeEmbed.title, 'Ticket #0001', `ticket embed title: ${welcomeEmbed.title}`);
   assert(!hasEmoji(JSON.stringify(welcomeEmbed)), 'ticket welcome embed carries no emojis at all');
-  assert(welcomeEmbed.fields.every((f) => !f.name.startsWith('ⓘ')), 'ticket field names carry no info icons');
+  assert(
+    welcomeEmbed.fields.every((f) => !f.name.startsWith('ⓘ')),
+    'ticket field names carry no info icons',
+  );
   assert(welcomeEmbed.description.includes('ياريت تكتب مشكلتك كامله'), 'ticket instructions from the reference');
-  assert(welcomeEmbed.fields.some((f) => f.name === 'Requester' && f.value === `<@${w.user.id}>`), 'requester field');
-  assert(welcomeEmbed.fields.some((f) => f.name === 'Support Team' && f.value === '<@&1565446860359868508>'), 'support team field mentions the escalation role');
+  assert(
+    welcomeEmbed.fields.some((f) => f.name === 'Requester' && f.value === `<@${w.user.id}>`),
+    'requester field',
+  );
+  assert(
+    welcomeEmbed.fields.some((f) => f.name === 'Support Team' && f.value === '<@&1565446860359868508>'),
+    'support team field mentions the escalation role',
+  );
   assert(welcomeEmbed.fields.some((f) => f.name === 'Claimed By' && f.value === 'Unclaimed'));
   eq(welcomeEmbed.footer.text, 'Use the buttons below to manage this ticket');
   assert(first.content.includes('<@&1565446860359868508>'), 'escalation role pinged on open');
@@ -619,20 +817,35 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   let i = await btn(w, 'ticket:claim', w.user, ch);
   eq(i.last().content, 'Only members with a support role can claim this ticket.');
   i = await btn(w, 'ticket:claim', w.admin, ch);
-  assert(i.last().embeds[0].data.fields.some((f) => f.value === `<@${w.admin.id}>`), 'claim updates the message');
+  assert(
+    i.last().embeds[0].data.fields.some((f) => f.value === `<@${w.admin.id}>`),
+    'claim updates the message',
+  );
   eq(w.store.getPath(`tickets.${ch.id}.claimedBy`), w.admin.id);
   i = await btn(w, 'ticket:claim', w.admin, ch);
   assert(/Already claimed/.test(i.last().content));
 
   i = await btn(w, 'ticket:add', w.admin, ch);
   eq(i.last().type, 'modal');
-  const modal = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  const modal = w.interaction('modal', {
+    customId: 'ticket:addmodal',
+    user: w.admin.user,
+    member: w.admin,
+    channel: ch,
+    fields: { userId: `<@${w.user2.id}>` },
+  });
   await act(w, modal);
-  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel), 'member added');
+  assert(
+    ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel),
+    'member added',
+  );
   eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
 
   await btn(w, 'ticket:escalate', w.admin, ch);
-  assert(ch.overwriteEdits.some((e) => e.id === w.config.roles.escalation), 'escalation role added');
+  assert(
+    ch.overwriteEdits.some((e) => e.id === w.config.roles.escalation),
+    'escalation role added',
+  );
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), true);
   assert(w.lastSent(ch.id).payload.content.includes(`<@&${w.config.roles.escalation}>`));
 
@@ -645,9 +858,20 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   assert(w.channelsDeleted.includes(ch.id), 'channel deleted after closing');
   eq(w.store.getPath(`tickets.${ch.id}`), undefined);
   const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
-  eq(titles, ['Ticket Opened', 'Ticket Claimed', 'Ticket Member Added', 'Ticket Escalated', 'Ticket Closed', 'Ticket Deleted']);
-  const logBody = w.sentTo(w.config.channels.ticketLogs)[4].payload.embeds[0].data.fields.map((f) => f.value).join('\n');
-  for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time']) assert(logBody.includes(`**${f}**`), f);
+  eq(titles, [
+    'Ticket Opened',
+    'Ticket Claimed',
+    'Ticket Member Added',
+    'Ticket Escalated',
+    'Ticket Closed',
+    'Ticket Deleted',
+  ]);
+  const logBody = w
+    .sentTo(w.config.channels.ticketLogs)[4]
+    .payload.embeds[0].data.fields.map((f) => f.value)
+    .join('\n');
+  for (const f of ['Action', 'Ticket', 'Type', 'Owner', 'By', 'Claimed by', 'Opened', 'Time'])
+    assert(logBody.includes(`**${f}**`), f);
   w.cleanup();
 });
 
@@ -669,15 +893,27 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   const ch = w.created.at(-1);
   assert(ch, 'partner ticket channel created');
   assert(ch.createOpts.name.startsWith('partner-'), `channel is named partner-*: ${ch.createOpts.name}`);
-  assert(ch.createOpts.permissionOverwrites.some((o) => o.id === roleId), 'partner role can see the ticket');
+  assert(
+    ch.createOpts.permissionOverwrites.some((o) => o.id === roleId),
+    'partner role can see the ticket',
+  );
   const first = w.lastSent(ch.id).payload;
   const emb = first.embeds[0].data;
-  assert(emb.fields.some((f) => f.name.includes('Type') && f.value === 'شراكة'), 'type label is شراكة');
-  assert(emb.fields.some((f) => f.value.includes(`<@&${roleId}>`)), 'support team field mentions the partner role');
+  assert(
+    emb.fields.some((f) => f.name.includes('Type') && f.value === 'شراكة'),
+    'type label is شراكة',
+  );
+  assert(
+    emb.fields.some((f) => f.value.includes(`<@&${roleId}>`)),
+    'support team field mentions the partner role',
+  );
   assert(first.content.includes(`<@&${roleId}>`), 'partner role pinged on open');
   const dm = w.sentTo(`dm:${ownerMember.id}`);
   eq(dm.length, 1, 'the owner got exactly one DM');
-  assert(dm[0].payload.embeds[0].data.title === 'تذكرة شراكة جديدة', 'owner DM announces the partner ticket without emoji');
+  assert(
+    dm[0].payload.embeds[0].data.title === 'تذكرة شراكة جديدة',
+    'owner DM announces the partner ticket without emoji',
+  );
   assert(!hasEmoji(JSON.stringify(dm[0].payload.embeds[0].data)), 'partner owner DM has no emojis');
   assert(dm[0].payload.embeds[0].data.description.includes(ch.id), 'owner DM links the ticket channel');
   eq(w.store.getPath(`tickets.${ch.id}.type`), 'partner');
@@ -691,20 +927,41 @@ test('tickets: remove user, rename, transcript and close-cancel controls', async
 
   let i = await btn(w, 'ticket:add', w.admin, ch);
   eq(i.last().type, 'modal');
-  const addModal = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  const addModal = w.interaction('modal', {
+    customId: 'ticket:addmodal',
+    user: w.admin.user,
+    member: w.admin,
+    channel: ch,
+    fields: { userId: `<@${w.user2.id}>` },
+  });
   await act(w, addModal);
   eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
 
   i = await btn(w, 'ticket:remove', w.admin, ch);
   eq(i.last().type, 'modal');
-  const rmModal = w.interaction('modal', { customId: 'ticket:removemodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  const rmModal = w.interaction('modal', {
+    customId: 'ticket:removemodal',
+    user: w.admin.user,
+    member: w.admin,
+    channel: ch,
+    fields: { userId: `<@${w.user2.id}>` },
+  });
   await act(w, rmModal);
-  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null), 'member access removed');
+  assert(
+    ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null),
+    'member access removed',
+  );
   eq(w.store.getPath(`tickets.${ch.id}.added`), []);
 
   i = await btn(w, 'ticket:rename', w.user, ch);
   eq(i.last().type, 'modal');
-  const rnModal = w.interaction('modal', { customId: 'ticket:renamemodal', user: w.user.user, member: w.user, channel: ch, fields: { name: 'My Ticket Name' } });
+  const rnModal = w.interaction('modal', {
+    customId: 'ticket:renamemodal',
+    user: w.user.user,
+    member: w.user,
+    channel: ch,
+    fields: { name: 'My Ticket Name' },
+  });
   await act(w, rnModal);
   eq(ch.name, 'my-ticket-name');
   eq(w.store.getPath(`tickets.${ch.id}.channelName`), 'my-ticket-name');
@@ -826,9 +1083,14 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
 
   const m = await cmd(w, w.user2, 'هذه كلمة سيئة هنا');
   assert(m.deleted, 'message containing a bad word is deleted');
-  const warning = w.sentTo(w.chat.id).find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة'));
+  const warning = w
+    .sentTo(w.chat.id)
+    .find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة'));
   assert(warning, 'warning embed posted');
-  assert(String(warning.payload.embeds[0].data.description).startsWith('<:e45105:1579914731689345105> '), 'warning embed starts with the configured caution emoji, not unicode');
+  assert(
+    String(warning.payload.embeds[0].data.description).startsWith('<:e45105:1579914731689345105> '),
+    'warning embed starts with the configured caution emoji, not unicode',
+  );
   assert(String(warning.payload.embeds[0].data.description).includes(w.user2.id), 'warning embed pings the author');
   await w.sleep(60);
   assert(!warning.message.deleted, 'bad word warning embed is not auto-deleted after the quick-reply delay');
@@ -845,7 +1107,10 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   assert(logEmbed.fields.some((f) => f.name === 'Time' && f.value.startsWith('<t:')));
   const logJson = logs.at(-1).payload.embeds[0].toJSON();
   eq(logJson.fields.length, 1, 'bad word log serialized as one house-style body');
-  assert(logJson.fields[0].value.startsWith('> ') && logJson.fields[0].value.includes('**Bad Word**'), 'bad word log is a quoted body');
+  assert(
+    logJson.fields[0].value.startsWith('> ') && logJson.fields[0].value.includes('**Bad Word**'),
+    'bad word log is a quoted body',
+  );
 
   // Replying with a bad word logs who was replied to.
   const hello = await cmd(w, w.admin, 'hello there');
@@ -854,7 +1119,10 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   logs = w.sentTo(w.config.channels.badwordLogs);
   logEmbed = logs.at(-1).payload.embeds[0].data;
   assert(logEmbed.fields.some((f) => f.name === 'Bad Word' && f.value === 'sv2'));
-  assert(logEmbed.fields.some((f) => f.name === 'Replied To' && f.value === `<@${w.admin.id}>`), 'reply target logged');
+  assert(
+    logEmbed.fields.some((f) => f.name === 'Replied To' && f.value === `<@${w.admin.id}>`),
+    'reply target logged',
+  );
 
   const staffMsg = await cmd(w, w.admin, 'كلمة سيئة للاختبار');
   assert(staffMsg.deleted, 'even staff/owner messages are deleted');
@@ -883,7 +1151,17 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   w.app.config.badwordsExemptUsers = [w.user2.id];
   const exemptUserMsg = await cmd(w, w.user2, 'badword من مستخدم مستثنى');
   assert(!exemptUserMsg.deleted, 'exempt user is not filtered');
-  assert(!w.sentTo(w.chat.id).some((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة') && s.payload.embeds[0].data.description.includes(w.user2.id) && s.payload.embeds[0].data.description.includes('مستثنى')), 'no warning for exempt user');
+  assert(
+    !w
+      .sentTo(w.chat.id)
+      .some(
+        (s) =>
+          String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة') &&
+          s.payload.embeds[0].data.description.includes(w.user2.id) &&
+          s.payload.embeds[0].data.description.includes('مستثنى'),
+      ),
+    'no warning for exempt user',
+  );
   const otherMsg = await cmd(w, w.user, 'badword من مستخدم تاني');
   assert(otherMsg.deleted, 'other users are still filtered');
   w.cleanup();
@@ -928,7 +1206,10 @@ test('bost command: only real boosters, grants the role with the x2 explanation,
   const fan = w.makeMember('100000000000000071', { name: 'NoBoost' });
   await cmd(w, fan, '.bost');
   assert(!fan.roles.cache.has(w.config.forum.boosterRoleId), 'a non-booster never gets the role');
-  assert(w.lastSent(w.chat.id).payload.content.includes('Only server boosters'), `reason: ${w.lastSent(w.chat.id).payload.content}`);
+  assert(
+    w.lastSent(w.chat.id).payload.content.includes('Only server boosters'),
+    `reason: ${w.lastSent(w.chat.id).payload.content}`,
+  );
   w.user.premiumSince = new Date();
   w.user2.premiumSince = new Date();
   await cmd(w, w.user, '.bost');
@@ -978,31 +1259,63 @@ test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the re
   eq(labels, ['Add Warning', 'Reverse Warning', 'Remove Warning']);
 
   // A stranger pressing the panel gets an ephemeral refusal and nothing changes.
-  const stranger = w.interaction('button', { customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`, user: w.user.user, member: w.user, message: panel.message });
+  const stranger = w.interaction('button', {
+    customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`,
+    user: w.user.user,
+    member: w.user,
+    message: panel.message,
+  });
   await act(w, stranger);
   eq(stranger.last().content, 'This panel belongs to someone else.');
   eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).length, 2);
 
   // Reverse removes the most recent warning only.
-  const rev = w.interaction('button', { customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  const rev = w.interaction('button', {
+    customId: `warnpanel:reverse:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    message: panel.message,
+  });
   await act(w, rev);
-  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason), ['first reason']);
+  eq(
+    w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason),
+    ['first reason'],
+  );
   assert(rev.last().embeds[0].data.title.includes('(1)'), 'panel refreshed to one warning');
 
   // Remove clears everything.
-  const rm = w.interaction('button', { customId: `warnpanel:remove:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  const rm = w.interaction('button', {
+    customId: `warnpanel:remove:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    message: panel.message,
+  });
   await act(w, rm);
   eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`), []);
   assert(rm.last().embeds[0].data.title.includes('(0)'));
   assert(rm.last().embeds[0].data.description.includes('No warnings found.'));
 
   // Add opens a modal; submitting adds the warning and refreshes the panel.
-  const addBtn = w.interaction('button', { customId: `warnpanel:add:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: panel.message });
+  const addBtn = w.interaction('button', {
+    customId: `warnpanel:add:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    message: panel.message,
+  });
   await act(w, addBtn);
   eq(addBtn.last().type, 'modal');
-  const modal = w.interaction('modal', { customId: `warnpanel:addmodal:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat, fields: { reason: 'third reason' } });
+  const modal = w.interaction('modal', {
+    customId: `warnpanel:addmodal:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    channel: w.chat,
+    fields: { reason: 'third reason' },
+  });
   await act(w, modal);
-  eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason), ['third reason']);
+  eq(
+    w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason),
+    ['third reason'],
+  );
   assert(modal.last().embeds[0].data.title.includes('(1)'), 'panel refreshed after modal add');
   w.cleanup();
 });
@@ -1029,13 +1342,19 @@ test('top command: text and voice leaderboards like the reference, with requeste
   eq(embeds.length, 2);
   assert(embeds[0].data.title.includes('أفضل نقاط الكتابة'));
   const textFields = embeds[0].data.fields;
-  assert(textFields[0].name.includes('#1') && textFields[0].value.includes(`<@${others[0]}>`), 'text leader first field');
+  assert(
+    textFields[0].name.includes('#1') && textFields[0].value.includes(`<@${others[0]}>`),
+    'text leader first field',
+  );
   assert(textFields[0].value.includes('خبرة: 6000'), 'leader xp shown in the field');
   const selfText = textFields.at(-1);
   assert(selfText.name.includes('#7') && selfText.value.includes(`<@${w.user.id}>`), 'requester field beyond top five');
   assert(embeds[1].data.title.includes('أفضل نقاط الصوت'));
   const voiceFields = embeds[1].data.fields;
-  assert(voiceFields.at(-1).name.includes('#7') && voiceFields.at(-1).value.includes(`<@${w.user.id}>`), 'voice requester field');
+  assert(
+    voiceFields.at(-1).name.includes('#7') && voiceFields.at(-1).value.includes(`<@${w.user.id}>`),
+    'voice requester field',
+  );
   w.cleanup();
 });
 
@@ -1063,15 +1382,24 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
 
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
   let e = lastEmbed(w.user2);
-  assert(e.title.startsWith('<:e45105:1579914731689345105> New Warning'), `warn title uses the custom caution emoji: ${e.title}`);
+  assert(
+    e.title.startsWith('<:e45105:1579914731689345105> New Warning'),
+    `warn title uses the custom caution emoji: ${e.title}`,
+  );
   assert(e.description.includes('You received a warning in **Glory**'));
   assert(e.description.includes('**Reason:** spamming'));
   assert(e.description.includes('**Your warnings:** 1'));
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
-  const dm = w.sentTo(`dm:${w.user2.id}`).map((s) => s.payload.embeds?.[0]?.data).filter(Boolean);
+  const dm = w
+    .sentTo(`dm:${w.user2.id}`)
+    .map((s) => s.payload.embeds?.[0]?.data)
+    .filter(Boolean);
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
-  assert(dm.some((d) => d.title.includes('New Warning') && d.description.includes('**Your warnings:** 2')), 'second warning DM shows the count');
+  assert(
+    dm.some((d) => d.title.includes('New Warning') && d.description.includes('**Your warnings:** 2')),
+    'second warning DM shows the count',
+  );
   const autoTimeout = dm.find((d) => d.title.includes('Time out') && d.description.includes('Reached 2 warnings'));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
   assert(/\*\*Duration:\*\* 1m/.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
@@ -1103,8 +1431,14 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Closed', `ticket closed title: ${e.title}`);
   assert(!hasEmoji(JSON.stringify(e)), 'ticket closed DM has no emojis');
-  assert(e.fields.some((f) => f.name === 'Closed By' && f.value === `<@${w.admin.id}>`), 'closed-by field');
-  assert(e.fields.some((f) => f.name === 'Open For'), 'open-for field');
+  assert(
+    e.fields.some((f) => f.name === 'Closed By' && f.value === `<@${w.admin.id}>`),
+    'closed-by field',
+  );
+  assert(
+    e.fields.some((f) => f.name === 'Open For'),
+    'open-for field',
+  );
   eq(e.footer.text, 'Thanks for reaching out');
   w.cleanup();
 });
@@ -1116,7 +1450,10 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   const setMsg = await cmd(w, w.user2, 'afk chilling');
   eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'chilling');
   assert(lastEmbed().title.includes('Mission completed'), `set card title: ${lastEmbed().title}`);
-  assert(lastEmbed().description.includes('is AFK') && lastEmbed().description.includes('chilling'), `set card: ${lastEmbed().description}`);
+  assert(
+    lastEmbed().description.includes('is AFK') && lastEmbed().description.includes('chilling'),
+    `set card: ${lastEmbed().description}`,
+  );
 
   await cmd(w, w.admin, `hey <@${w.user2.id}>`);
   let e = lastEmbed();
@@ -1169,7 +1506,10 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   eq(w.sentTo(w.chat.id).length, beforeCombo + 1, 'one combined notice for every afk member mentioned');
   const combo = lastEmbed();
   assert(combo.title.includes('2 members'), `combined title: ${combo.title}`);
-  assert(combo.description.includes('شوية') && combo.description.includes('two'), `combined body: ${combo.description}`);
+  assert(
+    combo.description.includes('شوية') && combo.description.includes('two'),
+    `combined body: ${combo.description}`,
+  );
 
   // Voice activity ends the session and posts the welcome-back where it was set.
   await afk.handleVoiceState(w.app, { member: w.admin, guild: w.guild }, { member: w.admin, guild: w.guild });
@@ -1224,7 +1564,10 @@ test('panels: .tct and .clr send + save; startup refreshes only and never duplic
   eq(w.store.getPath('picturePanel.channelId'), w.chat.id, '.clr sent the picture panel here too');
   eq(w.store.getPath('colorsPanel.messageId'), colors.message.id);
   eq(colors.payload.components.length, 6, 'V2 color panel: header + five rows');
-  assert(colors.payload.allowedMentions.roles === undefined && colors.payload.allowedMentions.parse.length === 0, 'the color panel must not ping its roles');
+  assert(
+    colors.payload.allowedMentions.roles === undefined && colors.payload.allowedMentions.parse.length === 0,
+    'the color panel must not ping its roles',
+  );
   await cmd(w, w.admin, '.color', { channel: chan2 });
   assert(colors.message.deleted, 'previous color panel removed');
   await cmd(w, w.user, '.tct');
@@ -1263,7 +1606,10 @@ test('reaction roles: one color per member, independent role ops, ignores bots/o
   assert(res.granted && w.user2.roles.cache.has(r3), 'chosen role granted first');
   assert(res.removed.includes(r2) && !res.removed.includes(r1), 'a failing removal does not stop the others');
   assert(w.user2.roles.cache.has(r1) && !w.user2.roles.cache.has(r2));
-  assert(!panel.removedReactions || panel.removedReactions.some(([e]) => e === emoji(r1)), 'other reactions cleaned when present');
+  assert(
+    !panel.removedReactions || panel.removedReactions.some(([e]) => e === emoji(r1)),
+    'other reactions cleaned when present',
+  );
   eq(await w.app.reactionRoles.onAdd(react(r4, { id: 'b', bot: true }), { id: 'b', bot: true }), null);
   const other = w.say(w.user, chan2, 'not the panel');
   eq(await w.app.reactionRoles.onAdd({ emoji: { id: emoji(r4) }, message: other, partial: false }, w.user2.user), null);
@@ -1324,23 +1670,42 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
 
   // The pill button toggles the role and bumps its count.
   const gameRole = w.app.gamesPanel.entries[0].roleId;
-  let i = w.interaction('button', { customId: `games:toggle:${gameRole}`, user: w.user.user, member: w.user, channel: w.chat });
+  let i = w.interaction('button', {
+    customId: `games:toggle:${gameRole}`,
+    user: w.user.user,
+    member: w.user,
+    channel: w.chat,
+  });
   await act(w, i);
   assert(w.user.roles.cache.has(gameRole), 'button grants the game role');
   eq(i.responses[0].type, 'deferUpdate', 'acknowledged first (the 3-second window)');
   eq(i.responses[1].type, 'edit', 'panel re-rendered in place');
   const refreshedJson = JSON.stringify(i.responses[1].components.map((c) => c.toJSON()));
-  const refreshedMatch = refreshedJson.match(new RegExp(`"custom_id":"games:toggle:${gameRole}"[\\s\\S]*?"label":"(\\d+)"`))
-    || refreshedJson.match(new RegExp(`"label":"(\\d+)"[\\s\\S]*?"custom_id":"games:toggle:${gameRole}"`));
+  const refreshedMatch =
+    refreshedJson.match(new RegExp(`"custom_id":"games:toggle:${gameRole}"[\\s\\S]*?"label":"(\\d+)"`)) ||
+    refreshedJson.match(new RegExp(`"label":"(\\d+)"[\\s\\S]*?"custom_id":"games:toggle:${gameRole}"`));
   eq(refreshedMatch ? refreshedMatch[1] : null, '1', 'count pill bumped to 1');
-  assert(i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')), 'ephemeral confirmation');
+  assert(
+    i.responses.some((r) => r.type === 'followUp' && r.content.includes('Added')),
+    'ephemeral confirmation',
+  );
   // Game roles are independent — a second one does not drop the first.
   const gameRole2 = w.app.gamesPanel.entries[1].roleId;
-  i = w.interaction('button', { customId: `games:toggle:${gameRole2}`, user: w.user.user, member: w.user, channel: w.chat });
+  i = w.interaction('button', {
+    customId: `games:toggle:${gameRole2}`,
+    user: w.user.user,
+    member: w.user,
+    channel: w.chat,
+  });
   await act(w, i);
   assert(w.user.roles.cache.has(gameRole) && w.user.roles.cache.has(gameRole2), 'game roles stack');
   // Press again -> removed.
-  i = w.interaction('button', { customId: `games:toggle:${gameRole}`, user: w.user.user, member: w.user, channel: w.chat });
+  i = w.interaction('button', {
+    customId: `games:toggle:${gameRole}`,
+    user: w.user.user,
+    member: w.user,
+    channel: w.chat,
+  });
   await act(w, i);
   assert(!w.user.roles.cache.has(gameRole), 'second press removes it');
 
@@ -1357,12 +1722,29 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
   // A deleted panel message (10008) must not swallow the confirmation: the
   // role still toggles, the user still gets told, and a fresh panel is posted.
   const stale = w.lastSent(w.chat.id).message;
-  const j = w.interaction('button', { customId: `color:toggle:${c1}`, user: w.user2.user, member: w.user2, channel: w.chat, message: stale });
-  j.editReply = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+  const j = w.interaction('button', {
+    customId: `color:toggle:${c1}`,
+    user: w.user2.user,
+    member: w.user2,
+    channel: w.chat,
+    message: stale,
+  });
+  j.editReply = async () => {
+    const e = new Error('Unknown Message');
+    e.code = 10008;
+    throw e;
+  };
   await act(w, j);
   assert(w.user2.roles.cache.has(c1), 'stale panel: the role still toggles');
-  assert(j.responses.some((r) => r.type === 'followUp' && String(r.content).includes('Added')), 'stale panel: the confirmation still reaches the user');
-  eq(w.store.getPath('colorsPanel.messageId'), w.lastSent(w.chat.id).message.id, 'stale panel: a fresh panel was reposted and remembered');
+  assert(
+    j.responses.some((r) => r.type === 'followUp' && String(r.content).includes('Added')),
+    'stale panel: the confirmation still reaches the user',
+  );
+  eq(
+    w.store.getPath('colorsPanel.messageId'),
+    w.lastSent(w.chat.id).message.id,
+    'stale panel: a fresh panel was reposted and remembered',
+  );
 
   // Re-publishing moves the panel and deletes the old one.
   const chan2 = w.makeChannel('600000000000000003', { name: 'games2' });
@@ -1375,7 +1757,8 @@ test('games panel: publish, list/add/remove/emoji edits, pill buttons toggle rol
 test('games panel: fresh seed only; config changes and legacy stores never overwrite runtime/user edits', async () => {
   const w = await newWorld();
   const bdir = path.join(w.dir, 'backups');
-  const backups = () => (fs.existsSync(bdir) ? fs.readdirSync(bdir).filter((f) => f.includes('pre-games-seed-sync')) : []);
+  const backups = () =>
+    fs.existsSync(bdir) ? fs.readdirSync(bdir).filter((f) => f.includes('pre-games-seed-sync')) : [];
   eq(w.app.gamesPanel.entries.length, 10, 'fresh store seeds the ten configured pairs');
   assert(w.store.getPath('gamesPanel.seededFrom'), 'seed fingerprint recorded');
   eq(w.app.gamesPanel.migration.changed, false, 'no migration on a fresh seed');
@@ -1420,8 +1803,18 @@ test('games panel: fresh seed only; config changes and legacy stores never overw
 test('tempVoice: clearTimers cancels every scheduled expiry timer', async () => {
   const w = await newWorld();
   const tv = w.app.tempVoice;
-  tv.scheduleExpiry({ channelId: '900000000000000010', guildId: w.guild.id, ownerId: w.user.id, expiresAt: Date.now() + 60000 });
-  tv.scheduleExpiry({ channelId: '900000000000000011', guildId: w.guild.id, ownerId: w.user.id, expiresAt: Date.now() + 60000 });
+  tv.scheduleExpiry({
+    channelId: '900000000000000010',
+    guildId: w.guild.id,
+    ownerId: w.user.id,
+    expiresAt: Date.now() + 60000,
+  });
+  tv.scheduleExpiry({
+    channelId: '900000000000000011',
+    guildId: w.guild.id,
+    ownerId: w.user.id,
+    expiresAt: Date.now() + 60000,
+  });
   eq(tv.timers.size, 2);
   tv.clearTimers();
   eq(tv.timers.size, 0, 'all expiry timers cleared');
@@ -1436,13 +1829,26 @@ test('color panel: .color sweeps the duplicate panels the old repost bug left be
   // kind .color does not re-publish (tickets) that must never be touched.
   const strays = [];
   for (let n = 0; n < 2; n += 1) {
-    strays.push(await w.chat.send({ components: [{ type: 1, components: [{ type: 2, label: 'PILL', style: 1, customId: 'color:toggle:1563110033372356754' }] }] }));
+    strays.push(
+      await w.chat.send({
+        components: [
+          { type: 1, components: [{ type: 2, label: 'PILL', style: 1, customId: 'color:toggle:1563110033372356754' }] },
+        ],
+      }),
+    );
   }
-  const otherPanel = await w.chat.send({ components: [{ type: 1, components: [{ type: 2, label: 'T', style: 1, customId: 'ticket:select' }] }] });
+  const otherPanel = await w.chat.send({
+    components: [{ type: 1, components: [{ type: 2, label: 'T', style: 1, customId: 'ticket:select' }] }],
+  });
   await cmd(w, w.admin, '.color', { channel: w.chat });
-  assert(strays.every((m) => m.deleted), 'both stray color panels were swept');
+  assert(
+    strays.every((m) => m.deleted),
+    'both stray color panels were swept',
+  );
   assert(!otherPanel.deleted, 'other panel kinds are never touched');
-  const remaining = [...w.chat.messageStore.values()].filter((m) => !m.deleted && JSON.stringify(m.components || '').includes('color:toggle:'));
+  const remaining = [...w.chat.messageStore.values()].filter(
+    (m) => !m.deleted && JSON.stringify(m.components || '').includes('color:toggle:'),
+  );
   eq(remaining.length, 1, 'exactly one color panel remains in the channel');
   w.cleanup();
 });
@@ -1456,20 +1862,41 @@ test('daily partner: opening once a day, links queue with positions, same link d
   const { dayKey } = require('../src/systems/dailyPartner');
 
   await cmd(w, w.user2, 'يلا https://discord.gg/abc123', { channel: room });
-  assert(sentRoom().some((p) => String(p.content || '').includes('افتتاح يومي جديد')), 'daily opening posted');
-  assert(sentRoom().some((p) => String(p.content || '').includes('صف شركاء اليوم') && p.content.includes('discord.gg/abc123')), 'queue post with the first link');
-  assert(sentRoom().some((p) => String(p.content || '').includes('انت رقم **1**')), 'first link gets position 1');
-  eq(w.sentTo(room.id).filter((s) => String(s.payload.content || '').includes('افتتاح يومي جديد')).length, 1, 'opening posted exactly once');
+  assert(
+    sentRoom().some((p) => String(p.content || '').includes('افتتاح يومي جديد')),
+    'daily opening posted',
+  );
+  assert(
+    sentRoom().some(
+      (p) => String(p.content || '').includes('صف شركاء اليوم') && p.content.includes('discord.gg/abc123'),
+    ),
+    'queue post with the first link',
+  );
+  assert(
+    sentRoom().some((p) => String(p.content || '').includes('انت رقم **1**')),
+    'first link gets position 1',
+  );
+  eq(
+    w.sentTo(room.id).filter((s) => String(s.payload.content || '').includes('افتتاح يومي جديد')).length,
+    1,
+    'opening posted exactly once',
+  );
 
   await cmd(w, w.user, 'discord.com/invite/xyz789', { channel: room });
   const rec = w.store.getPath(`dailyPartner.${dayKey()}`);
   eq(rec.entries.length, 2, 'second link queued');
   eq(rec.entries[0].userId, w.user2.id, 'the first link of the day is partner #1');
-  assert(sentRoom().some((p) => String(p.content || '').includes('انت رقم **2**')), 'second link gets position 2');
+  assert(
+    sentRoom().some((p) => String(p.content || '').includes('انت رقم **2**')),
+    'second link gets position 2',
+  );
 
   await cmd(w, w.admin, 'https://discord.gg/ABC123', { channel: room });
   eq(w.store.getPath(`dailyPartner.${dayKey()}`).entries.length, 2, 'the same link (any case) is deduped same day');
-  assert(sentRoom().some((p) => String(p.content || '').includes('موجود أصلاً')), 'duplicate link is answered');
+  assert(
+    sentRoom().some((p) => String(p.content || '').includes('موجود أصلاً')),
+    'duplicate link is answered',
+  );
 
   await cmd(w, w.user, 'https://discord.gg/nope99');
   eq(w.store.getPath(`dailyPartner.${dayKey()}`).entries.length, 2, 'links outside the partner room are ignored');
@@ -1480,7 +1907,10 @@ test('daily partner: opening once a day, links queue with positions, same link d
   assert(logRoom, 'leave log room exists in config');
   w.client.emit('guildMemberRemove', leaver);
   await w.sleep(150);
-  assert(w.sentTo(logRoom.id).some((s) => String(s.payload.content || '').includes('LeavingLarry')), 'leaver name posted in the leave room');
+  assert(
+    w.sentTo(logRoom.id).some((s) => String(s.payload.content || '').includes('LeavingLarry')),
+    'leaver name posted in the leave room',
+  );
   w.cleanup();
 });
 
@@ -1498,7 +1928,11 @@ test('voice-only worker mode: registers only ready+voiceStateUpdate, joins targe
   eq(w.slashDefs, undefined, 'no slash registration in voice-only mode');
   // self-kick triggers rejoin hook
   w.voiceLib.getVoiceConnection(w.guild.id).destroy();
-  w.client.emit('voiceStateUpdate', { channelId: w.config.channels.voice247, id: w.client.user.id }, { channelId: null, id: w.client.user.id });
+  w.client.emit(
+    'voiceStateUpdate',
+    { channelId: w.config.channels.voice247, id: w.client.user.id },
+    { channelId: null, id: w.client.user.id },
+  );
   await w.sleep(120);
   assert(w.voiceLib.joinCalls.length >= 2, 'self-kick rejoin scheduled');
   w.cleanup();
@@ -1513,7 +1947,10 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
   w.app.voice.seedDefault();
   eq(w.app.settings.voiceChannel, w.config.channels.voice247);
   eq(await w.app.voice.join(w.app.settings.voiceChannel), true);
-  eq([lib.joinCalls[0].selfMute, lib.joinCalls[0].selfDeaf, lib.joinCalls[0].channelId], [true, true, w.config.channels.voice247]);
+  eq(
+    [lib.joinCalls[0].selfMute, lib.joinCalls[0].selfDeaf, lib.joinCalls[0].channelId],
+    [true, true, w.config.channels.voice247],
+  );
   assert(!vc.overwriteEdits.some((e) => e.id === w.guild.id), 'the bot never edits the @everyone overwrite (M6)');
   eq(await w.app.voice.join(w.config.channels.voice247), true);
   eq(lib.joinCalls.length, 1, 'already connected: no reconnect');
@@ -1544,7 +1981,10 @@ test('voice 24/7: default join, selfMute/selfDeaf, unlock, watchdog, destroyed r
 
 test('.tst creates tst1..tst20 voice test channels, skips existing ones, admin only', async () => {
   const w = await newWorld();
-  const tstVoice = () => [...w.guild.channels.cache.values()].filter((ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2));
+  const tstVoice = () =>
+    [...w.guild.channels.cache.values()].filter(
+      (ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2),
+    );
   w.makeChannel('160000000000000001', { name: 'tst1', voice: true }); // already there
   await cmd(w, w.user, '.tst');
   eq(lastText(w), "You don't have permission!");
@@ -1554,8 +1994,15 @@ test('.tst creates tst1..tst20 voice test channels, skips existing ones, admin o
   w.config.channels.tempVoicePanel = voiceCat.id;
   await cmd(w, w.admin, '.tst');
   eq(tstVoice().length, 20, 'tst1..tst20 all exist after one run');
-  eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 19, 'only the 19 missing voice channels were created');
-  assert((w.created || []).filter((ch) => ch.createOpts?.type === 2).every((ch) => ch.createOpts.parent === voiceCat.id), 'test rooms are created inside the panel category');
+  eq(
+    (w.created || []).filter((ch) => ch.createOpts?.type === 2).length,
+    19,
+    'only the 19 missing voice channels were created',
+  );
+  assert(
+    (w.created || []).filter((ch) => ch.createOpts?.type === 2).every((ch) => ch.createOpts.parent === voiceCat.id),
+    'test rooms are created inside the panel category',
+  );
   assert(lastText(w).includes('created 19'), 'reply reports how many were created');
   await cmd(w, w.admin, '.tst');
   eq(tstVoice().length, 20, 'a second run creates no duplicates');
@@ -1566,7 +2013,10 @@ test('.tst creates tst1..tst20 voice test channels, skips existing ones, admin o
 
 test('.tstdel deletes the tst voice channels, admin only, and never touches other rooms', async () => {
   const w = await newWorld();
-  const tstVoice = () => [...w.guild.channels.cache.values()].filter((ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2));
+  const tstVoice = () =>
+    [...w.guild.channels.cache.values()].filter(
+      (ch) => /^tst\d+$/.test(ch.name) && (ch.type === 2 || ch.isVoiceBased?.() || ch.createOpts?.type === 2),
+    );
   const voiceCat = w.makeChannel('1600000000000000097', { name: 'voice-cat' });
   voiceCat.type = 4;
   w.config.channels.tempVoicePanel = voiceCat.id;
@@ -1586,7 +2036,10 @@ test('.tstdel deletes the tst voice channels, admin only, and never touches othe
   assert(!(w.channelsDeleted || []).includes(decoy.id), 'a room merely named tst-party survives');
   assert((w.channelsDeleted || []).length === 5, 'exactly the five tst rooms were deleted');
   assert(lastText(w).includes('Deleted **5**'), 'reply reports how many were removed');
-  assert(w.lastSent(w.chat.id).payload.embeds[0].data.title.includes('Mission completed'), 'a successful delete gets the gold embed');
+  assert(
+    w.lastSent(w.chat.id).payload.embeds[0].data.title.includes('Mission completed'),
+    'a successful delete gets the gold embed',
+  );
   assert(w.guild.channels.cache.has(textOne.id), 'the text room called tst1 is never deleted');
 
   await cmd(w, w.admin, '.tstdel');
@@ -1598,12 +2051,52 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   const w = await newWorld();
   const defs = definitions();
   // /warn, /gif, /pic and /games were added on owner request.
-  eq(defs.map((d) => d.name), ['vc', 'add', 'level', 'emoji', 'shop', 'badwords', 'warn', 'bost', 'off', 'on', 'all', 'xp', 'lvl', 'logs', 'rec', 'rst', 'gif', 'pic', 'games']);
-  eq(defs[11].options.map((o) => o.name), ['speed', 'text_xp', 'voice_xp', 'cooldown'], '/xp options');
-  eq(defs[12].options.map((o) => o.name), ['add', 'edit', 'remove', 'list'], '/lvl subcommands');
-  eq(defs[1].options.map((o) => o.name), ['coins', 'staff']);
-  eq(defs[3].options.map((o) => o.name), ['add', 'remove', 'reset', 'list']);
-  eq(defs[4].options.map((o) => o.name), ['open', 'list', 'add', 'remove', 'price', 'change']);
+  eq(
+    defs.map((d) => d.name),
+    [
+      'vc',
+      'add',
+      'level',
+      'emoji',
+      'shop',
+      'badwords',
+      'warn',
+      'bost',
+      'off',
+      'on',
+      'all',
+      'xp',
+      'lvl',
+      'logs',
+      'rec',
+      'rst',
+      'gif',
+      'pic',
+      'games',
+    ],
+  );
+  eq(
+    defs[11].options.map((o) => o.name),
+    ['speed', 'text_xp', 'voice_xp', 'cooldown'],
+    '/xp options',
+  );
+  eq(
+    defs[12].options.map((o) => o.name),
+    ['add', 'edit', 'remove', 'list'],
+    '/lvl subcommands',
+  );
+  eq(
+    defs[1].options.map((o) => o.name),
+    ['coins', 'staff'],
+  );
+  eq(
+    defs[3].options.map((o) => o.name),
+    ['add', 'remove', 'reset', 'list'],
+  );
+  eq(
+    defs[4].options.map((o) => o.name),
+    ['open', 'list', 'add', 'remove', 'price', 'change'],
+  );
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
     await act(w, i);
@@ -1653,13 +2146,23 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   await slash('shop', w.admin, { sub: 'add', role: { id: '900000000000000088' }, price: 100 });
   assert(w.app.shop.find('900000000000000088'));
   // A gif attachment is remembered as a link only (never downloaded).
-  await slash('shop', w.admin, { sub: 'add', role: { id: '900000000000000099' }, price: 10, image: { url: 'https://cdn.example.com/x.gif', name: 'x.gif', contentType: 'image/gif' } });
+  await slash('shop', w.admin, {
+    sub: 'add',
+    role: { id: '900000000000000099' },
+    price: 10,
+    image: { url: 'https://cdn.example.com/x.gif', name: 'x.gif', contentType: 'image/gif' },
+  });
   eq(w.app.shop.find('900000000000000099').media, { kind: 'url', url: 'https://cdn.example.com/x.gif' });
   await slash('shop', w.admin, { sub: 'remove', role: { id: '900000000000000099' } });
   await slash('shop', w.admin, { sub: 'price', role: { id: '900000000000000088' }, price: 150 });
   eq(w.app.shop.find('900000000000000088').price, 150);
   // /shop change updates price and image/gif together without removing the item.
-  await slash('shop', w.admin, { sub: 'change', role: { id: '900000000000000088' }, price: 175, image: { url: 'https://cdn.example.com/new.gif', name: 'new.gif', contentType: 'image/gif' } });
+  await slash('shop', w.admin, {
+    sub: 'change',
+    role: { id: '900000000000000088' },
+    price: 175,
+    image: { url: 'https://cdn.example.com/new.gif', name: 'new.gif', contentType: 'image/gif' },
+  });
   eq(w.app.shop.find('900000000000000088').price, 175);
   eq(w.app.shop.find('900000000000000088').media, { kind: 'url', url: 'https://cdn.example.com/new.gif' });
   i = await slash('shop', w.admin, { sub: 'change', role: { id: '900000000000000088' } });
@@ -1674,7 +2177,12 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   i = await slash('shop', w.user, { sub: 'list' });
   assert(i.last().content.includes('1. <@&1566541164138594324> — **5000**'));
 
-  const open = w.interaction('button', { customId: 'shop:open', user: w.user.user, member: w.user, message: panel.message });
+  const open = w.interaction('button', {
+    customId: 'shop:open',
+    user: w.user.user,
+    member: w.user,
+    message: panel.message,
+  });
   await act(w, open);
   eq(open.last().flags, 64);
   // Buy browser: one item per page (cheapest first in the mocks), flipping pages, then Buy.
@@ -1683,14 +2191,29 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   const buyBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:buy:'));
   const nextBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:page:next:'));
   assert(buyBtn && nextBtn, 'buy and next buttons present');
-  const paged = w.interaction('button', { customId: nextBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  const paged = w.interaction('button', {
+    customId: nextBtn.custom_id,
+    user: w.user.user,
+    member: w.user,
+    message: panel.message,
+  });
   await act(w, paged);
   assert(paged.last().embeds[0].data.description.includes('**10000**'), 'next page shows the next item');
   w.app.coins.add(g, w.user.id, 5000);
-  const buy = w.interaction('button', { customId: buyBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  const buy = w.interaction('button', {
+    customId: buyBtn.custom_id,
+    user: w.user.user,
+    member: w.user,
+    message: panel.message,
+  });
   await act(w, buy);
   assert(/Purchased/.test(buy.last().content) && w.user.roles.cache.has('1566541164138594324'));
-  const buy2 = w.interaction('button', { customId: buyBtn.custom_id, user: w.user.user, member: w.user, message: panel.message });
+  const buy2 = w.interaction('button', {
+    customId: buyBtn.custom_id,
+    user: w.user.user,
+    member: w.user,
+    message: panel.message,
+  });
   await act(w, buy2);
   assert(/already own/.test(buy2.last().content));
 
@@ -1734,19 +2257,38 @@ test('/xp controls XP+level speed, /lvl manages role images (level managers only
   eq(w.store.getPath(`roleImages.${plain.id}.path`), 'assets/fahd.png', 'the record stores the image path too');
   // Spec section 5: /lvl edit may ONLY change the manager role's own image
   // (1561045275643215992); editing any other role is blocked.
-  i = await slash('lvl', lm, { sub: 'edit', role: plain, image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' } });
+  i = await slash('lvl', lm, {
+    sub: 'edit',
+    role: plain,
+    image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' },
+  });
   assert(i.last().content.includes('Only the'), 'edit on a non-manager role is blocked');
   eq(w.store.getPath(`roleImages.${plain.id}.path`), 'assets/fahd.png', 'blocked edit leaves the record untouched');
   const managerRole = w.guild.roles.cache.get(w.config.roles.levelManager);
   const uploaded = `assets/role-images/${managerRole.id}.png`;
   try {
-    i = await slash('lvl', lm, { sub: 'edit', role: managerRole, image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' } });
-    assert(i.last().content.includes(`role-images/${managerRole.id}.png`), 'edit on the manager role saves and links the upload');
+    i = await slash('lvl', lm, {
+      sub: 'edit',
+      role: managerRole,
+      image: { url: 'https://cdn.test/pic.png', name: 'pic.png', contentType: 'image/png' },
+    });
+    assert(
+      i.last().content.includes(`role-images/${managerRole.id}.png`),
+      'edit on the manager role saves and links the upload',
+    );
     assert(fs.existsSync(uploaded), 'uploaded image file was written to assets/role-images');
-    eq(w.store.getPath(`roleImages.${managerRole.id}.path`), `assets/role-images/${managerRole.id}.png`, 'edit updated the manager role record');
+    eq(
+      w.store.getPath(`roleImages.${managerRole.id}.path`),
+      `assets/role-images/${managerRole.id}.png`,
+      'edit updated the manager role record',
+    );
   } finally {
     fs.rmSync(uploaded, { force: true });
-    try { fs.rmdirSync('assets/role-images'); } catch (_) { /* not empty or already gone */ }
+    try {
+      fs.rmdirSync('assets/role-images');
+    } catch (_) {
+      /* not empty or already gone */
+    }
   }
   await slash('lvl', lm, { sub: 'remove', role: plain });
   eq(w.store.getPath(`roleImages.${plain.id}`), undefined, 'remove deletes the DB record');
@@ -1756,7 +2298,11 @@ test('/xp controls XP+level speed, /lvl manages role images (level managers only
   // Raw IDs in chat: the bot replies with real mentions for role/room/category.
   w.makeChannel('1581564564628185159', { name: 'logs-category' });
   const rawRoom = w.ch('tempVoiceCreator').id;
-  const m = await cmd(w, w.user, `الروم دي ${rawRoom} والرول دي 1566541164138594324 والكاتيجوري دي 1581564564628185159`);
+  const m = await cmd(
+    w,
+    w.user,
+    `الروم دي ${rawRoom} والرول دي 1566541164138594324 والكاتيجوري دي 1581564564628185159`,
+  );
   const sent = w.lastSent(w.chat.id);
   assert(sent.payload.content.includes('<@&1566541164138594324>'), 'raw role ID becomes a role mention');
   assert(sent.payload.content.includes(`<#${rawRoom}>`), 'raw room ID becomes a channel mention');
@@ -1787,7 +2333,10 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   eq(i.last().content, "You don't have permission!");
   eq(roomsInCategory().length, 0, 'only the log-manager role may set up logs');
 
-  const logMgr = w.makeMember('100000000000000070', { name: 'LogMgr', roleIds: [w.config.permissions.staffManagerRole] });
+  const logMgr = w.makeMember('100000000000000070', {
+    name: 'LogMgr',
+    roleIds: [w.config.permissions.staffManagerRole],
+  });
   i = await slash('logs', logMgr, { category });
   assert(i.last().content.includes('Created'), 'setup reports the created rooms');
   eq(roomsInCategory().length, LOG_CHANNELS.length, 'one room per log type');
@@ -1808,19 +2357,35 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   const secret = w.say(w.user, w.chat, 'secret text');
   await handlers.messageDelete(w.app, secret);
   eq(w.lastSent(deletedRoom.id).payload.embeds[0].data.title, 'Message Deleted');
-  await handlers.voiceStateUpdate(w.app, { guild: w.guild, member: w.user, channelId: w.chat.id }, { guild: w.guild, member: w.user, channelId: w.voiceChannel.id });
+  await handlers.voiceStateUpdate(
+    w.app,
+    { guild: w.guild, member: w.user, channelId: w.chat.id },
+    { guild: w.guild, member: w.user, channelId: w.voiceChannel.id },
+  );
   eq(w.lastSent(voiceRoom.id).payload.embeds[0].data.title, 'Voice Moved');
 
   // Administrator protection: granting the bit is logged + reverted.
   let revertedTo = null;
   const oldRole = { id: '700000000000000004', name: 'Plain', color: 0, permissions: { bitfield: 0n }, guild: w.guild };
-  const newRole = { ...oldRole, permissions: { bitfield: 8n }, setPermissions: async (bits) => { revertedTo = bits; } };
+  const newRole = {
+    ...oldRole,
+    permissions: { bitfield: 8n },
+    setPermissions: async (bits) => {
+      revertedTo = bits;
+    },
+  };
   await handlers.roleUpdate(w.app, oldRole, newRole);
   assert(revertedTo === 0n, 'the unauthorized Administrator grant was reverted to the old permissions');
   const protection = w.lastSent(protectionRoom.id).payload.embeds[0].data;
   eq(protection.title, 'Administrator Protection');
-  assert(protection.fields.some((f) => String(f.value).includes('منح صلاحية Administrator')), 'violation type recorded');
-  assert(protection.fields.some((f) => String(f.value).includes('إعادة صلاحيات')), 'action taken recorded');
+  assert(
+    protection.fields.some((f) => String(f.value).includes('منح صلاحية Administrator')),
+    'violation type recorded',
+  );
+  assert(
+    protection.fields.some((f) => String(f.value).includes('إعادة صلاحيات')),
+    'action taken recorded',
+  );
   w.cleanup();
 });
 
@@ -1831,7 +2396,10 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   assert(creator, 'creator channel exists in config');
   const owner = w.makeMember('100000000000000080', { name: 'RoomOwner' });
   let movedTo = null;
-  owner.voice.setChannel = async (ch) => { movedTo = ch; owner.voice.channelId = ch.id; };
+  owner.voice.setChannel = async (ch) => {
+    movedTo = ch;
+    owner.voice.channelId = ch.id;
+  };
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: null },
     { guild: w.guild, member: owner, channelId: creator.id },
@@ -1844,8 +2412,13 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   // The room carries two V2 messages: the TempVoice control panel and the
   // music panel the owner asked for in every temp room. Target the control one.
   const roomMsgs = w.sent.filter((s) => s.channelId === created.id);
-  assert(roomMsgs.some((s) => s.payload.files?.length), 'the music panel is posted in the room too');
-  const panel = roomMsgs.find((s) => JSON.stringify(s.payload.components || []).includes(`tv:name:${created.id}`)) || roomMsgs.at(-1);
+  assert(
+    roomMsgs.some((s) => s.payload.files?.length),
+    'the music panel is posted in the room too',
+  );
+  const panel =
+    roomMsgs.find((s) => JSON.stringify(s.payload.components || []).includes(`tv:name:${created.id}`)) ||
+    roomMsgs.at(-1);
   assert(panel, 'the control panel is in the room');
   assert(panel.payload.flags & 32768, 'panel is a Components V2 card');
   eq(panel.payload.files?.length || 0, 0, 'panel is clean: no header image, text + buttons only');
@@ -1855,7 +2428,12 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   assert(panelJson.includes(`tv:delete:${created.id}`), 'DELETE button present');
 
   const press = async (action, member) => {
-    const i = w.interaction('button', { customId: `tv:${action}:${created.id}`, user: member.user, member, channel: created });
+    const i = w.interaction('button', {
+      customId: `tv:${action}:${created.id}`,
+      user: member.user,
+      member,
+      channel: created,
+    });
     await act(w, i);
     return i;
   };
@@ -1870,7 +2448,13 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   i = await press('limit', owner);
   eq(i.last().type, 'modal', 'LIMIT opens a modal');
   const submit = async (action, member, fields) => {
-    const m = w.interaction('modal', { customId: `tvmodal:${action}:${created.id}`, user: member.user, member, channel: created, fields });
+    const m = w.interaction('modal', {
+      customId: `tvmodal:${action}:${created.id}`,
+      user: member.user,
+      member,
+      channel: created,
+      fields,
+    });
     await act(w, m);
     return m;
   };
@@ -1885,7 +2469,9 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   const waitingId = w.app.tempVoice.getRecord(created.id).waitingRoomId;
   assert(waitingId, 'waiting room id recorded');
   const guest = w.makeMember('100000000000000082', { name: 'Guest' });
-  guest.voice.setChannel = async (ch) => { guest.voice.channelId = ch.id; };
+  guest.voice.setChannel = async (ch) => {
+    guest.voice.channelId = ch.id;
+  };
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: guest, channelId: null },
     { guild: w.guild, member: guest, channelId: created.id },
@@ -1893,7 +2479,9 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   eq(guest.voice.channelId, waitingId, 'an untrusted member is parked in the waiting room');
 
   // The room keeps exactly its control panel; any other bot card is swept.
-  const stray = await created.send({ components: [{ type: 1, components: [{ type: 2, label: 'STRAY', style: 1, customId: 'stray' }] }] });
+  const stray = await created.send({
+    components: [{ type: 1, components: [{ type: 2, label: 'STRAY', style: 1, customId: 'stray' }] }],
+  });
   await w.app.tempVoice.enforceRoomPanels(created);
   assert(stray.deleted, 'a stray component message is swept out of the room');
   assert(!panel.message.deleted, 'the control panel survives the sweep');
@@ -1920,7 +2508,9 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   w.register();
   const creator = w.ch('tempVoiceCreator');
   const owner = w.makeMember('100000000000000090', { name: 'TVOwner' });
-  owner.voice.setChannel = async (ch) => { owner.voice.channelId = ch.id; };
+  owner.voice.setChannel = async (ch) => {
+    owner.voice.channelId = ch.id;
+  };
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: null },
     { guild: w.guild, member: owner, channelId: creator.id },
@@ -1931,8 +2521,16 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   const tv = w.app.tempVoice;
   const claimer = w.makeMember('100000000000000091', { name: 'TVClaimer' });
   const claimer2 = w.makeMember('100000000000000092', { name: 'TVClaimer2' });
-  const press = (action, member) => w.interaction('button', { customId: `tv:${action}:${roomId}`, user: member.user, member, channel: room });
-  const submit = (action, member, fields) => w.interaction('modal', { customId: `tvmodal:${action}:${roomId}`, user: member.user, member, channel: room, fields });
+  const press = (action, member) =>
+    w.interaction('button', { customId: `tv:${action}:${roomId}`, user: member.user, member, channel: room });
+  const submit = (action, member, fields) =>
+    w.interaction('modal', {
+      customId: `tvmodal:${action}:${roomId}`,
+      user: member.user,
+      member,
+      channel: room,
+      fields,
+    });
 
   // 1. A member who is not inside the room cannot claim it.
   claimer.voice.channelId = null;
@@ -1989,7 +2587,10 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   const texts = [a.last().content, b.last().content];
   const wins = texts.filter((t) => t.includes('You are now the owner'));
   eq(wins.length, 1, `exactly one concurrent claim wins: ${texts.join(' | ')}`);
-  assert(texts.some((t) => t.includes('owner is still here')), 'the loser sees the new owner present in the room');
+  assert(
+    texts.some((t) => t.includes('owner is still here')),
+    'the loser sees the new owner present in the room',
+  );
   const winner = a.last().content.includes('You are now the owner') ? claimer : claimer2;
   eq(tv.getRecord(roomId).ownerId, winner.id, 'record owner matches the single winner');
 
@@ -2037,14 +2638,31 @@ test('.panels sends ticket + color + games + picture panels in one go', async ()
   eq(w.store.getPath('gamesPanel.channelId'), w.chat.id, 'games panel sent here');
   eq(w.store.getPath('picturePanel.channelId'), w.chat.id, 'picture panel sent here');
   const inChat = w.sentTo(w.chat.id).map((s) => s.payload);
-  assert(inChat.some((p) => JSON.stringify(p).includes('ticket:select')), 'ticket panel payload present');
-  assert(inChat.some((p) => (p.components || []).length === 6), 'color panel (header + 5 rows) present');
-  assert(inChat.some((p) => JSON.stringify(p).includes('games:toggle:')), 'games panel present');
-  assert(inChat.some((p) => JSON.stringify(p).includes('picture:toggle:')), 'picture panel present');
-  const dividers1 = w.sentTo(w.chat.id).filter((s) => s.payload.components?.length === 1 && s.payload.components[0].toJSON?.().type === 14);
+  assert(
+    inChat.some((p) => JSON.stringify(p).includes('ticket:select')),
+    'ticket panel payload present',
+  );
+  assert(
+    inChat.some((p) => (p.components || []).length === 6),
+    'color panel (header + 5 rows) present',
+  );
+  assert(
+    inChat.some((p) => JSON.stringify(p).includes('games:toggle:')),
+    'games panel present',
+  );
+  assert(
+    inChat.some((p) => JSON.stringify(p).includes('picture:toggle:')),
+    'picture panel present',
+  );
+  const dividers1 = w
+    .sentTo(w.chat.id)
+    .filter((s) => s.payload.components?.length === 1 && s.payload.components[0].toJSON?.().type === 14);
   eq(dividers1.length, 3, 'a separator divider sits between ticket/color/games/picture');
   await cmd(w, w.admin, '.panels');
-  assert(dividers1.every((s) => s.message.deleted), 're-running .panels deletes the old dividers instead of stacking duplicates');
+  assert(
+    dividers1.every((s) => s.message.deleted),
+    're-running .panels deletes the old dividers instead of stacking duplicates',
+  );
   w.cleanup();
 });
 
@@ -2073,7 +2691,13 @@ test('.p picture panel: mentions the role, pill counts its members, click toggle
   assert(refreshed.includes('"label":"1"'), 'pill count follows the role members');
 
   const click = async (member) => {
-    const i = w.interaction('button', { customId: `picture:toggle:${roleId}`, user: member.user, member, channel: w.chat, message: panel.message });
+    const i = w.interaction('button', {
+      customId: `picture:toggle:${roleId}`,
+      user: member.user,
+      member,
+      channel: w.chat,
+      message: panel.message,
+    });
     await act(w, i);
     return i;
   };
@@ -2092,18 +2716,26 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   const panelCh = w.ch('tempVoicePanel');
   assert(panelCh, 'panel channel exists in config');
   let panelPosition = null;
-  panelCh.setPosition = async (pos) => { panelPosition = pos; };
+  panelCh.setPosition = async (pos) => {
+    panelPosition = pos;
+  };
   const first = await w.app.tempVoice.ensurePanelChannel();
   eq(panelPosition, 0, 'panel room is moved to the top of its category');
   eq(w.app.tempVoice.panelHidden(), true, 'panel room starts hidden while the owner edits (config)');
-  assert(panelCh.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.ViewChannel === false), '@everyone cannot see the panel room while hidden');
+  assert(
+    panelCh.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.ViewChannel === false),
+    '@everyone cannot see the panel room while hidden',
+  );
   eq(first.created, true, 'first ensure posts the panel');
   const panel = w.lastSent(panelCh.id);
   assert(panel.payload.flags & 32768, 'lobby panel is a Components V2 card');
   eq(panel.payload.files?.length || 0, 0, 'lobby panel is clean: no header image');
   const json = JSON.stringify(panel.payload.components[0].toJSON());
   assert(json.includes('"custom_id":"tvcreate"') && json.includes('CREATE VOICE'), 'CREATE VOICE button present');
-  assert(!json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'), 'the lobby shows no control buttons that would dead-end there');
+  assert(
+    !json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'),
+    'the lobby shows no control buttons that would dead-end there',
+  );
   assert(json.includes('3 steps'), 'the lobby explains how it works');
   assert(json.includes(w.config.emojis.voice), 'create button uses the voice emoji');
   const again = await w.app.tempVoice.ensurePanelChannel();
@@ -2121,7 +2753,9 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
 
   const owner = w.makeMember('100000000000000083', { name: 'Creator2' });
   owner.voice.channelId = w.voiceChannel.id;
-  owner.voice.setChannel = async (ch) => { owner.voice.channelId = ch.id; };
+  owner.voice.setChannel = async (ch) => {
+    owner.voice.channelId = ch.id;
+  };
   const createdBefore = (w.created || []).length;
   i = await click(owner);
   assert(i.last().content.includes('is ready'), 'click creates the room');
@@ -2135,13 +2769,22 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   await cmd(w, w.admin, '.tvpanel');
   eq(w.sentTo(panelCh.id).length, 1, '.tvpanel refreshes instead of reposting');
   // Room-control buttons clicked in the lobby point back at CREATE VOICE.
-  const lobbyClick = w.interaction('button', { customId: 'tv:privacy', user: owner.user, member: owner, channel: panelCh });
+  const lobbyClick = w.interaction('button', {
+    customId: 'tv:privacy',
+    user: owner.user,
+    member: owner,
+    channel: panelCh,
+  });
   await act(w, lobbyClick);
   assert(lobbyClick.last().content.includes('CREATE VOICE'), 'lobby control buttons explain themselves');
   // .tvpanel show/hide toggles member visibility (persisted in the DB).
   await cmd(w, w.admin, '.tvpanel show');
   eq(w.store.getPath('settings.tempVoicePanelHidden'), false);
-  eq(panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.ViewChannel, null, 'show removes the deny overwrite');
+  eq(
+    panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.ViewChannel,
+    null,
+    'show removes the deny overwrite',
+  );
   await cmd(w, w.admin, '.tvpanel hide');
   eq(w.store.getPath('settings.tempVoicePanelHidden'), true);
 
@@ -2160,12 +2803,17 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   eq(w.sentTo(inCategory.channel.id).length, 1, 'panel posted in the category room');
   // New temp voice rooms are created inside that category.
   const joiner = w.makeMember('100000000000000084', { name: 'Joiner' });
-  joiner.voice.setChannel = async (ch) => { joiner.voice.channelId = ch.id; };
+  joiner.voice.setChannel = async (ch) => {
+    joiner.voice.channelId = ch.id;
+  };
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: joiner, channelId: null },
     { guild: w.guild, member: joiner, channelId: w.ch('tempVoiceCreator').id },
   );
-  assert((w.created || []).some((ch) => ch.createOpts?.type === 2 && ch.createOpts?.parent === cat.id), 'temp rooms are created inside the panel category');
+  assert(
+    (w.created || []).some((ch) => ch.createOpts?.type === 2 && ch.createOpts?.parent === cat.id),
+    'temp rooms are created inside the panel category',
+  );
   w.cleanup();
 });
 
@@ -2179,7 +2827,10 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   let i = await slash('rec', w.user, { sub: 'save' });
   eq(i.last().content, "You don't have permission!");
   eq(w.store.getPath(`backups.${w.guild.id}`), undefined, 'denied /rec saves nothing');
-  const logMgr = w.makeMember('100000000000000071', { name: 'RecMgr', roleIds: [w.config.permissions.staffManagerRole] });
+  const logMgr = w.makeMember('100000000000000071', {
+    name: 'RecMgr',
+    roleIds: [w.config.permissions.staffManagerRole],
+  });
   i = await slash('rec', logMgr, { sub: 'save' });
   assert(i.last().content.includes('Snapshot saved'), 'save is confirmed');
   const current = w.store.getPath(`backups.${w.guild.id}.current`);
@@ -2191,28 +2842,59 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   eq(i.last().embeds[0].data.title, 'Confirm Restore?', 'restore asks for confirmation first');
   eq(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), undefined, 'nothing happens before confirmation');
   // Another member cannot press the confirmation buttons.
-  const other = w.interaction('button', { customId: `confirm:rec-restore:yes:${logMgr.id}`, user: w.user.user, member: w.user, channel: w.chat });
+  const other = w.interaction('button', {
+    customId: `confirm:rec-restore:yes:${logMgr.id}`,
+    user: w.user.user,
+    member: w.user,
+    channel: w.chat,
+  });
   await act(w, other);
   assert(/Only the member who ran the command/.test(other.last().content));
-  const cancel = w.interaction('button', { customId: `confirm:rec-restore:no:${logMgr.id}`, user: logMgr.user, member: logMgr, channel: w.chat });
+  const cancel = w.interaction('button', {
+    customId: `confirm:rec-restore:no:${logMgr.id}`,
+    user: logMgr.user,
+    member: logMgr,
+    channel: w.chat,
+  });
   await act(w, cancel);
   eq(cancel.last().content, 'Cancelled.');
-  const confirm = w.interaction('button', { customId: `confirm:rec-restore:yes:${logMgr.id}`, user: logMgr.user, member: logMgr, channel: w.chat });
+  const confirm = w.interaction('button', {
+    customId: `confirm:rec-restore:yes:${logMgr.id}`,
+    user: logMgr.user,
+    member: logMgr,
+    channel: w.chat,
+  });
   await act(w, confirm);
   assert(confirm.last().content.includes('Snapshot restored'), 'restore runs against the just-saved snapshot');
   assert(confirm.last().content.includes('admin roles skipped'), 'admin roles are reported as skipped, never touched');
   assert(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), 'a pre-restore structure snapshot is saved');
-  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rec-')), 'a pre-restore data file backup is saved');
+  assert(
+    fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rec-')),
+    'a pre-restore data file backup is saved',
+  );
   w.cleanup();
 });
 
 test('expired interactions on deleted messages are ignored quietly', async () => {
   const w = await newWorld();
-  const i = w.interaction('button', { customId: `roleclose:rolepick:${w.user2.id}:${w.admin.id}`, user: w.admin.user, member: w.admin, message: { delete: async () => {} } });
-  i.update = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+  const i = w.interaction('button', {
+    customId: `roleclose:rolepick:${w.user2.id}:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    message: { delete: async () => {} },
+  });
+  i.update = async () => {
+    const e = new Error('Unknown Message');
+    e.code = 10008;
+    throw e;
+  };
   await act(w, i);
   const j = w.interaction('button', { customId: 'ticket:close', user: w.admin.user, member: w.admin, channel: w.chat });
-  j.reply = async () => { const e = new Error('Unknown interaction'); e.code = 10062; throw e; };
+  j.reply = async () => {
+    const e = new Error('Unknown interaction');
+    e.code = 10062;
+    throw e;
+  };
   await act(w, j);
   assert(true);
   w.cleanup();
@@ -2231,10 +2913,22 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('guildMemberRemove', w.user);
   w.client.emit('inviteCreate', { guild: w.guild, code: 'evt1', inviter: w.user.user, channel: w.chat });
   await w.sleep(50);
-  for (const key of ['deletedMessages', 'editedMessages', 'roleLogs', 'channelLogs', 'moderationLogs', 'joinLogs', 'leaveLog', 'inviteLogs']) {
+  for (const key of [
+    'deletedMessages',
+    'editedMessages',
+    'roleLogs',
+    'channelLogs',
+    'moderationLogs',
+    'joinLogs',
+    'leaveLog',
+    'inviteLogs',
+  ]) {
     assert(w.sentTo(w.config.channels[key]).length >= 1, key);
   }
-  assert(w.sentTo(w.config.channels.inviteLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'), 'invite log');
+  assert(
+    w.sentTo(w.config.channels.inviteLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'),
+    'invite log',
+  );
   w.cleanup();
 });
 
@@ -2254,8 +2948,16 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
   const lobbyPost = w.sent.find((s) => s.channelId === w.config.channels.tempVoicePanel);
   assert(lobbyPost, 'the lobby panel lands in the panel channel');
-  assert(JSON.stringify(lobbyPost.payload.components[0].toJSON()).includes('tvcreate'), 'the lobby panel carries CREATE VOICE');
-  assert(w.sent.some((s) => s.channelId === w.config.channels.dailyPartner && String(s.payload.content || '').includes('افتتاح يومي')), 'the daily partner opening lands in its room');
+  assert(
+    JSON.stringify(lobbyPost.payload.components[0].toJSON()).includes('tvcreate'),
+    'the lobby panel carries CREATE VOICE',
+  );
+  assert(
+    w.sent.some(
+      (s) => s.channelId === w.config.channels.dailyPartner && String(s.payload.content || '').includes('افتتاح يومي'),
+    ),
+    'the daily partner opening lands in its room',
+  );
   assert(w.app.timers.length >= 2, 'voice flusher + daily stats timers registered');
   w.app.levels.voiceJoin(w.guild.id, w.user.id, Date.now() - 120000);
   w.store.setPath('meta.shutdownProbe', 42);
@@ -2293,7 +2995,10 @@ test('/rst (text + slash) wipes coins and levels for every member', async () => 
   eq(w.app.coins.balance(g, w.user2.id), 0, 'every member coins wiped');
   const after = w.app.levels.user(g, w.user.id);
   eq([after.level, after.messages, after.rewardsGiven.length], [0, 0, 0], 'levels wiped');
-  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')), 'a pre-reset data backup is saved');
+  assert(
+    fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')),
+    'a pre-reset data backup is saved',
+  );
   w.cleanup();
 });
 
@@ -2301,33 +3006,72 @@ test('/rst slash asks for confirmation and respects it', async () => {
   const w = await newWorld();
   const g = w.guild.id;
   w.app.coins.set(g, w.user.id, 250);
-  let i = w.interaction('chat', { commandName: 'rst', member: w.admin, user: w.admin.user, options: {}, channel: w.chat });
+  let i = w.interaction('chat', {
+    commandName: 'rst',
+    member: w.admin,
+    user: w.admin.user,
+    options: {},
+    channel: w.chat,
+  });
   await act(w, i);
   eq(i.last().embeds[0].data.title, 'Confirm Reset?', 'slash rst asks first');
   eq(w.app.coins.balance(g, w.user.id), 250, 'nothing wiped before confirmation');
-  let b = w.interaction('button', { customId: `confirm:rst:yes:${w.admin.id}`, user: w.user2.user, member: w.user2, channel: w.chat });
+  let b = w.interaction('button', {
+    customId: `confirm:rst:yes:${w.admin.id}`,
+    user: w.user2.user,
+    member: w.user2,
+    channel: w.chat,
+  });
   await act(w, b);
   assert(/Only the member who ran the command/.test(b.last().content));
   eq(w.app.coins.balance(g, w.user.id), 250, 'another member cannot confirm');
-  b = w.interaction('button', { customId: `confirm:rst:no:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat });
+  b = w.interaction('button', {
+    customId: `confirm:rst:no:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    channel: w.chat,
+  });
   await act(w, b);
   eq(b.last().content, 'Cancelled.');
   eq(w.app.coins.balance(g, w.user.id), 250, 'cancel keeps balances');
-  b = w.interaction('button', { customId: `confirm:rst:yes:${w.admin.id}`, user: w.admin.user, member: w.admin, channel: w.chat });
+  b = w.interaction('button', {
+    customId: `confirm:rst:yes:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    channel: w.chat,
+  });
   await act(w, b);
   assert(b.last().content.includes('Reset coins and levels'), 'confirmed reset reports the result');
   eq(w.app.coins.balance(g, w.user.id), 0, 'confirmed reset wipes balances');
-  assert(fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')), 'pre-reset backup saved');
+  assert(
+    fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rst-')),
+    'pre-reset backup saved',
+  );
   w.cleanup();
 });
 
 test('tickets: concurrent open, close permission and double-confirm guards', async () => {
   const w = await newWorld();
-  const a = w.interaction('select', { customId: 'ticket:select', user: w.user.user, member: w.user, values: ['support'], channel: w.ch('ticketPanel') });
-  const b = w.interaction('select', { customId: 'ticket:select', user: w.user.user, member: w.user, values: ['support'], channel: w.ch('ticketPanel') });
+  const a = w.interaction('select', {
+    customId: 'ticket:select',
+    user: w.user.user,
+    member: w.user,
+    values: ['support'],
+    channel: w.ch('ticketPanel'),
+  });
+  const b = w.interaction('select', {
+    customId: 'ticket:select',
+    user: w.user.user,
+    member: w.user,
+    values: ['support'],
+    channel: w.ch('ticketPanel'),
+  });
   await Promise.all([act(w, a), act(w, b)]);
   eq(w.created.length, 1, 'only one ticket channel is created for two fast selections');
-  assert([a, b].some((i) => /already have an open ticket/.test(i.last()?.content || '')), 'the second request is rejected');
+  assert(
+    [a, b].some((i) => /already have an open ticket/.test(i.last()?.content || '')),
+    'the second request is rejected',
+  );
   const ch = w.created[0];
 
   // A non-participant cannot ask to close or force a close.
@@ -2339,8 +3083,20 @@ test('tickets: concurrent open, close permission and double-confirm guards', asy
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
 
   // Two concurrent confirmations must close/log/delete exactly once.
-  const c1 = w.interaction('button', { customId: 'ticket:closeconfirm', user: w.user.user, member: w.user, channel: ch, message: w.lastSent(ch.id)?.message });
-  const c2 = w.interaction('button', { customId: 'ticket:closeconfirm', user: w.admin.user, member: w.admin, channel: ch, message: w.lastSent(ch.id)?.message });
+  const c1 = w.interaction('button', {
+    customId: 'ticket:closeconfirm',
+    user: w.user.user,
+    member: w.user,
+    channel: ch,
+    message: w.lastSent(ch.id)?.message,
+  });
+  const c2 = w.interaction('button', {
+    customId: 'ticket:closeconfirm',
+    user: w.admin.user,
+    member: w.admin,
+    channel: ch,
+    message: w.lastSent(ch.id)?.message,
+  });
   await Promise.all([act(w, c1), act(w, c2)]);
   const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
   eq(titles.filter((t) => t === 'Ticket Closed').length, 1, 'double confirm logs one close');
@@ -2357,19 +3113,35 @@ test('tickets: remove only accepts participants explicitly added to the ticket',
   const w = await newWorld();
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[0];
-  const removeModal = (id) => w.interaction('modal', { customId: 'ticket:removemodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: id } });
+  const removeModal = (id) =>
+    w.interaction('modal', {
+      customId: 'ticket:removemodal',
+      user: w.admin.user,
+      member: w.admin,
+      channel: ch,
+      fields: { userId: id },
+    });
   for (const bad of [w.config.roles.support, w.guild.id, w.app.client.user.id, w.config.roles.admin]) {
     const rm = removeModal(bad);
     await act(w, rm);
     assert(/not added/.test(rm.last().content), `rejects ${bad}`);
     assert(!ch.overwriteEdits.some((e) => e.id === bad), `no overwrite edit for ${bad}`);
   }
-  const add = w.interaction('modal', { customId: 'ticket:addmodal', user: w.admin.user, member: w.admin, channel: ch, fields: { userId: `<@${w.user2.id}>` } });
+  const add = w.interaction('modal', {
+    customId: 'ticket:addmodal',
+    user: w.admin.user,
+    member: w.admin,
+    channel: ch,
+    fields: { userId: `<@${w.user2.id}>` },
+  });
   await act(w, add);
   eq(w.store.getPath(`tickets.${ch.id}.added`), [w.user2.id]);
   const rm = removeModal(w.user2.id);
   await act(w, rm);
-  assert(ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null), 'added member removed');
+  assert(
+    ch.overwriteEdits.some((e) => e.id === w.user2.id && e.perms.ViewChannel === null),
+    'added member removed',
+  );
   eq(w.store.getPath(`tickets.${ch.id}.added`), []);
   w.cleanup();
 });
@@ -2390,8 +3162,14 @@ test('tickets: transcript paginates past 100 messages and escapes HTML', async (
   const text = String(txt.attachment);
   const page = String(html.attachment);
   assert(text.includes(`Messages: ${total}`), 'message count includes every page');
-  assert(text.includes('history message 1') && text.includes('history message 118'), 'oldest and newest messages both present');
-  assert(page.includes('history message 1') && page.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'html transcript is escaped');
+  assert(
+    text.includes('history message 1') && text.includes('history message 118'),
+    'oldest and newest messages both present',
+  );
+  assert(
+    page.includes('history message 1') && page.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'),
+    'html transcript is escaped',
+  );
   assert(!page.includes('<script>alert'), 'raw script tag never appears');
   assert(page.includes('&amp; &quot;quoted&quot;'), 'ampersands and quotes escaped');
   w.cleanup();
@@ -2420,9 +3198,18 @@ test('tickets: closed ticket deletion survives a restart; activity postpones aut
   await ticketOpen(w, w.user2, 'support');
   const ch2 = w.created.at(-1);
   await w.sleep(800);
-  w.app.tickets.noteMessage({ id: 'note', channelId: ch2.id, member: w.user2, author: w.user2.user, content: 'still here' });
+  w.app.tickets.noteMessage({
+    id: 'note',
+    channelId: ch2.id,
+    member: w.user2,
+    author: w.user2.user,
+    content: 'still here',
+  });
   await w.sleep(900);
-  assert(w.app.tickets.get(ch2.id) && w.app.tickets.get(ch2.id).status === 'open', 'active ticket stays open past original expiry');
+  assert(
+    w.app.tickets.get(ch2.id) && w.app.tickets.get(ch2.id).status === 'open',
+    'active ticket stays open past original expiry',
+  );
   await w.sleep(1000);
   assert(w.channelsDeleted.includes(ch2.id), 'inactive ticket expires after the inactivity window');
   w.cleanup();
@@ -2563,7 +3350,10 @@ test('tickets: staff priority, notes, lock/unlock and claim transfer', async () 
   assert(lastText(w, ch).includes('Check order #123'));
   await cmd(w, w.admin, '.tnote add Second note', { channel: ch });
   await cmd(w, w.admin, '.tnote remove 1', { channel: ch });
-  eq(get('notes').map((n) => n.text), ['Second note']);
+  eq(
+    get('notes').map((n) => n.text),
+    ['Second note'],
+  );
   await cmd(w, w.admin, '.tnote clear', { channel: ch });
   eq(get('notes'), []);
 
@@ -2593,7 +3383,15 @@ test('tickets: staff priority, notes, lock/unlock and claim transfer', async () 
   await cmd(w, w.admin, `.ttransfer <@${staff2.id}>`, { channel: ch });
   assert(/Already claimed/i.test(lastText(w, ch)));
   const titles = w.sentTo(w.config.channels.ticketLogs).map((s) => s.payload.embeds[0].data.title);
-  for (const title of ['Ticket Priority Changed', 'Ticket Note Added', 'Ticket Note Removed', 'Ticket Notes Cleared', 'Ticket Locked', 'Ticket Unlocked', 'Ticket Claim Transferred']) {
+  for (const title of [
+    'Ticket Priority Changed',
+    'Ticket Note Added',
+    'Ticket Note Removed',
+    'Ticket Notes Cleared',
+    'Ticket Locked',
+    'Ticket Unlocked',
+    'Ticket Claim Transferred',
+  ]) {
     assert(titles.includes(title), `logs ${title}`);
   }
   w.cleanup();
@@ -2650,7 +3448,11 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
 
   const dm = w.sentTo(`dm:${w.user.id}`).at(-1);
   const buttons = dm?.payload?.components?.[0]?.toJSON().components || [];
-  eq(buttons.map((b) => b.label), ['1', '2', '3', '4', '5'], 'closed DM offers a 1-5 rating');
+  eq(
+    buttons.map((b) => b.label),
+    ['1', '2', '3', '4', '5'],
+    'closed DM offers a 1-5 rating',
+  );
   const rateId = buttons[4].custom_id;
   assert(rateId.startsWith('ticket:rate:'), rateId);
   let ri = w.interaction('button', { customId: rateId, user: w.user2.user, member: w.user2 });

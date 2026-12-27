@@ -44,7 +44,12 @@ class PlayerManager {
 
     if (textChannelId) player.textChannelId = textChannelId;
     this.players.set(guildId, player);
-    this.logger.info('player created', { guildId, volume: player.volume, loop: player.queue.loopMode, settings: Boolean(settings) });
+    this.logger.info('player created', {
+      guildId,
+      volume: player.volume,
+      loop: player.queue.loopMode,
+      settings: Boolean(settings),
+    });
     return player;
   }
 

@@ -52,16 +52,17 @@ async function roleCounts(app, guild, roleIds) {
       const res = await rest.get(`/guilds/${guild.id}/roles/member-counts`, {
         query: { with_roles: wanted.join(',') },
       });
-      const source = res && typeof res === 'object'
-        ? (res.counts && typeof res.counts === 'object' ? res.counts : res)
-        : {};
+      const source =
+        res && typeof res === 'object' ? (res.counts && typeof res.counts === 'object' ? res.counts : res) : {};
       const map = new Map();
       for (const id of wanted) {
         const n = Number(source[id]);
         map.set(id, Number.isFinite(n) ? n : 0);
       }
       return map;
-    } catch (_) { /* fall through to the roster count below */ }
+    } catch (_) {
+      /* fall through to the roster count below */
+    }
   }
   let members = guild.members?.cache;
   const cached = rosterCache.get(guild.id);
@@ -78,7 +79,9 @@ async function roleCounts(app, guild, roleIds) {
           rosterCache.set(guild.id, { at: Date.now(), members: fetched, roster: guild.members?.cache });
         }
       }
-    } catch (_) { /* keep the cache snapshot */ }
+    } catch (_) {
+      /* keep the cache snapshot */
+    }
   }
   return countFromMembers(members, wanted);
 }
@@ -93,7 +96,11 @@ async function rowContainer(app, guild, entry, prefix, count = 0) {
     .setLabel(String(count));
   if (buttonEmoji) button.setEmoji(buttonEmoji);
   const section = new SectionBuilder()
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`))
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        `${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`,
+      ),
+    )
     .setButtonAccessory(button);
   const container = new ContainerBuilder().setAccentColor(role?.color || 0x2b2d31);
   container.addSectionComponents(section);
@@ -119,7 +126,11 @@ async function buildPanelPayload(app, guild, { entries, prefix, title }) {
   const header = new ContainerBuilder().setAccentColor(0xf0b232);
   header.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
   const list = uniqueEntries(entries);
-  const counts = await roleCounts(app, guild, list.map((e) => e.roleId));
+  const counts = await roleCounts(
+    app,
+    guild,
+    list.map((e) => e.roleId),
+  );
   const rows = [];
   for (const entry of list) {
     rows.push(await rowContainer(app, guild, entry, prefix, counts.get(String(entry.roleId)) || 0));
@@ -140,12 +151,18 @@ async function buildInlinePayload(app, guild, { entries, prefix, title }) {
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
   const list = uniqueEntries(entries);
   if (list.length) {
-    const counts = await roleCounts(app, guild, list.map((e) => e.roleId));
+    const counts = await roleCounts(
+      app,
+      guild,
+      list.map((e) => e.roleId),
+    );
     const labels = [];
     const buttons = [];
     for (const entry of list) {
       const textEmoji = await resolveEmojiText(app.client, entry.emojiId, guild);
-      labels.push(`${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`);
+      labels.push(
+        `${textEmoji ? `${textEmoji} ` : ''}— **${guild.roles.cache.get(entry.roleId)?.name || entry.roleId}**`,
+      );
       const buttonEmoji = await resolveEmoji(app.client, entry.emojiId, guild);
       const button = new ButtonBuilder()
         .setCustomId(`${prefix}:toggle:${entry.roleId}`)
@@ -174,7 +191,8 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
   const roleId = String(interaction.customId || '').split(':')[2];
   const entry = entries.find((e) => String(e.roleId) === roleId);
   const guild = interaction.guild;
-  const denied = (content) => interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  const denied = (content) =>
+    interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   if (!entry || !guild) return denied('That entry no longer exists.');
   const member = interaction.member || (await guild.members.fetch(interaction.user.id).catch(() => null));
   if (!member) return denied('Member not found.');
@@ -231,7 +249,10 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
     }
     if (err && Number(err.code) === 10008) {
       // Panel message gone but token still valid: confirm then repost a fresh panel.
-      const sent = await interaction.reply(confirm).then(() => true).catch(() => false);
+      const sent = await interaction
+        .reply(confirm)
+        .then(() => true)
+        .catch(() => false);
       if (!sent) await interaction.followUp(confirm).catch(() => {});
       await repost();
       return true;
@@ -249,7 +270,10 @@ async function handleToggle(app, interaction, { entries, prefix, title, exclusiv
     // Only a vanished panel message (Unknown Message 10008) may repost ?
     // any other failure leaves the existing panel alone so no duplicates.
     warn('panelView', `could not refresh the ${prefix} panel after a toggle`, err);
-    const sent = await interaction.followUp(confirm).then(() => true).catch(() => false);
+    const sent = await interaction
+      .followUp(confirm)
+      .then(() => true)
+      .catch(() => false);
     if (!sent && !acked) await interaction.reply(confirm).catch(() => {});
     if (err && Number(err.code) === 10008) await repost();
   }
@@ -291,7 +315,10 @@ async function sweepDuplicatePanels(app, channel, keepId, prefix) {
       if (!Array.isArray(msg.components) || msg.components.length === 0) continue;
       if (!JSON.stringify(msg.components).includes(`${prefix}:toggle:`)) continue;
       if (typeof msg.delete !== 'function') continue;
-      const ok = await msg.delete().then(() => true).catch(() => false);
+      const ok = await msg
+        .delete()
+        .then(() => true)
+        .catch(() => false);
       if (ok) removed += 1;
     }
     return removed;

@@ -55,8 +55,16 @@ async function execute(app) {
       warn('ready', 'voice-only mode has no GLORY_VOICE_CHANNEL_ID / configured voice channel');
     }
     app.voice.startWatchdog();
-    try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
-    try { await musicEmojis.verifyApplicationEmojis(client); } catch (err) { warn('music', 'emoji verification failed', err); }
+    try {
+      await bot777Emojis.verifyApplicationEmojis(client);
+    } catch (err) {
+      warn('777', 'emoji verification failed', err);
+    }
+    try {
+      await musicEmojis.verifyApplicationEmojis(client);
+    } catch (err) {
+      warn('music', 'emoji verification failed', err);
+    }
     console.log(`[ready] logged in as ${client.user.tag} (voice-only)`);
     return true;
   }
@@ -93,9 +101,12 @@ async function execute(app) {
   };
   await refreshAllPanels();
   // Hourly: delete the old panel messages and send fresh ones for every panel.
-  const panelTimer = setInterval(() => {
-    refreshAllPanels().catch((err) => warn('ready', 'hourly panel refresh failed', err));
-  }, 60 * 60 * 1000);
+  const panelTimer = setInterval(
+    () => {
+      refreshAllPanels().catch((err) => warn('ready', 'hourly panel refresh failed', err));
+    },
+    60 * 60 * 1000,
+  );
   if (typeof panelTimer.unref === 'function') panelTimer.unref();
   app.timers.push(panelTimer);
 
@@ -149,8 +160,16 @@ async function execute(app) {
   const flusher = setInterval(() => app.levels.flushVoice(Date.now(), true), 5 * 60 * 1000);
   if (typeof flusher.unref === 'function') flusher.unref();
   app.timers.push(flusher);
-  try { await bot777Emojis.verifyApplicationEmojis(client); } catch (err) { warn('777', 'emoji verification failed', err); }
-  try { await musicEmojis.verifyApplicationEmojis(client); } catch (err) { warn('music', 'emoji verification failed', err); }
+  try {
+    await bot777Emojis.verifyApplicationEmojis(client);
+  } catch (err) {
+    warn('777', 'emoji verification failed', err);
+  }
+  try {
+    await musicEmojis.verifyApplicationEmojis(client);
+  } catch (err) {
+    warn('music', 'emoji verification failed', err);
+  }
   try {
     const { onMusicReady } = require('../musicbot/bridge');
     await onMusicReady(app);

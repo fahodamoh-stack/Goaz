@@ -20,7 +20,22 @@ module.exports = {
     }
 
     // Voice-required actions need the user in the same voice channel.
-    const voiceActions = new Set(['previous','pause','skip','stop','voldown','volup','looptrack','loopqueue','shuffle','remove','clear','leave','fry','replay']);
+    const voiceActions = new Set([
+      'previous',
+      'pause',
+      'skip',
+      'stop',
+      'voldown',
+      'volup',
+      'looptrack',
+      'loopqueue',
+      'shuffle',
+      'remove',
+      'clear',
+      'leave',
+      'fry',
+      'replay',
+    ]);
     if (voiceActions.has(action)) {
       // If no active voice connection yet, only require user to be in a voice channel.
       if (player.connection) requireSameVoiceChannel(interaction, player);
@@ -30,7 +45,11 @@ module.exports = {
     switch (action) {
       case 'previous': {
         const track = await player.previous();
-        await respond(interaction, { embeds: [successEmbed(`Back to **${truncate(track.title, 60)}**.`)] }, { ephemeral: true });
+        await respond(
+          interaction,
+          { embeds: [successEmbed(`Back to **${truncate(track.title, 60)}**.`)] },
+          { ephemeral: true },
+        );
         return;
       }
       case 'pause': {
@@ -49,7 +68,9 @@ module.exports = {
           interaction,
           {
             embeds: [
-              successEmbed(next ? `Skipped. Now playing **${truncate(next.title, 60)}**.` : 'Skipped. The queue is empty.'),
+              successEmbed(
+                next ? `Skipped. Now playing **${truncate(next.title, 60)}**.` : 'Skipped. The queue is empty.',
+              ),
             ],
           },
           { ephemeral: true },
@@ -65,7 +86,9 @@ module.exports = {
         const snapshot = player.snapshot();
         const lines = snapshot.queue
           .slice(0, 15)
-          .map((track, index) => `**${index + 1}.** ${truncate(track.title, 60)} \`${formatDuration(track.durationMs)}\``);
+          .map(
+            (track, index) => `**${index + 1}.** ${truncate(track.title, 60)} \`${formatDuration(track.durationMs)}\``,
+          );
         await respond(
           interaction,
           {
@@ -170,19 +193,36 @@ module.exports = {
         if (store) {
           const key = `musicLikes.${interaction.user.id}`;
           const list = Array.isArray(store.getPath(key, [])) ? store.getPath(key, []) : [];
-          const item = { title: track.title, url: track.url || track.uri || null, artist: track.artist || track.author || null, savedAt: Date.now() };
+          const item = {
+            title: track.title,
+            url: track.url || track.uri || null,
+            artist: track.artist || track.author || null,
+            savedAt: Date.now(),
+          };
           if (!list.some((x) => x && x.url && x.url === item.url)) {
             list.unshift(item);
             store.setPath(key, list.slice(0, 25));
-            try { if (typeof store.flush === 'function') store.flush(); } catch { /* flush is best-effort; store debounces the write */ }
+            try {
+              if (typeof store.flush === 'function') store.flush();
+            } catch {
+              /* flush is best-effort; store debounces the write */
+            }
           }
         }
-        await respond(interaction, { embeds: [successEmbed(`Saved **${truncate(track.title, 60)}** to your likes.`)] }, { ephemeral: true });
+        await respond(
+          interaction,
+          { embeds: [successEmbed(`Saved **${truncate(track.title, 60)}** to your likes.`)] },
+          { ephemeral: true },
+        );
         return;
       }
       case 'replay': {
         const track = await player.replay();
-        await respond(interaction, { embeds: [successEmbed(`Replaying **${truncate(track.title, 60)}**.`)] }, { ephemeral: true });
+        await respond(
+          interaction,
+          { embeds: [successEmbed(`Replaying **${truncate(track.title, 60)}**.`)] },
+          { ephemeral: true },
+        );
         return;
       }
       default:

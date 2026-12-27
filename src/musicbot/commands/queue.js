@@ -1,6 +1,12 @@
 'use strict';
 
-const { SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  StringSelectMenuBuilder,
+} = require('discord.js');
 const { requirePlayer } = require('../utils/guards');
 const { respond } = require('../utils/respond');
 const { infoEmbed } = require('../utils/embeds');

@@ -23,6 +23,8 @@ module.exports = {
     const gain = Math.floor(Math.random() * (PRAY_MAX - PRAY_MIN + 1)) + PRAY_MIN;
     const luck = db.addLuck(message.author.id, gain);
     prayMap.set(message.author.id, now);
-    return message.reply({ embeds: [successEmbed('صلاة', `${e('pray')} صليت وكسبت **+${gain}** حظ! حظك دلوقتي: **${luck}/100**`)] });
+    return message.reply({
+      embeds: [successEmbed('صلاة', `${e('pray')} صليت وكسبت **+${gain}** حظ! حظك دلوقتي: **${luck}/100**`)],
+    });
   },
 };

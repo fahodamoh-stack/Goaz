@@ -3,20 +3,20 @@
 const { e } = require('./emojis');
 
 const RARITIES = [
-  { key: 'common',    name: 'شائع',      weight: 60,   color: 0x95a5a6, emojiKey: 'common',    sell: 25,   points: 1 },
-  { key: 'uncommon',  name: 'غير شائع',  weight: 25,   color: 0x2ecc71, emojiKey: 'uncommon',  sell: 75,   points: 2 },
-  { key: 'rare',      name: 'نادر',      weight: 10,   color: 0x3498db, emojiKey: 'rare',      sell: 250,  points: 5 },
-  { key: 'epic',      name: 'ملحمي',     weight: 3.5,  color: 0x9b59b6, emojiKey: 'epic',      sell: 800,  points: 12 },
-  { key: 'mythical',  name: 'أسطوري',    weight: 1.2,  color: 0xe67e22, emojiKey: 'mythical',  sell: 2500, points: 30 },
-  { key: 'legendary', name: 'خرافي',     weight: 0.3,  color: 0xf1c40f, emojiKey: 'legendary', sell: 10000,points: 100 },
+  { key: 'common', name: 'شائع', weight: 60, color: 0x95a5a6, emojiKey: 'common', sell: 25, points: 1 },
+  { key: 'uncommon', name: 'غير شائع', weight: 25, color: 0x2ecc71, emojiKey: 'uncommon', sell: 75, points: 2 },
+  { key: 'rare', name: 'نادر', weight: 10, color: 0x3498db, emojiKey: 'rare', sell: 250, points: 5 },
+  { key: 'epic', name: 'ملحمي', weight: 3.5, color: 0x9b59b6, emojiKey: 'epic', sell: 800, points: 12 },
+  { key: 'mythical', name: 'أسطوري', weight: 1.2, color: 0xe67e22, emojiKey: 'mythical', sell: 2500, points: 30 },
+  { key: 'legendary', name: 'خرافي', weight: 0.3, color: 0xf1c40f, emojiKey: 'legendary', sell: 10000, points: 100 },
 ];
 
 const ANIMALS = {
-  common:    ['cat', 'dog', 'mouse', 'rabbit', 'chick', 'frog'],
-  uncommon:  ['fox', 'panda', 'hamster', 'turtle', 'pig'],
-  rare:      ['wolf', 'tiger', 'penguin', 'koala', 'owl'],
-  epic:      ['baby_dragon', 'unicorn', 'phoenix_chick', 'octopus'],
-  mythical:  ['ice_fox', 'griffin', 'kitsune'],
+  common: ['cat', 'dog', 'mouse', 'rabbit', 'chick', 'frog'],
+  uncommon: ['fox', 'panda', 'hamster', 'turtle', 'pig'],
+  rare: ['wolf', 'tiger', 'penguin', 'koala', 'owl'],
+  epic: ['baby_dragon', 'unicorn', 'phoenix_chick', 'octopus'],
+  mythical: ['ice_fox', 'griffin', 'kitsune'],
   legendary: ['golden_dragon', 'cosmic_whale', 'rainbow_unicorn', 'sun_lion'],
 };
 
@@ -39,7 +39,7 @@ function rollRarity(luck = 0) {
     if (r.key === 'common') w = Math.max(10, w - l * 0.45);
     if (r.key === 'uncommon') w = w + l * 0.12;
     if (r.key === 'rare') w = w + l * 0.12;
-    if (r.key === 'epic') w = w + l * 0.10;
+    if (r.key === 'epic') w = w + l * 0.1;
     if (r.key === 'mythical') w = w + l * 0.07;
     if (r.key === 'legendary') w = w + l * 0.04;
     return { ...r, weight: w };
@@ -57,7 +57,14 @@ function rollAnimal(luck = 0) {
   const rarity = rollRarity(luck);
   const list = ANIMALS[rarity.key];
   const id = list[Math.floor(Math.random() * list.length)];
-  return { ...ANIMAL_INFO[id], rarityKey: rarity.key, rarityName: rarity.name, rarityEmoji: e(rarity.emojiKey), sell: rarity.sell, points: rarity.points };
+  return {
+    ...ANIMAL_INFO[id],
+    rarityKey: rarity.key,
+    rarityName: rarity.name,
+    rarityEmoji: e(rarity.emojiKey),
+    sell: rarity.sell,
+    points: rarity.points,
+  };
 }
 
 function huntAnimals(luck = 0) {

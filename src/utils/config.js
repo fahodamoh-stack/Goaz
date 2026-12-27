@@ -25,7 +25,8 @@ function* walkIds(config) {
   for (const key of ['autoroleId', 'botAutoroleId', 'allRoleId', 'pictureRoleId']) {
     if (hasValue(config[key])) yield [key, config[key]];
   }
-  if (isObject(config.forum) && hasValue(config.forum.boosterRoleId)) yield ['forum.boosterRoleId', config.forum.boosterRoleId];
+  if (isObject(config.forum) && hasValue(config.forum.boosterRoleId))
+    yield ['forum.boosterRoleId', config.forum.boosterRoleId];
   for (const [k, v] of Object.entries(isObject(config.ticketOptions) ? config.ticketOptions : {})) {
     if (!isObject(v)) continue;
     if (v.emoji) yield [`ticketOptions.${k}.emoji`, v.emoji];
@@ -112,7 +113,10 @@ function validateConfig(config) {
       if (obj[key] === undefined) continue;
       const v = obj[key];
       const ok = integer ? Number.isInteger(v) && v >= min && v <= max : isNumber(v) && v >= min && v <= max;
-      if (!ok) problems.push(`${label}.${key} must be a ${integer ? 'whole number' : 'number'} between ${min} and ${max === Infinity ? 'infinity' : max}`);
+      if (!ok)
+        problems.push(
+          `${label}.${key} must be a ${integer ? 'whole number' : 'number'} between ${min} and ${max === Infinity ? 'infinity' : max}`,
+        );
     }
   };
   const checkBooleans = (label, obj, keys) => {
@@ -125,7 +129,8 @@ function validateConfig(config) {
     if (!isObject(obj)) return;
     for (const key of keys) {
       if (obj[key] === undefined) continue;
-      if (typeof obj[key] !== 'string' || (nonEmpty && !obj[key])) problems.push(`${label}.${key} must be a ${nonEmpty ? 'non-empty ' : ''}string`);
+      if (typeof obj[key] !== 'string' || (nonEmpty && !obj[key]))
+        problems.push(`${label}.${key} must be a ${nonEmpty ? 'non-empty ' : ''}string`);
     }
   };
 
@@ -177,8 +182,10 @@ function validateConfig(config) {
         problems.push(`ticketOptions.${key} must be an object`);
         continue;
       }
-      if (option.label !== undefined && typeof option.label !== 'string') problems.push(`ticketOptions.${key}.label must be a string`);
-      if (option.emoji !== undefined && typeof option.emoji !== 'string') problems.push(`ticketOptions.${key}.emoji must be a string`);
+      if (option.label !== undefined && typeof option.label !== 'string')
+        problems.push(`ticketOptions.${key}.label must be a string`);
+      if (option.emoji !== undefined && typeof option.emoji !== 'string')
+        problems.push(`ticketOptions.${key}.emoji must be a string`);
     }
   }
   if (isObject(config.tickets)) {
@@ -218,7 +225,8 @@ function validateConfig(config) {
         continue;
       }
       for (const [id, file] of Object.entries(config.roleImages[field])) {
-        if (typeof file !== 'string' || !file.trim()) problems.push(`roleImages.${field}.${id} must be a non-empty string`);
+        if (typeof file !== 'string' || !file.trim())
+          problems.push(`roleImages.${field}.${id} must be a non-empty string`);
       }
     }
   }
@@ -232,8 +240,12 @@ function validateConfig(config) {
     const ls = config.levelSystem;
     checkBooleans('levelSystem', ls, ['enabled', 'voiceXpEnabled']);
     checkNumbers('levelSystem', ls, [
-      'textXpPerMessage', 'textCooldownSeconds', 'voiceXpPerMinute', 'maxLevel',
-      'permanentRoleLevel', 'maxRoleLevel',
+      'textXpPerMessage',
+      'textCooldownSeconds',
+      'voiceXpPerMinute',
+      'maxLevel',
+      'permanentRoleLevel',
+      'maxRoleLevel',
     ]);
     if (ls.xpRules !== undefined) {
       if (!isObject(ls.xpRules)) problems.push('levelSystem.xpRules must be an object');
@@ -244,7 +256,13 @@ function validateConfig(config) {
         problems.push('levelSystem.milestones must be an array');
       } else {
         ls.milestones.forEach((pair, i) => {
-          const ok = Array.isArray(pair) && pair.length === 2 && isNumber(pair[0]) && isNumber(pair[1]) && pair[0] >= 0 && pair[1] >= 0;
+          const ok =
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            isNumber(pair[0]) &&
+            isNumber(pair[1]) &&
+            pair[0] >= 0 &&
+            pair[1] >= 0;
           if (!ok) problems.push(`levelSystem.milestones[${i}] must be [level, xp]`);
         });
       }
@@ -253,7 +271,8 @@ function validateConfig(config) {
       if (!isObject(ls.levelRoles)) problems.push('levelSystem.levelRoles must be an object');
       else {
         for (const level of Object.keys(ls.levelRoles)) {
-          if (!/^\d+$/.test(level)) problems.push(`levelSystem.levelRoles.${level}: level must be a non-negative integer`);
+          if (!/^\d+$/.test(level))
+            problems.push(`levelSystem.levelRoles.${level}: level must be a non-negative integer`);
         }
       }
     }
@@ -261,9 +280,13 @@ function validateConfig(config) {
       if (!Array.isArray(ls.rewardTiers)) problems.push('levelSystem.rewardTiers must be an array');
       else {
         ls.rewardTiers.forEach((tier, i) => {
-          if (!isObject(tier)) { problems.push(`levelSystem.rewardTiers[${i}] must be an object`); return; }
+          if (!isObject(tier)) {
+            problems.push(`levelSystem.rewardTiers[${i}] must be an object`);
+            return;
+          }
           for (const key of ['min', 'max', 'coins']) {
-            if (!isNumber(tier[key]) || tier[key] < 0) problems.push(`levelSystem.rewardTiers[${i}].${key} must be a non-negative number`);
+            if (!isNumber(tier[key]) || tier[key] < 0)
+              problems.push(`levelSystem.rewardTiers[${i}].${key} must be a non-negative number`);
           }
         });
       }
@@ -272,11 +295,16 @@ function validateConfig(config) {
       if (!Array.isArray(ls.statusTiers)) problems.push('levelSystem.statusTiers must be an array');
       else {
         ls.statusTiers.forEach((tier, i) => {
-          if (!isObject(tier)) { problems.push(`levelSystem.statusTiers[${i}] must be an object`); return; }
-          for (const key of ['min', 'max']) {
-            if (!isNumber(tier[key]) || tier[key] < 0) problems.push(`levelSystem.statusTiers[${i}].${key} must be a non-negative number`);
+          if (!isObject(tier)) {
+            problems.push(`levelSystem.statusTiers[${i}] must be an object`);
+            return;
           }
-          if (typeof tier.name !== 'string' || !tier.name) problems.push(`levelSystem.statusTiers[${i}].name must be a non-empty string`);
+          for (const key of ['min', 'max']) {
+            if (!isNumber(tier[key]) || tier[key] < 0)
+              problems.push(`levelSystem.statusTiers[${i}].${key} must be a non-negative number`);
+          }
+          if (typeof tier.name !== 'string' || !tier.name)
+            problems.push(`levelSystem.statusTiers[${i}].name must be a non-empty string`);
           if (tier.color !== undefined) {
             const isNum = Number.isInteger(tier.color) && tier.color >= 0 && tier.color <= 0xffffff;
             if (!isNum && !(typeof tier.color === 'string' && HEX_COLOR.test(tier.color))) {
@@ -290,14 +318,20 @@ function validateConfig(config) {
       if (!Array.isArray(ls.barBands)) problems.push('levelSystem.barBands must be an array');
       else {
         ls.barBands.forEach((band, i) => {
-          if (!isObject(band)) { problems.push(`levelSystem.barBands[${i}] must be an object`); return; }
-          for (const key of ['minPct', 'maxPct']) {
-            if (!isNumber(band[key]) || band[key] < 0 || band[key] > 100) problems.push(`levelSystem.barBands[${i}].${key} must be a number between 0 and 100`);
+          if (!isObject(band)) {
+            problems.push(`levelSystem.barBands[${i}] must be an object`);
+            return;
           }
-          if (typeof band.file !== 'string' || !band.file) problems.push(`levelSystem.barBands[${i}].file must be a non-empty string`);
+          for (const key of ['minPct', 'maxPct']) {
+            if (!isNumber(band[key]) || band[key] < 0 || band[key] > 100)
+              problems.push(`levelSystem.barBands[${i}].${key} must be a number between 0 and 100`);
+          }
+          if (typeof band.file !== 'string' || !band.file)
+            problems.push(`levelSystem.barBands[${i}].file must be a non-empty string`);
           if (band.fallbackFill !== undefined) {
             const fill = band.fallbackFill;
-            const ok = Array.isArray(fill) && fill.length === 3 && fill.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+            const ok =
+              Array.isArray(fill) && fill.length === 3 && fill.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
             if (!ok) problems.push(`levelSystem.barBands[${i}].fallbackFill must be [r, g, b] bytes`);
           }
         });
@@ -305,7 +339,8 @@ function validateConfig(config) {
     }
     if (ls.barTrackFallback !== undefined) {
       const track = ls.barTrackFallback;
-      const ok = Array.isArray(track) && track.length === 3 && track.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+      const ok =
+        Array.isArray(track) && track.length === 3 && track.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
       if (!ok) problems.push('levelSystem.barTrackFallback must be [r, g, b] bytes');
     }
   }
@@ -315,8 +350,17 @@ function validateConfig(config) {
     checkBooleans('welcome', config.welcome, ['enabled']);
     checkStrings('welcome', config.welcome, ['text', 'subtitle']);
     checkNumbers('welcome', config.welcome, [
-      'cooldownSeconds', 'width', 'height', 'centerX', 'centerY', 'avatarSize',
-      'avatarFetchSize', 'bounceAmplitude', 'frames', 'delayMs', 'quality',
+      'cooldownSeconds',
+      'width',
+      'height',
+      'centerX',
+      'centerY',
+      'avatarSize',
+      'avatarFetchSize',
+      'bounceAmplitude',
+      'frames',
+      'delayMs',
+      'quality',
     ]);
   }
   if (isObject(config.levelUp)) {
@@ -330,7 +374,13 @@ function validateConfig(config) {
     checkNumbers('voice', config.voice, ['watchdogMs', 'retryMs', 'joinTimeoutMs']);
   }
   if (isObject(config.assets)) {
-    checkStrings('assets', config.assets, ['dir', 'levelUpBackground', 'shopBanner', 'ticketPanel', 'welcomeBackground']);
+    checkStrings('assets', config.assets, [
+      'dir',
+      'levelUpBackground',
+      'shopBanner',
+      'ticketPanel',
+      'welcomeBackground',
+    ]);
     if (config.assets.fonts !== undefined) {
       if (!isObject(config.assets.fonts)) problems.push('assets.fonts must be an object');
       else {
@@ -341,9 +391,10 @@ function validateConfig(config) {
     }
     if (config.assets.bars !== undefined) {
       if (!Array.isArray(config.assets.bars)) problems.push('assets.bars must be an array');
-      else config.assets.bars.forEach((file, i) => {
-        if (typeof file !== 'string' || !file) problems.push(`assets.bars[${i}] must be a non-empty string`);
-      });
+      else
+        config.assets.bars.forEach((file, i) => {
+          if (typeof file !== 'string' || !file) problems.push(`assets.bars[${i}] must be a non-empty string`);
+        });
     }
   }
   if (isObject(config.forum) && config.forum.color !== undefined) {
@@ -358,7 +409,8 @@ function validateConfig(config) {
       problems.push('embedStyle must be an object');
     } else {
       for (const key of ['branding', 'footer']) {
-        if (style[key] !== undefined && typeof style[key] !== 'string') problems.push(`embedStyle.${key} must be a string`);
+        if (style[key] !== undefined && typeof style[key] !== 'string')
+          problems.push(`embedStyle.${key} must be a string`);
       }
       if (style.colors !== undefined) {
         if (!style.colors || typeof style.colors !== 'object' || Array.isArray(style.colors)) {

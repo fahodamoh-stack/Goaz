@@ -150,7 +150,10 @@ class YouTubeSource extends AudioSource {
     });
     const payload = JSON.parse(stdout);
     const entries = Array.isArray(payload.entries) ? payload.entries : [];
-    return entries.map((entry) => entryToTrack(entry, requester)).filter(Boolean).slice(0, limit);
+    return entries
+      .map((entry) => entryToTrack(entry, requester))
+      .filter(Boolean)
+      .slice(0, limit);
   }
 
   async search(query, limit = 5, requester = {}) {
@@ -167,7 +170,11 @@ class YouTubeSource extends AudioSource {
         if (results.length) return results;
       } catch (error) {
         lastError = error;
-        this.logger.warn('search attempt failed', { prefix, query: trimmed, error: error.message?.slice?.(0, 200) || String(error) });
+        this.logger.warn('search attempt failed', {
+          prefix,
+          query: trimmed,
+          error: error.message?.slice?.(0, 200) || String(error),
+        });
       }
     }
     if (lastError) throw lastError;
@@ -184,19 +191,28 @@ class YouTubeSource extends AudioSource {
   async _spotifyToken() {
     const id = this.config.spotifyClientId;
     const secret = this.config.spotifyClientSecret;
-    if (!id || !secret) throw new UserError('Spotify support needs SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.', { code: 'SPOTIFY_CONFIG_MISSING' });
+    if (!id || !secret)
+      throw new UserError('Spotify support needs SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.', {
+        code: 'SPOTIFY_CONFIG_MISSING',
+      });
     const now = Date.now();
     if (this._spotifyTokenCache && this._spotifyTokenCache.exp > now + 30000) return this._spotifyTokenCache.value;
     const body = new URLSearchParams({ grant_type: 'client_credentials' });
     const res = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
-      headers: { Authorization: 'Basic ' + Buffer.from(id + ':' + secret).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        Authorization: 'Basic ' + Buffer.from(id + ':' + secret).toString('base64'),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
       body,
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) throw new UserError('Spotify authentication failed. Check SPOTIFY_CLIENT_ID/SECRET.', { code: 'SPOTIFY_AUTH_FAILED' });
+    if (!res.ok)
+      throw new UserError('Spotify authentication failed. Check SPOTIFY_CLIENT_ID/SECRET.', {
+        code: 'SPOTIFY_AUTH_FAILED',
+      });
     const data = await res.json();
-    this._spotifyTokenCache = { value: data.access_token, exp: now + ((Number(data.expires_in) || 3600) * 1000) };
+    this._spotifyTokenCache = { value: data.access_token, exp: now + (Number(data.expires_in) || 3600) * 1000 };
     return this._spotifyTokenCache.value;
   }
 
@@ -212,7 +228,10 @@ class YouTubeSource extends AudioSource {
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new UserError(`Spotify API error (${res.status}).`, { code: 'SPOTIFY_API_ERROR', meta: { status: res.status, body: text.slice(0, 200) } });
+      throw new UserError(`Spotify API error (${res.status}).`, {
+        code: 'SPOTIFY_API_ERROR',
+        meta: { status: res.status, body: text.slice(0, 200) },
+      });
     }
     return await res.json();
   }
@@ -223,7 +242,10 @@ class YouTubeSource extends AudioSource {
     while (url && out.length < limit) {
       const data = await this._spotifyApi(url);
       const items = pickItems(data) || [];
-      for (const it of items) { out.push(it); if (out.length >= limit) break; }
+      for (const it of items) {
+        out.push(it);
+        if (out.length >= limit) break;
+      }
       url = data.next || null;
     }
     return out;
@@ -232,8 +254,8 @@ class YouTubeSource extends AudioSource {
   _spotifyTrackToMeta(item, fallbackArtist = null, albumMeta = null) {
     const t = item?.item || (typeof item?.track === 'object' ? item.track : item);
     if (!t || !t.name || t.is_local) return null;
-    const artists = Array.isArray(t.artists) ? t.artists.map(a => a.name).filter(Boolean) : [];
-    const artist = artists.join(', ') || fallbackArtist || (albumMeta?.artist || null);
+    const artists = Array.isArray(t.artists) ? t.artists.map((a) => a.name).filter(Boolean) : [];
+    const artist = artists.join(', ') || fallbackArtist || albumMeta?.artist || null;
     const images = t.album?.images || albumMeta?.images || [];
     const thumb = Array.isArray(images) && images.length ? images[0].url : null;
     return {
@@ -283,13 +305,19 @@ class YouTubeSource extends AudioSource {
         const meta = this._spotifyTrackToMeta(data);
         if (meta) return { tracks: [this._metaToTrack(meta, requester)], playlistTitle: null };
       } catch (e) {
-        if (e?.code !== 'SPOTIFY_CONFIG_MISSING') this.logger.warn('spotify track api failed, falling back', { error: e.message });
+        if (e?.code !== 'SPOTIFY_CONFIG_MISSING')
+          this.logger.warn('spotify track api failed, falling back', { error: e.message });
       }
     }
 
     try {
-      const oembed = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(trimmed)}`).then((r) => r.ok ? r.json() : null).catch(() => null);
-      const title = String(oembed?.title || '').replace(/\s*-\s*song.*$/i, '').replace(/\s*\|\s*Spotify.*$/i, '').trim();
+      const oembed = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(trimmed)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      const title = String(oembed?.title || '')
+        .replace(/\s*-\s*song.*$/i, '')
+        .replace(/\s*\|\s*Spotify.*$/i, '')
+        .trim();
       if (title) {
         const results = await this.search(title, 1, requester);
         if (results.length) {
@@ -301,47 +329,76 @@ class YouTubeSource extends AudioSource {
           return { tracks: [track], playlistTitle: null };
         }
       }
-    } catch { /* fall through to the resolve error below */ }
-    throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', { code: 'SPOTIFY_RESOLVE_FAILED' });
+    } catch {
+      /* fall through to the resolve error below */
+    }
+    throw new UserError('I could not resolve that Spotify link. Try the song name or a YouTube/SoundCloud link.', {
+      code: 'SPOTIFY_RESOLVE_FAILED',
+    });
   }
 
   async resolveSpotifyPlaylist(playlistId, requester = {}) {
     const pl = await this._spotifyApi(`playlists/${encodeURIComponent(playlistId)}?fields=name`);
-    const items = await this._spotifyPaged(`playlists/${encodeURIComponent(playlistId)}/items?limit=50`, (d) => d.items || [], 5000);
-    const tracks = []; const seen = new Set();
+    const items = await this._spotifyPaged(
+      `playlists/${encodeURIComponent(playlistId)}/items?limit=50`,
+      (d) => d.items || [],
+      5000,
+    );
+    const tracks = [];
+    const seen = new Set();
     for (const it of items) {
       const meta = this._spotifyTrackToMeta(it);
       if (!meta) continue;
-      const key = String(meta.id || (meta.title + '|' + (meta.artist||''))).toLowerCase();
+      const key = String(meta.id || meta.title + '|' + (meta.artist || '')).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
       tracks.push(this._metaToTrack(meta, requester));
     }
-    if (!tracks.length) throw new UserError('That Spotify playlist is empty or unavailable.', { code: 'EMPTY_PLAYLIST' });
+    if (!tracks.length)
+      throw new UserError('That Spotify playlist is empty or unavailable.', { code: 'EMPTY_PLAYLIST' });
     return { tracks, playlistTitle: pl?.name || 'Spotify Playlist', sourceName: 'spotify' };
   }
 
   async resolveSpotifyAlbum(albumId, requester = {}) {
     const album = await this._spotifyApi(`albums/${encodeURIComponent(albumId)}`);
-    const albumMeta = { artist: Array.isArray(album.artists) ? album.artists.map(a=>a.name).filter(Boolean).join(', ') : null, images: album.images || [], release_date: album.release_date || null, name: album.name || null };
-    const items = await this._spotifyPaged(`albums/${encodeURIComponent(albumId)}/tracks?limit=50`, (d) => d.items || [], 5000);
-    const tracks = []; const seen = new Set();
+    const albumMeta = {
+      artist: Array.isArray(album.artists)
+        ? album.artists
+            .map((a) => a.name)
+            .filter(Boolean)
+            .join(', ')
+        : null,
+      images: album.images || [],
+      release_date: album.release_date || null,
+      name: album.name || null,
+    };
+    const items = await this._spotifyPaged(
+      `albums/${encodeURIComponent(albumId)}/tracks?limit=50`,
+      (d) => d.items || [],
+      5000,
+    );
+    const tracks = [];
+    const seen = new Set();
     for (const it of items) {
       const meta = this._spotifyTrackToMeta(it, albumMeta.artist, albumMeta);
       if (!meta) continue;
-      const key = String(meta.id || (meta.title + '|' + (meta.artist||''))).toLowerCase();
+      const key = String(meta.id || meta.title + '|' + (meta.artist || '')).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
       tracks.push(this._metaToTrack(meta, requester));
     }
-    tracks.sort((a,b)=> (a._discNumber||0)-(b._discNumber||0) || (a._trackNumber||0)-(b._trackNumber||0));
+    tracks.sort((a, b) => (a._discNumber || 0) - (b._discNumber || 0) || (a._trackNumber || 0) - (b._trackNumber || 0));
     if (!tracks.length) throw new UserError('That Spotify album is empty or unavailable.', { code: 'EMPTY_PLAYLIST' });
     return { tracks, playlistTitle: album?.name || 'Spotify Album', sourceName: 'spotify' };
   }
 
   async resolveSpotifyArtist(artistId, requester = {}) {
     const artist = await this._spotifyApi(`artists/${encodeURIComponent(artistId)}`);
-    const albums = await this._spotifyPaged(`artists/${encodeURIComponent(artistId)}/albums?include_groups=album,single&limit=10&market=US`, (d)=>d.items||[], 5000);
+    const albums = await this._spotifyPaged(
+      `artists/${encodeURIComponent(artistId)}/albums?include_groups=album,single&limit=10&market=US`,
+      (d) => d.items || [],
+      5000,
+    );
     const seenAlbum = new Set();
     const albumList = [];
     for (const al of albums) {
@@ -349,28 +406,48 @@ class YouTubeSource extends AudioSource {
       seenAlbum.add(al.id);
       albumList.push(al);
     }
-    albumList.sort((a,b)=>{
-      const da = String(a.release_date || '9999'); const db = String(b.release_date || '9999');
-      return da.localeCompare(db) || String(a.name||'').localeCompare(String(b.name||''));
+    albumList.sort((a, b) => {
+      const da = String(a.release_date || '9999');
+      const db = String(b.release_date || '9999');
+      return da.localeCompare(db) || String(a.name || '').localeCompare(String(b.name || ''));
     });
 
     const tracks = [];
     const seenTrack = new Set();
     for (const al of albumList) {
       let items;
-      try { items = await this._spotifyPaged(`albums/${encodeURIComponent(al.id)}/tracks?limit=50`, (d)=>d.items||[], 500); }
-      catch (e) {
+      try {
+        items = await this._spotifyPaged(
+          `albums/${encodeURIComponent(al.id)}/tracks?limit=50`,
+          (d) => d.items || [],
+          500,
+        );
+      } catch (e) {
         this.logger.warn('spotify album tracks fetch failed', { album: al?.name, error: e.message });
         if (e && (e.code === 'SPOTIFY_API_ERROR' || e.code === 'SPOTIFY_AUTH_FAILED')) throw e;
         continue;
       }
-      const albumMeta = { artist: artist?.name || null, images: al.images || [], release_date: al.release_date || null, name: al.name || null };
+      const albumMeta = {
+        artist: artist?.name || null,
+        images: al.images || [],
+        release_date: al.release_date || null,
+        name: al.name || null,
+      };
       const albumTracks = [];
       for (const it of items) {
         const meta = this._spotifyTrackToMeta(it, artist?.name || null, albumMeta);
         if (!meta) continue;
         const idKey = String(meta.id || '').toLowerCase();
-        const nameKey = String(meta.title).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g,' ').trim() + '|' + String(meta.artist||'').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g,' ').trim();
+        const nameKey =
+          String(meta.title)
+            .toLowerCase()
+            .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ')
+            .trim() +
+          '|' +
+          String(meta.artist || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ')
+            .trim();
         if ((idKey && seenTrack.has(idKey)) || seenTrack.has(nameKey)) continue;
         if (idKey) seenTrack.add(idKey);
         seenTrack.add(nameKey);
@@ -380,11 +457,19 @@ class YouTubeSource extends AudioSource {
         t._albumReleaseDate = meta._albumReleaseDate;
         albumTracks.push(t);
       }
-      albumTracks.sort((a,b)=> (a._discNumber||0)-(b._discNumber||0) || (a._trackNumber||0)-(b._trackNumber||0));
+      albumTracks.sort(
+        (a, b) => (a._discNumber || 0) - (b._discNumber || 0) || (a._trackNumber || 0) - (b._trackNumber || 0),
+      );
       tracks.push(...albumTracks);
     }
     if (!tracks.length) throw new UserError('No tracks found for that Spotify artist.', { code: 'EMPTY_ARTIST' });
-    return { tracks, playlistTitle: artist?.name ? `Artist: ${artist.name}` : 'Spotify Artist', sourceName: 'spotify', artistName: artist?.name || null, totalAlbums: albumList.length };
+    return {
+      tracks,
+      playlistTitle: artist?.name ? `Artist: ${artist.name}` : 'Spotify Artist',
+      sourceName: 'spotify',
+      artistName: artist?.name || null,
+      totalAlbums: albumList.length,
+    };
   }
 
   /**
@@ -406,14 +491,18 @@ class YouTubeSource extends AudioSource {
         this.logger.info('youtube link switched to soundcloud', { track: track.title });
       }
     } catch (error) {
-      this.logger.warn('soundcloud swap failed', { track: track.title, error: error.message?.slice?.(0, 200) || String(error) });
+      this.logger.warn('soundcloud swap failed', {
+        track: track.title,
+        error: error.message?.slice?.(0, 200) || String(error),
+      });
     }
     return track;
   }
 
   async resolve(url, requester = {}) {
     const trimmed = String(url || '').trim();
-    if (!this.canHandle(trimmed)) throw new UserError('That link is not supported. Send a supported song link or name.', { code: 'BAD_URL' });
+    if (!this.canHandle(trimmed))
+      throw new UserError('That link is not supported. Send a supported song link or name.', { code: 'BAD_URL' });
     if (SPOTIFY_URL.test(trimmed)) return this.resolveSpotify(trimmed, requester);
 
     const playlist = this.isPlaylist(trimmed);
@@ -462,8 +551,9 @@ class YouTubeSource extends AudioSource {
     const query = [track.artist, track.title].filter(Boolean).join(' - ').trim() || track.title;
     if (!query) throw new UserError('Spotify track is missing title/artist.', { code: 'SPOTIFY_TRACK_INVALID' });
     const results = await this.search(query, 3, requester);
-    const found = (results || []).find(r => r && r.url);
-    if (!found) throw new UserError(`No playable source found for: ${track.title}`, { code: 'SPOTIFY_PLAYBACK_NOT_FOUND' });
+    const found = (results || []).find((r) => r && r.url);
+    if (!found)
+      throw new UserError(`No playable source found for: ${track.title}`, { code: 'SPOTIFY_PLAYBACK_NOT_FOUND' });
     return found;
   }
 
@@ -473,22 +563,22 @@ class YouTubeSource extends AudioSource {
       track.url = playable.url;
       track.source = playable.source || 'soundcloud';
       track.id = playable.id || track.id;
-      this.logger.info('spotify track resolved for playback', { title: track.title, via: track.source, url: track.url });
+      this.logger.info('spotify track resolved for playback', {
+        title: track.title,
+        via: track.source,
+        url: track.url,
+      });
       return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs });
     }
-    const ytdlpArgs = [
-      ...this.baseArgs(),
-      '--no-playlist',
-      '-f',
-      'bestaudio/best',
-      '-o',
-      '-',
-      track.url,
-    ];
+    const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url];
 
     const ffmpegArgs = Array.isArray(customFfmpegArgs) && customFfmpegArgs.length ? customFfmpegArgs : FFMPEG_ARGS;
 
-    const downloader = startProcess(this.binary, ytdlpArgs, { logger: this.logger, label: 'yt-dlp stream', env: this.childEnv });
+    const downloader = startProcess(this.binary, ytdlpArgs, {
+      logger: this.logger,
+      label: 'yt-dlp stream',
+      env: this.childEnv,
+    });
     const encoder = startProcess(this.ffmpeg, ffmpegArgs, { logger: this.logger, label: 'ffmpeg' });
 
     const errorHandlers = [];
@@ -553,7 +643,11 @@ class YouTubeSource extends AudioSource {
 
   async healthCheck() {
     try {
-      const { stdout } = await runCommand(this.binary, ['--version'], { timeoutMs: 8000, label: 'yt-dlp version', env: this.childEnv });
+      const { stdout } = await runCommand(this.binary, ['--version'], {
+        timeoutMs: 8000,
+        label: 'yt-dlp version',
+        env: this.childEnv,
+      });
       return { ok: true, detail: `yt-dlp ${stdout.trim()}` };
     } catch (error) {
       return { ok: false, detail: `yt-dlp not usable: ${error.message}` };

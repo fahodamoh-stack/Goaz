@@ -1,11 +1,6 @@
 'use strict';
 
-const {
-  joinVoiceChannel,
-  getVoiceConnection,
-  entersState,
-  VoiceConnectionStatus,
-} = require('@discordjs/voice');
+const { joinVoiceChannel, getVoiceConnection, entersState, VoiceConnectionStatus } = require('@discordjs/voice');
 const { UserError, describeError } = require('../utils/errors');
 
 const CONNECT_TIMEOUT_MS = 20000;

@@ -40,9 +40,9 @@ function configSection(app) {
 function hasDb(app) {
   return Boolean(
     app?.store &&
-      typeof app.store.collection === 'function' &&
-      typeof app.store.getPath === 'function' &&
-      typeof app.store.setPath === 'function',
+    typeof app.store.collection === 'function' &&
+    typeof app.store.getPath === 'function' &&
+    typeof app.store.setPath === 'function',
   );
 }
 
@@ -134,7 +134,8 @@ function records(app) {
     const cfg = configSection(app);
     const out = {};
     for (const [roleId, file] of Object.entries(cfg.roles || {})) out[roleId] = roleRecord(roleId, file);
-    for (const [userId, file] of Object.entries(cfg.specialUsers || {})) out[`${SPECIAL_PREFIX}${userId}`] = userRecord(userId, file);
+    for (const [userId, file] of Object.entries(cfg.specialUsers || {}))
+      out[`${SPECIAL_PREFIX}${userId}`] = userRecord(userId, file);
     return out;
   }
   return { ...table(app).all() };
@@ -247,7 +248,10 @@ async function loadRoleImage(app, member) {
   if (!pick) return null;
   const img = await app.assets.loadImage(pick.file).catch(() => null);
   if (!img) {
-    warn('roleImages', `image ${pick.file} for ${pick.special ? `user ${member.id}` : `role ${pick.roleId}`} is unavailable`);
+    warn(
+      'roleImages',
+      `image ${pick.file} for ${pick.special ? `user ${member.id}` : `role ${pick.roleId}`} is unavailable`,
+    );
     return null;
   }
   return { ...pick, image: img };

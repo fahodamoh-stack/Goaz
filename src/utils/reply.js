@@ -76,7 +76,9 @@ function resultEmbed(message, text, command, successEmoji) {
   try {
     const url = typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL({ size: 256 }) : null;
     if (url) embed.setThumbnail(url);
-  } catch (_) { /* no avatar, the card still sends */ }
+  } catch (_) {
+    /* no avatar, the card still sends */
+  }
   return embed;
 }
 

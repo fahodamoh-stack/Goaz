@@ -18,37 +18,47 @@ function openDatabase(dbPath) {
     const db = new DatabaseSync(dbPath);
     // match better-sqlite3 convenience shape
     if (typeof db.pragma !== 'function') {
-      db.pragma = (s) => { try { return db.prepare(`PRAGMA ${s}`).all(); } catch { return db.exec(`PRAGMA ${s}`); } };
+      db.pragma = (s) => {
+        try {
+          return db.prepare(`PRAGMA ${s}`).all();
+        } catch {
+          return db.exec(`PRAGMA ${s}`);
+        }
+      };
     }
     if (typeof db.transaction !== 'function') {
       // Nested-safe transaction shim: nested calls use SAVEPOINTs so helpers
       // that wrap multi-step work can be composed without "transaction within
       // a transaction" errors. BEGIN IMMEDIATE takes the write lock up front.
       let depth = 0;
-      db.transaction = (fn) => (...args) => {
-        const outer = depth === 0;
-        const savepoint = `glory_sp_${depth}`;
-        if (outer) db.exec('BEGIN IMMEDIATE');
-        else db.exec(`SAVEPOINT ${savepoint}`);
-        depth += 1;
-        try {
-          const res = fn(...args);
-          depth -= 1;
-          if (outer) db.exec('COMMIT');
-          else db.exec(`RELEASE ${savepoint}`);
-          return res;
-        } catch (err) {
-          depth -= 1;
+      db.transaction =
+        (fn) =>
+        (...args) => {
+          const outer = depth === 0;
+          const savepoint = `glory_sp_${depth}`;
+          if (outer) db.exec('BEGIN IMMEDIATE');
+          else db.exec(`SAVEPOINT ${savepoint}`);
+          depth += 1;
           try {
-            if (outer) db.exec('ROLLBACK');
-            else {
-              db.exec(`ROLLBACK TO ${savepoint}`);
-              db.exec(`RELEASE ${savepoint}`);
+            const res = fn(...args);
+            depth -= 1;
+            if (outer) db.exec('COMMIT');
+            else db.exec(`RELEASE ${savepoint}`);
+            return res;
+          } catch (err) {
+            depth -= 1;
+            try {
+              if (outer) db.exec('ROLLBACK');
+              else {
+                db.exec(`ROLLBACK TO ${savepoint}`);
+                db.exec(`RELEASE ${savepoint}`);
+              }
+            } catch (_) {
+              /* already rolled back / no transaction */
             }
-          } catch (_) { /* already rolled back / no transaction */ }
-          throw err;
-        }
-      };
+            throw err;
+          }
+        };
     }
     return db;
   } catch (err) {
@@ -201,7 +211,11 @@ function closeDatabase(_reason = 'shutdown') {
   sqliteClosed = true;
   if (sqliteBackupTimer) clearInterval(sqliteBackupTimer);
   snapshotSqlite(true);
-  try { db.close(); } catch (_) { /* already closed */ }
+  try {
+    db.close();
+  } catch (_) {
+    /* already closed */
+  }
   return true;
 }
 
@@ -234,19 +248,25 @@ const stmts = {
   setItemOne: db.prepare(`INSERT INTO items (user_id, item, count) VALUES (?, ?, 1)
     ON CONFLICT(user_id, item) DO UPDATE SET count = 1`),
   getWeapon: db.prepare('SELECT * FROM weapons WHERE user_id = ? AND weapon_id = ?'),
-  insertWeapon: db.prepare('INSERT OR IGNORE INTO weapons (user_id, weapon_id, durability, equipped) VALUES (?, ?, 100, 0)'),
+  insertWeapon: db.prepare(
+    'INSERT OR IGNORE INTO weapons (user_id, weapon_id, durability, equipped) VALUES (?, ?, 100, 0)',
+  ),
   deleteWeapon: db.prepare('DELETE FROM weapons WHERE user_id = ? AND weapon_id = ?'),
   unequipAll: db.prepare('UPDATE weapons SET equipped = 0 WHERE user_id = ?'),
   equipOne: db.prepare('UPDATE weapons SET equipped = 1 WHERE user_id = ? AND weapon_id = ?'),
   upsertPetName: db.prepare(`INSERT INTO pet_names (user_id, animal_id, nick) VALUES (?, ?, ?)
     ON CONFLICT(user_id, animal_id) DO UPDATE SET nick = excluded.nick`),
   getWheelLast: db.prepare("SELECT count FROM items WHERE user_id = ? AND item = '__wheel_last'"),
-  setWheelLast: db.prepare("INSERT INTO items (user_id, item, count) VALUES (?, '__wheel_last', ?) ON CONFLICT(user_id, item) DO UPDATE SET count = excluded.count"),
+  setWheelLast: db.prepare(
+    "INSERT INTO items (user_id, item, count) VALUES (?, '__wheel_last', ?) ON CONFLICT(user_id, item) DO UPDATE SET count = excluded.count",
+  ),
   logCoin: db.prepare('INSERT INTO coin_logs (admin_id, target_id, amount, type, timestamp) VALUES (?, ?, ?, ?, ?)'),
   topCowoncy: db.prepare('SELECT id, cowoncy as value FROM users ORDER BY cowoncy DESC LIMIT ? OFFSET ?'),
   topLuck: db.prepare('SELECT id, luck as value FROM users ORDER BY luck DESC LIMIT ? OFFSET ?'),
   topLevel: db.prepare('SELECT id, level as value FROM users ORDER BY level DESC, xp DESC LIMIT ? OFFSET ?'),
-  topZoo: db.prepare(`SELECT user_id as id, SUM(count) as value FROM animals GROUP BY user_id ORDER BY value DESC LIMIT ? OFFSET ?`),
+  topZoo: db.prepare(
+    `SELECT user_id as id, SUM(count) as value FROM animals GROUP BY user_id ORDER BY value DESC LIMIT ? OFFSET ?`,
+  ),
   countUsers: db.prepare('SELECT COUNT(*) as c FROM users'),
 };
 
@@ -290,7 +310,9 @@ function compensate(fromIndex) {
       if (op.type === 'debit') coinBridge.addCoins(op.uid, op.amount);
       else if (op.type === 'credit') coinBridge.removeCoins(op.uid, op.amount);
       else if (op.type === 'set' && typeof coinBridge.setCoins === 'function') coinBridge.setCoins(op.uid, op.previous);
-    } catch (_) { /* best-effort compensation */ }
+    } catch (_) {
+      /* best-effort compensation */
+    }
   }
 }
 
@@ -325,8 +347,13 @@ function atomic(fn) {
 // ---------------------------------------------------------------------------
 
 let coinBridge = null;
-function setCoinBridge(bridge) { coinBridge = bridge && typeof bridge.getBalance === 'function' ? bridge : null; return coinBridge; }
-function getCoinBridge() { return coinBridge; }
+function setCoinBridge(bridge) {
+  coinBridge = bridge && typeof bridge.getBalance === 'function' ? bridge : null;
+  return coinBridge;
+}
+function getCoinBridge() {
+  return coinBridge;
+}
 
 function readBalance(uid) {
   const id = String(uid);
@@ -358,7 +385,13 @@ function debitTx(uid, amount, { requireFull = false } = {}) {
       taken = Math.max(0, Math.min(want, Math.floor(Number(res.taken))));
     }
     if (requireFull && taken < amt) {
-      if (taken > 0) { try { coinBridge.addCoins(id, taken); } catch (_) { /* ignore */ } }
+      if (taken > 0) {
+        try {
+          coinBridge.addCoins(id, taken);
+        } catch (_) {
+          /* ignore */
+        }
+      }
       return { ok: false, reason: 'insufficient', taken: 0, balance: readBalance(id) };
     }
     if (taken > 0) trackBridgeOp({ type: 'debit', uid: id, amount: taken });
@@ -585,7 +618,7 @@ function openContainer(userId, boxItem, reward = {}) {
   return atomic(() => {
     if (!consumeItemTx(uid, boxItem, 1)) return rollback({ ok: false, reason: 'missing' });
     for (const a of animals) {
-      const aid = typeof a === 'string' ? a : (a && (a.id || a.animalId));
+      const aid = typeof a === 'string' ? a : a && (a.id || a.animalId);
       if (aid) addAnimalTx(uid, aid, 1);
     }
     if (essence > 0) addItemTx(uid, 'essence', essence);
@@ -600,7 +633,7 @@ function huntBatch(userId, cost, animals) {
   const list = Array.isArray(animals) ? animals : [];
   return spendCoins(uid, cost, () => {
     for (const a of list) {
-      const aid = typeof a === 'string' ? a : (a && (a.id || a.animalId));
+      const aid = typeof a === 'string' ? a : a && (a.id || a.animalId);
       if (aid) addAnimalTx(uid, aid, 1);
     }
     return { ok: true };
@@ -641,7 +674,7 @@ function grantBattleReward(userId, reward = {}) {
       stmts.addXp.run(xp, uid);
     }
     for (const it of items) {
-      const id = typeof it === 'string' ? it : (it && (it.id || it.item));
+      const id = typeof it === 'string' ? it : it && (it.id || it.item);
       const count = typeof it === 'object' && it ? Math.max(1, Math.floor(Number(it.count) || 1)) : 1;
       if (id) addItemTx(uid, id, count);
     }
@@ -672,13 +705,14 @@ function renameAnimal(userId, animalId, nick) {
 
 // Legacy signature kept for compatibility; credits the bridge wallet when a
 // coin bridge is active (previously it only touched the unused SQLite column).
-const claimDaily = (id, amount, streak) => atomic(() => {
-  const uid = String(id);
-  ensureUser(uid);
-  stmts.updateDaily.run(Date.now(), Math.max(0, Math.floor(Number(streak) || 0)), uid);
-  creditTx(uid, amount);
-  return { ...ensureUser(uid), cowoncy: readBalance(uid) };
-});
+const claimDaily = (id, amount, streak) =>
+  atomic(() => {
+    const uid = String(id);
+    ensureUser(uid);
+    stmts.updateDaily.run(Date.now(), Math.max(0, Math.floor(Number(streak) || 0)), uid);
+    creditTx(uid, amount);
+    return { ...ensureUser(uid), cowoncy: readBalance(uid) };
+  });
 
 // Atomic daily claim: re-checks the cooldown inside the transaction and lets
 // `compute({ streak, last, now, user })` return { amount, streak }.
@@ -717,14 +751,16 @@ function logCoin(adminId, targetId, amount, type) {
   stmts.logCoin.run(String(adminId), String(targetId), Math.trunc(Number(amount) || 0), String(type), Date.now());
 }
 
-const giveAnimal = (userId, animalId, count = 1) => atomic(() => {
-  addAnimalTx(userId, animalId, count);
-});
+const giveAnimal = (userId, animalId, count = 1) =>
+  atomic(() => {
+    addAnimalTx(userId, animalId, count);
+  });
 
-const takeAnimal = (userId, animalId, count = 1) => atomic(() => {
-  const qty = Math.max(1, Math.floor(Number(count) || 0));
-  return consumeAnimalTx(userId, animalId, qty);
-});
+const takeAnimal = (userId, animalId, count = 1) =>
+  atomic(() => {
+    const qty = Math.max(1, Math.floor(Number(count) || 0));
+    return consumeAnimalTx(userId, animalId, qty);
+  });
 
 function getAnimals(userId) {
   return stmts.getAnimals.all(String(userId));
@@ -736,17 +772,19 @@ function getLuck(id) {
 
 const addLuck = (id, delta) => atomic(() => addLuckTx(id, delta));
 
-const setLuck = (id, value) => atomic(() => {
-  const uid = String(id);
-  ensureUser(uid);
-  const next = Math.max(0, Math.min(100, Math.floor(Number(value) || 0)));
-  stmts.setLuck.run(next, uid);
-  return next;
-});
+const setLuck = (id, value) =>
+  atomic(() => {
+    const uid = String(id);
+    ensureUser(uid);
+    const next = Math.max(0, Math.min(100, Math.floor(Number(value) || 0)));
+    stmts.setLuck.run(next, uid);
+    return next;
+  });
 
-const addItem = (userId, item, count = 1) => atomic(() => {
-  addItemTx(userId, item, count);
-});
+const addItem = (userId, item, count = 1) =>
+  atomic(() => {
+    addItemTx(userId, item, count);
+  });
 
 function getItem(userId, item) {
   return stmts.getItem.get(String(userId), String(item));

@@ -7,7 +7,27 @@ const { humanizeMs } = require('./utils/format');
 const { warn } = require('../utils/errors');
 
 const MUSIC_COMMANDS = new Set([
-  'play','pause','resume','skip','previous','stop','leave','queue','remove','clear','shuffle','jump','move','loop','nowplaying','volume','panel','help','artist','repeat','playlist'
+  'play',
+  'pause',
+  'resume',
+  'skip',
+  'previous',
+  'stop',
+  'leave',
+  'queue',
+  'remove',
+  'clear',
+  'shuffle',
+  'jump',
+  'move',
+  'loop',
+  'nowplaying',
+  'volume',
+  'panel',
+  'help',
+  'artist',
+  'repeat',
+  'playlist',
 ]);
 
 function isMusicInteraction(interaction) {
@@ -36,7 +56,11 @@ async function handleMusicInteraction(app, interaction) {
     const cooldownMs = command.cooldownMs === undefined ? config.cooldownMs : command.cooldownMs;
     const remaining = services.cooldowns.remaining(interaction.user.id, interaction.commandName, cooldownMs);
     if (remaining > 0) {
-      await respondError(interaction, new UserError(`Slow down: try again in ${humanizeMs(remaining)}.`, { code: 'COOLDOWN' }), { logger });
+      await respondError(
+        interaction,
+        new UserError(`Slow down: try again in ${humanizeMs(remaining)}.`, { code: 'COOLDOWN' }),
+        { logger },
+      );
       return true;
     }
     services.cooldowns.start(interaction.user.id, interaction.commandName, cooldownMs);
@@ -52,7 +76,9 @@ async function handleMusicInteraction(app, interaction) {
     try {
       const handled = await components.dispatch(interaction, services);
       if (!handled) {
-        await interaction.reply({ embeds: [errorEmbed('This control is no longer available.')], flags: 64 }).catch(() => null);
+        await interaction
+          .reply({ embeds: [errorEmbed('This control is no longer available.')], flags: 64 })
+          .catch(() => null);
       }
     } catch (error) {
       await respondError(interaction, error, { logger });
@@ -96,7 +122,9 @@ async function onMusicReady(app) {
       const ch = await app.client.channels.fetch(fixedId).catch(() => null);
       if (ch && ch.isVoiceBased && ch.isVoiceBased()) {
         const guildId = ch.guildId;
-        const player = services.players.getOrCreate(guildId, { textChannelId: services.settings.get(guildId).panelChannelId || null });
+        const player = services.players.getOrCreate(guildId, {
+          textChannelId: services.settings.get(guildId).panelChannelId || null,
+        });
         await player.connect(ch);
         logger.info('music fixed voice connected', { guildId, channelId: fixedId });
       } else {
@@ -125,8 +153,18 @@ async function onMusicVoiceState(app, oldState, newState) {
 async function shutdownMusic(app) {
   const music = app.music;
   if (!music) return;
-  try { await music.services.players.destroyAll(); } catch { /* best-effort shutdown */ }
+  try {
+    await music.services.players.destroyAll();
+  } catch {
+    /* best-effort shutdown */
+  }
 }
 
-module.exports = { isMusicInteraction, handleMusicInteraction, onMusicReady, onMusicVoiceState, shutdownMusic, MUSIC_COMMANDS };
-
+module.exports = {
+  isMusicInteraction,
+  handleMusicInteraction,
+  onMusicReady,
+  onMusicVoiceState,
+  shutdownMusic,
+  MUSIC_COMMANDS,
+};

@@ -146,7 +146,9 @@ function quoteLines(items) {
 // The single quoted body that every house-styled embed carries. Blank quoted
 // lines (">") are section gaps, so they count as quoted too.
 function isQuoted(value) {
-  const lines = String(value || '').split('\n').filter((l) => l.length);
+  const lines = String(value || '')
+    .split('\n')
+    .filter((l) => l.length);
   return lines.length > 0 && lines.every((l) => l === '>' || l.startsWith('> '));
 }
 
@@ -206,7 +208,9 @@ function variantName(variant) {
 }
 
 function resolveFooterText(theme, specFooter) {
-  const base = String(theme.footer || '').replace(/\{branding\}/g, String(theme.branding || '')).trim();
+  const base = String(theme.footer || '')
+    .replace(/\{branding\}/g, String(theme.branding || ''))
+    .trim();
   const extra = specFooter == null ? '' : String(specFooter).trim();
   if (extra && base && extra !== base) return `${extra} • ${base}`;
   return extra || base;
@@ -367,8 +371,13 @@ function buildEmbeds(variant, spec = {}, theme = null) {
     }
   }
   const sections = normalizeSections(input);
-  const worstOverhead = title.length + description.length + baseFooter.length
-    + PAGE_SUFFIX_RESERVE + ZERO_WIDTH.length + (author ? author.name.length : 0);
+  const worstOverhead =
+    title.length +
+    description.length +
+    baseFooter.length +
+    PAGE_SUFFIX_RESERVE +
+    ZERO_WIDTH.length +
+    (author ? author.name.length : 0);
   if (sections.length && worstOverhead + 6 > LIMITS.total) {
     throw new EmbedLimitError('embed header and footer leave no room for the body');
   }

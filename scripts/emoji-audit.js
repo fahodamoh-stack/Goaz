@@ -28,20 +28,27 @@ const all = walk(path.join(ROOT, 'src'))
 
 // Code = src/ + entrypoints. config.json and tests do not count as "using" it.
 const codeFiles = all.filter((f) => !f.includes(`${path.sep}tests${path.sep}`));
-const code = codeFiles.map((f) => ({ rel: path.relative(ROOT, f).replace(/\\/g, '/'), text: fs.readFileSync(f, 'utf8') }));
+const code = codeFiles.map((f) => ({
+  rel: path.relative(ROOT, f).replace(/\\/g, '/'),
+  text: fs.readFileSync(f, 'utf8'),
+}));
 
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The bot reaches an emoji three ways, so all three count as "used":
 //   config.emojis.tvKick            (direct)
 //   config.emojis?.[def.emojiKey]   (dynamic, key lives on a spec object)
 //   emojiKey: 'tvKick' / emoji: 'userGroup'  (the key as a literal)
-const keyUsedIn = (key) => code
-  .filter((s) => new RegExp(`emojis\\??\\.${esc(key)}\\b`).test(s.text)
-    || new RegExp(`emojis\\??\\[\\s*['"\`]${esc(key)}['"\`]\\s*\\]`).test(s.text)
-    || new RegExp(`emoji(?:Key)?\\s*[:=]\\s*['"\`]${esc(key)}['"\`]`).test(s.text)
-    // emojiTitle(app, guild, 'moonPink', …) / resolveEmoji(app, 'check')
-    || new RegExp(`emoji\\w*\\s*\\([^)]*['"\`]${esc(key)}['"\`]`).test(s.text))
-  .map((s) => s.rel);
+const keyUsedIn = (key) =>
+  code
+    .filter(
+      (s) =>
+        new RegExp(`emojis\\??\\.${esc(key)}\\b`).test(s.text) ||
+        new RegExp(`emojis\\??\\[\\s*['"\`]${esc(key)}['"\`]\\s*\\]`).test(s.text) ||
+        new RegExp(`emoji(?:Key)?\\s*[:=]\\s*['"\`]${esc(key)}['"\`]`).test(s.text) ||
+        // emojiTitle(app, guild, 'moonPink', …) / resolveEmoji(app, 'check')
+        new RegExp(`emoji\\w*\\s*\\([^)]*['"\`]${esc(key)}['"\`]`).test(s.text),
+    )
+    .map((s) => s.rel);
 const idUsedIn = (id) => code.filter((s) => s.text.includes(String(id))).map((s) => s.rel);
 
 const rows = [];
@@ -61,7 +68,8 @@ function scan(obj, prefix) {
       rows.push({ group: key.split('.')[0], key, id: v, where: idUsedIn(v) });
     } else if (Array.isArray(v)) {
       v.forEach((item, i) => {
-        if (typeof item === 'string' && /^\d{15,25}$/.test(item)) rows.push({ group: key, key: `${key}[${i}]`, id: item, where: idUsedIn(item) });
+        if (typeof item === 'string' && /^\d{15,25}$/.test(item))
+          rows.push({ group: key, key: `${key}[${i}]`, id: item, where: idUsedIn(item) });
         else if (item && typeof item === 'object') scan(item, `${key}[${i}]`);
       });
     } else if (v && typeof v === 'object') scan(v, key);
@@ -103,8 +111,11 @@ for (const reg of REGISTRIES) {
       .filter((s) => new RegExp(`\\b(?:e|btn|raw|emojiFor)\\(\\s*['"\`]${esc(key)}['"\`]`).test(s.text))
       .map((s) => s.rel);
     const dynamic = others
-      .filter((s) => new RegExp(`['"\`]${esc(key)}['"\`]`).test(s.text)
-        || (name !== key && new RegExp(`['"\`]${esc(name)}['"\`]`).test(s.text)))
+      .filter(
+        (s) =>
+          new RegExp(`['"\`]${esc(key)}['"\`]`).test(s.text) ||
+          (name !== key && new RegExp(`['"\`]${esc(name)}['"\`]`).test(s.text)),
+      )
       .map((s) => s.rel);
     registryRows.push({
       group: reg.group,
@@ -136,7 +147,9 @@ function printReport(a) {
     const direct = list.filter((r) => r.where.length);
     const dynamic = list.filter((r) => !r.where.length && (r.whereDynamic || []).length);
     const dead = list.filter((r) => !r.where.length && !(r.whereDynamic || []).length);
-    console.log(`${group} entries: ${list.length} (direct call: ${direct.length}, only via a dynamic key: ${dynamic.length}, no caller: ${dead.length})`);
+    console.log(
+      `${group} entries: ${list.length} (direct call: ${direct.length}, only via a dynamic key: ${dynamic.length}, no caller: ${dead.length})`,
+    );
   }
 
   if (a.unused.length) {

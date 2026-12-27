@@ -32,23 +32,27 @@ class JsonSettingsStore {
     };
   }
 
-  _key(guildId) { return `musicSettings.${guildId}`; }
+  _key(guildId) {
+    return `musicSettings.${guildId}`;
+  }
 
   get(guildId) {
     if (!guildId) return this.defaults();
     if (this.cache.has(guildId)) return this.cache.get(guildId);
     const row = this.store.getPath(this._key(guildId), null);
     const defaults = this.defaults();
-    const settings = row && typeof row === 'object'
-      ? {
-          volume: Number.isFinite(row.volume) ? row.volume : defaults.volume,
-          loopMode: LOOP_MODES.includes(row.loopMode) ? row.loopMode : defaults.loopMode,
-          panelChannelId: row.panelChannelId || null,
-          panelMessageId: row.panelMessageId || null,
-          autoLeave: row.autoLeave === undefined || row.autoLeave === null ? defaults.autoLeave : Boolean(row.autoLeave),
-          djRoleId: row.djRoleId || null,
-        }
-      : defaults;
+    const settings =
+      row && typeof row === 'object'
+        ? {
+            volume: Number.isFinite(row.volume) ? row.volume : defaults.volume,
+            loopMode: LOOP_MODES.includes(row.loopMode) ? row.loopMode : defaults.loopMode,
+            panelChannelId: row.panelChannelId || null,
+            panelMessageId: row.panelMessageId || null,
+            autoLeave:
+              row.autoLeave === undefined || row.autoLeave === null ? defaults.autoLeave : Boolean(row.autoLeave),
+            djRoleId: row.djRoleId || null,
+          }
+        : defaults;
     this.cache.set(guildId, settings);
     return settings;
   }
@@ -83,7 +87,9 @@ class JsonSettingsStore {
     return Object.keys(all).length;
   }
 
-  invalidate(guildId) { this.cache.delete(guildId); }
+  invalidate(guildId) {
+    this.cache.delete(guildId);
+  }
 }
 
 module.exports = { buildMusicConfig, JsonSettingsStore };

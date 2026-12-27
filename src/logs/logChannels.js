@@ -47,8 +47,7 @@ function overwritesFor(app, guild) {
 async function resolveCategory(app, guild, categoryId) {
   const id = categoryId || app.settings.logChannel('logCategory') || app.config.channels?.logCategory;
   if (!id) throw new Error('No logs category is configured (channels.logCategory).');
-  const category =
-    guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
+  const category = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
   if (!category) throw new Error(`Logs category <#${id}> was not found in this server.`);
   if (category.type !== ChannelType.GuildCategory) {
     throw new Error(`<#${id}> is not a category channel.`);
@@ -93,7 +92,9 @@ async function ensureLogChannels(app, guild, { categoryId = null } = {}) {
     created.push({ key: def.key, channel });
   }
   if (created.length) {
-    console.log(`[logs] created ${created.length} log room(s) in category ${category.id}: ${created.map((c) => c.channel.name).join(', ')}`);
+    console.log(
+      `[logs] created ${created.length} log room(s) in category ${category.id}: ${created.map((c) => c.channel.name).join(', ')}`,
+    );
   }
   return { created, existed, category };
 }

@@ -114,7 +114,9 @@ function countGifFrames(buf) {
 }
 
 function hexToRgb(hex) {
-  const m = String(hex).replace('#', '').match(/^([0-9a-f]{6})$/i);
+  const m = String(hex)
+    .replace('#', '')
+    .match(/^([0-9a-f]{6})$/i);
   if (!m) return [255, 255, 255];
   const n = parseInt(m[1], 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];

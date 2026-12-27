@@ -92,7 +92,9 @@ function roleBits(role) {
 // by role managers, self-service panels, the shop or autorole.
 function protectedRoleIds(app) {
   const ids = new Set();
-  const add = (v) => { if (v) ids.add(String(v)); };
+  const add = (v) => {
+    if (v) ids.add(String(v));
+  };
   const cfg = app?.config || {};
   for (const key of ['admin', 'support', 'escalation', 'levelManager']) add(cfg.roles?.[key]);
   add(cfg.buyBotId);
@@ -119,7 +121,10 @@ function canManageRole(app, moderator, role, guild) {
   const g = guild || moderator.guild || null;
   if (g && role.id === g.id) return { ok: false, reason: 'You cannot assign @everyone.' };
   if (role.managed) {
-    return { ok: false, reason: `${role.name || 'That role'} is managed by an integration and cannot be assigned manually.` };
+    return {
+      ok: false,
+      reason: `${role.name || 'That role'} is managed by an integration and cannot be assigned manually.`,
+    };
   }
   const bot = g ? botMember(g) : null;
   if (g && (!bot || !bot.permissions?.has?.('ManageRoles'))) {
@@ -163,7 +168,8 @@ function canSelfAssignRole(app, guild, role) {
 // Hierarchy guard for actions on members. Returns {ok, reason}.
 function canModerate(moderator, target, bot) {
   if (!target) return { ok: true };
-  if (target.guild && target.guild.ownerId === target.id) return { ok: false, reason: 'You cannot act on the server owner.' };
+  if (target.guild && target.guild.ownerId === target.id)
+    return { ok: false, reason: 'You cannot act on the server owner.' };
   if (moderator.id === target.id) return { ok: false, reason: 'You cannot act on yourself.' };
   if (!isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
     return { ok: false, reason: 'You cannot act on someone with a role equal to or higher than yours.' };

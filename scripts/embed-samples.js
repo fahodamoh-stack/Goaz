@@ -5,11 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadConfig } = require('../src/utils/config');
-const {
-  configureEmbedStyle,
-  buildPayload,
-  serializedEmbedSize,
-} = require('../src/utils/embedStyle');
+const { configureEmbedStyle, buildPayload, serializedEmbedSize } = require('../src/utils/embedStyle');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'docs');
@@ -21,7 +17,8 @@ const SAMPLES = [
     label: 'Rules (info)',
     spec: {
       title: 'Rules',
-      intro: 'اقرأ القوانين كاملةً قبل البدء في الدردشة — العقوبة مكتوبة تحت كل قانون.\n*Read every rule before you chat — the penalty sits under each rule.*',
+      intro:
+        'اقرأ القوانين كاملةً قبل البدء في الدردشة — العقوبة مكتوبة تحت كل قانون.\n*Read every rule before you chat — the penalty sits under each rule.*',
       sections: [
         {
           heading: 'Respect & Conduct — الاحترام المتبادل',
@@ -97,11 +94,7 @@ function hex(color) {
 }
 
 function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function discordMarkdown(text) {
@@ -112,10 +105,12 @@ function discordMarkdown(text) {
 }
 
 function bodyHtml(value) {
-  const lines = String(value || '').split('\n').map((line) => {
-    if (line === '>') return '';
-    return line.startsWith('> ') ? line.slice(2) : line;
-  });
+  const lines = String(value || '')
+    .split('\n')
+    .map((line) => {
+      if (line === '>') return '';
+      return line.startsWith('> ') ? line.slice(2) : line;
+    });
   return lines.map(discordMarkdown).join('\n');
 }
 
@@ -123,7 +118,9 @@ function previewHtml(data, meta) {
   const color = hex(data.color ?? 0x2b2d31);
   const parts = [];
   parts.push(`<section class="sample">`);
-  parts.push(`<div class="meta"><span class="variant">${escapeHtml(meta.label)}</span><span>color ${color}</span><span>${meta.embeds} embed(s)</span><span>${meta.chars} chars</span></div>`);
+  parts.push(
+    `<div class="meta"><span class="variant">${escapeHtml(meta.label)}</span><span>color ${color}</span><span>${meta.embeds} embed(s)</span><span>${meta.chars} chars</span></div>`,
+  );
   parts.push(`<article class="card" style="border-left-color:${color}">`);
   if (data.author?.name) parts.push(`<div class="author">${escapeHtml(data.author.name)}</div>`);
   if (data.title) parts.push(`<h2 class="title">${discordMarkdown(data.title)}</h2>`);
@@ -136,7 +133,10 @@ function previewHtml(data, meta) {
   if (data.footer?.text || data.timestamp) {
     parts.push('<div class="footer">');
     if (data.footer?.text) parts.push(`<span>${escapeHtml(data.footer.text)}</span>`);
-    if (data.timestamp) parts.push(`<span>${escapeHtml(new Date(data.timestamp).toISOString().replace('T', ' ').slice(0, 16))} UTC</span>`);
+    if (data.timestamp)
+      parts.push(
+        `<span>${escapeHtml(new Date(data.timestamp).toISOString().replace('T', ' ').slice(0, 16))} UTC</span>`,
+      );
     parts.push('</div>');
   }
   parts.push('</article></section>');
@@ -144,11 +144,19 @@ function previewHtml(data, meta) {
 }
 
 function htmlPage(results, theme) {
-  const cards = results.map((r) => r.payload.embeds.map((data) => previewHtml(data, {
-    label: r.label,
-    embeds: r.payload.embeds.length,
-    chars: serializedEmbedSize(data),
-  })).join('\n')).join('\n');
+  const cards = results
+    .map((r) =>
+      r.payload.embeds
+        .map((data) =>
+          previewHtml(data, {
+            label: r.label,
+            embeds: r.payload.embeds.length,
+            chars: serializedEmbedSize(data),
+          }),
+        )
+        .join('\n'),
+    )
+    .join('\n');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -216,11 +224,15 @@ function main() {
   for (const r of results) {
     for (const [i, data] of r.payload.embeds.entries()) {
       const body = data.fields?.[0]?.value || '';
-      console.log(`\n=== ${r.label}${r.payload.embeds.length > 1 ? ` (page ${i + 1}/${r.payload.embeds.length})` : ''} ===`);
+      console.log(
+        `\n=== ${r.label}${r.payload.embeds.length > 1 ? ` (page ${i + 1}/${r.payload.embeds.length})` : ''} ===`,
+      );
       console.log(`title: ${data.title || '(none)'}`);
       if (data.description) console.log(`intro: ${data.description.replace(/\n/g, ' / ')}`);
       for (const line of body.split('\n')) console.log(line);
-      console.log(`footer: ${data.footer?.text || '(none)'} • color: ${hex(data.color)} • ${serializedEmbedSize(data)} chars`);
+      console.log(
+        `footer: ${data.footer?.text || '(none)'} • color: ${hex(data.color)} • ${serializedEmbedSize(data)} chars`,
+      );
     }
   }
   console.log('\nwrote docs/embed-samples.json and docs/embed-samples.html');

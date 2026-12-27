@@ -52,7 +52,9 @@ class JsonFileStore {
 }
 
 function cleanName(name) {
-  return String(name || '').replace(/\s+/g, ' ').trim();
+  return String(name || '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function isSafeKey(key) {
@@ -167,7 +169,9 @@ class PlaylistStore {
     if (Object.prototype.hasOwnProperty.call(guildMap, key) && guildMap[key] && guildMap[key].ownerId === ownerId) {
       return guildMap[key];
     }
-    return Object.values(guildMap).find((p) => p && p.ownerId === ownerId && (sameName(p.name, key) || p.id === key)) || null;
+    return (
+      Object.values(guildMap).find((p) => p && p.ownerId === ownerId && (sameName(p.name, key) || p.id === key)) || null
+    );
   }
 
   _accessible(guildMap, userId, nameOrId) {
@@ -239,7 +243,9 @@ class PlaylistStore {
       if (playlist.ownerId === userId) owned.push(playlist);
       else if (playlist.shared) shared.push(playlist);
     }
-    owned.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || String(a.name || '').localeCompare(String(b.name || '')));
+    owned.sort(
+      (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || String(a.name || '').localeCompare(String(b.name || '')),
+    );
     shared.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     return { owned, shared };
   }
@@ -287,8 +293,7 @@ class PlaylistStore {
     const guildMap = this._guild(all, guildId);
     const playlist = this._requireOwner(guildMap, ownerId, nameOrId);
     if (!Array.isArray(playlist.tracks)) playlist.tracks = [];
-    const index =
-      typeof indexOrId === 'number' ? indexOrId - 1 : playlist.tracks.findIndex((t) => t.id === indexOrId);
+    const index = typeof indexOrId === 'number' ? indexOrId - 1 : playlist.tracks.findIndex((t) => t.id === indexOrId);
     if (!Number.isInteger(index) || index < 0 || index >= playlist.tracks.length) {
       throw new UserError('Track number is out of range.', { code: 'INVALID_INDEX' });
     }
@@ -314,7 +319,9 @@ class PlaylistStore {
     const all = this._all();
     const guildMap = this._guild(all, guildId);
     const playlist = this._requireOwner(guildMap, ownerId, nameOrId);
-    const clash = Object.values(guildMap).some((p) => p.ownerId === ownerId && p.id !== playlist.id && sameName(p.name, clean));
+    const clash = Object.values(guildMap).some(
+      (p) => p.ownerId === ownerId && p.id !== playlist.id && sameName(p.name, clean),
+    );
     if (clash) throw new UserError('You already have a playlist with that name.', { code: 'DUPLICATE_NAME' });
     playlist.name = clean;
     playlist.updatedAt = Date.now();

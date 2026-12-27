@@ -11,16 +11,19 @@ function handleUnhandledRejection(err, logger = console) {
   return { exited: false };
 }
 
-async function handleUncaughtException(err, {
-  logger = console,
-  shutdownFn = async () => {},
-  noteCrashFn = () => ({ count: 0 }),
-  crashLimit = 3,
-  crashWindowMs = 5 * 60 * 1000,
-  crashLoopDelayMs = 60 * 1000,
-  exit = process.exit,
-  setTimeoutFn = setTimeout,
-} = {}) {
+async function handleUncaughtException(
+  err,
+  {
+    logger = console,
+    shutdownFn = async () => {},
+    noteCrashFn = () => ({ count: 0 }),
+    crashLimit = 3,
+    crashWindowMs = 5 * 60 * 1000,
+    crashLoopDelayMs = 60 * 1000,
+    exit = process.exit,
+    setTimeoutFn = setTimeout,
+  } = {},
+) {
   logger.error(`[main] uncaughtException: ${formatProcessError(err)}`);
   const crash = noteCrashFn() || { count: 0 };
   logger.error(`[main] crash ${crash.count}/${crashLimit} within ${Math.round(crashWindowMs / 1000)}s`);

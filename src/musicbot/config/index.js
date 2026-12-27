@@ -142,7 +142,8 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.token = env.DISCORD_TOKEN || '';
   merged.clientId = env.CLIENT_ID || '';
   merged.guildId = env.GUILD_ID || '';
-  merged.fixedVoiceChannelId = env.MUSIC_VOICE_CHANNEL_ID || env.FIXED_VOICE_CHANNEL_ID || merged.fixedVoiceChannelId || '';
+  merged.fixedVoiceChannelId =
+    env.MUSIC_VOICE_CHANNEL_ID || env.FIXED_VOICE_CHANNEL_ID || merged.fixedVoiceChannelId || '';
   merged.spotifyClientId = env.SPOTIFY_CLIENT_ID || merged.spotifyClientId || '';
   merged.spotifyClientSecret = env.SPOTIFY_CLIENT_SECRET || merged.spotifyClientSecret || '';
   merged.ytdlpPath = env.YTDLP_PATH || 'yt-dlp';
@@ -172,6 +173,3 @@ module.exports = {
   CONFIG_DIR,
   ROOT,
 };
-
-
-

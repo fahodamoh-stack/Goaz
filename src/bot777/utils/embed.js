@@ -8,7 +8,9 @@ function baseEmbed(color = COLOR_MAIN) {
   return new EmbedBuilder().setColor(color).setTimestamp();
 }
 
-function mainEmbed() { return baseEmbed(COLOR_MAIN); }
+function mainEmbed() {
+  return baseEmbed(COLOR_MAIN);
+}
 function successEmbed(title, desc) {
   const em = baseEmbed(COLOR_SUCCESS);
   if (title) em.setTitle(`${e('success')} ${title}`);

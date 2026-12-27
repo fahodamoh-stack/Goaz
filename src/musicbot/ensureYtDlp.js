@@ -7,7 +7,12 @@ const https = require('node:https');
 const { spawnSync } = require('node:child_process');
 
 function exists(p) {
-  try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; }
+  try {
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function freeMb(dir) {
@@ -28,7 +33,11 @@ function pickTmpDir(dataDir) {
   let best = candidates[0];
   let bestFree = -1;
   for (const dir of candidates) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* best effort */ }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      /* best effort */
+    }
     const mb = freeMb(dir);
     stats.push({ dir, freeMb: mb });
     const value = mb == null ? -1 : mb;
@@ -45,34 +54,45 @@ function download(url, dest) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const file = fs.createWriteStream(dest);
     const fail = (err) => {
-      try { file.close(); fs.unlinkSync(dest); } catch { /* partial download cleanup is best-effort */ }
+      try {
+        file.close();
+        fs.unlinkSync(dest);
+      } catch {
+        /* partial download cleanup is best-effort */
+      }
       reject(err);
     };
     const get = (u) => {
-      https.get(u, { headers: { 'User-Agent': 'glory-bot' } }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          return get(res.headers.location);
-        }
-        if (res.statusCode !== 200) {
-          res.resume();
-          return fail(new Error(`HTTP ${res.statusCode} for ${u}`));
-        }
-        // A dropped connection ends the stream early without an error, and a
-        // truncated yt-dlp extracts half-way then dies - so compare sizes.
-        const expected = Number(res.headers['content-length']) || 0;
-        let received = 0;
-        res.on('data', (chunk) => { received += chunk.length; });
-        res.on('error', fail);
-        res.pipe(file);
-        file.on('error', fail);
-        file.on('finish', () => file.close(() => {
-          if (expected && received !== expected) {
-            return fail(new Error(`incomplete download: ${received}/${expected} bytes`));
+      https
+        .get(u, { headers: { 'User-Agent': 'glory-bot' } }, (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            return get(res.headers.location);
           }
-          resolve();
-        }));
-      }).on('error', fail);
+          if (res.statusCode !== 200) {
+            res.resume();
+            return fail(new Error(`HTTP ${res.statusCode} for ${u}`));
+          }
+          // A dropped connection ends the stream early without an error, and a
+          // truncated yt-dlp extracts half-way then dies - so compare sizes.
+          const expected = Number(res.headers['content-length']) || 0;
+          let received = 0;
+          res.on('data', (chunk) => {
+            received += chunk.length;
+          });
+          res.on('error', fail);
+          res.pipe(file);
+          file.on('error', fail);
+          file.on('finish', () =>
+            file.close(() => {
+              if (expected && received !== expected) {
+                return fail(new Error(`incomplete download: ${received}/${expected} bytes`));
+              }
+              resolve();
+            }),
+          );
+        })
+        .on('error', fail);
     };
     get(url);
   });
@@ -102,9 +122,13 @@ function cleanTmpDir(dir) {
       try {
         fs.rmSync(path.join(dir, entry.name), { recursive: true, force: true });
         removed += 1;
-      } catch { /* in use or gone */ }
+      } catch {
+        /* in use or gone */
+      }
     }
-  } catch { /* no dir yet */ }
+  } catch {
+    /* no dir yet */
+  }
   return removed;
 }
 
@@ -118,9 +142,13 @@ function pruneBinaries(binDir, keepName) {
       try {
         fs.unlinkSync(path.join(binDir, entry));
         removed.push(entry);
-      } catch { /* locked or gone */ }
+      } catch {
+        /* locked or gone */
+      }
     }
-  } catch { /* no dir yet */ }
+  } catch {
+    /* no dir yet */
+  }
   return removed;
 }
 
@@ -159,7 +187,11 @@ async function ensureYtDlp(config, logger) {
       config.ytdlpPath = dest;
       return dest;
     }
-    try { fs.unlinkSync(dest); } catch { /* nothing to remove */ }
+    try {
+      fs.unlinkSync(dest);
+    } catch {
+      /* nothing to remove */
+    }
     logger?.warn?.('saved yt-dlp is not runnable, downloading again', { dest });
   }
 
@@ -176,7 +208,9 @@ async function ensureYtDlp(config, logger) {
       try {
         const st = fs.statfsSync(path.dirname(dest));
         freeMb = Math.round((st.bavail * st.bsize) / (1024 * 1024));
-      } catch { /* statfs not available */ }
+      } catch {
+        /* statfs not available */
+      }
       logger?.error?.('yt-dlp cannot be saved: the disk is full', { dest, freeMb });
       return configured;
     }
@@ -184,17 +218,32 @@ async function ensureYtDlp(config, logger) {
     await download(url, dest);
   }
   if (process.platform !== 'win32') {
-    try { fs.chmodSync(dest, 0o755); } catch { /* best-effort executable bit; a non-executable binary is caught by the runnable check */ }
+    try {
+      fs.chmodSync(dest, 0o755);
+    } catch {
+      /* best-effort executable bit; a non-executable binary is caught by the runnable check */
+    }
   }
   // Fail early with a clear message instead of a 127 at the first song. A
   // binary that cannot run is deleted, so the next boot retries instead of
   // being stuck with it forever.
   const check = probeVersion(dest);
   if (check.error || check.status !== 0) {
-    const detail = String(check.stderr || check.error?.message || '').trim().slice(0, 300);
+    const detail = String(check.stderr || check.error?.message || '')
+      .trim()
+      .slice(0, 300);
     // Extraction failures are usually a full disk, so report the free space.
-    logger?.error?.('downloaded yt-dlp is not runnable', { dest, status: check.status, freeMb: freeMb(tmpDir), detail });
-    try { fs.unlinkSync(dest); } catch { /* nothing to remove */ }
+    logger?.error?.('downloaded yt-dlp is not runnable', {
+      dest,
+      status: check.status,
+      freeMb: freeMb(tmpDir),
+      detail,
+    });
+    try {
+      fs.unlinkSync(dest);
+    } catch {
+      /* nothing to remove */
+    }
     return configured;
   }
   config.ytdlpPath = dest;

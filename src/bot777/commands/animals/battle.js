@@ -13,13 +13,15 @@ module.exports = {
   async execute(message) {
     const team = db.db.prepare('SELECT * FROM teams WHERE user_id=?').get(message.author.id);
     const animalId = team?.slot1 || team?.slot2 || team?.slot3;
-    if (!animalId) return message.reply({ embeds: [errorEmbed('معندكش فريق. حط حيوان في فريقك: `777team set 1 <animal>`')] });
+    if (!animalId)
+      return message.reply({ embeds: [errorEmbed('معندكش فريق. حط حيوان في فريقك: `777team set 1 <animal>`')] });
     const info = ANIMAL_INFO[animalId];
     if (!info) return message.reply({ embeds: [errorEmbed('حيوان الفريق مش معروف.')] });
 
     const luck = db.getLuck(message.author.id);
     const enemy = huntAnimals(luck)[0];
-    const playerPower = (rarityInfo(info.rarity).points || 1) * 10 + Math.floor(Math.random() * 20) + Math.floor(luck / 5);
+    const playerPower =
+      (rarityInfo(info.rarity).points || 1) * 10 + Math.floor(Math.random() * 20) + Math.floor(luck / 5);
     const enemyPower = (rarityInfo(enemy.rarityKey).points || 1) * 10 + Math.floor(Math.random() * 20);
     const win = playerPower >= enemyPower;
     let rewardText;
@@ -34,7 +36,9 @@ module.exports = {
 
     const embed = mainEmbed()
       .setTitle(`${e('battle')} معركة`)
-      .setDescription(`${e(info.id)} **${info.name}** (قوتك: ${playerPower})\n⚔️ ضد\n${enemy.emoji} **${enemy.name}** (قوته: ${enemyPower})${rewardText}`);
+      .setDescription(
+        `${e(info.id)} **${info.name}** (قوتك: ${playerPower})\n⚔️ ضد\n${enemy.emoji} **${enemy.name}** (قوته: ${enemyPower})${rewardText}`,
+      );
     return message.reply({ embeds: [embed] });
   },
 };

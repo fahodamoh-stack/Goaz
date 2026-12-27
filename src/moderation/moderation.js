@@ -42,7 +42,9 @@ async function logRoleChange(app, { guild, moderator, target, role, action }) {
     { name: 'Time', value: `<t:${unix()}:F>` },
   ];
   return sendLog(app, 'moderationLogs', {
-    embeds: [logEmbed(action === 'add' ? 'Role Add' : 'Role Remove', fields, action === 'add' ? 0x57f287 : 0xfee75c, guild)],
+    embeds: [
+      logEmbed(action === 'add' ? 'Role Add' : 'Role Remove', fields, action === 'add' ? 0x57f287 : 0xfee75c, guild),
+    ],
   });
 }
 
@@ -108,7 +110,9 @@ function scheduleUnban(app, guildId, userId, untilMs) {
       finished = true;
     } finally {
       if (finished) {
-        const list = (app.store.getPath('meta.tempBans', []) || []).filter((b) => !(b.guildId === guildId && b.userId === userId));
+        const list = (app.store.getPath('meta.tempBans', []) || []).filter(
+          (b) => !(b.guildId === guildId && b.userId === userId),
+        );
         app.store.setPath('meta.tempBans', list);
       }
     }
@@ -118,7 +122,9 @@ function scheduleUnban(app, guildId, userId, untilMs) {
 }
 
 function trackTempBan(app, guildId, userId, untilMs) {
-  const list = (app.store.getPath('meta.tempBans', []) || []).filter((b) => !(b.guildId === guildId && b.userId === userId));
+  const list = (app.store.getPath('meta.tempBans', []) || []).filter(
+    (b) => !(b.guildId === guildId && b.userId === userId),
+  );
   list.push({ guildId, userId, until: untilMs });
   app.store.setPath('meta.tempBans', list);
   scheduleUnban(app, guildId, userId, untilMs);

@@ -49,7 +49,9 @@ class GamesPanel {
     // Preserve it and just mark the current config fingerprint as seen.
     store.setPath(FINGERPRINT_PATH, seedKey);
     result.preserved = true;
-    console.log(`[games] panel entries preserved (config changed; runtime/user edits kept, ${(current || []).length} entries)`);
+    console.log(
+      `[games] panel entries preserved (config changed; runtime/user edits kept, ${(current || []).length} entries)`,
+    );
     return result;
   }
 
@@ -91,7 +93,9 @@ class GamesPanel {
       try {
         const ch = client.channels.cache.get(old.channelId) || (await client.channels.fetch(old.channelId));
         await (await ch.messages.fetch(old.messageId)).delete();
-      } catch (_) { /* old panel already gone */ }
+      } catch (_) {
+        /* old panel already gone */
+      }
     }
     const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'games');
     if (swept) console.log(`[games] swept ${swept} duplicate games panel(s) out of the channel`);
@@ -115,7 +119,9 @@ class GamesPanel {
         try {
           const oldMsg = await channel.messages.fetch(old.messageId).catch(() => null);
           if (oldMsg) await oldMsg.delete();
-        } catch (_) { /* old panel already gone */ }
+        } catch (_) {
+          /* old panel already gone */
+        }
       }
       const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'games');
       if (swept) console.log(`[games] swept ${swept} duplicate games panel(s) out of the channel`);

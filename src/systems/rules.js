@@ -51,7 +51,8 @@ const RULES = [
     en: 'Staff Authority',
     ar: 'احترام الإدارة',
     penalty: 'تحذير',
-    enText: 'Follow staff instructions. Moderation team decisions must be respected. If you have an issue, contact the staff team.',
+    enText:
+      'Follow staff instructions. Moderation team decisions must be respected. If you have an issue, contact the staff team.',
     arText: 'يجب احترام قرارات الإدارة والمشرفين، وفي حالة وجود مشكلة يمكنك التواصل مع فريق الإدارة.',
   },
 ];
@@ -90,7 +91,10 @@ function sectionContainer(app, section) {
 
   if (section.bulletsFrom !== undefined) {
     const rule = RULES[section.bulletsFrom];
-    const bullets = rule.enText.split('. ').map((s) => s.trim()).filter(Boolean)
+    const bullets = rule.enText
+      .split('. ')
+      .map((s) => s.trim())
+      .filter(Boolean)
       .map((s) => (s.endsWith('.') ? s : `${s}.`));
     bullets.push(rule.arText);
     container.addTextDisplayComponents(textPart(bullets.map((b) => `• ${b}`).join('\n')));
@@ -110,16 +114,19 @@ function buildRulesPayload(app, guild) {
 
   // Header container: server icon as the thumbnail on the right, title + intro on the left.
   const header = new ContainerBuilder().setAccentColor(0xf0b232);
-  const headerText = textPart([
-    '@everyone',
-    `# ${emo(app, 'check', '✅')} قوانين سيرفر ${serverName}`,
-    'اقرأ القوانين كاملةً قبل البدء في الدردشة، فمخالفتها تعرضك للعقوبة المذكورة أمام كل قانون.',
-    '*Read every rule before you chat — the penalty is listed under each one.*',
-  ].join('\n'));
+  const headerText = textPart(
+    [
+      '@everyone',
+      `# ${emo(app, 'check', '✅')} قوانين سيرفر ${serverName}`,
+      'اقرأ القوانين كاملةً قبل البدء في الدردشة، فمخالفتها تعرضك للعقوبة المذكورة أمام كل قانون.',
+      '*Read every rule before you chat — the penalty is listed under each one.*',
+    ].join('\n'),
+  );
   const iconUrl = typeof guild?.iconURL === 'function' ? guild.iconURL({ size: 256 }) : null;
   if (iconUrl) {
     // A Section needs an accessory, so the thumbnail layout only applies with an icon.
-    const headerSection = new SectionBuilder().addTextDisplayComponents(headerText)
+    const headerSection = new SectionBuilder()
+      .addTextDisplayComponents(headerText)
       .setThumbnailAccessory(new ThumbnailBuilder().setURL(iconUrl).setSpoiler(false));
     header.addSectionComponents(headerSection);
   } else {
@@ -129,11 +136,15 @@ function buildRulesPayload(app, guild) {
   header.addTextDisplayComponents(textPart(`*آخر تحديث: <t:${Math.floor(Date.now() / 1000)}:D>*`));
 
   const notice = new ContainerBuilder().setAccentColor(0xd4534a);
-  notice.addTextDisplayComponents(textPart([
-    `${emo(app, 'caution', '⚠️')} **ملاحظة هامة:** عدم قراءتك للقوانين لا يعفيك أبداً من المسؤولية أو العقوبة.`,
-    `${emo(app, 'caution', '⚠️')} **Notice:** Failure to read these rules does not exempt you from disciplinary actions.`,
-    `${emo(app, 'marker', '✍️')} **الإدارة تملك حق تعديل القوانين في أي وقت، ويسود الجديد على الأقدم.**`,
-  ].join('\n')));
+  notice.addTextDisplayComponents(
+    textPart(
+      [
+        `${emo(app, 'caution', '⚠️')} **ملاحظة هامة:** عدم قراءتك للقوانين لا يعفيك أبداً من المسؤولية أو العقوبة.`,
+        `${emo(app, 'caution', '⚠️')} **Notice:** Failure to read these rules does not exempt you from disciplinary actions.`,
+        `${emo(app, 'marker', '✍️')} **الإدارة تملك حق تعديل القوانين في أي وقت، ويسود الجديد على الأقدم.**`,
+      ].join('\n'),
+    ),
+  );
 
   const containers = [header, ...SECTIONS.map((s) => sectionContainer(app, s)), notice];
   return {

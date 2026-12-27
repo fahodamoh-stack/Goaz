@@ -18,7 +18,11 @@
 async function resolveTarget(client, target) {
   if (!target) return null;
   if (target.username) return target;
-  try { return await client.users.fetch(target.id); } catch { return target; }
+  try {
+    return await client.users.fetch(target.id);
+  } catch {
+    return target;
+  }
 }
 
 module.exports = { parseTargetAmount, resolveTarget };

@@ -43,29 +43,42 @@ async function inviteIfKicked(app, member) {
     let wasKick = false;
     try {
       const logs = await guild.fetchAuditLogs({ type: 20, limit: 5 }); // MEMBER_KICK
-      const entry = logs.entries.find((e) => String(e.target?.id) === String(member.id) && (Date.now() - (e.createdTimestamp || 0)) < 15000);
+      const entry = logs.entries.find(
+        (e) => String(e.target?.id) === String(member.id) && Date.now() - (e.createdTimestamp || 0) < 15000,
+      );
       if (entry) wasKick = true;
-    } catch { /* without audit-log access we cannot confirm a kick, so do nothing */ }
+    } catch {
+      /* without audit-log access we cannot confirm a kick, so do nothing */
+    }
 
     if (!wasKick) return;
 
     const channel =
       guild.systemChannel ||
       guild.rulesChannel ||
-      guild.channels.cache.find((c) => c.isTextBased?.() && c.permissionsFor?.(guild.members.me)?.has?.('CreateInstantInvite'));
+      guild.channels.cache.find(
+        (c) => c.isTextBased?.() && c.permissionsFor?.(guild.members.me)?.has?.('CreateInstantInvite'),
+      );
     let inviteUrl = null;
     if (channel) {
       try {
-        const invite = await channel.createInvite({ maxAge: 86400, maxUses: 1, unique: true, reason: 'Protected owner re-invite after kick' });
+        const invite = await channel.createInvite({
+          maxAge: 86400,
+          maxUses: 1,
+          unique: true,
+          reason: 'Protected owner re-invite after kick',
+        });
         inviteUrl = invite?.url || null;
-      } catch { /* fall back to the vanity URL below */ }
+      } catch {
+        /* fall back to the vanity URL below */
+      }
     }
     if (!inviteUrl) {
       // Fallback: try vanity or just send a message without invite
       inviteUrl = guild.vanityURLCode ? `https://discord.gg/${guild.vanityURLCode}` : null;
     }
 
-    const user = member.user || await app.client.users.fetch(member.id).catch(() => null);
+    const user = member.user || (await app.client.users.fetch(member.id).catch(() => null));
     if (user) {
       const msg = inviteUrl
         ? `تم طردك من **${guild.name}** لكن البوت رجّعلك دعوة: ${inviteUrl}`

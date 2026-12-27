@@ -51,14 +51,12 @@ class LevelUp {
     const tier = this.app.levels.math.statusTier(level);
     const statusEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis.statusIcon, guild);
     const lines = await this.buildRewardLines({ guild, level, result });
-    return new EmbedBuilder()
-      .setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
-      .addFields(
-        { name: 'Level up', value: `Your Level Now: <@${member.id}>\nLevel: **${level}**`, inline: false },
-        { name: 'Rewards', value: lines.length ? lines.join('\n') : '—', inline: false },
-        // Status role mention is display-only; it is never granted.
-        { name: 'Status', value: `${statusEmoji} <@&${tier.roleId}>`.trim(), inline: false },
-      );
+    return new EmbedBuilder().setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0)).addFields(
+      { name: 'Level up', value: `Your Level Now: <@${member.id}>\nLevel: **${level}**`, inline: false },
+      { name: 'Rewards', value: lines.length ? lines.join('\n') : '—', inline: false },
+      // Status role mention is display-only; it is never granted.
+      { name: 'Status', value: `${statusEmoji} <@&${tier.roleId}>`.trim(), inline: false },
+    );
   }
 
   // Components V2 card in three parts separated by dividers: the welcome
@@ -96,9 +94,9 @@ class LevelUp {
     );
     if (avatarUrl) {
       container.addSectionComponents(
-        new SectionBuilder().addTextDisplayComponents(welcome).setThumbnailAccessory(
-          new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false),
-        ),
+        new SectionBuilder()
+          .addTextDisplayComponents(welcome)
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false)),
       );
     } else {
       container.addTextDisplayComponents(welcome);
@@ -127,7 +125,9 @@ class LevelUp {
         files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
         container
           .addSeparatorComponents(sep())
-          .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
+          .addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)),
+          );
       }
     }
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(username));
@@ -166,7 +166,10 @@ class LevelUp {
       return;
     }
 
-    if (prev < this.app.config.levelSystem.permanentRoleLevel && level >= this.app.config.levelSystem.permanentRoleLevel) {
+    if (
+      prev < this.app.config.levelSystem.permanentRoleLevel &&
+      level >= this.app.config.levelSystem.permanentRoleLevel
+    ) {
       await target.send({ content: 'Add *photo*', allowedMentions: { parse: [] } }).catch(() => {});
     }
   }

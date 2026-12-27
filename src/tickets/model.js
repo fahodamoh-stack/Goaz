@@ -98,7 +98,16 @@ function transition(record, to, { at = Date.now() } = {}) {
   return record;
 }
 
-function createTicketRecord({ channelId, channelName, guildId, userId, type, number, details = null, now = Date.now() }) {
+function createTicketRecord({
+  channelId,
+  channelName,
+  guildId,
+  userId,
+  type,
+  number,
+  details = null,
+  now = Date.now(),
+}) {
   return {
     schemaVersion: TICKET_SCHEMA_VERSION,
     channelId,
@@ -150,9 +159,7 @@ function migrateLegacyRecord(raw, key, { now = Date.now(), guildId = null } = {}
     closedAt ||
     createdAt;
   const status = raw.status === 'closed' ? 'closed' : 'open';
-  const added = Array.isArray(raw.added)
-    ? [...new Set(raw.added.filter((id) => typeof id === 'string' && id))]
-    : [];
+  const added = Array.isArray(raw.added) ? [...new Set(raw.added.filter((id) => typeof id === 'string' && id))] : [];
   const reopenCount = Math.max(0, Math.floor(Number(raw.reopenCount) || 0));
 
   const record = {

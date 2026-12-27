@@ -6,20 +6,32 @@ const path = require('path');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function safeStat(p) {
-  try { return fs.statSync(p); } catch (_) { return null; }
+  try {
+    return fs.statSync(p);
+  } catch (_) {
+    return null;
+  }
 }
 
 function rmrf(target) {
-  try { fs.rmSync(target, { recursive: true, force: true }); return true; } catch (_) { return false; }
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function listFiles(dir) {
   try {
-    return fs.readdirSync(dir).map((name) => {
-      const full = path.join(dir, name);
-      const st = safeStat(full);
-      return st ? { name, full, stat: st } : null;
-    }).filter(Boolean);
+    return fs
+      .readdirSync(dir)
+      .map((name) => {
+        const full = path.join(dir, name);
+        const st = safeStat(full);
+        return st ? { name, full, stat: st } : null;
+      })
+      .filter(Boolean);
   } catch (_) {
     return [];
   }
@@ -50,7 +62,12 @@ function cleanupTempFiles(dataDir, { maxAgeMs = DAY_MS, now = Date.now() } = {})
     if (entry.stat.isDirectory()) continue;
     if (!entry.name.includes('.tmp')) continue;
     if (now - (entry.stat.mtimeMs || 0) < maxAgeMs) continue;
-    try { fs.unlinkSync(entry.full); removed += 1; } catch (_) { /* ignore */ }
+    try {
+      fs.unlinkSync(entry.full);
+      removed += 1;
+    } catch (_) {
+      /* ignore */
+    }
   }
   return removed;
 }
@@ -61,7 +78,12 @@ function cleanupOldFiles(dir, { maxAgeMs = 6 * 60 * 60 * 1000, now = Date.now(),
     if (entry.stat.isDirectory()) continue;
     if (typeof match === 'function' && !match(entry.name, entry)) continue;
     if (now - (entry.stat.mtimeMs || 0) < maxAgeMs) continue;
-    try { fs.unlinkSync(entry.full); removed += 1; } catch (_) { /* ignore */ }
+    try {
+      fs.unlinkSync(entry.full);
+      removed += 1;
+    } catch (_) {
+      /* ignore */
+    }
   }
   return removed;
 }
@@ -103,8 +125,13 @@ function pruneBackupsDir(backupsDir, { keepPerGroup = 10, maxAgeMs = 30 * DAY_MS
     const newestValid = list.find((entry) => isValidBackupFile(entry));
     for (const [i, entry] of list.entries()) {
       if (newestValid && entry.full === newestValid.full) continue; // always keep newest valid copy
-      if (i < keepPerGroup && (now - (entry.stat.mtimeMs || 0)) <= maxAgeMs) continue;
-      try { fs.unlinkSync(entry.full); removed += 1; } catch (_) { /* ignore */ }
+      if (i < keepPerGroup && now - (entry.stat.mtimeMs || 0) <= maxAgeMs) continue;
+      try {
+        fs.unlinkSync(entry.full);
+        removed += 1;
+      } catch (_) {
+        /* ignore */
+      }
     }
   }
   return removed;
@@ -123,7 +150,13 @@ function cleanupLogs(logsDir, { keep = 14, maxTotalBytes = 20 * 1024 * 1024, max
     const overCount = i >= keep;
     const overSize = total > maxTotalBytes;
     if (!tooOld && !overCount && !overSize) continue;
-    try { fs.unlinkSync(entry.full); removed += 1; total -= (entry.stat.size || 0); } catch (_) { /* ignore */ }
+    try {
+      fs.unlinkSync(entry.full);
+      removed += 1;
+      total -= entry.stat.size || 0;
+    } catch (_) {
+      /* ignore */
+    }
   }
   return removed;
 }

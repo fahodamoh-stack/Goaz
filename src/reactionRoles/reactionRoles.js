@@ -99,7 +99,9 @@ class ReactionRoles {
     return {
       messageId: store.getPath('colorsPanel.messageId') || store.getPath('messages.reactionRoles'),
       channelId:
-        store.getPath('messages.reactionRolesChannel') || store.getPath('colorsPanel.channelId') || config.channels.reactionRoles,
+        store.getPath('messages.reactionRolesChannel') ||
+        store.getPath('colorsPanel.channelId') ||
+        config.channels.reactionRoles,
     };
   }
 
@@ -113,7 +115,9 @@ class ReactionRoles {
       try {
         const ch = client.channels.cache.get(old.channelId) || (await client.channels.fetch(old.channelId));
         await (await ch.messages.fetch(old.messageId)).delete();
-      } catch (_) { /* old panel already gone */ }
+      } catch (_) {
+        /* old panel already gone */
+      }
     }
     const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'color');
     if (swept) console.log(`[reactionRoles] swept ${swept} duplicate color panel(s) out of the channel`);
@@ -138,7 +142,9 @@ class ReactionRoles {
         try {
           const oldMsg = await channel.messages.fetch(old.messageId).catch(() => null);
           if (oldMsg) await oldMsg.delete();
-        } catch (_) { /* old panel already gone */ }
+        } catch (_) {
+          /* old panel already gone */
+        }
       }
       const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'color');
       if (swept) console.log(`[reactionRoles] swept ${swept} duplicate color panel(s) out of the channel`);
@@ -230,7 +236,8 @@ class ReactionRoles {
       await member.roles[op](roleId, 'Color reaction role');
       return true;
     } catch (err) {
-      const hint = err.code === 50013 ? 'missing Manage Roles or the role is above my highest role' : describeError(err);
+      const hint =
+        err.code === 50013 ? 'missing Manage Roles or the role is above my highest role' : describeError(err);
       warn('reactionRoles', `role ${roleId} ${op} failed for ${member.id}: ${hint}`);
       return false;
     }
@@ -239,7 +246,9 @@ class ReactionRoles {
   async onAdd(reaction, user) {
     if (user.bot) return null;
     if (reaction.partial) reaction = await reaction.fetch().catch(() => reaction);
-    const message = reaction.message.partial ? await reaction.message.fetch().catch(() => reaction.message) : reaction.message;
+    const message = reaction.message.partial
+      ? await reaction.message.fetch().catch(() => reaction.message)
+      : reaction.message;
     if (!this.isPanel(message)) return null;
     const roleId = this.roleForEmoji(reaction.emoji.id);
     if (!roleId) return null;
@@ -266,7 +275,9 @@ class ReactionRoles {
   async onRemove(reaction, user) {
     if (user.bot) return null;
     if (reaction.partial) reaction = await reaction.fetch().catch(() => reaction);
-    const message = reaction.message.partial ? await reaction.message.fetch().catch(() => reaction.message) : reaction.message;
+    const message = reaction.message.partial
+      ? await reaction.message.fetch().catch(() => reaction.message)
+      : reaction.message;
     if (!this.isPanel(message)) return null;
     const roleId = this.roleForEmoji(reaction.emoji.id);
     if (!roleId) return null;

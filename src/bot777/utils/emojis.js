@@ -98,7 +98,7 @@ function e(key) {
   }
   const st = state.get(key);
   if (st && st.useFallback) return def.fallback;
-  const use = (st && st.runtime) ? st.runtime : def;
+  const use = st && st.runtime ? st.runtime : def;
   const prefix = use.animated ? 'a' : '';
   return `<${prefix}:${use.name}:${use.id}>`;
 }
@@ -111,7 +111,7 @@ function btn(key) {
   }
   const st = state.get(key);
   if (st && st.useFallback) return def.fallback;
-  const use = (st && st.runtime) ? st.runtime : def;
+  const use = st && st.runtime ? st.runtime : def;
   return { id: String(use.id), name: use.name };
 }
 

@@ -74,13 +74,11 @@ async function removeTestChannels(guild) {
   const failed = [];
   for (const ch of [...guild.channels.cache.values()]) {
     if (!/^tst\d+$/.test(ch.name)) continue;
-    if (
-      !(
-        ch.type === ChannelType.GuildVoice ||
-        ch.isVoiceBased?.() === true ||
-        ch.createOpts?.type === ChannelType.GuildVoice
-      )
-    ) {
+    if (!(
+      ch.type === ChannelType.GuildVoice ||
+      ch.isVoiceBased?.() === true ||
+      ch.createOpts?.type === ChannelType.GuildVoice
+    )) {
       continue;
     }
     try {

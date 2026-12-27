@@ -21,9 +21,7 @@ function findIds(content) {
   const text = String(content || '');
   // Fast path: raw-ID extraction needs at least 17 consecutive digits.
   if (!/\d{17,20}/.test(text)) return [];
-  const cleaned = text
-    .replace(/https?:\/\/\S+/gi, ' ')
-    .replace(/<[@#][!&]?\d+>/g, ' ');
+  const cleaned = text.replace(/https?:\/\/\S+/gi, ' ').replace(/<[@#][!&]?\d+>/g, ' ');
   const found = [...cleaned.matchAll(ID_RE)].map((m) => m[0]);
   return [...new Set(found)].slice(0, MAX_IDS_PER_MESSAGE);
 }
@@ -52,10 +50,7 @@ function describeId(app, guild, id) {
     if (id === guild.id) return `@everyone — الرول الافتراضي للكل`;
     return `<@&${id}> — رول **${role.name}**`;
   }
-  const channel =
-    guild.channels?.cache?.get(id) ||
-    app.client?.channels?.cache?.get(id) ||
-    null;
+  const channel = guild.channels?.cache?.get(id) || app.client?.channels?.cache?.get(id) || null;
   if (channel) {
     return `<#${id}> — ${channelKind(channel)} **${channel.name || id}**`;
   }

@@ -18,7 +18,11 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'glory-sec-'));
 
 async function rejects(promise, code, label) {
   let err = null;
-  try { await promise; } catch (e) { err = e; }
+  try {
+    await promise;
+  } catch (e) {
+    err = e;
+  }
   assert(err, `${label || 'call'} should reject`);
   if (code) eq(err.code, code, `${label || 'call'} error code`);
   return err;
@@ -76,7 +80,11 @@ test('safeFetch: unsafe schemes, ports, credentials, private IPs and internal ho
   ];
   for (const url of blockedUrls) {
     let err = null;
-    try { validateHttpUrl(url); } catch (e) { err = e; }
+    try {
+      validateHttpUrl(url);
+    } catch (e) {
+      err = e;
+    }
     assert(err, `URL must be blocked: ${url}`);
     assert(err instanceof SafeFetchError, `blocked URL throws SafeFetchError: ${url}`);
   }
@@ -99,16 +107,34 @@ test('safeFetch: every DNS answer is checked and the validated address is pinned
     { address: '93.184.216.34', family: 4 },
     { address: '10.0.0.7', family: 4 },
   ];
-  await rejects(safeFetch.assertSafeHttpUrl('https://cdn.example.com/a.png', { lookup: lookupMixed }), 'ERR_UNSAFE_URL', 'mixed DNS answer');
+  await rejects(
+    safeFetch.assertSafeHttpUrl('https://cdn.example.com/a.png', { lookup: lookupMixed }),
+    'ERR_UNSAFE_URL',
+    'mixed DNS answer',
+  );
 
   const lookupPrivate = async () => [{ address: '127.0.0.1', family: 4 }];
-  await rejects(safeFetch.assertSafeHttpUrl('https://rebind.example.com/a.png', { lookup: lookupPrivate }), 'ERR_UNSAFE_URL', 'private A record');
+  await rejects(
+    safeFetch.assertSafeHttpUrl('https://rebind.example.com/a.png', { lookup: lookupPrivate }),
+    'ERR_UNSAFE_URL',
+    'private A record',
+  );
 
   const lookupV6 = async () => [{ address: '::1', family: 6 }];
-  await rejects(safeFetch.assertSafeHttpUrl('https://v6.example.com/a.png', { lookup: lookupV6 }), 'ERR_UNSAFE_URL', 'loopback AAAA');
+  await rejects(
+    safeFetch.assertSafeHttpUrl('https://v6.example.com/a.png', { lookup: lookupV6 }),
+    'ERR_UNSAFE_URL',
+    'loopback AAAA',
+  );
 
-  const lookupFail = async () => { throw new Error('ENOTFOUND'); };
-  await rejects(safeFetch.assertSafeHttpUrl('https://missing.example.com/a.png', { lookup: lookupFail }), 'ERR_DNS', 'DNS failure');
+  const lookupFail = async () => {
+    throw new Error('ENOTFOUND');
+  };
+  await rejects(
+    safeFetch.assertSafeHttpUrl('https://missing.example.com/a.png', { lookup: lookupFail }),
+    'ERR_DNS',
+    'DNS failure',
+  );
 
   const lookupPublic = async () => [{ address: '93.184.216.34', family: 4 }];
   const calls = [];
@@ -142,22 +168,29 @@ test('safeFetch: every DNS answer is checked and the validated address is pinned
   eq(tried, ['93.184.216.34', '2606:4700:4700::1111'], 'IPv4 preferred, IPv6 used as fallback');
   // A policy error (SafeFetchError) is never retried on another address.
   let attempts = 0;
-  await rejects(safeFetch.safeFetchBuffer('https://dual.example.com/x', {
-    lookup: async () => [
-      { address: '93.184.216.34', family: 4 },
-      { address: '2606:4700:4700::1111', family: 6 },
-    ],
-    request: async () => {
-      attempts += 1;
-      throw new safeFetch.SafeFetchError('Response too large', 'ERR_TOO_LARGE');
-    },
-  }), 'ERR_TOO_LARGE', 'policy error');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://dual.example.com/x', {
+      lookup: async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '2606:4700:4700::1111', family: 6 },
+      ],
+      request: async () => {
+        attempts += 1;
+        throw new safeFetch.SafeFetchError('Response too large', 'ERR_TOO_LARGE');
+      },
+    }),
+    'ERR_TOO_LARGE',
+    'policy error',
+  );
   eq(attempts, 1, 'SafeFetchError is not retried');
 
   // An IP literal skips DNS entirely.
   let lookedUp = false;
   const ipBody = await safeFetch.safeFetchBuffer('https://93.184.216.34/x', {
-    lookup: async () => { lookedUp = true; return []; },
+    lookup: async () => {
+      lookedUp = true;
+      return [];
+    },
     request: async () => ({ statusCode: 200, headers: {}, body: Buffer.from('ok') }),
   });
   eq(ipBody.toString(), 'ok');
@@ -168,13 +201,21 @@ test('safeFetch: redirects are re-validated at every hop; status, redirect count
   const lookupPublic = async () => [{ address: '93.184.216.34', family: 4 }];
   // Redirect to cloud metadata must be refused before a second request.
   let requests = 0;
-  await rejects(safeFetch.safeFetchBuffer('https://cdn.example.com/start', {
-    lookup: lookupPublic,
-    request: async () => {
-      requests += 1;
-      return { statusCode: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' }, body: Buffer.alloc(0) };
-    },
-  }), 'ERR_UNSAFE_URL', 'redirect to metadata');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://cdn.example.com/start', {
+      lookup: lookupPublic,
+      request: async () => {
+        requests += 1;
+        return {
+          statusCode: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data/' },
+          body: Buffer.alloc(0),
+        };
+      },
+    }),
+    'ERR_UNSAFE_URL',
+    'redirect to metadata',
+  );
   eq(requests, 1, 'blocked redirect is never requested');
 
   // Redirect to another public host is followed and re-validated.
@@ -183,7 +224,8 @@ test('safeFetch: redirects are re-validated at every hop; status, redirect count
     lookup: lookupPublic,
     request: async (opts) => {
       seen.push(opts.url.href);
-      if (opts.url.pathname === '/start') return { statusCode: 301, headers: { location: '/next' }, body: Buffer.alloc(0) };
+      if (opts.url.pathname === '/start')
+        return { statusCode: 301, headers: { location: '/next' }, body: Buffer.alloc(0) };
       return { statusCode: 200, headers: {}, body: Buffer.from('final') };
     },
   });
@@ -191,35 +233,55 @@ test('safeFetch: redirects are re-validated at every hop; status, redirect count
   eq(seen, ['https://cdn.example.com/start', 'https://cdn.example.com/next']);
 
   // Relative redirect to a private IP literal.
-  await rejects(safeFetch.safeFetchBuffer('https://cdn.example.com/start', {
-    lookup: lookupPublic,
-    request: async () => ({ statusCode: 302, headers: { location: 'http://10.1.2.3/secret' }, body: Buffer.alloc(0) }),
-  }), 'ERR_UNSAFE_URL', 'redirect to private IP');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://cdn.example.com/start', {
+      lookup: lookupPublic,
+      request: async () => ({
+        statusCode: 302,
+        headers: { location: 'http://10.1.2.3/secret' },
+        body: Buffer.alloc(0),
+      }),
+    }),
+    'ERR_UNSAFE_URL',
+    'redirect to private IP',
+  );
 
   // Redirect loop stops after maxRedirects.
   let hops = 0;
-  await rejects(safeFetch.safeFetchBuffer('https://cdn.example.com/loop', {
-    lookup: lookupPublic,
-    maxRedirects: 2,
-    request: async () => {
-      hops += 1;
-      return { statusCode: 302, headers: { location: 'https://cdn.example.com/loop' }, body: Buffer.alloc(0) };
-    },
-  }), 'ERR_TOO_MANY_REDIRECTS', 'redirect loop');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://cdn.example.com/loop', {
+      lookup: lookupPublic,
+      maxRedirects: 2,
+      request: async () => {
+        hops += 1;
+        return { statusCode: 302, headers: { location: 'https://cdn.example.com/loop' }, body: Buffer.alloc(0) };
+      },
+    }),
+    'ERR_TOO_MANY_REDIRECTS',
+    'redirect loop',
+  );
   eq(hops, 3, 'initial request + maxRedirects hops');
 
   // Non-2xx status.
-  await rejects(safeFetch.safeFetchBuffer('https://cdn.example.com/missing', {
-    lookup: lookupPublic,
-    request: async () => ({ statusCode: 404, headers: {}, body: Buffer.from('no') }),
-  }), 'ERR_HTTP_STATUS', '404');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://cdn.example.com/missing', {
+      lookup: lookupPublic,
+      request: async () => ({ statusCode: 404, headers: {}, body: Buffer.from('no') }),
+    }),
+    'ERR_HTTP_STATUS',
+    '404',
+  );
 
   // Oversized body.
-  await rejects(safeFetch.safeFetchBuffer('https://cdn.example.com/big', {
-    lookup: lookupPublic,
-    maxBytes: 4,
-    request: async () => ({ statusCode: 200, headers: {}, body: Buffer.from('123456789') }),
-  }), 'ERR_TOO_LARGE', 'oversized body');
+  await rejects(
+    safeFetch.safeFetchBuffer('https://cdn.example.com/big', {
+      lookup: lookupPublic,
+      maxBytes: 4,
+      request: async () => ({ statusCode: 200, headers: {}, body: Buffer.from('123456789') }),
+    }),
+    'ERR_TOO_LARGE',
+    'oversized body',
+  );
 });
 
 test('safeFetch: default downloader refuses internal URLs without any network access', async () => {
@@ -243,9 +305,21 @@ test('component rate limiter: per-user window, per-namespace window and duplicat
   const nsLimit = new ComponentRateLimiter({ limit: 100, windowMs: 5000, actionLimit: 2, actionWindowMs: 2000 });
   eq(nsLimit.check({ id: 'a', customId: 'games:toggle', user: { id: 'u2' } }, now).allowed, true);
   eq(nsLimit.check({ id: 'b', customId: 'games:toggle', user: { id: 'u2' } }, now).allowed, true);
-  eq(nsLimit.check({ id: 'c', customId: 'games:toggle', user: { id: 'u2' } }, now).allowed, false, 'same namespace blocked');
-  eq(nsLimit.check({ id: 'd', customId: 'shop:buy', user: { id: 'u2' } }, now).allowed, true, 'other namespace still allowed');
-  eq(nsLimit.check({ id: 'e', customId: 'games:toggle', user: { id: 'u3' } }, now).allowed, true, 'other user unaffected');
+  eq(
+    nsLimit.check({ id: 'c', customId: 'games:toggle', user: { id: 'u2' } }, now).allowed,
+    false,
+    'same namespace blocked',
+  );
+  eq(
+    nsLimit.check({ id: 'd', customId: 'shop:buy', user: { id: 'u2' } }, now).allowed,
+    true,
+    'other namespace still allowed',
+  );
+  eq(
+    nsLimit.check({ id: 'e', customId: 'games:toggle', user: { id: 'u3' } }, now).allowed,
+    true,
+    'other user unaffected',
+  );
 
   const dup = new ComponentRateLimiter({ limit: 100, windowMs: 5000, actionLimit: 100, actionWindowMs: 2000 });
   const same = { id: 'interaction-42', customId: 'games:toggle', user: { id: 'u4' } };
@@ -269,7 +343,12 @@ test('component rate limiter: per-user window, per-namespace window and duplicat
 test('component rate limiter: wired into interactionCreate, slash commands bypass, duplicates are ignored', async () => {
   const w = await createWorld();
   try {
-    w.app.componentLimiter = new ComponentRateLimiter({ limit: 2, windowMs: 60000, actionLimit: 10, actionWindowMs: 60000 });
+    w.app.componentLimiter = new ComponentRateLimiter({
+      limit: 2,
+      windowMs: 60000,
+      actionLimit: 10,
+      actionWindowMs: 60000,
+    });
     const mk = (id, customId = 'noop:test') => {
       const i = w.interaction('button', { customId, user: w.user.user, member: w.user });
       i.id = id;
@@ -289,7 +368,12 @@ test('component rate limiter: wired into interactionCreate, slash commands bypas
     eq((a.responses || []).length, 0, 'allowed unknown interaction just passes through');
 
     // Same interaction id processed twice (Discord retry) is ignored silently the second time.
-    w.app.componentLimiter = new ComponentRateLimiter({ limit: 100, windowMs: 60000, actionLimit: 100, actionWindowMs: 60000 });
+    w.app.componentLimiter = new ComponentRateLimiter({
+      limit: 100,
+      windowMs: 60000,
+      actionLimit: 100,
+      actionWindowMs: 60000,
+    });
     const first = mk('int-same');
     await interactionCreate.execute(w.app, first);
     await interactionCreate.execute(w.app, first);
@@ -304,7 +388,12 @@ test('component rate limiter: wired into interactionCreate, slash commands bypas
 
     // Slash (chat input) commands must not consume the component limiter.
     let checks = 0;
-    w.app.componentLimiter = { check() { checks += 1; return { allowed: false }; } };
+    w.app.componentLimiter = {
+      check() {
+        checks += 1;
+        return { allowed: false };
+      },
+    };
     const chat = w.interaction('chat', { commandName: 'not-a-real-command', user: w.user.user, member: w.user });
     chat.id = 'int-chat';
     await interactionCreate.execute(w.app, chat);
@@ -343,7 +432,11 @@ test('backup verification: corrupt/truncated JSON backups never overwrite live d
     // Explicit restore of the corrupt backup throws and leaves the live file byte-identical.
     const before = fs.readFileSync(live, 'utf8');
     let err = null;
-    try { backupsApi.restoreFileBackup(live, newer, { type: 'json' }); } catch (e) { err = e; }
+    try {
+      backupsApi.restoreFileBackup(live, newer, { type: 'json' });
+    } catch (e) {
+      err = e;
+    }
     assert(err && /verification failed/.test(err.message), 'restore rejects corrupt backup');
     eq(fs.readFileSync(live, 'utf8'), before, 'live file untouched after rejected restore');
     eq(fs.readdirSync(dir).filter((f) => f.includes('.corrupt-')).length, 0, 'no safety copy for rejected restore');
@@ -353,7 +446,11 @@ test('backup verification: corrupt/truncated JSON backups never overwrite live d
     const restored = backupsApi.restoreLatestBackup(live, { type: 'auto' });
     eq(restored, live, 'restore reports the restored live path');
     eq(JSON.parse(fs.readFileSync(live, 'utf8')).from, 'older', 'live file now has the valid backup content');
-    eq(fs.readdirSync(dir).filter((f) => f.startsWith('milan-db.json.corrupt-')).length, 1, 'previous live file kept as safety copy');
+    eq(
+      fs.readdirSync(dir).filter((f) => f.startsWith('milan-db.json.corrupt-')).length,
+      1,
+      'previous live file kept as safety copy',
+    );
     eq(fs.readdirSync(dir).filter((f) => f.includes('.restore.tmp')).length, 0, 'atomic restore leaves no temp file');
 
     // Backups that are all invalid -> nothing restored and live file untouched.
@@ -369,7 +466,11 @@ test('backup verification: corrupt/truncated JSON backups never overwrite live d
 
 test('backup verification: SQLite backups are header/integrity checked and corrupt restores keep the live DB', () => {
   let DatabaseSync;
-  try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) { return; }
+  try {
+    ({ DatabaseSync } = require('node:sqlite'));
+  } catch (_) {
+    return;
+  }
   const dir = tmp();
   try {
     const sqlite = new DatabaseSync(path.join(dir, '777.db'));
@@ -401,14 +502,21 @@ test('backup verification: SQLite backups are header/integrity checked and corru
     fs.writeFileSync(path.join(dir, '777.db-wal'), 'wal-sidecar');
     const liveBytes = fs.readFileSync(path.join(dir, '777.db'));
     let err = null;
-    try { backupsApi.restoreSqliteBackup(path.join(dir, '777.db'), corrupt); } catch (e) { err = e; }
+    try {
+      backupsApi.restoreSqliteBackup(path.join(dir, '777.db'), corrupt);
+    } catch (e) {
+      err = e;
+    }
     assert(err && /sqlite backup verification failed/.test(err.message), 'corrupt SQLite restore rejected');
     assert(fs.readFileSync(path.join(dir, '777.db')).equals(liveBytes), 'live SQLite file untouched');
     assert(fs.existsSync(path.join(dir, '777.db-wal')), 'WAL sidecar kept when restore is rejected');
 
     // Valid restore still works and removes stale WAL/SHM.
     backupsApi.restoreSqliteBackup(path.join(dir, '777.db'), dest);
-    assert(!fs.existsSync(path.join(dir, '777.db-wal')) && !fs.existsSync(path.join(dir, '777.db-shm')), 'sidecars removed after valid restore');
+    assert(
+      !fs.existsSync(path.join(dir, '777.db-wal')) && !fs.existsSync(path.join(dir, '777.db-shm')),
+      'sidecars removed after valid restore',
+    );
     const check = new DatabaseSync(path.join(dir, '777.db'));
     eq(Number(check.prepare('SELECT v FROM kv WHERE k = ?').get('coins').v), 77);
     check.close();

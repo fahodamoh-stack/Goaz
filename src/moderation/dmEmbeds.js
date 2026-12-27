@@ -10,7 +10,12 @@ const COLOR = 0x2b2d31;
 
 function guildIconUrl(guild) {
   try {
-    return (guild && typeof guild.iconURL === 'function' && guild.iconURL({ extension: 'png', size: 128, dynamic: false })) || null;
+    return (
+      (guild &&
+        typeof guild.iconURL === 'function' &&
+        guild.iconURL({ extension: 'png', size: 128, dynamic: false })) ||
+      null
+    );
   } catch (_) {
     return null;
   }
@@ -67,47 +72,65 @@ async function sendModerationDm(app, { guild, member, user, kind, reason, total,
 
   if (kind === 'warn') {
     const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'caution', 'New Warning 🚫', 'New Warning'))
-      .setDescription(`You received a warning in **${server}**.\n**Reason:** ${why}\n**Your warnings:** ${count}`);
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'caution', 'New Warning 🚫', 'New Warning')).setDescription(
+      `You received a warning in **${server}**.\n**Reason:** ${why}\n**Your warnings:** ${count}`,
+    );
   } else if (kind === 'kick') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'fireFlames', 'Kick', 'Kick'))
-      .setDescription(`You received a kick in **${server}**.\n**Reason:** ${why}`);
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'fireFlames', 'Kick', 'Kick')).setDescription(
+      `You received a kick in **${server}**.\n**Reason:** ${why}`,
+    );
   } else if (kind === 'timeout') {
     const count = timeoutCount(app, guild.id, userId);
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'moonPink', 'Time out', 'Time out'))
-      .setDescription([
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'moonPink', 'Time out', 'Time out')).setDescription(
+      [
         `You received a timeout in **${server}**.`,
         `**Reason:** ${why}`,
         durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
         `**Times timed out:** ${count}`,
-      ].filter(Boolean).join('\n'));
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
   } else if (kind === 'ban') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'angryCat', 'Ban', 'Ban'))
-      .setDescription([
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'angryCat', 'Ban', 'Ban')).setDescription(
+      [
         `You received a ban in **${server}**.`,
         `**Reason:** ${why}`,
         durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
-      ].filter(Boolean).join('\n'));
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
   } else if (kind === 'softban') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'thumbsDown', 'Softban', 'Softban'))
-      .setDescription([
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'thumbsDown', 'Softban', 'Softban')).setDescription(
+      [
         `You received a softban in **${server}**.`,
         `**Reason:** ${why}`,
         durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
-      ].filter(Boolean).join('\n'));
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
   } else if (kind === 'unwarn') {
     const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'verified', '✅ Warning Removed', 'Warning Removed'))
-      .setDescription(`A warning was removed for you in **${server}**.\n**Your warnings:** ${count}`);
+    embed = styledEmbed(
+      guild,
+      await emojiTitle(app, guild, 'verified', '✅ Warning Removed', 'Warning Removed'),
+    ).setDescription(`A warning was removed for you in **${server}**.\n**Your warnings:** ${count}`);
   } else if (kind === 'warnall') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'verified', '✅ Warnings Cleared', 'Warnings Cleared'))
-      .setDescription(`All your warnings in **${server}** were cleared.`);
+    embed = styledEmbed(
+      guild,
+      await emojiTitle(app, guild, 'verified', '✅ Warnings Cleared', 'Warnings Cleared'),
+    ).setDescription(`All your warnings in **${server}** were cleared.`);
   } else if (kind === 'untimeout') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'heartBubble', '✅ Timeout Removed', 'Timeout Removed'))
-      .setDescription(`Your timeout in **${server}** was removed.`);
+    embed = styledEmbed(
+      guild,
+      await emojiTitle(app, guild, 'heartBubble', '✅ Timeout Removed', 'Timeout Removed'),
+    ).setDescription(`Your timeout in **${server}** was removed.`);
   } else if (kind === 'unban') {
-    embed = styledEmbed(guild, await emojiTitle(app, guild, 'heartBubble', '✅ Unban', 'Unban'))
-      .setDescription(`You were unbanned from **${server}**.`);
+    embed = styledEmbed(guild, await emojiTitle(app, guild, 'heartBubble', '✅ Unban', 'Unban')).setDescription(
+      `You were unbanned from **${server}**.`,
+    );
   } else {
     return false;
   }

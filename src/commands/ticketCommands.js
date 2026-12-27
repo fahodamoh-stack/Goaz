@@ -39,7 +39,11 @@ const tpriority = {
     if (!record) return quick(message, 'This channel is not a ticket.');
     if (!canStaff(app, message, record)) return quick(message, "You don't have permission!");
     const value = String(args[0] || '').toLowerCase();
-    if (!value) return quick(message, `Current priority: **${record.priority || 'normal'}**. Use \`.tpriority <low|normal|high|urgent>\`.`);
+    if (!value)
+      return quick(
+        message,
+        `Current priority: **${record.priority || 'normal'}**. Use \`.tpriority <low|normal|high|urgent>\`.`,
+      );
     if (!TICKET_PRIORITIES.includes(value)) {
       return quick(message, `Priority must be one of: ${TICKET_PRIORITIES.join(', ')}.`);
     }
@@ -162,12 +166,22 @@ const tcategory = {
     const token = String(args[0] || '').toLowerCase();
     if (!token) {
       const current = app.settings.channel('ticketCategory');
-      return okReply(app, message, current ? `New tickets are created in <#${current}>.` : 'No ticket category is configured.', 'tcategory');
+      return okReply(
+        app,
+        message,
+        current ? `New tickets are created in <#${current}>.` : 'No ticket category is configured.',
+        'tcategory',
+      );
     }
     if (['reset', 'off', 'default'].includes(token)) {
       app.store.deletePath('settings.channels.ticketCategory');
       const current = app.settings.channel('ticketCategory');
-      return finishOk(app, message, current ? `Ticket category reset to the config default: <#${current}>.` : 'Ticket category reset.', 'tcategory');
+      return finishOk(
+        app,
+        message,
+        current ? `Ticket category reset to the config default: <#${current}>.` : 'Ticket category reset.',
+        'tcategory',
+      );
     }
     const channel = channelFromToken(message.guild, args[0]);
     if (!channel || channel.type !== ChannelType.GuildCategory) {
@@ -201,9 +215,18 @@ const tblacklist = {
       if (args.length < 2) return quick(message, 'Usage: `.tblacklist add <member> [reason]`.');
       const target = await resolveTarget(app, message, args.slice(1));
       if (!target) return quick(message, 'Member not found.');
-      const reason = args.slice(1 + (target.consumed || 0)).join(' ').trim().slice(0, 200);
+      const reason = args
+        .slice(1 + (target.consumed || 0))
+        .join(' ')
+        .trim()
+        .slice(0, 200);
       app.tickets.blacklistAdd(message.guild.id, target.id, { by: message.author.id, reason });
-      return finishOk(app, message, `Blacklisted <@${target.id}> from opening tickets.${reason ? ` Reason: ${reason}` : ''}`, 'tblacklist');
+      return finishOk(
+        app,
+        message,
+        `Blacklisted <@${target.id}> from opening tickets.${reason ? ` Reason: ${reason}` : ''}`,
+        'tblacklist',
+      );
     }
     if (sub === 'remove') {
       const token = String(args[1] || '');
@@ -230,23 +253,23 @@ const tstats = {
   async run({ app, message }) {
     const member = message.member;
     const staff =
-      isTicketStaff(member, app) ||
-      stats.TICKET_TYPES.some((t) => hasRole(member, app.tickets.staffRoleFor(t)));
+      isTicketStaff(member, app) || stats.TICKET_TYPES.some((t) => hasRole(member, app.tickets.staffRoleFor(t)));
     if (!staff) return quick(message, "You don't have permission!");
     const s = stats.read(app, message.guild.id);
-    const counts = stats.TICKET_TYPES
-      .map((t) => {
-        const c = s.byType[t] || { opened: 0, closed: 0 };
-        if (!c.opened && !c.closed) return null;
-        return `• ${app.tickets.typeLabel(t)}: **${c.opened}** opened, **${c.closed}** closed`;
-      })
-      .filter(Boolean);
-    const openNow = [...app.tickets.records.entries()]
-      .filter(([, r]) => r && r.status === 'open' && (!r.guildId || r.guildId === message.guild.id)).length;
+    const counts = stats.TICKET_TYPES.map((t) => {
+      const c = s.byType[t] || { opened: 0, closed: 0 };
+      if (!c.opened && !c.closed) return null;
+      return `• ${app.tickets.typeLabel(t)}: **${c.opened}** opened, **${c.closed}** closed`;
+    }).filter(Boolean);
+    const openNow = [...app.tickets.records.entries()].filter(
+      ([, r]) => r && r.status === 'open' && (!r.guildId || r.guildId === message.guild.id),
+    ).length;
     const avgResponse = s.responseMs.samples
-      ? `${Math.round((s.responseMs.total / s.responseMs.samples) / 1000)}s (${s.responseMs.samples} ticket(s))`
+      ? `${Math.round(s.responseMs.total / s.responseMs.samples / 1000)}s (${s.responseMs.samples} ticket(s))`
       : 'No staff replies yet';
-    const avgRating = s.ratings.count ? `${(s.ratings.total / s.ratings.count).toFixed(2)}/5 (${s.ratings.count} rating(s))` : 'No ratings yet';
+    const avgRating = s.ratings.count
+      ? `${(s.ratings.total / s.ratings.count).toFixed(2)}/5 (${s.ratings.count} rating(s))`
+      : 'No ratings yet';
     const staffRows = Object.entries(s.byStaff)
       .map(([id, c]) => ({ id, ...c, score: (c.claimed || 0) + (c.closed || 0) }))
       .filter((x) => x.score > 0)
@@ -256,7 +279,9 @@ const tstats = {
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle('Ticket statistics')
-      .setDescription(`**Open now:** ${openNow}\n**Opened:** ${s.opened} • **Closed:** ${s.closed} (auto ${s.autoClosed})\n**Reopened:** ${s.reopened} • **Escalated:** ${s.escalated} • **Deleted:** ${s.deleted}`)
+      .setDescription(
+        `**Open now:** ${openNow}\n**Opened:** ${s.opened} • **Closed:** ${s.closed} (auto ${s.autoClosed})\n**Reopened:** ${s.reopened} • **Escalated:** ${s.escalated} • **Deleted:** ${s.deleted}`,
+      )
       .addFields(
         { name: 'By type', value: counts.length ? counts.join('\n') : 'No tickets recorded yet.' },
         { name: 'Average first staff response', value: avgResponse },

@@ -59,7 +59,15 @@ async function finish(ctx, { text, target, command, reason, log = true, extra, q
     quickReply ? await quick(message, payload) : await adminReply(message, payload);
   }
   if (log) {
-    await logModeration(app, { guild: message.guild, moderator: message.author, target: target?.user || target, command, reason, channel: message.channel, extra });
+    await logModeration(app, {
+      guild: message.guild,
+      moderator: message.author,
+      target: target?.user || target,
+      command,
+      reason,
+      channel: message.channel,
+      extra,
+    });
   }
   await success(app, message);
 }

@@ -35,7 +35,11 @@ function overwriteCommand({ name, description, usage, field, value, text }) {
       const { channel } = targetChannel(message, args);
       if (!(await ensureBot(message, channel, ['ManageChannels']))) return;
       try {
-        await channel.permissionOverwrites.edit(message.guild.id, { [field]: value }, { reason: `${name} by ${message.author.id}` });
+        await channel.permissionOverwrites.edit(
+          message.guild.id,
+          { [field]: value },
+          { reason: `${name} by ${message.author.id}` },
+        );
       } catch (err) {
         return fail(message, err, name);
       }
@@ -79,7 +83,8 @@ const clear = {
           const author = m.author ? `${m.author.tag || m.author.username || m.author.id} (${m.author.id})` : 'Unknown';
           const content = (m.content || '').replace(/\s+/g, ' ').trim() || '[no text content]';
           const extra = [];
-          if (m.attachments?.size) extra.push(`attachments: ${[...m.attachments.values()].map((a) => a.url || a.name).join(', ')}`);
+          if (m.attachments?.size)
+            extra.push(`attachments: ${[...m.attachments.values()].map((a) => a.url || a.name).join(', ')}`);
           if (m.embeds?.length) extra.push(`embeds: ${m.embeds.length}`);
           const suffix = extra.length ? ` (${extra.join(' | ')})` : '';
           return `[${time}] ${author}: ${content}${suffix}`;
@@ -93,30 +98,70 @@ const clear = {
           `Messages: ${lines.length}`,
           '',
         ].join('\n');
-        const file = new AttachmentBuilder(Buffer.from(header + lines.join('\n'), 'utf8'), { name: `bulk-delete-${message.channelId}-${Date.now()}.txt` });
-        const embed = logEmbed('Bulk Messages Deleted', [
-          { name: 'Moderator', value: `<@${message.author.id}> (${message.author.id})` },
-          { name: 'Channel', value: `<#${message.channelId}>` },
-          { name: 'Count', value: String(lines.length) },
-          { name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
-        ], 0xed4245, message.guild);
+        const file = new AttachmentBuilder(Buffer.from(header + lines.join('\n'), 'utf8'), {
+          name: `bulk-delete-${message.channelId}-${Date.now()}.txt`,
+        });
+        const embed = logEmbed(
+          'Bulk Messages Deleted',
+          [
+            { name: 'Moderator', value: `<@${message.author.id}> (${message.author.id})` },
+            { name: 'Channel', value: `<#${message.channelId}>` },
+            { name: 'Count', value: String(lines.length) },
+            { name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
+          ],
+          0xed4245,
+          message.guild,
+        );
         await sendLog(app, 'bulkDeleteLogs', { embeds: [embed], files: [file] });
       }
     } catch (_) {
       // transcript is best-effort; the delete itself already succeeded
     }
 
-    await finish(ctx, { text: `Deleted ${count} message(s).`, command: 'مسح', reason: `${count} messages cleared`, quickReply: true });
+    await finish(ctx, {
+      text: `Deleted ${count} message(s).`,
+      command: 'مسح',
+      reason: `${count} messages cleared`,
+      quickReply: true,
+    });
     // مسح cleans up after itself: the command message goes too, so a cleared
     // channel is left with nothing but the 5-second confirmation.
     await message.delete().catch(() => {});
   },
 };
 
-const lock = overwriteCommand({ name: 'ق', description: 'Lock a channel for @everyone.', usage: 'ق [#channel]', field: 'SendMessages', value: false, text: 'Locked' });
-const unlock = overwriteCommand({ name: 'ف', description: 'Unlock a channel for @everyone.', usage: 'ف [#channel]', field: 'SendMessages', value: null, text: 'Unlocked' });
-const hide = overwriteCommand({ name: 'اخفي', description: 'Hide a channel from @everyone.', usage: 'اخفي [#channel]', field: 'ViewChannel', value: false, text: 'Hid' });
-const show = overwriteCommand({ name: 'اظهر', description: 'Show a hidden channel to @everyone.', usage: 'اظهر [#channel]', field: 'ViewChannel', value: null, text: 'Showed' });
+const lock = overwriteCommand({
+  name: 'ق',
+  description: 'Lock a channel for @everyone.',
+  usage: 'ق [#channel]',
+  field: 'SendMessages',
+  value: false,
+  text: 'Locked',
+});
+const unlock = overwriteCommand({
+  name: 'ف',
+  description: 'Unlock a channel for @everyone.',
+  usage: 'ف [#channel]',
+  field: 'SendMessages',
+  value: null,
+  text: 'Unlocked',
+});
+const hide = overwriteCommand({
+  name: 'اخفي',
+  description: 'Hide a channel from @everyone.',
+  usage: 'اخفي [#channel]',
+  field: 'ViewChannel',
+  value: false,
+  text: 'Hid',
+});
+const show = overwriteCommand({
+  name: 'اظهر',
+  description: 'Show a hidden channel to @everyone.',
+  usage: 'اظهر [#channel]',
+  field: 'ViewChannel',
+  value: null,
+  text: 'Showed',
+});
 
 const slow = {
   name: 'سلو',
@@ -129,7 +174,8 @@ const slow = {
   async run(ctx) {
     const { message, args } = ctx;
     const seconds = Number(args[0]);
-    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 21600) return quick(message, 'Give seconds between 0 and 21600.');
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 21600)
+      return quick(message, 'Give seconds between 0 and 21600.');
     const { channel } = targetChannel(message, args.slice(1));
     if (!(await ensureBot(message, channel, ['ManageChannels']))) return;
     try {
@@ -137,7 +183,11 @@ const slow = {
     } catch (err) {
       return fail(message, err, 'Slowmode');
     }
-    await finish(ctx, { text: seconds ? `Slowmode set to ${seconds}s in <#${channel.id}>` : `Slowmode disabled in <#${channel.id}>`, command: 'سلو', reason: `${seconds}s` });
+    await finish(ctx, {
+      text: seconds ? `Slowmode set to ${seconds}s in <#${channel.id}>` : `Slowmode disabled in <#${channel.id}>`,
+      command: 'سلو',
+      reason: `${seconds}s`,
+    });
   },
 };
 

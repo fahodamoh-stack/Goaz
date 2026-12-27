@@ -15,7 +15,11 @@ async function main() {
   const pkg = require('../package.json');
 
   const [maj, min] = process.versions.node.split('.').map(Number);
-  add(maj > 22 || (maj === 22 && min >= 13) ? 'PASS' : 'FAIL', 'Node version', `${process.version} (needs >= 22.13 for node:sqlite)`);
+  add(
+    maj > 22 || (maj === 22 && min >= 13) ? 'PASS' : 'FAIL',
+    'Node version',
+    `${process.version} (needs >= 22.13 for node:sqlite)`,
+  );
   try {
     require('node:sqlite');
     add('PASS', 'node:sqlite', 'built-in module available');
@@ -40,20 +44,38 @@ async function main() {
   const { loadConfig, validateConfig } = require('../src/utils/config');
   const config = loadConfig(ROOT);
   const problems = validateConfig(config);
-  add(problems.length ? 'FAIL' : 'PASS', 'config.json', problems.length ? problems.join('; ') : 'all IDs are valid snowflakes');
+  add(
+    problems.length ? 'FAIL' : 'PASS',
+    'config.json',
+    problems.length ? problems.join('; ') : 'all IDs are valid snowflakes',
+  );
 
   require('dotenv').config({ path: path.join(ROOT, '.env') });
   const { isValidToken } = require('../src/utils/token');
-  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
-  add(isValidToken(token) ? 'PASS' : 'WARN', 'bot token', token ? 'present and well-formed' : 'not set in .env (needed to run the bot)');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  add(
+    isValidToken(token) ? 'PASS' : 'WARN',
+    'bot token',
+    token ? 'present and well-formed' : 'not set in .env (needed to run the bot)',
+  );
 
   const { Assets } = require('../src/utils/assets');
   const assets = new Assets(config, ROOT);
   for (const item of assets.inventory()) {
-    add(item.status === 'ok' ? 'PASS' : 'WARN', `asset ${item.name}`, item.status === 'ok' ? `${item.type}, ${item.bytes} bytes` : item.status);
+    add(
+      item.status === 'ok' ? 'PASS' : 'WARN',
+      `asset ${item.name}`,
+      item.status === 'ok' ? `${item.type}, ${item.bytes} bytes` : item.status,
+    );
   }
   const fonts = assets.registerFonts();
-  add(fonts.length ? 'PASS' : 'WARN', 'fonts', fonts.length ? fonts.join(', ') : 'none registered (generic fallback font is used)');
+  add(
+    fonts.length ? 'PASS' : 'WARN',
+    'fonts',
+    fonts.length ? fonts.join(', ') : 'none registered (generic fallback font is used)',
+  );
 
   try {
     const { createCanvas, renderGif, countGifFrames } = require('../src/utils/draw');
@@ -64,7 +86,11 @@ async function main() {
       ctx.fillStyle = i % 2 ? '#fff' : '#000';
       ctx.fillRect(0, 0, 40, 40);
     });
-    add(png.length && countGifFrames(gif) === 3 ? 'PASS' : 'FAIL', 'canvas + gif encoder', `png ${png.length}B, gif ${countGifFrames(gif)} frames`);
+    add(
+      png.length && countGifFrames(gif) === 3 ? 'PASS' : 'FAIL',
+      'canvas + gif encoder',
+      `png ${png.length}B, gif ${countGifFrames(gif)} frames`,
+    );
   } catch (err) {
     add('FAIL', 'canvas + gif encoder', err.message);
   }

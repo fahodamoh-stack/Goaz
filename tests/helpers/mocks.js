@@ -42,7 +42,16 @@ function permSet(list) {
 function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   if (small) {
-    config.welcome = { ...config.welcome, width: 220, height: 80, centerX: 110, centerY: 40, avatarSize: 40, frames: 4, bounceAmplitude: 3 };
+    config.welcome = {
+      ...config.welcome,
+      width: 220,
+      height: 80,
+      centerX: 110,
+      centerY: 40,
+      avatarSize: 40,
+      frames: 4,
+      bounceAmplitude: 3,
+    };
     config.levelUp = { ...config.levelUp, width: 200, height: 80, frames: 4 };
     config.rankCard = { ...config.rankCard, width: 500, height: 260 };
   }
@@ -52,20 +61,77 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   const badwordsFile = path.join(dir, 'badwords.json');
   const store = new Store(dbPath, { debounceMs });
 
-  const world = { config, store, dbPath, badwordsFile, dir, sent: [], deleted: [], logs: [], roleFail: new Set(), botPerms: new Set(['ManageRoles', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ManageChannels', 'ManageNicknames', 'SendMessages']), failSend: new Set() };
+  const world = {
+    config,
+    store,
+    dbPath,
+    badwordsFile,
+    dir,
+    sent: [],
+    deleted: [],
+    logs: [],
+    roleFail: new Set(),
+    botPerms: new Set([
+      'ManageRoles',
+      'BanMembers',
+      'KickMembers',
+      'ModerateMembers',
+      'ManageMessages',
+      'ManageChannels',
+      'ManageNicknames',
+      'SendMessages',
+    ]),
+    failSend: new Set(),
+  };
   const client = new EventEmitter();
-  client.user = { id: BOT_ID, tag: 'Glory#0001', setPresence(p) { client.presence = p; } };
-  client.channels = { cache: new Collection(), async fetch(id) { const c = client.channels.cache.get(id); if (!c) { const e = new Error('Unknown Channel'); e.code = 10003; throw e; } return c; } };
-  client.users = { cache: new Collection(), async fetch(id) { const u = client.users.cache.get(id) || (/^\d+$/.test(id) ? makeUser(id, `user${id.slice(-4)}`) : null); if (!u) throw new Error('Unknown User'); client.users.cache.set(id, u); return u; } };
-  client.application = { emojis: { cache: new Collection(), async fetch(id) { if (id) return client.application.emojis.cache.get(id); return client.application.emojis.cache; } } };
+  client.user = {
+    id: BOT_ID,
+    tag: 'Glory#0001',
+    setPresence(p) {
+      client.presence = p;
+    },
+  };
+  client.channels = {
+    cache: new Collection(),
+    async fetch(id) {
+      const c = client.channels.cache.get(id);
+      if (!c) {
+        const e = new Error('Unknown Channel');
+        e.code = 10003;
+        throw e;
+      }
+      return c;
+    },
+  };
+  client.users = {
+    cache: new Collection(),
+    async fetch(id) {
+      const u = client.users.cache.get(id) || (/^\d+$/.test(id) ? makeUser(id, `user${id.slice(-4)}`) : null);
+      if (!u) throw new Error('Unknown User');
+      client.users.cache.set(id, u);
+      return u;
+    },
+  };
+  client.application = {
+    emojis: {
+      cache: new Collection(),
+      async fetch(id) {
+        if (id) return client.application.emojis.cache.get(id);
+        return client.application.emojis.cache;
+      },
+    },
+  };
   client.guilds = { cache: new Collection() };
   client.destroyed = false;
-  client.destroy = async () => { client.destroyed = true; };
+  client.destroy = async () => {
+    client.destroyed = true;
+  };
   world.client = client;
 
   // ----- roles -----
   const roles = new Collection();
-  const addRole = (id, name, position, extra = {}) => roles.set(id, { id, name, position, managed: false, color: 0, permissions: { bitfield: 0n }, ...extra });
+  const addRole = (id, name, position, extra = {}) =>
+    roles.set(id, { id, name, position, managed: false, color: 0, permissions: { bitfield: 0n }, ...extra });
   addRole(GUILD_ID, '@everyone', 0);
   const r = config.roles;
   addRole(r.admin, 'Admin', 90);
@@ -75,7 +141,8 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   addRole(r.levelPermanent, 'Permanent', 20);
   addRole(r.max, 'MAX', 21);
   addRole(r.status100DisplayOnly, 'StatusPurple', 22);
-  for (const [lv, id] of Object.entries(config.levelSystem.levelRoles)) addRole(id, `Level ${lv}`, 10 + Number(lv) / 10);
+  for (const [lv, id] of Object.entries(config.levelSystem.levelRoles))
+    addRole(id, `Level ${lv}`, 10 + Number(lv) / 10);
   Object.keys(config.reactionRoles).forEach((id, i) => addRole(id, `Color ${i + 1}`, 30 + i));
   Object.keys(config.shop.items).forEach((id, i) => addRole(id, `Shop ${i + 1}`, 40 + i));
   (config.games?.roles || []).forEach((e, i) => addRole(e.roleId, `Game ${i + 1}`, 50 + i));
@@ -89,19 +156,55 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   addRole('700000000000000005', 'BotRole', 100);
 
   // ----- guild -----
-  const guild = { id: GUILD_ID, name: 'Glory', ownerId: '100000000000000001', roles: { cache: roles, everyone: roles.get(GUILD_ID) }, channels: {}, members: {}, emojis: { cache: new Collection(), async fetch() { return null; } }, stickers: { async fetch(id) { if (world.stickerIds?.has(id)) return { id, name: 'stk' }; throw new Error('nope'); } }, commands: { async set(defs) { world.slashDefs = defs; return defs; } }, voiceAdapterCreator: () => ({}), voiceStates: { cache: new Collection() } };
+  const guild = {
+    id: GUILD_ID,
+    name: 'Glory',
+    ownerId: '100000000000000001',
+    roles: { cache: roles, everyone: roles.get(GUILD_ID) },
+    channels: {},
+    members: {},
+    emojis: {
+      cache: new Collection(),
+      async fetch() {
+        return null;
+      },
+    },
+    stickers: {
+      async fetch(id) {
+        if (world.stickerIds?.has(id)) return { id, name: 'stk' };
+        throw new Error('nope');
+      },
+    },
+    commands: {
+      async set(defs) {
+        world.slashDefs = defs;
+        return defs;
+      },
+    },
+    voiceAdapterCreator: () => ({}),
+    voiceStates: { cache: new Collection() },
+  };
   guild.roles.fetch = async () => roles;
   // Invites mock: tests fill _list and bump `uses` to simulate a join through one.
   guild.invites = {
     _list: [],
-    async fetch() { return new Collection(guild.invites._list.map((inv) => [inv.code, { ...inv }])); },
+    async fetch() {
+      return new Collection(guild.invites._list.map((inv) => [inv.code, { ...inv }]));
+    },
   };
   client.guilds.cache.set(GUILD_ID, guild);
   world.guild = guild;
 
   // ----- users / members -----
   function makeUser(id, username, bot = false) {
-    const u = { id, username, bot, tag: `${username}#0`, createdTimestamp: 1600000000000, displayAvatarURL: () => 'https://cdn.test/avatar.png' };
+    const u = {
+      id,
+      username,
+      bot,
+      tag: `${username}#0`,
+      createdTimestamp: 1600000000000,
+      displayAvatarURL: () => 'https://cdn.test/avatar.png',
+    };
     u.createDM = async () => {
       if (!u._dm) u._dm = makeChannel(`dm:${id}`, { name: `dm-${id.slice(-4)}` });
       return u._dm;
@@ -116,18 +219,51 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     for (const rid of roleIds) cache.set(rid, roles.get(rid));
     cache.set(GUILD_ID, roles.get(GUILD_ID));
     const member = {
-      id, user, guild, displayName: name || user.username, nickname: null, roleOps: [], calls: [], voice: { channelId: null },
+      id,
+      user,
+      guild,
+      displayName: name || user.username,
+      nickname: null,
+      roleOps: [],
+      calls: [],
+      voice: { channelId: null },
       permissions: permSet(perms),
       displayAvatarURL: () => 'https://cdn.test/avatar.png',
       roles: {
         cache,
-        get highest() { return [...cache.values()].sort((a, b) => b.position - a.position)[0]; },
-        async add(rid) { if (world.roleFail.has(rid)) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } cache.set(rid, roles.get(rid)); member.roleOps.push(['add', rid]); },
-        async remove(rid) { if (world.roleFail.has(`remove:${rid}`)) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } cache.delete(rid); member.roleOps.push(['remove', rid]); },
+        get highest() {
+          return [...cache.values()].sort((a, b) => b.position - a.position)[0];
+        },
+        async add(rid) {
+          if (world.roleFail.has(rid)) {
+            const e = new Error('Missing Permissions');
+            e.code = 50013;
+            throw e;
+          }
+          cache.set(rid, roles.get(rid));
+          member.roleOps.push(['add', rid]);
+        },
+        async remove(rid) {
+          if (world.roleFail.has(`remove:${rid}`)) {
+            const e = new Error('Missing Permissions');
+            e.code = 50013;
+            throw e;
+          }
+          cache.delete(rid);
+          member.roleOps.push(['remove', rid]);
+        },
       },
-      async setNickname(n) { member.nickname = n; member.displayName = n || user.username; member.calls.push(['nick', n]); },
-      async kick(reason) { member.calls.push(['kick', reason]); },
-      async timeout(ms, reason) { member.calls.push(['timeout', ms, reason]); },
+      async setNickname(n) {
+        member.nickname = n;
+        member.displayName = n || user.username;
+        member.calls.push(['nick', n]);
+      },
+      async kick(reason) {
+        member.calls.push(['kick', reason]);
+      },
+      async timeout(ms, reason) {
+        member.calls.push(['timeout', ms, reason]);
+      },
       permissionsIn: () => permSet([...world.botPerms]),
     };
     members.set(id, member);
@@ -140,16 +276,38 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     me: null,
     async fetch(arg) {
       if (arg === undefined || arg === null) return new Collection(members); // full roster, like the real API
-      if (typeof arg === 'string') { const m = members.get(arg); if (!m) throw new Error('Unknown Member'); return m; }
+      if (typeof arg === 'string') {
+        const m = members.get(arg);
+        if (!m) throw new Error('Unknown Member');
+        return m;
+      }
       const q = String(arg.query).toLowerCase();
-      return new Collection([...members].filter(([, m]) => m.user.username.toLowerCase().startsWith(q)).slice(0, arg.limit || 1));
+      return new Collection(
+        [...members].filter(([, m]) => m.user.username.toLowerCase().startsWith(q)).slice(0, arg.limit || 1),
+      );
     },
-    async ban(user, opts) { world.bans = world.bans || new Map(); world.bans.set(user.id || user, opts); },
-    async unban(id, reason) { world.bans?.delete(id); world.unbans = [...(world.unbans || []), [id, reason]]; },
+    async ban(user, opts) {
+      world.bans = world.bans || new Map();
+      world.bans.set(user.id || user, opts);
+    },
+    async unban(id, reason) {
+      world.bans?.delete(id);
+      world.unbans = [...(world.unbans || []), [id, reason]];
+    },
   };
   guild.bans = {
-    async fetch() { return new Collection([...(world.bans || new Map())].map(([id]) => [id, { user: members.get(id)?.user || makeUser(id, `banned${id.slice(-3)}`) }])); },
-    async remove(id, reason) { world.bans?.delete(id); world.unbans = [...(world.unbans || []), [id, reason]]; },
+    async fetch() {
+      return new Collection(
+        [...(world.bans || new Map())].map(([id]) => [
+          id,
+          { user: members.get(id)?.user || makeUser(id, `banned${id.slice(-3)}`) },
+        ]),
+      );
+    },
+    async remove(id, reason) {
+      world.bans?.delete(id);
+      world.unbans = [...(world.unbans || []), [id, reason]];
+    },
   };
   const bot = makeMember(BOT_ID, { name: 'Glory', roleIds: ['700000000000000005'], bot: true });
   bot.permissions = permSet(['ManageRoles']);
@@ -161,10 +319,21 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   function makeChannel(id, { name, voice = false, parentId = null, type = null } = {}) {
     const messageStore = new Map();
     const ch = {
-      id, name: name || `chan-${id.slice(-4)}`, guild, parentId, type: type ?? (voice ? 2 : 0), messageStore, overwriteEdits: [], overwriteSets: [], overwriteDeletes: [], rateLimit: null,
+      id,
+      name: name || `chan-${id.slice(-4)}`,
+      guild,
+      parentId,
+      type: type ?? (voice ? 2 : 0),
+      messageStore,
+      overwriteEdits: [],
+      overwriteSets: [],
+      overwriteDeletes: [],
+      rateLimit: null,
       permissionOverwrites: {
         cache: new Collection(),
-        async edit(oid, perms) { ch.overwriteEdits.push({ id: oid, perms }); },
+        async edit(oid, perms) {
+          ch.overwriteEdits.push({ id: oid, perms });
+        },
         async set(list) {
           const arr = [...list].map((o) => ({
             id: String(o.id),
@@ -184,16 +353,35 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
         },
       },
       isVoiceBased: () => voice,
-      async setRateLimitPerUser(s) { ch.rateLimit = s; },
-      async delete() { world.channelsDeleted = [...(world.channelsDeleted || []), id]; guild.channels.cache.delete(id); client.channels.cache.delete(id); },
+      async setRateLimitPerUser(s) {
+        ch.rateLimit = s;
+      },
+      async delete() {
+        world.channelsDeleted = [...(world.channelsDeleted || []), id];
+        guild.channels.cache.delete(id);
+        client.channels.cache.delete(id);
+      },
       messages: {
         async fetch(arg) {
-          if (typeof arg === 'string') { const m = messageStore.get(arg); if (!m) { const e = new Error('Unknown Message'); e.code = 10008; throw e; } return m; }
-          const list = [...messageStore.values()].filter((m) => !arg.before || BigInt(m.id) < BigInt(arg.before)).slice(-arg.limit);
+          if (typeof arg === 'string') {
+            const m = messageStore.get(arg);
+            if (!m) {
+              const e = new Error('Unknown Message');
+              e.code = 10008;
+              throw e;
+            }
+            return m;
+          }
+          const list = [...messageStore.values()]
+            .filter((m) => !arg.before || BigInt(m.id) < BigInt(arg.before))
+            .slice(-arg.limit);
           return new Collection(list.map((m) => [m.id, m]));
         },
       },
-      async bulkDelete(coll) { for (const m of coll.values()) await m.delete(); return coll; },
+      async bulkDelete(coll) {
+        for (const m of coll.values()) await m.delete();
+        return coll;
+      },
       async send(payload) {
         const p = typeof payload === 'string' ? { content: payload } : payload;
         if (world.failSend.has(id)) throw new Error('Missing Access');
@@ -216,7 +404,11 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
       world.created = [...(world.created || []), ch];
       return ch;
     },
-    async fetch(id) { const c = guild.channels.cache.get(id); if (!c) throw new Error('Unknown Channel'); return c; },
+    async fetch(id) {
+      const c = guild.channels.cache.get(id);
+      if (!c) throw new Error('Unknown Channel');
+      return c;
+    },
   };
   world.makeChannel = makeChannel;
   for (const [k, id] of Object.entries(config.channels)) {
@@ -229,20 +421,66 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   world.ch = (key) => guild.channels.cache.get(config.channels[key]);
 
   // ----- messages -----
-  function makeMessage({ channel, author, content = '', reference = null, attachments = [], stickers = [], embeds = [], payload = null } = {}) {
+  function makeMessage({
+    channel,
+    author,
+    content = '',
+    reference = null,
+    attachments = [],
+    stickers = [],
+    embeds = [],
+    payload = null,
+  } = {}) {
     const id = nextId();
     const authorMember = author && author.user ? author : null;
     const msg = {
-      id, content, channel, channelId: channel.id, guild, author: authorMember ? authorMember.user : author, member: authorMember,
-      webhookId: null, system: false, embeds, components: [], reactionsAdded: [], deleted: false, payload,
+      id,
+      content,
+      channel,
+      channelId: channel.id,
+      guild,
+      author: authorMember ? authorMember.user : author,
+      member: authorMember,
+      webhookId: null,
+      system: false,
+      embeds,
+      components: [],
+      reactionsAdded: [],
+      deleted: false,
+      payload,
       attachments: new Collection(attachments.map((a, i) => [String(i), a])),
       stickers: new Collection(stickers.map((s) => [s.id, s])),
       reference: reference ? { messageId: reference.id } : null,
       reactions: { cache: new Collection() },
-      async fetchReference() { if (!reference) throw new Error('no reference'); return reference; },
-      async react(emoji) { if (world.failReact) throw new Error('Unknown Emoji'); msg.reactionsAdded.push(emoji); const idm = String(emoji).match(/(\d{15,25})>?$/); const eid = idm ? idm[1] : emoji; msg.reactions.cache.set(eid, { emoji: { id: idm ? idm[1] : null, name: emoji }, me: true, users: { async remove(uid) { msg.removedReactions = [...(msg.removedReactions || []), [eid, uid]]; } } }); },
-      async delete() { msg.deleted = true; world.deleted.push(id); channel.messageStore.delete(id); },
-      async edit(p) { Object.assign(msg, p); msg.edits = [...(msg.edits || []), p]; return msg; },
+      async fetchReference() {
+        if (!reference) throw new Error('no reference');
+        return reference;
+      },
+      async react(emoji) {
+        if (world.failReact) throw new Error('Unknown Emoji');
+        msg.reactionsAdded.push(emoji);
+        const idm = String(emoji).match(/(\d{15,25})>?$/);
+        const eid = idm ? idm[1] : emoji;
+        msg.reactions.cache.set(eid, {
+          emoji: { id: idm ? idm[1] : null, name: emoji },
+          me: true,
+          users: {
+            async remove(uid) {
+              msg.removedReactions = [...(msg.removedReactions || []), [eid, uid]];
+            },
+          },
+        });
+      },
+      async delete() {
+        msg.deleted = true;
+        world.deleted.push(id);
+        channel.messageStore.delete(id);
+      },
+      async edit(p) {
+        Object.assign(msg, p);
+        msg.edits = [...(msg.edits || []), p];
+        return msg;
+      },
     };
     msg.mentions = { members: new Collection(), channels: new Collection() };
     channel.messageStore.set(id, msg);
@@ -252,25 +490,83 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   world.say = (member, channel, content, extra = {}) => makeMessage({ channel, author: member, content, ...extra });
 
   // ----- interactions -----
-  function makeInteraction(kind, { customId, user, member, values, channel, message, commandName, options = {}, fields } = {}) {
+  function makeInteraction(
+    kind,
+    { customId, user, member, values, channel, message, commandName, options = {}, fields } = {},
+  ) {
     const u = user || member.user;
     const i = {
-      kind, customId, commandName, user: u, member: member || guild.members.cache.get(u.id), guild, channel: channel || message?.channel, channelId: (channel || message?.channel)?.id, message, values, responses: [],
-      deferred: false, replied: false,
-      isButton: () => kind === 'button', isStringSelectMenu: () => kind === 'select', isModalSubmit: () => kind === 'modal', isChatInputCommand: () => kind === 'chat',
-      async reply(p) { if (i.replied) { const e = new Error('already acknowledged'); e.code = 40060; throw e; } i.replied = true; i.responses.push({ type: 'reply', ...(typeof p === 'string' ? { content: p } : p) }); },
-      async update(p) { i.replied = true; i.responses.push({ type: 'update', ...p }); if (message) Object.assign(message, p); },
-      async deferUpdate(p) { if (i.replied) { const e = new Error('already acknowledged'); e.code = 40060; throw e; } i.replied = true; i.deferred = true; i.responses.push({ type: 'deferUpdate', ...(typeof p === 'string' ? { content: p } : (p || {})) }); },
-      async deferReply(p) { i.deferred = true; i.responses.push({ type: 'defer', ...p }); },
-      async editReply(p) { i.responses.push({ type: 'edit', ...p }); },
-      async followUp(p) { i.responses.push({ type: 'followUp', ...p }); },
-      async showModal(m) { i.responses.push({ type: 'modal', modal: m }); },
+      kind,
+      customId,
+      commandName,
+      user: u,
+      member: member || guild.members.cache.get(u.id),
+      guild,
+      channel: channel || message?.channel,
+      channelId: (channel || message?.channel)?.id,
+      message,
+      values,
+      responses: [],
+      deferred: false,
+      replied: false,
+      isButton: () => kind === 'button',
+      isStringSelectMenu: () => kind === 'select',
+      isModalSubmit: () => kind === 'modal',
+      isChatInputCommand: () => kind === 'chat',
+      async reply(p) {
+        if (i.replied) {
+          const e = new Error('already acknowledged');
+          e.code = 40060;
+          throw e;
+        }
+        i.replied = true;
+        i.responses.push({ type: 'reply', ...(typeof p === 'string' ? { content: p } : p) });
+      },
+      async update(p) {
+        i.replied = true;
+        i.responses.push({ type: 'update', ...p });
+        if (message) Object.assign(message, p);
+      },
+      async deferUpdate(p) {
+        if (i.replied) {
+          const e = new Error('already acknowledged');
+          e.code = 40060;
+          throw e;
+        }
+        i.replied = true;
+        i.deferred = true;
+        i.responses.push({ type: 'deferUpdate', ...(typeof p === 'string' ? { content: p } : p || {}) });
+      },
+      async deferReply(p) {
+        i.deferred = true;
+        i.responses.push({ type: 'defer', ...p });
+      },
+      async editReply(p) {
+        i.responses.push({ type: 'edit', ...p });
+      },
+      async followUp(p) {
+        i.responses.push({ type: 'followUp', ...p });
+      },
+      async showModal(m) {
+        i.responses.push({ type: 'modal', modal: m });
+      },
       fields: { getTextInputValue: (k) => fields?.[k] },
       options: {
-        getSubcommand: (req) => { if (options.sub) return options.sub; if (req === false) return null; throw new Error('no subcommand'); },
-        getUser: (k) => options[k], getRole: (k) => options[k], getChannel: (k) => options[k], getInteger: (k) => options[k], getString: (k) => options[k], getAttachment: (k) => options[k] || null,
+        getSubcommand: (req) => {
+          if (options.sub) return options.sub;
+          if (req === false) return null;
+          throw new Error('no subcommand');
+        },
+        getUser: (k) => options[k],
+        getRole: (k) => options[k],
+        getChannel: (k) => options[k],
+        getInteger: (k) => options[k],
+        getString: (k) => options[k],
+        getAttachment: (k) => options[k] || null,
       },
-      last() { return i.responses[i.responses.length - 1]; },
+      last() {
+        return i.responses[i.responses.length - 1];
+      },
     };
     return i;
   }
@@ -279,13 +575,33 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   // ----- app -----
   const voiceLib = makeVoiceLib();
   world.voiceLib = voiceLib;
-  const app = createApp({ client, config, store, rootDir: ROOT, badwordsFile, fetchBuffer: async () => pngBuffer(), voiceLib });
+  const app = createApp({
+    client,
+    config,
+    store,
+    rootDir: ROOT,
+    badwordsFile,
+    fetchBuffer: async () => pngBuffer(),
+    voiceLib,
+  });
   world.app = app;
   world.register = () => registerEvents(client, app);
 
   // Default people
   world.admin = makeMember('100000000000000002', { name: 'AdminUser', roleIds: [r.admin], perms: ['Administrator'] });
-  world.mod = makeMember('100000000000000003', { name: 'ModUser', roleIds: ['700000000000000003'], perms: ['BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'ManageChannels', 'ManageNicknames', ...(memberPerms.mod || [])] });
+  world.mod = makeMember('100000000000000003', {
+    name: 'ModUser',
+    roleIds: ['700000000000000003'],
+    perms: [
+      'BanMembers',
+      'KickMembers',
+      'ModerateMembers',
+      'ManageMessages',
+      'ManageChannels',
+      'ManageNicknames',
+      ...(memberPerms.mod || []),
+    ],
+  });
   world.user = makeMember('100000000000000004', { name: 'RegularUser', roleIds: ['700000000000000004'] });
   world.user2 = makeMember('100000000000000005', { name: 'OtherUser', roleIds: ['700000000000000004'] });
   world.chat = makeChannel('600000000000000001', { name: 'general' });
@@ -303,9 +619,19 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     return emojiUtil.loadApplicationEmojis(client);
   };
 
-  world.reset = () => { emojiUtil._clear(); moderation._resetRoleDedupe(); moderation._clearBanTimers(); };
+  world.reset = () => {
+    emojiUtil._clear();
+    moderation._resetRoleDedupe();
+    moderation._clearBanTimers();
+  };
   world.reset();
-  world.cleanup = () => { app.voice.stop(); app.tickets.clearTimers(); app.tempVoice.clearTimers(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); };
+  world.cleanup = () => {
+    app.voice.stop();
+    app.tickets.clearTimers();
+    app.tempVoice.clearTimers();
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
   world.sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   world.lastSent = (channelId) => [...world.sent].reverse().find((s) => s.channelId === channelId);
   world.sentTo = (channelId) => world.sent.filter((s) => s.channelId === channelId);
@@ -313,7 +639,13 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
 }
 
 function makeVoiceLib() {
-  const status = { Ready: 'ready', Destroyed: 'destroyed', Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' };
+  const status = {
+    Ready: 'ready',
+    Destroyed: 'destroyed',
+    Disconnected: 'disconnected',
+    Signalling: 'signalling',
+    Connecting: 'connecting',
+  };
   const connections = new Map();
   const lib = {
     VoiceConnectionStatus: status,
@@ -324,12 +656,20 @@ function makeVoiceLib() {
       const conn = new EventEmitter();
       conn.joinConfig = { channelId: opts.channelId, guildId: opts.guildId };
       conn.state = { status: status.Ready };
-      conn.destroy = () => { if (conn.state.status === status.Destroyed) return; conn.state = { status: status.Destroyed }; connections.delete(opts.guildId); conn.emit(status.Destroyed); };
+      conn.destroy = () => {
+        if (conn.state.status === status.Destroyed) return;
+        conn.state = { status: status.Destroyed };
+        connections.delete(opts.guildId);
+        conn.emit(status.Destroyed);
+      };
       connections.set(opts.guildId, conn);
       return conn;
     },
     getVoiceConnection: (gid) => connections.get(gid),
-    async entersState(conn) { if (lib.failEnter) throw new Error('timed out'); return conn; },
+    async entersState(conn) {
+      if (lib.failEnter) throw new Error('timed out');
+      return conn;
+    },
     connections,
   };
   return lib;

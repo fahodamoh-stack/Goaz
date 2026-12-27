@@ -29,8 +29,10 @@ module.exports = {
       return out;
     });
 
-    const embed = successEmbed('تم الخصم', `${e('coins_pile')} ${lang.coinsRemoved(res.taken, user.id, res.balance)}\n\n${e('info')} بواسطة: <@${message.author.id}>`)
-      .addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now()/1000)}:F>`, inline: true });
+    const embed = successEmbed(
+      'تم الخصم',
+      `${e('coins_pile')} ${lang.coinsRemoved(res.taken, user.id, res.balance)}\n\n${e('info')} بواسطة: <@${message.author.id}>`,
+    ).addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
     return message.reply({ embeds: [embed] });
   },
 };

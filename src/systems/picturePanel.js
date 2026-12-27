@@ -58,7 +58,9 @@ class PicturePanel {
       try {
         const ch = client.channels.cache.get(old.channelId) || (await client.channels.fetch(old.channelId));
         await (await ch.messages.fetch(old.messageId)).delete();
-      } catch (_) { /* old panel already gone */ }
+      } catch (_) {
+        /* old panel already gone */
+      }
     }
     const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'picture');
     if (swept) console.log(`[picture] swept ${swept} duplicate picture panel(s) out of the channel`);
@@ -82,7 +84,9 @@ class PicturePanel {
         try {
           const oldMsg = await channel.messages.fetch(old.messageId).catch(() => null);
           if (oldMsg) await oldMsg.delete();
-        } catch (_) { /* old panel already gone */ }
+        } catch (_) {
+          /* old panel already gone */
+        }
       }
       const swept = await sweepDuplicatePanels(this.app, channel, sent.id, 'picture');
       if (swept) console.log(`[picture] swept ${swept} duplicate picture panel(s) out of the channel`);

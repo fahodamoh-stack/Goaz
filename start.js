@@ -33,7 +33,10 @@ const PENDING_BOOT_REL = path.join('data', '.update-pending.json');
 const SKIP_UPDATE_REL = path.join('data', '.update-skip.json');
 
 function isPreservedPath(rel) {
-  const norm = String(rel || '').split('\\').join('/').replace(/^\/+/, '');
+  const norm = String(rel || '')
+    .split('\\')
+    .join('/')
+    .replace(/^\/+/, '');
   if (norm === '.env' || norm.startsWith('.env.')) return norm !== '.env.example';
   if (norm === 'badwords.json' || norm.startsWith('badwords.json.')) return true;
   if (norm.startsWith('data/')) return true;
@@ -135,11 +138,17 @@ function readDotEnv(root = ROOT, env = process.env) {
       const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
       if (m && !(m[1] in env)) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
     }
-  } catch (_) { /* no .env yet - index.js will report the missing token */ }
+  } catch (_) {
+    /* no .env yet - index.js will report the missing token */
+  }
 }
 
 function readJsonSafe(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (_) {
+    return null;
+  }
 }
 
 function writeJsonSafe(file, value) {
@@ -152,7 +161,9 @@ function writeJsonSafe(file, value) {
 function archiveTopFolder(entries) {
   let top = null;
   for (const entry of entries || []) {
-    const raw = String(entry?.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const raw = String(entry?.name || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
     const first = raw.split('/')[0];
     if (!first) continue;
     if (top === null) top = first;
@@ -196,13 +207,21 @@ async function readResponseLimited(res, maxBytes) {
         const chunk = Buffer.from(value);
         total += chunk.length;
         if (total > maxBytes) {
-          try { await reader.cancel(); } catch (_) { /* stream already closed */ }
+          try {
+            await reader.cancel();
+          } catch (_) {
+            /* stream already closed */
+          }
           throw new Error(`archive too large (more than ${maxBytes} bytes)`);
         }
         chunks.push(chunk);
       }
     } finally {
-      try { reader.releaseLock(); } catch (_) { /* lock already released */ }
+      try {
+        reader.releaseLock();
+      } catch (_) {
+        /* lock already released */
+      }
     }
     return Buffer.concat(chunks, total);
   }
@@ -217,7 +236,11 @@ function markPendingBoot(root, meta = {}) {
 }
 
 function clearPendingBoot(root = ROOT) {
-  try { fs.unlinkSync(path.join(root, PENDING_BOOT_REL)); } catch (_) { /* ignore */ }
+  try {
+    fs.unlinkSync(path.join(root, PENDING_BOOT_REL));
+  } catch (_) {
+    /* ignore */
+  }
 }
 
 function readSkipUpdate(root = ROOT) {
@@ -243,14 +266,20 @@ function rollbackPendingBoot(root = ROOT, log = console.warn) {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.copyFileSync(src, dest);
       }
-    } catch (_) { /* best effort */ }
+    } catch (_) {
+      /* best effort */
+    }
   }
   // Files the update created (no previous copy) are deleted on rollback.
   const created = Array.isArray(manifest?.created) ? manifest.created : [];
   for (const rel of created) {
     if (typeof rel !== 'string' || !isSafeRelative(rel)) continue;
     const dest = path.join(root, ...rel.split('/'));
-    try { fs.rmSync(dest, { force: true }); } catch (_) { /* best effort */ }
+    try {
+      fs.rmSync(dest, { force: true });
+    } catch (_) {
+      /* best effort */
+    }
   }
   markSkipUpdate(root, { reason: 'runtime-crash-after-update', ...pending });
   clearPendingBoot(root);
@@ -301,7 +330,9 @@ function buildPlan(entries, root = ROOT) {
     let same = false;
     try {
       same = fs.readFileSync(dest).equals(data);
-    } catch (_) { /* new file */ }
+    } catch (_) {
+      /* new file */
+    }
     if (same) unchanged += 1;
     else changes.push({ rel, data, existed: fs.existsSync(dest) });
   }
@@ -317,12 +348,18 @@ function buildPlan(entries, root = ROOT) {
         if (fs.existsSync(path.join(root, ...rel.split('/')))) removals.push(rel);
       }
     }
-  } catch (_) { /* no previous manifest */ }
+  } catch (_) {
+    /* no previous manifest */
+  }
   return { files, changes, unchanged, removals };
 }
 
 function rmrf(target) {
-  try { fs.rmSync(target, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch (_) {
+    /* best effort */
+  }
 }
 
 function writeAtomic(dest, data) {
@@ -332,7 +369,11 @@ function writeAtomic(dest, data) {
     fs.writeFileSync(tmp, data);
     fs.renameSync(tmp, dest);
   } catch (err) {
-    try { fs.unlinkSync(tmp); } catch (_) { /* temp may not exist */ }
+    try {
+      fs.unlinkSync(tmp);
+    } catch (_) {
+      /* temp may not exist */
+    }
     throw err;
   }
 }
@@ -343,7 +384,9 @@ function validateStaged(stagedRoot, changes, log = () => {}) {
     if (change.rel.endsWith('.js')) {
       const r = spawnSync(process.execPath, ['--check', staged], { encoding: 'utf8', timeout: 15000 });
       if (r.status !== 0) {
-        throw new Error(`syntax check failed for ${change.rel}: ${String(r.stderr || r.error || 'unknown error').split('\n')[0]}`);
+        throw new Error(
+          `syntax check failed for ${change.rel}: ${String(r.stderr || r.error || 'unknown error').split('\n')[0]}`,
+        );
       }
     } else if (change.rel.endsWith('.json')) {
       try {
@@ -362,8 +405,17 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
   const plan = buildPlan(entries, root);
   const changedCount = plan.changes.length;
   if (dryRun) {
-    log(`[update] dry run: ${changedCount} file(s) would change, ${plan.removals.length} removed, ${plan.unchanged} unchanged`);
-    return { written: 0, removed: 0, unchanged: plan.unchanged, changes: changedCount, removals: plan.removals.length, dryRun: true };
+    log(
+      `[update] dry run: ${changedCount} file(s) would change, ${plan.removals.length} removed, ${plan.unchanged} unchanged`,
+    );
+    return {
+      written: 0,
+      removed: 0,
+      unchanged: plan.unchanged,
+      changes: changedCount,
+      removals: plan.removals.length,
+      dryRun: true,
+    };
   }
   if (!changedCount && !plan.removals.length && fs.existsSync(path.join(root, MANIFEST_REL))) {
     log(`[update] already up to date (${plan.unchanged} unchanged)`);
@@ -435,7 +487,9 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
       try {
         const src = path.join(rollbackFiles, ...rel.split('/'));
         if (fs.existsSync(src)) fs.copyFileSync(src, path.join(root, ...rel.split('/')));
-      } catch (_) { /* best effort */ }
+      } catch (_) {
+        /* best effort */
+      }
     }
     for (const change of applied.reverse()) {
       try {
@@ -446,15 +500,26 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
         } else {
           fs.unlinkSync(dest);
         }
-      } catch (_) { /* best effort */ }
+      } catch (_) {
+        /* best effort */
+      }
     }
     rmrf(stagingDir);
     throw err;
   }
   rmrf(stagingDir);
-  if (changedCount) log(`[update] done: ${changedCount} file(s) updated, ${plan.removals.length} removed, ${plan.unchanged} unchanged/preserved`);
+  if (changedCount)
+    log(
+      `[update] done: ${changedCount} file(s) updated, ${plan.removals.length} removed, ${plan.unchanged} unchanged/preserved`,
+    );
   else log(`[update] done: 0 files updated, ${plan.removals.length} removed, ${plan.unchanged} unchanged/preserved`);
-  return { written: changedCount, removed: plan.removals.length, unchanged: plan.unchanged, changes: changedCount, removals: plan.removals.length };
+  return {
+    written: changedCount,
+    removed: plan.removals.length,
+    unchanged: plan.unchanged,
+    changes: changedCount,
+    removals: plan.removals.length,
+  };
 }
 
 async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } = {}) {

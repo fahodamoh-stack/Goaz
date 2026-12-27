@@ -18,7 +18,17 @@ module.exports = {
     const total = item.price * count;
     // Debit + inventory grant happen in one transaction (no item without payment).
     const res = db.buyItem(message.author.id, item.id, count, total);
-    if (!res.ok) return message.reply({ embeds: [errorEmbed(`رصيدك مش كفاية. محتاج **${total.toLocaleString()}** ${e('cowoncy')}`)] });
-    return message.reply({ embeds: [successEmbed('تم الشراء', `${item.emoji} اشتريت **${item.name}** x${count} بـ **${total.toLocaleString()}** ${e('cowoncy')}`)] });
+    if (!res.ok)
+      return message.reply({
+        embeds: [errorEmbed(`رصيدك مش كفاية. محتاج **${total.toLocaleString()}** ${e('cowoncy')}`)],
+      });
+    return message.reply({
+      embeds: [
+        successEmbed(
+          'تم الشراء',
+          `${item.emoji} اشتريت **${item.name}** x${count} بـ **${total.toLocaleString()}** ${e('cowoncy')}`,
+        ),
+      ],
+    });
   },
 };

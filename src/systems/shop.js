@@ -2,7 +2,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  StringSelectMenuBuilder,
+} = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const { assertSafeHttpUrl } = require('../utils/safeFetch');
@@ -55,7 +62,7 @@ class Shop {
     const name = String(attachment.name || '').toLowerCase();
     if (ct.includes('gif') || name.endsWith('.gif')) return { kind: 'url', url };
     const extMatch = name.match(/\.(png|jpe?g|webp)$/);
-    const ext = extMatch ? extMatch[1] : (ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg');
+    const ext = extMatch ? extMatch[1] : ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
     const buffer = await this.app.fetchBuffer(url);
     const fileName = `shop/${roleId}.${ext === 'jpeg' ? 'jpg' : ext}`;
     const dest = this.app.assets.file(fileName);
@@ -67,7 +74,11 @@ class Shop {
 
   async mediaFromUrl(rawUrl, roleId) {
     let parsed;
-    try { parsed = new URL(String(rawUrl)); } catch (_) { return null; }
+    try {
+      parsed = new URL(String(rawUrl));
+    } catch (_) {
+      return null;
+    }
     if (!/^https?:$/.test(parsed.protocol)) return null;
     // Reject internal/private targets before storing a gif link or downloading.
     try {
@@ -84,7 +95,10 @@ class Shop {
   featuredIndex(guild) {
     const idx = this.items().findIndex((it) => {
       const name = guild?.roles?.cache?.get(it.roleId)?.name || '';
-      const norm = String(name).normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const norm = String(name)
+        .normalize('NFKD')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
       return norm.includes('princes');
     });
     return idx >= 0 ? idx : 0;
@@ -118,9 +132,7 @@ class Shop {
 
   async panelPayload() {
     // Minimal panel: banner gif, the word Shop, and the Shop button below. No item list here.
-    const embed = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle('Shop');
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Shop');
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };
     const banner = this.app.assets.readImage(this.app.config.assets.shopBanner);
     if (banner) {
@@ -128,7 +140,9 @@ class Shop {
       payload.files = [new AttachmentBuilder(banner.buffer, { name: 'shp.gif' })];
     }
     payload.components = [
-      new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:open').setLabel('Shop').setStyle(ButtonStyle.Primary)),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('shop:open').setLabel('Shop').setStyle(ButtonStyle.Primary),
+      ),
     ];
     return payload;
   }
@@ -148,7 +162,9 @@ class Shop {
       try {
         const old = await channel.messages.fetch(oldId).catch(() => null);
         if (old) await old.delete();
-      } catch (_) { /* old panel already gone */ }
+      } catch (_) {
+        /* old panel already gone */
+      }
       store.setPath('messages.shopPanel', sent.id);
       store.setPath('messages.shopPanelChannel', channel.id);
       console.log('[shop] shop panel reposted');
@@ -201,19 +217,21 @@ class Shop {
     const items = this.items();
     if (!items.length) return { content: 'The shop is empty.' };
     const total = items.length;
-    const current = ((Number(page) || 0) % total + total) % total;
+    const current = (((Number(page) || 0) % total) + total) % total;
     const item = items[current];
     const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.shopRoles, guild);
     const balance = member?.id ? this.app.coins.balance(guild.id, member.id) : 0;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle(`${emoji} Shop`.trim())
-      .setDescription([
-        `<@&${item.roleId}>`,
-        `Price: **${item.price}** coins`,
-        `Your balance: **${balance}**`,
-        `Page ${current + 1}/${total}`,
-      ].join('\n'));
+      .setDescription(
+        [
+          `<@&${item.roleId}>`,
+          `Price: **${item.price}** coins`,
+          `Your balance: **${balance}**`,
+          `Page ${current + 1}/${total}`,
+        ].join('\n'),
+      );
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };
 
     if (item.media?.kind === 'url' && item.media.url) {
@@ -236,9 +254,17 @@ class Shop {
     const single = total <= 1;
     payload.components = [
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`shop:page:prev:${current}`).setLabel('Previous').setStyle(ButtonStyle.Secondary).setDisabled(single),
+        new ButtonBuilder()
+          .setCustomId(`shop:page:prev:${current}`)
+          .setLabel('Previous')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(single),
         new ButtonBuilder().setCustomId(`shop:buy:${item.roleId}`).setLabel('Buy').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`shop:page:next:${current}`).setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled(single),
+        new ButtonBuilder()
+          .setCustomId(`shop:page:next:${current}`)
+          .setLabel('Next')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(single),
       ),
     ];
     return payload;

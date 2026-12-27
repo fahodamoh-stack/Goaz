@@ -36,7 +36,9 @@ module.exports = {
     requireSameVoiceChannel(interaction, player);
     const applied = await player.setLoop(mode);
     await respond(interaction, {
-      embeds: [applied === 'off' ? infoEmbed('Repeat is off.') : successEmbed(`Repeat mode is now **${loopLabel(applied)}**.`)],
+      embeds: [
+        applied === 'off' ? infoEmbed('Repeat is off.') : successEmbed(`Repeat mode is now **${loopLabel(applied)}**.`),
+      ],
     });
   },
 };

@@ -40,12 +40,20 @@ async function sendDailyStats(app, guild, dateStr = todayKey()) {
   const sentKey = `dailyStatsSent.${guild.id}.${dateStr}`;
   if (app.store.getPath(sentKey)) return false;
   const channelId = app.config.channels?.dailyStats || '1560996917754859633';
-  const channel = app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
+  const channel =
+    app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
   if (!channel || typeof channel.send !== 'function') return false;
 
-  const rec = app.store.getPath(`dailyStats.${guild.id}.${dateStr}`) || { joins: 0, leaves: 0, messages: 0, active: {} };
+  const rec = app.store.getPath(`dailyStats.${guild.id}.${dateStr}`) || {
+    joins: 0,
+    leaves: 0,
+    messages: 0,
+    active: {},
+  };
   const active = rec.active && typeof rec.active === 'object' ? rec.active : {};
-  const top = Object.entries(active).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 5);
+  const top = Object.entries(active)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 5);
   const sparkle = await resolveEmojiText(app.client, app.config.emojis?.sparkleHearts, guild);
 
   const embed = new EmbedBuilder()
@@ -66,7 +74,9 @@ async function sendDailyStats(app, guild, dateStr = todayKey()) {
   try {
     const icon = guild.iconURL?.({ extension: 'png', size: 128, dynamic: false });
     if (icon) embed.setThumbnail(icon);
-  } catch (_) { /* thumbnail is best-effort */ }
+  } catch (_) {
+    /* thumbnail is best-effort */
+  }
 
   try {
     await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });

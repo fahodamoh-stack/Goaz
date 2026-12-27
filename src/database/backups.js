@@ -38,7 +38,9 @@ function pruneBackups(dir, filePath, label, keep) {
   const prefix = label ? `${base}.${label}-` : `${base}.`;
   let files;
   try {
-    files = fs.readdirSync(dir).filter((f) => (label ? f.startsWith(prefix) : f.startsWith(prefix) && !/\.(?:pre-|manual-)/.test(f)));
+    files = fs
+      .readdirSync(dir)
+      .filter((f) => (label ? f.startsWith(prefix) : f.startsWith(prefix) && !/\.(?:pre-|manual-)/.test(f)));
   } catch (_) {
     return 0;
   }
@@ -47,7 +49,11 @@ function pruneBackups(dir, filePath, label, keep) {
     .map((f) => {
       const full = path.join(dir, f);
       let mtime = 0;
-      try { mtime = fs.statSync(full).mtimeMs; } catch (_) { /* ignore */ }
+      try {
+        mtime = fs.statSync(full).mtimeMs;
+      } catch (_) {
+        /* ignore */
+      }
       return { f, full, mtime };
     })
     .sort((a, b) => b.mtime - a.mtime || b.f.localeCompare(a.f));
@@ -56,7 +62,9 @@ function pruneBackups(dir, filePath, label, keep) {
     try {
       fs.unlinkSync(item.full);
       removed += 1;
-    } catch (_) { /* best effort */ }
+    } catch (_) {
+      /* best effort */
+    }
   }
   return removed;
 }
@@ -73,7 +81,11 @@ function uniquePath(dir, name) {
 }
 
 function fsyncBestEffort(fd) {
-  try { fs.fsyncSync(fd); } catch (_) { /* unsupported on some filesystems */ }
+  try {
+    fs.fsyncSync(fd);
+  } catch (_) {
+    /* unsupported on some filesystems */
+  }
 }
 
 // Copies a single file into <dir>/<basename>.<[label-]timestamp>.bak and rotates.
@@ -101,7 +113,11 @@ function listBackups(filePath, { label = '', dir } = {}) {
     .map((f) => {
       const full = path.join(targetDir, f);
       let mtime = 0;
-      try { mtime = fs.statSync(full).mtimeMs; } catch (_) { /* ignore */ }
+      try {
+        mtime = fs.statSync(full).mtimeMs;
+      } catch (_) {
+        /* ignore */
+      }
       return { file: full, name: f, mtime };
     })
     .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
@@ -110,7 +126,15 @@ function listBackups(filePath, { label = '', dir } = {}) {
 function detectBackupType(filePath) {
   const lower = String(filePath || '').toLowerCase();
   if (lower.endsWith('.json') || lower.includes('.json.')) return 'json';
-  if (lower.endsWith('.db') || lower.includes('.db.') || lower.endsWith('.sqlite') || lower.includes('.sqlite.') || lower.endsWith('.sqlite3') || lower.includes('.sqlite3.')) return 'sqlite';
+  if (
+    lower.endsWith('.db') ||
+    lower.includes('.db.') ||
+    lower.endsWith('.sqlite') ||
+    lower.includes('.sqlite.') ||
+    lower.endsWith('.sqlite3') ||
+    lower.includes('.sqlite3.')
+  )
+    return 'sqlite';
   return 'binary';
 }
 
@@ -139,7 +163,9 @@ function sqliteIntegrityCheck(backupPath) {
     try {
       const Better = require('better-sqlite3');
       open = (p) => new Better(p, { readonly: true, fileMustExist: true });
-    } catch (_) { /* no driver available */ }
+    } catch (_) {
+      /* no driver available */
+    }
   }
   if (!open) return { ok: true, skipped: true };
   let db = null;
@@ -155,7 +181,13 @@ function sqliteIntegrityCheck(backupPath) {
   } catch (err) {
     return { ok: false, error: `integrity_check failed: ${err && err.message ? err.message : err}` };
   } finally {
-    if (db) { try { db.close(); } catch (_) { /* ignore */ } }
+    if (db) {
+      try {
+        db.close();
+      } catch (_) {
+        /* ignore */
+      }
+    }
   }
 }
 
@@ -163,7 +195,8 @@ function verifySqliteBackupFile(backupPath) {
   let fd;
   try {
     const stat = fs.statSync(backupPath);
-    if (!stat.isFile() || stat.size < MIN_SQLITE_BYTES) return { ok: false, error: 'file too small to be a SQLite database' };
+    if (!stat.isFile() || stat.size < MIN_SQLITE_BYTES)
+      return { ok: false, error: 'file too small to be a SQLite database' };
     const header = Buffer.alloc(16);
     fd = fs.openSync(backupPath, 'r');
     const read = fs.readSync(fd, header, 0, 16, 0);
@@ -171,7 +204,13 @@ function verifySqliteBackupFile(backupPath) {
   } catch (err) {
     return { ok: false, error: err.message };
   } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (_) {
+        /* ignore */
+      }
+    }
   }
   return sqliteIntegrityCheck(backupPath);
 }
@@ -205,8 +244,18 @@ function atomicCopy(src, dest) {
     fd = undefined;
     fs.renameSync(tmp, dest);
   } catch (err) {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
-    try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    try {
+      fs.unlinkSync(tmp);
+    } catch (_) {
+      /* ignore */
+    }
     throw err;
   }
   // Best-effort directory fsync so the rename is durable on POSIX hosts.
@@ -214,7 +263,9 @@ function atomicCopy(src, dest) {
     const dfd = fs.openSync(path.dirname(dest), 'r');
     fsyncBestEffort(dfd);
     fs.closeSync(dfd);
-  } catch (_) { /* not supported (e.g. Windows) */ }
+  } catch (_) {
+    /* not supported (e.g. Windows) */
+  }
 }
 
 function saveSafetyCopy(filePath) {
@@ -236,7 +287,11 @@ function restoreFileBackup(filePath, backupPath, { saveCurrent = true, type = 'a
     throw new Error(`backup verification failed (${path.basename(backupPath)}): ${check.error || 'invalid backup'}`);
   }
   if (saveCurrent && fs.existsSync(filePath)) {
-    try { saveSafetyCopy(filePath); } catch (_) { /* safety copy is best effort */ }
+    try {
+      saveSafetyCopy(filePath);
+    } catch (_) {
+      /* safety copy is best effort */
+    }
   }
   atomicCopy(backupPath, filePath);
   return filePath;
@@ -271,7 +326,9 @@ function backupSqlite(db, dbPath, { label = '', keep = DEFAULT_KEEP, dir, minInt
   if (minIntervalMs > 0) {
     try {
       if (now - Number(fs.readFileSync(marker, 'utf8')) < minIntervalMs) return null;
-    } catch (_) { /* no marker yet */ }
+    } catch (_) {
+      /* no marker yet */
+    }
   }
   fs.mkdirSync(targetDir, { recursive: true });
   const dest = uniquePath(targetDir, backupName(dbPath, label));
@@ -289,11 +346,17 @@ function backupSqlite(db, dbPath, { label = '', keep = DEFAULT_KEEP, dir, minInt
     try {
       if (typeof db.pragma === 'function') db.pragma('wal_checkpoint(TRUNCATE)');
       else db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    } catch (_) { /* best effort */ }
+    } catch (_) {
+      /* best effort */
+    }
     fs.copyFileSync(dbPath, dest);
   }
   pruneBackups(targetDir, dbPath, label, keep);
-  try { fs.writeFileSync(marker, String(now), 'utf8'); } catch (_) { /* ignore */ }
+  try {
+    fs.writeFileSync(marker, String(now), 'utf8');
+  } catch (_) {
+    /* ignore */
+  }
   return dest;
 }
 
@@ -305,11 +368,17 @@ function restoreSqliteBackup(dbPath, backupPath) {
   if (!backupPath || !fs.existsSync(backupPath)) throw new Error(`backup not found: ${backupPath}`);
   const check = verifySqliteBackupFile(backupPath);
   if (!check.ok) {
-    throw new Error(`sqlite backup verification failed (${path.basename(backupPath)}): ${check.error || 'invalid database'}`);
+    throw new Error(
+      `sqlite backup verification failed (${path.basename(backupPath)}): ${check.error || 'invalid database'}`,
+    );
   }
   restoreFileBackup(dbPath, backupPath, { saveCurrent: true, type: 'sqlite' });
   for (const suffix of ['-wal', '-shm']) {
-    try { fs.unlinkSync(dbPath + suffix); } catch (_) { /* may not exist */ }
+    try {
+      fs.unlinkSync(dbPath + suffix);
+    } catch (_) {
+      /* may not exist */
+    }
   }
   return dbPath;
 }

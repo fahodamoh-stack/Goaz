@@ -20,12 +20,14 @@ function loadCommands(client) {
       if (!cmd || !cmd.name || typeof cmd.execute !== 'function') continue;
       cmd.category = cmd.category || cat;
       client.commands.set(cmd.name.toLowerCase(), cmd);
-      for (const alias of (cmd.aliases || [])) {
+      for (const alias of cmd.aliases || []) {
         client.commands.set(String(alias).toLowerCase(), cmd);
       }
     }
   }
-  console.log(`[commands] loaded ${new Set(client.commands.values()).size} commands (${client.commands.size} names/aliases)`);
+  console.log(
+    `[commands] loaded ${new Set(client.commands.values()).size} commands (${client.commands.size} names/aliases)`,
+  );
 }
 
 function parseMessage(content) {
@@ -53,7 +55,9 @@ async function handleMessage(message, client) {
     // Global cooldown (20s)
     const g = checkGlobal(message.author.id);
     if (!g.ok) {
-      await message.reply({ content: `${e('cooldown')} ${lang.cooldown(remainingSeconds(g.remainingMs))}` }).catch(() => {});
+      await message
+        .reply({ content: `${e('cooldown')} ${lang.cooldown(remainingSeconds(g.remainingMs))}` })
+        .catch(() => {});
       return true;
     }
 
@@ -61,7 +65,9 @@ async function handleMessage(message, client) {
     if (cmd.cooldown) {
       const c = checkCommand(message.author.id, cmd.name, cmd.cooldown);
       if (!c.ok) {
-        await message.reply({ content: `${e('cooldown')} ${lang.cooldown(remainingSeconds(c.remainingMs))}` }).catch(() => {});
+        await message
+          .reply({ content: `${e('cooldown')} ${lang.cooldown(remainingSeconds(c.remainingMs))}` })
+          .catch(() => {});
         return true;
       }
     }
@@ -74,7 +80,11 @@ async function handleMessage(message, client) {
     return true;
   } catch (err) {
     console.error('[777 command error]', err);
-    try { await message.reply({ content: `${e('error')} ${lang.genericError}` }); } catch { /* reply failure must not mask the original error */ }
+    try {
+      await message.reply({ content: `${e('error')} ${lang.genericError}` });
+    } catch {
+      /* reply failure must not mask the original error */
+    }
     return true;
   }
 }

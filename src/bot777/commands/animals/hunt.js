@@ -14,14 +14,22 @@ module.exports = {
   async execute(message) {
     const bal = db.getBalance(message.author.id);
     if (bal < HUNT_COST) {
-      return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)] });
+      return message.reply({
+        embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)],
+      });
     }
     const luck = db.getLuck(message.author.id);
     const found = huntAnimals(luck);
     // Charge and all hunted animals commit together (no charge without the animals).
-    const res = db.huntBatch(message.author.id, HUNT_COST, found.map((a) => a.id));
+    const res = db.huntBatch(
+      message.author.id,
+      HUNT_COST,
+      found.map((a) => a.id),
+    );
     if (!res.ok) {
-      return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)] });
+      return message.reply({
+        embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)],
+      });
     }
 
     const lines = found.map((a) => `${a.rarityEmoji} ${a.emoji} **${a.name}** (${a.rarityName})`);

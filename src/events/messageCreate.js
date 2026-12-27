@@ -15,7 +15,6 @@ const { recordMessage } = require('../systems/stats');
 const { warn } = require('../utils/errors');
 const bot777 = require('../bot777');
 
-
 async function handleTextPlay(app, message, query) {
   const music = app.music;
   if (!music || !message.guild) return false;
@@ -30,10 +29,14 @@ async function handleTextPlay(app, message, query) {
   const me = message.guild.members.me;
   const perms = channel.permissionsFor(me);
   if (!perms?.has('Connect') || !perms?.has('Speak')) {
-    await message.reply({ content: 'معنديش صلاحية أدخل/أتكلم في الروم ده.', allowedMentions: { parse: [] } }).catch(() => {});
+    await message
+      .reply({ content: 'معنديش صلاحية أدخل/أتكلم في الروم ده.', allowedMentions: { parse: [] } })
+      .catch(() => {});
     return true;
   }
-  const statusMsg = await message.reply({ content: '⏳ جاري التشغيل...', allowedMentions: { parse: [] } }).catch(() => null);
+  const statusMsg = await message
+    .reply({ content: '⏳ جاري التشغيل...', allowedMentions: { parse: [] } })
+    .catch(() => null);
   const requester = { id: message.author.id, name: message.author.username };
   const player = players.getOrCreate(message.guild.id, { textChannelId: message.channelId });
   try {
@@ -43,13 +46,20 @@ async function handleTextPlay(app, message, query) {
       const { added, skipped } = await player.enqueue(tracks, { channel, textChannelId: message.channelId });
       if (added.length === 0) {
         const reason = skipped[0] ? skipped[0].reason : 'unknown';
-        const msg = reason === 'duplicate' ? 'الأغنية دي موجودة بالفعل في الكيو.' : reason === 'full' ? `الكيو مليان (${config.queueLimit}).` : 'معرفتش أضيف اللينك ده.';
-        if (statusMsg?.edit) await statusMsg.edit({ content: msg }).catch(() => {}); else await message.channel.send({ content: msg }).catch(() => {});
+        const msg =
+          reason === 'duplicate'
+            ? 'الأغنية دي موجودة بالفعل في الكيو.'
+            : reason === 'full'
+              ? `الكيو مليان (${config.queueLimit}).`
+              : 'معرفتش أضيف اللينك ده.';
+        if (statusMsg?.edit) await statusMsg.edit({ content: msg }).catch(() => {});
+        else await message.channel.send({ content: msg }).catch(() => {});
         return true;
       }
       const label = playlistTitle ? `بلاي ليست **${playlistTitle}**` : `**${added[0].title}**`;
       const text = added.length === 1 ? `✅ تمت إضافة ${label}` : `✅ تمت إضافة **${added.length}** من ${label}`;
-      if (statusMsg?.edit) await statusMsg.edit({ content: text }).catch(() => {}); else await message.channel.send({ content: text }).catch(() => {});
+      if (statusMsg?.edit) await statusMsg.edit({ content: text }).catch(() => {});
+      else await message.channel.send({ content: text }).catch(() => {});
       return true;
     }
     const results = await engine.search(query, { limit: config.searchResultsLimit, requester });
@@ -115,7 +125,10 @@ async function execute(app, message) {
   // Text music play: ".play <query>" / "play <query>" / "play. <query>"
   const playMatch = (message.content || '').trim().match(/^(?:\.?\s*play|play\.)\s+(.+)$/i);
   if (playMatch) {
-    const handled = await handleTextPlay(app, message, playMatch[1].trim()).catch((err) => { warn('music', 'text play failed', err); return false; });
+    const handled = await handleTextPlay(app, message, playMatch[1].trim()).catch((err) => {
+      warn('music', 'text play failed', err);
+      return false;
+    });
     if (handled) return;
   }
 

@@ -81,7 +81,8 @@ async function onMemberRemove(app, member) {
   // Protected owner: if kicked, DM an invite.
   await inviteIfKicked(app, member).catch((err) => warn('ownerProtection', 'inviteIfKicked hook failed', err));
   try {
-    const channelId = (app.settings && app.settings.channel && app.settings.channel('leaveLog')) || app.config.channels?.leaveLog;
+    const channelId =
+      (app.settings && app.settings.channel && app.settings.channel('leaveLog')) || app.config.channels?.leaveLog;
     if (!channelId) return;
     const channel =
       app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));

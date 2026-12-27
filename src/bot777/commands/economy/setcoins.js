@@ -29,8 +29,10 @@ module.exports = {
       return bal;
     });
 
-    const embed = successEmbed('تم التعيين', `${e('coins_pile')} ${lang.coinsSet(amount, user.id)}\n\n${e('info')} بواسطة: <@${message.author.id}>`)
-      .addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now()/1000)}:F>`, inline: true });
+    const embed = successEmbed(
+      'تم التعيين',
+      `${e('coins_pile')} ${lang.coinsSet(amount, user.id)}\n\n${e('info')} بواسطة: <@${message.author.id}>`,
+    ).addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
     return message.reply({ embeds: [embed] });
   },
 };

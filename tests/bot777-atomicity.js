@@ -17,15 +17,28 @@ const db = require('../src/bot777/database/db');
 const { HUNT_COST, WHEEL_COST, DAILY_MIN, DAILY_MAX, DAILY_STREAK_BONUS } = require('../src/bot777/config');
 
 process.on('exit', () => {
-  try { db.closeDatabase(); } catch (_) { /* already closed */ }
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+  try {
+    db.closeDatabase();
+  } catch (_) {
+    /* already closed */
+  }
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch (_) {
+    /* best effort */
+  }
 });
 
 const DAY = 24 * 60 * 60 * 1000;
 
 function makeBridge(guild = 'g') {
   const data = {};
-  const store = { getPath: (k, d) => (k in data ? data[k] : d), setPath: (k, v) => { data[k] = v; } };
+  const store = {
+    getPath: (k, d) => (k in data ? data[k] : d),
+    setPath: (k, v) => {
+      data[k] = v;
+    },
+  };
   const coins = new Coins(store);
   const bridge = {
     getBalance: (u) => coins.balance(guild, u),
@@ -47,8 +60,12 @@ function fakeMessage(userId, opts = {}) {
   const replies = [];
   const handlers = {};
   const collector = {
-    on(event, fn) { (handlers[event] = handlers[event] || []).push(fn); },
-    stop(reason) { this.stopReason = reason; },
+    on(event, fn) {
+      (handlers[event] = handlers[event] || []).push(fn);
+    },
+    stop(reason) {
+      this.stopReason = reason;
+    },
   };
   const message = {
     author: { id: userId, username: 'tester', displayAvatarURL: () => 'https://cdn.test/avatar.png' },
@@ -65,7 +82,7 @@ function fakeMessage(userId, opts = {}) {
 function textOf(payload) {
   const e = payload && payload.embeds && payload.embeds[0];
   if (!e) return String((payload && payload.content) || '');
-  const d = typeof e.toJSON === 'function' ? e.toJSON() : (e.data || e);
+  const d = typeof e.toJSON === 'function' ? e.toJSON() : e.data || e;
   const footer = d.footer && d.footer.text ? d.footer.text : '';
   return `${d.title || ''}\n${d.description || ''}\n${footer}`;
 }
@@ -108,7 +125,9 @@ test('777 db: nested transactions roll back together, savepoints isolate inner f
       db.giveAnimal('tx1', 'cat', 2);
       throw new Error('boom');
     });
-  } catch (e) { err = e; }
+  } catch (e) {
+    err = e;
+  }
   assert(err && err.message === 'boom', 'error propagates from atomic block');
   eq(animalCount('tx1', 'cat'), 0);
 
@@ -137,7 +156,9 @@ test('777 db: nested transactions roll back together, savepoints isolate inner f
         db.giveAnimal('tx1', 'panda', 1);
         throw new Error('inner-boom');
       });
-    } catch (e) { eq(e.message, 'inner-boom'); }
+    } catch (e) {
+      eq(e.message, 'inner-boom');
+    }
     db.giveAnimal('tx1', 'owl', 1);
   });
   eq(animalCount('tx1', 'fox'), 1, 'failed inner savepoint did not leak its writes');
@@ -146,7 +167,13 @@ test('777 db: nested transactions roll back together, savepoints isolate inner f
 
   // Async callbacks are refused (they would commit before the promise settles).
   err = null;
-  try { db.atomic(async () => { db.giveAnimal('tx1', 'cat', 1); }); } catch (e) { err = e; }
+  try {
+    db.atomic(async () => {
+      db.giveAnimal('tx1', 'cat', 1);
+    });
+  } catch (e) {
+    err = e;
+  }
   assert(err && /synchronous/.test(err.message), 'async callbacks are rejected');
   eq(animalCount('tx1', 'cat'), 0);
 });
@@ -172,14 +199,19 @@ test('777 wallet (SQLite mode): spendCoins/transferCoins never leave partial deb
       db.addItem('w1', 'refund_b', 1);
       throw new Error('after-debit');
     });
-  } catch (e) { err = e; }
+  } catch (e) {
+    err = e;
+  }
   assert(err && err.message === 'after-debit');
   eq(db.getBalance('w1'), 1000, 'balance restored after work throw');
   eq(db.getItem('w1', 'refund_b'), undefined);
 
   // insufficient balance: no work runs, no item, balance untouched.
   let workRan = false;
-  const r3 = db.spendCoins('w1', 5000, () => { workRan = true; return { ok: true }; });
+  const r3 = db.spendCoins('w1', 5000, () => {
+    workRan = true;
+    return { ok: true };
+  });
   eq(r3.ok, false);
   eq(r3.reason, 'insufficient');
   eq(workRan, false, 'work does not run when balance is insufficient');
@@ -271,13 +303,27 @@ test('777 domain helpers: sell/sacrifice/container/dismantle/equip/rename/daily 
   db.giveAnimal('d1', 'cat', 2);
   db.giveAnimal('d1', 'dog', 1);
   const balBeforeSell = db.getBalance('d1');
-  const badSell = db.sellAnimals('d1', [{ animalId: 'cat', count: 2 }, { animalId: 'dog', count: 2 }], 100);
+  const badSell = db.sellAnimals(
+    'd1',
+    [
+      { animalId: 'cat', count: 2 },
+      { animalId: 'dog', count: 2 },
+    ],
+    100,
+  );
   eq(badSell.ok, false);
   eq(badSell.reason, 'insufficient');
   eq(animalCount('d1', 'cat'), 2, 'valid first stack was not consumed by a failing batch');
   eq(animalCount('d1', 'dog'), 1);
   eq(db.getBalance('d1'), balBeforeSell, 'no coins paid for a failing batch');
-  const okSell = db.sellAnimals('d1', [{ animalId: 'cat', count: 2 }, { animalId: 'dog', count: 1 }], 120);
+  const okSell = db.sellAnimals(
+    'd1',
+    [
+      { animalId: 'cat', count: 2 },
+      { animalId: 'dog', count: 1 },
+    ],
+    120,
+  );
   eq(okSell.ok, true);
   eq(okSell.coins, 120);
   eq(okSell.animals, 3);
@@ -288,7 +334,14 @@ test('777 domain helpers: sell/sacrifice/container/dismantle/equip/rename/daily 
   // sacrificeAnimals: all-or-nothing + Essence.
   db.giveAnimal('d1', 'mouse', 3);
   const essenceBefore = itemCount('d1', 'essence');
-  const badSac = db.sacrificeAnimals('d1', [{ animalId: 'mouse', count: 2 }, { animalId: 'frog', count: 1 }], 30);
+  const badSac = db.sacrificeAnimals(
+    'd1',
+    [
+      { animalId: 'mouse', count: 2 },
+      { animalId: 'frog', count: 1 },
+    ],
+    30,
+  );
   eq(badSac.ok, false);
   eq(animalCount('d1', 'mouse'), 3, 'failed sacrifice keeps the animals');
   eq(itemCount('d1', 'essence'), essenceBefore, 'failed sacrifice grants no Essence');
@@ -338,7 +391,10 @@ test('777 domain helpers: sell/sacrifice/container/dismantle/equip/rename/daily 
   eq(c2.reason, 'cooldown');
   eq(db.getBalance('d3'), 100, 'second claim inside the window pays nothing');
   assert(c2.next > Math.floor(T / 1000), 'next claim timestamp reported');
-  const c3 = db.claimDailyIfReady('d3', { now: T + DAY, compute: ({ streak }) => ({ amount: 150, streak: Number(streak) + 1 }) });
+  const c3 = db.claimDailyIfReady('d3', {
+    now: T + DAY,
+    compute: ({ streak }) => ({ amount: 150, streak: Number(streak) + 1 }),
+  });
   eq(c3.ok, true);
   eq(c3.streak, 2);
   eq(c3.balance, 250);
@@ -372,7 +428,9 @@ test('777 bridge mode: wallet moves are compensated on rollback and nested savep
       eq(coins.balance(guild, 'p1'), 350, 'credit applied inside the transaction');
       throw new Error('boom');
     });
-  } catch (e) { err = e; }
+  } catch (e) {
+    err = e;
+  }
   assert(err && err.message === 'boom');
   eq(coins.balance(guild, 'p1'), 100, 'credit reversed on rollback');
 
@@ -382,7 +440,9 @@ test('777 bridge mode: wallet moves are compensated on rollback and nested savep
       db.setCoins('p1', 40);
       throw new Error('boom');
     });
-  } catch (e) { err = e; }
+  } catch (e) {
+    err = e;
+  }
   assert(err && err.message === 'boom', 'setCoins error propagated');
   eq(coins.balance(guild, 'p1'), 100, 'setCoins restored on rollback');
 
@@ -393,7 +453,9 @@ test('777 bridge mode: wallet moves are compensated on rollback and nested savep
       db.addItem('p1', 'bridge_item_refund', 1);
       throw new Error('work failed');
     });
-  } catch (e) { err = e; }
+  } catch (e) {
+    err = e;
+  }
   assert(err && err.message === 'work failed');
   eq(coins.balance(guild, 'p1'), 100, 'spendCoins refunded the bridge wallet');
   eq(db.getItem('p1', 'bridge_item_refund'), undefined, 'spendCoins rolled back item grant');
@@ -570,7 +632,10 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   out = await runCmd(`${ECONOMY_CMD}daily`, [], dailyUser);
   assert(out.text.includes('المكافأة اليومية'), `daily text: ${out.text}`);
   const dailyBalance = coins.balance(guild, dailyUser);
-  assert(dailyBalance >= DAILY_MIN && dailyBalance <= DAILY_MAX + 10 * DAILY_STREAK_BONUS, `daily amount in range: ${dailyBalance}`);
+  assert(
+    dailyBalance >= DAILY_MIN && dailyBalance <= DAILY_MAX + 10 * DAILY_STREAK_BONUS,
+    `daily amount in range: ${dailyBalance}`,
+  );
   out = await runCmd(`${ECONOMY_CMD}daily`, [], dailyUser);
   assert(out.text.includes('بالفعل'), `second daily claim refused: ${out.text}`);
   eq(coins.balance(guild, dailyUser), dailyBalance, 'second daily claim credits nothing');
@@ -617,7 +682,9 @@ test('777 give: confirming twice transfers once; cancelling transfers nothing', 
   coins.set(guild, target.id, 0);
 
   const { message, replies, handlers } = fakeMessage(sender, { mention: target });
-  await require('../src/bot777/commands/economy/give').execute(message, ['120'], { users: { fetch: async () => target } });
+  await require('../src/bot777/commands/economy/give').execute(message, ['120'], {
+    users: { fetch: async () => target },
+  });
   eq(replies.length, 1, 'confirmation prompt sent');
   assert(replies[0].components && replies[0].components.length === 1, 'confirmation buttons attached');
   eq(typeof handlers.collect?.[0], 'function', 'collector wired');
@@ -625,7 +692,10 @@ test('777 give: confirming twice transfers once; cancelling transfers nothing', 
   const click = (customId) => ({
     user: { id: sender },
     customId,
-    update: async (payload) => { updates.push(payload); return payload; },
+    update: async (payload) => {
+      updates.push(payload);
+      return payload;
+    },
     reply: async () => {},
   });
   const updates = [];
@@ -638,13 +708,18 @@ test('777 give: confirming twice transfers once; cancelling transfers nothing', 
   // Cancel path leaves balances untouched and ignores a later Confirm click.
   coins.set(guild, sender, 500);
   const cancelUi = fakeMessage(sender, { mention: target });
-  await require('../src/bot777/commands/economy/give').execute(cancelUi.message, ['120'], { users: { fetch: async () => target } });
+  await require('../src/bot777/commands/economy/give').execute(cancelUi.message, ['120'], {
+    users: { fetch: async () => target },
+  });
   const cancelClick = cancelUi.handlers.collect[0];
   const cancelUpdates = [];
   const cancelInteraction = (customId) => ({
     user: { id: sender },
     customId,
-    update: async (payload) => { cancelUpdates.push(payload); return payload; },
+    update: async (payload) => {
+      cancelUpdates.push(payload);
+      return payload;
+    },
     reply: async () => {},
   });
   await cancelClick(cancelInteraction('give_no'));
@@ -678,7 +753,11 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
     // --- battle (cat vs common enemy: guaranteed win with Math.random = 0) ---
     const fighter = 'cmd-fighter';
     coins.set(guild, fighter, 0);
-    db.db.prepare('INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, NULL, NULL) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=NULL, slot3=NULL').run(fighter, 'cat');
+    db.db
+      .prepare(
+        'INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, NULL, NULL) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=NULL, slot3=NULL',
+      )
+      .run(fighter, 'cat');
     const xpBefore = Number(db.getUser(fighter).xp || 0);
     out = await runCmd(`${ANIMALS_CMD}battle`, [], fighter);
     assert(out.text.includes('كسبت'), `battle win text: ${out.text}`);
@@ -688,7 +767,11 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
     // --- boss: weak team loses and gets nothing ---
     const loser = 'cmd-boss-loser';
     coins.set(guild, loser, 0);
-    db.db.prepare('INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, NULL, NULL) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=NULL, slot3=NULL').run(loser, 'cat');
+    db.db
+      .prepare(
+        'INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, NULL, NULL) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=NULL, slot3=NULL',
+      )
+      .run(loser, 'cat');
     out = await runCmd(`${ANIMALS_CMD}boss`, [], loser);
     assert(out.text.includes('غلبك'), `boss loss text: ${out.text}`);
     eq(coins.balance(guild, loser), 0, 'lost boss fight pays nothing');
@@ -697,7 +780,11 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
     // --- boss: three legendary animals win and get coins + crate together ---
     const champion = 'cmd-boss-win';
     coins.set(guild, champion, 0);
-    db.db.prepare('INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=excluded.slot2, slot3=excluded.slot3').run(champion, 'golden_dragon', 'golden_dragon', 'golden_dragon');
+    db.db
+      .prepare(
+        'INSERT INTO teams (user_id, slot1, slot2, slot3) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET slot1=excluded.slot1, slot2=excluded.slot2, slot3=excluded.slot3',
+      )
+      .run(champion, 'golden_dragon', 'golden_dragon', 'golden_dragon');
     out = await runCmd(`${ANIMALS_CMD}boss`, [], champion);
     assert(out.text.includes('كسبت'), `boss win text: ${out.text}`);
     eq(coins.balance(guild, champion), 1000, 'boss win coins credited');
@@ -754,7 +841,12 @@ test('777 admin commands: wallet change and coin_logs row commit together', asyn
 test('777 index bridge: configureBridge registers a wallet bridge whose transfer is refund-safe', () => {
   const bot777 = require('../src/bot777');
   const data = {};
-  const store = { getPath: (k, d) => (k in data ? data[k] : d), setPath: (k, v) => { data[k] = v; } };
+  const store = {
+    getPath: (k, d) => (k in data ? data[k] : d),
+    setPath: (k, v) => {
+      data[k] = v;
+    },
+  };
   const coins = new Coins(store);
   const app = { coins, store, config: { guildId: 'g2' }, guildId: 'g2' };
   bot777.configureBridge(app);
@@ -782,7 +874,11 @@ test('777 index bridge: configureBridge registers a wallet bridge whose transfer
     return realAdd(gid, uid, amount);
   };
   let err = null;
-  try { db.transferCoins('from', 'to', 50); } catch (e) { err = e; }
+  try {
+    db.transferCoins('from', 'to', 50);
+  } catch (e) {
+    err = e;
+  }
   coins.add = realAdd;
   assert(err && err.message === 'credit-failed', 'credit failure propagates');
   eq(coins.balance('g2', 'from'), 180, 'sender refunded when the credit fails');

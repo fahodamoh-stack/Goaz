@@ -53,7 +53,11 @@ async function handleMessage(app, message) {
         reacted += 1;
         done += 1;
       } else if (e.type === 'sticker' && !stickerSent) {
-        await message.channel.send({ stickers: [e.value], reply: { messageReference: message.id, failIfNotExists: false }, allowedMentions: { parse: [] } });
+        await message.channel.send({
+          stickers: [e.value],
+          reply: { messageReference: message.id, failIfNotExists: false },
+          allowedMentions: { parse: [] },
+        });
         stickerSent = true;
         done += 1;
       }

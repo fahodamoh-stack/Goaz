@@ -12,7 +12,9 @@ function configureBridge(app) {
     if (typeof db.setCoinBridge !== 'function') return;
     const guildId = () => app.guildId || app.config?.guildId || '0';
     db.setCoinBridge({
-      getBalance(userId) { return app.coins.balance(guildId(), userId); },
+      getBalance(userId) {
+        return app.coins.balance(guildId(), userId);
+      },
       addCoins(userId, amount) {
         const amt = Math.floor(Number(amount) || 0);
         if (amt < 0) return app.coins.remove(guildId(), userId, Math.abs(amt)).balance;
@@ -22,7 +24,9 @@ function configureBridge(app) {
         const res = app.coins.remove(guildId(), userId, amount);
         return { taken: res.removed, balance: res.balance };
       },
-      setCoins(userId, amount) { return app.coins.set(guildId(), userId, amount); },
+      setCoins(userId, amount) {
+        return app.coins.set(guildId(), userId, amount);
+      },
       transferCoins(fromId, toId, amount) {
         const amt = Math.max(0, Math.floor(Number(amount) || 0));
         if (amt <= 0) return { ok: false, reason: 'invalid_amount' };
@@ -31,16 +35,30 @@ function configureBridge(app) {
         const taken = app.coins.remove(guildId(), fromId, amt);
         // Refund if the removal came up short; refund again if the credit fails.
         if (!taken || Number(taken.removed) < amt) {
-          if (taken && taken.removed > 0) { try { app.coins.add(guildId(), fromId, taken.removed); } catch (_) { /* best effort */ } }
+          if (taken && taken.removed > 0) {
+            try {
+              app.coins.add(guildId(), fromId, taken.removed);
+            } catch (_) {
+              /* best effort */
+            }
+          }
           return { ok: false, reason: 'insufficient' };
         }
         try {
           app.coins.add(guildId(), toId, amt);
         } catch (err) {
-          try { app.coins.add(guildId(), fromId, amt); } catch (_) { /* best effort */ }
+          try {
+            app.coins.add(guildId(), fromId, amt);
+          } catch (_) {
+            /* best effort */
+          }
           throw err;
         }
-        return { ok: true, fromBalance: app.coins.balance(guildId(), fromId), toBalance: app.coins.balance(guildId(), toId) };
+        return {
+          ok: true,
+          fromBalance: app.coins.balance(guildId(), fromId),
+          toBalance: app.coins.balance(guildId(), toId),
+        };
       },
     });
     // One-time migration: import existing 777 cowoncy into main wallet when main balance is missing.

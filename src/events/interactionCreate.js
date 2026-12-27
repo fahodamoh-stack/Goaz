@@ -68,10 +68,12 @@ async function execute(app, interaction) {
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
-    if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:')) return await app.tempVoice.handleInteraction(interaction);
+    if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:'))
+      return await app.tempVoice.handleInteraction(interaction);
     return null;
   } catch (err) {
-    if (!isIgnorableDiscordError(err)) warn('interaction', `interaction ${interaction.customId || interaction.commandName} failed`, err);
+    if (!isIgnorableDiscordError(err))
+      warn('interaction', `interaction ${interaction.customId || interaction.commandName} failed`, err);
     return null;
   }
 }

@@ -32,11 +32,21 @@ async function run(title) {
       console.log(`  ok   ${t.name}`);
     } catch (err) {
       failures.push({ name: t.name, err });
-      console.log(`  FAIL ${t.name}\n       ${err.stack ? err.stack.split('\n').slice(0, 4).join('\n       ') : err.message}`);
+      console.log(
+        `  FAIL ${t.name}\n       ${err.stack ? err.stack.split('\n').slice(0, 4).join('\n       ') : err.message}`,
+      );
     }
   }
   console.log(`\n${title}: ${passed}/${tests.length} passed${failures.length ? `, ${failures.length} failed` : ''}`);
   process.exit(failures.length ? 1 : 0);
 }
 
-module.exports = { test, assert, eq, run, get current() { return current; } };
+module.exports = {
+  test,
+  assert,
+  eq,
+  run,
+  get current() {
+    return current;
+  },
+};

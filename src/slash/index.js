@@ -1,7 +1,22 @@
 'use strict';
 
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
-const { hasRole, isAdmin, isLevelManager, isShopManager, isStaffManager, canSelfAssignRole } = require('../utils/permissions');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  EmbedBuilder,
+  MessageFlags,
+  SlashCommandBuilder,
+} = require('discord.js');
+const {
+  hasRole,
+  isAdmin,
+  isLevelManager,
+  isShopManager,
+  isStaffManager,
+  canSelfAssignRole,
+} = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
 const { makeMath } = require('../systems/levelMath');
@@ -20,7 +35,11 @@ function definitions() {
     .setName('vc')
     .setDescription('Make the bot join a voice channel and stay')
     .addChannelOption((o) =>
-      o.setName('channel').setDescription('Voice channel').setRequired(true).addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice),
+      o
+        .setName('channel')
+        .setDescription('Voice channel')
+        .setRequired(true)
+        .addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice),
     );
 
   const add = new SlashCommandBuilder()
@@ -33,11 +52,18 @@ function definitions() {
         .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
         .addIntegerOption((o) => o.setName('amount').setDescription('Amount').setMinValue(1).setRequired(true))
         .addStringOption((o) =>
-          o.setName('action').setDescription('Add or Remove').setRequired(true).addChoices({ name: 'Add', value: 'add' }, { name: 'Remove', value: 'remove' }),
+          o
+            .setName('action')
+            .setDescription('Add or Remove')
+            .setRequired(true)
+            .addChoices({ name: 'Add', value: 'add' }, { name: 'Remove', value: 'remove' }),
         ),
     )
     .addSubcommand((s) =>
-      s.setName('staff').setDescription('Allow a role to manage roles with the role commands').addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
+      s
+        .setName('staff')
+        .setDescription('Allow a role to manage roles with the role commands')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
     );
 
   const level = new SlashCommandBuilder()
@@ -48,7 +74,9 @@ function definitions() {
         .setName('add')
         .setDescription('Raise a member level')
         .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
-        .addIntegerOption((o) => o.setName('amount').setDescription('Levels to add').setMinValue(1).setMaxValue(100).setRequired(true)),
+        .addIntegerOption((o) =>
+          o.setName('amount').setDescription('Levels to add').setMinValue(1).setMaxValue(100).setRequired(true),
+        ),
     );
 
   const emoji = new SlashCommandBuilder()
@@ -82,10 +110,17 @@ function definitions() {
         .setDescription('Add a role to the shop')
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
         .addIntegerOption((o) => o.setName('price').setDescription('Price').setMinValue(0).setRequired(true))
-        .addAttachmentOption((o) => o.setName('image').setDescription('Item image (saved to assets) or gif (link only)').setRequired(false))
+        .addAttachmentOption((o) =>
+          o.setName('image').setDescription('Item image (saved to assets) or gif (link only)').setRequired(false),
+        )
         .addStringOption((o) => o.setName('image_url').setDescription('Or an image/gif URL').setRequired(false)),
     )
-    .addSubcommand((s) => s.setName('remove').setDescription('Remove a role from the shop').addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)))
+    .addSubcommand((s) =>
+      s
+        .setName('remove')
+        .setDescription('Remove a role from the shop')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
+    )
     .addSubcommand((s) =>
       s
         .setName('price')
@@ -98,8 +133,12 @@ function definitions() {
         .setName('change')
         .setDescription('Change an item price and/or image/gif')
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
-        .addIntegerOption((o) => o.setName('price').setDescription('New price (optional)').setMinValue(0).setRequired(false))
-        .addAttachmentOption((o) => o.setName('image').setDescription('New image (saved to assets) or gif (link only)').setRequired(false))
+        .addIntegerOption((o) =>
+          o.setName('price').setDescription('New price (optional)').setMinValue(0).setRequired(false),
+        )
+        .addAttachmentOption((o) =>
+          o.setName('image').setDescription('New image (saved to assets) or gif (link only)').setRequired(false),
+        )
         .addStringOption((o) => o.setName('image_url').setDescription('Or a new image/gif URL').setRequired(false)),
     );
 
@@ -110,13 +149,17 @@ function definitions() {
       s
         .setName('add')
         .setDescription('Add a bad word or phrase')
-        .addStringOption((o) => o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true)),
+        .addStringOption((o) =>
+          o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('remove')
         .setDescription('Stop filtering a word')
-        .addStringOption((o) => o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true)),
+        .addStringOption((o) =>
+          o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true),
+        ),
     )
     .addSubcommand((s) => s.setName('list').setDescription('List the filtered bad words'));
 
@@ -126,14 +169,14 @@ function definitions() {
     .addSubcommand((s) => s.setName('on').setDescription('Enable the warn system (bad words will also give warns)'))
     .addSubcommand((s) => s.setName('off').setDescription('Disable the warn system'));
 
-  const bost = new SlashCommandBuilder()
-    .setName('bost')
-    .setDescription('Get the booster role and double XP');
+  const bost = new SlashCommandBuilder().setName('bost').setDescription('Get the booster role and double XP');
 
   const all = new SlashCommandBuilder()
     .setName('all')
     .setDescription('Give a role to every member (bots get the bot role instead)')
-    .addRoleOption((o) => o.setName('role').setDescription('Role to give (defaults to the configured one)').setRequired(false));
+    .addRoleOption((o) =>
+      o.setName('role').setDescription('Role to give (defaults to the configured one)').setRequired(false),
+    );
 
   const off = new SlashCommandBuilder()
     .setName('off')
@@ -151,10 +194,28 @@ function definitions() {
   const xp = new SlashCommandBuilder()
     .setName('xp')
     .setDescription('Show or change XP speed settings')
-    .addNumberOption((o) => o.setName('speed').setDescription('Level speed multiplier (1 = normal, 2 = twice as fast)').setMinValue(0.1).setMaxValue(10).setRequired(false))
-    .addIntegerOption((o) => o.setName('text_xp').setDescription('XP per text message').setMinValue(0).setMaxValue(100).setRequired(false))
-    .addIntegerOption((o) => o.setName('voice_xp').setDescription('XP per voice minute').setMinValue(0).setMaxValue(100).setRequired(false))
-    .addIntegerOption((o) => o.setName('cooldown').setDescription('Text XP cooldown in seconds').setMinValue(0).setMaxValue(300).setRequired(false));
+    .addNumberOption((o) =>
+      o
+        .setName('speed')
+        .setDescription('Level speed multiplier (1 = normal, 2 = twice as fast)')
+        .setMinValue(0.1)
+        .setMaxValue(10)
+        .setRequired(false),
+    )
+    .addIntegerOption((o) =>
+      o.setName('text_xp').setDescription('XP per text message').setMinValue(0).setMaxValue(100).setRequired(false),
+    )
+    .addIntegerOption((o) =>
+      o.setName('voice_xp').setDescription('XP per voice minute').setMinValue(0).setMaxValue(100).setRequired(false),
+    )
+    .addIntegerOption((o) =>
+      o
+        .setName('cooldown')
+        .setDescription('Text XP cooldown in seconds')
+        .setMinValue(0)
+        .setMaxValue(300)
+        .setRequired(false),
+    );
 
   // /lvl — role images shown on the level card. Add/edit/remove need the
   // level-manager role (1561045275643215992) or Administrator.
@@ -166,7 +227,9 @@ function definitions() {
         .setName('add')
         .setDescription('Add a role image (default fahd.png when no image is given)')
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
-        .addAttachmentOption((o) => o.setName('image').setDescription('Image for the role (saved to assets)').setRequired(false))
+        .addAttachmentOption((o) =>
+          o.setName('image').setDescription('Image for the role (saved to assets)').setRequired(false),
+        )
         .addStringOption((o) => o.setName('image_url').setDescription('Or an image URL').setRequired(false)),
     )
     .addSubcommand((s) =>
@@ -191,7 +254,11 @@ function definitions() {
     .setName('logs')
     .setDescription('Create/refresh the split log rooms in the logs category')
     .addChannelOption((o) =>
-      o.setName('category').setDescription('Logs category (defaults to the configured one)').setRequired(false).addChannelTypes(ChannelType.GuildCategory),
+      o
+        .setName('category')
+        .setDescription('Logs category (defaults to the configured one)')
+        .setRequired(false)
+        .addChannelTypes(ChannelType.GuildCategory),
     );
 
   // /rec — roles & channels backup recovery. Admin roles are never touched.
@@ -199,11 +266,11 @@ function definitions() {
     .setName('rec')
     .setDescription('Save or restore the roles/channels backup')
     .addSubcommand((s) => s.setName('save').setDescription('Save a fresh roles + channels snapshot now'))
-    .addSubcommand((s) => s.setName('restore').setDescription('Restore roles (except admin roles) and channels from the latest snapshot'));
+    .addSubcommand((s) =>
+      s.setName('restore').setDescription('Restore roles (except admin roles) and channels from the latest snapshot'),
+    );
 
-  const rst = new SlashCommandBuilder()
-    .setName('rst')
-    .setDescription('Reset all coins and levels for every member');
+  const rst = new SlashCommandBuilder().setName('rst').setDescription('Reset all coins and levels for every member');
 
   const gif = new SlashCommandBuilder()
     .setName('gif')
@@ -219,28 +286,68 @@ function definitions() {
     .setName('games')
     .setDescription('Play mini games')
     .addSubcommand((s) => s.setName('menu').setDescription('Open games menu'))
-    .addSubcommand((s) => s
-      .setName('play')
-      .setDescription('Start a game')
-      .addStringOption((o) => o.setName('game').setDescription('Game').setRequired(true).addChoices(
-        { name: 'Tic Tac Toe (2 players)', value: 'ttt' },
-        { name: 'Rock Paper Scissors (2 players)', value: 'rps' },
-        { name: 'Math Challenge (solo)', value: 'math' },
-        { name: 'Word Scramble (solo)', value: 'scramble' },
-        { name: 'Reverse Word (solo)', value: 'reverse' },
-        { name: 'True or False (solo)', value: 'tf' },
-        { name: 'Capital Quiz (solo)', value: 'capital' },
-        { name: 'Emoji Quiz (solo)', value: 'emoji' },
-        { name: 'Missing Word (solo)', value: 'missing' },
-        { name: 'Number Sequence (solo)', value: 'sequence' },
-      ))
-      .addStringOption((o) => o.setName('difficulty').setDescription('Math difficulty').addChoices(
-        { name: 'Easy', value: 'easy' }, { name: 'Medium', value: 'medium' }, { name: 'Hard', value: 'hard' },
-      )))
-    .addSubcommand((s) => s.setName('profile').setDescription('Show your game stats').addUserOption((o) => o.setName('user').setDescription('User')))
+    .addSubcommand((s) =>
+      s
+        .setName('play')
+        .setDescription('Start a game')
+        .addStringOption((o) =>
+          o
+            .setName('game')
+            .setDescription('Game')
+            .setRequired(true)
+            .addChoices(
+              { name: 'Tic Tac Toe (2 players)', value: 'ttt' },
+              { name: 'Rock Paper Scissors (2 players)', value: 'rps' },
+              { name: 'Math Challenge (solo)', value: 'math' },
+              { name: 'Word Scramble (solo)', value: 'scramble' },
+              { name: 'Reverse Word (solo)', value: 'reverse' },
+              { name: 'True or False (solo)', value: 'tf' },
+              { name: 'Capital Quiz (solo)', value: 'capital' },
+              { name: 'Emoji Quiz (solo)', value: 'emoji' },
+              { name: 'Missing Word (solo)', value: 'missing' },
+              { name: 'Number Sequence (solo)', value: 'sequence' },
+            ),
+        )
+        .addStringOption((o) =>
+          o
+            .setName('difficulty')
+            .setDescription('Math difficulty')
+            .addChoices(
+              { name: 'Easy', value: 'easy' },
+              { name: 'Medium', value: 'medium' },
+              { name: 'Hard', value: 'hard' },
+            ),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('profile')
+        .setDescription('Show your game stats')
+        .addUserOption((o) => o.setName('user').setDescription('User')),
+    )
     .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top game winners'));
 
-  return [vc, add, level, emoji, shop, badwords, warnToggle, bost, off, on, all, xp, lvl, logs, rec, rst, gif, pic, games].map((b) => b.toJSON());
+  return [
+    vc,
+    add,
+    level,
+    emoji,
+    shop,
+    badwords,
+    warnToggle,
+    bost,
+    off,
+    on,
+    all,
+    xp,
+    lvl,
+    logs,
+    rec,
+    rst,
+    gif,
+    pic,
+    games,
+  ].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
@@ -276,7 +383,10 @@ const reply = (interaction, content) => interaction.reply({ content, flags: EPH,
 function confirmRow(action, userId) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`confirm:${action}:yes:${userId}`).setLabel('Confirm').setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId(`confirm:${action}:no:${userId}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`confirm:${action}:no:${userId}`)
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Secondary),
   );
 }
 
@@ -373,10 +483,22 @@ const handlers = {
 
     const stored = { ...(app.store.getPath('settings.levelSystem') || {}) };
     const changes = [];
-    if (speed !== null) { stored.xpSpeed = speed; changes.push(`speed **${speed}x**`); }
-    if (textXp !== null) { stored.textXpPerMessage = textXp; changes.push(`text XP **${textXp}**`); }
-    if (voiceXp !== null) { stored.voiceXpPerMinute = voiceXp; changes.push(`voice XP **${voiceXp}**`); }
-    if (cooldown !== null) { stored.textCooldownSeconds = cooldown; changes.push(`cooldown **${cooldown}s**`); }
+    if (speed !== null) {
+      stored.xpSpeed = speed;
+      changes.push(`speed **${speed}x**`);
+    }
+    if (textXp !== null) {
+      stored.textXpPerMessage = textXp;
+      changes.push(`text XP **${textXp}**`);
+    }
+    if (voiceXp !== null) {
+      stored.voiceXpPerMinute = voiceXp;
+      changes.push(`voice XP **${voiceXp}**`);
+    }
+    if (cooldown !== null) {
+      stored.textCooldownSeconds = cooldown;
+      changes.push(`cooldown **${cooldown}s**`);
+    }
     app.store.setPath('settings.levelSystem', stored);
     // Rebuild the curve immediately so the new speed applies to everyone now.
     if (app.levels) app.levels.math = makeMath(app.settings.levelSystem);
@@ -394,7 +516,9 @@ const handlers = {
     if (sub === 'list') {
       const map = roleImages.roleImageMap(app);
       const lines = Object.entries(map).map(([roleId, file]) => `<@&${roleId}> — \`${file}\``);
-      const special = Object.entries(roleImages.specialUsers(app)).map(([userId, file]) => `<@${userId}> — \`${file}\``);
+      const special = Object.entries(roleImages.specialUsers(app)).map(
+        ([userId, file]) => `<@${userId}> — \`${file}\``,
+      );
       const embed = new EmbedBuilder()
         .setColor(0xf0b232)
         .setTitle('Role images — صور الرتب')
@@ -409,7 +533,10 @@ const handlers = {
     if (sub === 'edit') {
       const editableRoleId = app.config.permissions?.coinsManagerRole || '1561045275643215992';
       if (role.id !== editableRoleId) {
-        return reply(i, `Only the <@&${editableRoleId}> role image can be edited. Use /lvl add to assign images to other roles.`);
+        return reply(
+          i,
+          `Only the <@&${editableRoleId}> role image can be edited. Use /lvl add to assign images to other roles.`,
+        );
       }
     }
     const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
@@ -472,7 +599,11 @@ const handlers = {
       return reply(i, `Snapshot saved: ${snap.roles.length} role(s), ${snap.channels.length} channel(s).`);
     }
     const snap = backup.getSnapshot(app, i.guild.id);
-    if (!snap) return reply(i, 'No snapshot yet — run `/rec save` first (snapshots also save automatically on startup and on role/channel changes).');
+    if (!snap)
+      return reply(
+        i,
+        'No snapshot yet — run `/rec save` first (snapshots also save automatically on startup and on role/channel changes).',
+      );
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle('Confirm Restore?')
@@ -485,7 +616,12 @@ const handlers = {
           'A pre-restore backup is saved before anything changes.',
         ].join('\n'),
       );
-    return i.reply({ embeds: [embed], components: [confirmRow('rec-restore', i.user.id)], flags: EPH, allowedMentions: { parse: [] } });
+    return i.reply({
+      embeds: [embed],
+      components: [confirmRow('rec-restore', i.user.id)],
+      flags: EPH,
+      allowedMentions: { parse: [] },
+    });
   },
 
   // /rst - reset every member's coins and levels (admins only). Shows a
@@ -499,11 +635,16 @@ const handlers = {
         [
           'Reset coins and levels for every member?',
           '',
-          'This wipes every member\'s coins and level progress and removes level roles.',
+          "This wipes every member's coins and level progress and removes level roles.",
           'A data backup is saved before the reset. This cannot be undone from Discord.',
         ].join('\n'),
       );
-    return i.reply({ embeds: [embed], components: [confirmRow('rst', i.user.id)], flags: EPH, allowedMentions: { parse: [] } });
+    return i.reply({
+      embeds: [embed],
+      components: [confirmRow('rst', i.user.id)],
+      flags: EPH,
+      allowedMentions: { parse: [] },
+    });
   },
 
   async emoji(app, i) {
@@ -511,9 +652,17 @@ const handlers = {
     const sub = i.options.getSubcommand(true);
     if (sub === 'list') {
       const entries = autoEmoji.list(app);
-      const e = new EmbedBuilder().setColor(0x2b2d31).setTitle('Auto emoji').setDescription(
-        entries.length ? entries.map((x) => `**${x.word}** → ${x.type === 'sticker' ? `sticker ${x.value}` : x.value}`).join('\n').slice(0, 4000) : 'Nothing configured.',
-      );
+      const e = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle('Auto emoji')
+        .setDescription(
+          entries.length
+            ? entries
+                .map((x) => `**${x.word}** → ${x.type === 'sticker' ? `sticker ${x.value}` : x.value}`)
+                .join('\n')
+                .slice(0, 4000)
+            : 'Nothing configured.',
+        );
       return i.reply({ embeds: [e], flags: EPH });
     }
     if (sub === 'reset') return reply(i, `Removed ${autoEmoji.reset(app)} entries.`);
@@ -523,7 +672,11 @@ const handlers = {
       let value = null;
       if (input) {
         const parsed = parseEmojiInput(input);
-        value = parsed ? (parsed.type === 'id' ? await resolveEmoji(app.client, parsed.id, i.guild) : parsed.value) : null;
+        value = parsed
+          ? parsed.type === 'id'
+            ? await resolveEmoji(app.client, parsed.id, i.guild)
+            : parsed.value
+          : null;
       }
       const n = autoEmoji.remove(app, word, value);
       return reply(i, n ? `Removed ${n} entr${n === 1 ? 'y' : 'ies'} for "${word}".` : 'Nothing matched.');
@@ -552,10 +705,12 @@ const handlers = {
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
-      .setDescription([
-        claimed.already ? `انت معاك رول البوستر أصلاً <@&${claimed.roleId}>` : `اتفضل <@&${claimed.roleId}>`,
-        'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
-      ].join('\n'));
+      .setDescription(
+        [
+          claimed.already ? `انت معاك رول البوستر أصلاً <@&${claimed.roleId}>` : `اتفضل <@&${claimed.roleId}>`,
+          'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+        ].join('\n'),
+      );
     return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
   },
 
@@ -569,11 +724,16 @@ const handlers = {
     const roleCheck = canSelfAssignRole(app, i.guild, i.guild?.roles?.cache?.get(String(roleId)));
     if (!roleCheck.ok) return reply(i, roleCheck.reason);
     const botRoleConfigured = app.config.botAutoroleId || null;
-    const botRoleId = botRoleConfigured && canSelfAssignRole(app, i.guild, i.guild?.roles?.cache?.get(String(botRoleConfigured))).ok ? botRoleConfigured : null;
+    const botRoleId =
+      botRoleConfigured && canSelfAssignRole(app, i.guild, i.guild?.roles?.cache?.get(String(botRoleConfigured))).ok
+        ? botRoleConfigured
+        : null;
     await i.deferReply({ flags: EPH });
     try {
       await i.guild.members.fetch(); // populate the full roster; a partial cache still works
-    } catch (_) { /* cache is good enough */ }
+    } catch (_) {
+      /* cache is good enough */
+    }
     const members = [...i.guild.members.cache.values()];
     let humans = 0;
     let bots = 0;
@@ -584,18 +744,25 @@ const handlers = {
         try {
           await m.roles.add(botRoleId, '/all bot role');
           bots += 1;
-        } catch (_) { failed += 1; }
+        } catch (_) {
+          failed += 1;
+        }
         continue;
       }
       if (m.roles.cache.has(roleId)) continue;
       try {
         await m.roles.add(roleId, '/all');
         humans += 1;
-      } catch (_) { failed += 1; }
+      } catch (_) {
+        failed += 1;
+      }
     }
     const botPart = botRoleId ? `, ${bots} bot(s) got <@&${botRoleId}>` : '';
     const failPart = failed ? `, ${failed} failed (hierarchy/permissions)` : '';
-    return i.editReply({ content: `Done: ${humans} member(s) got <@&${roleId}>${botPart}${failPart}.`, allowedMentions: { parse: [] } });
+    return i.editReply({
+      content: `Done: ${humans} member(s) got <@&${roleId}>${botPart}${failPart}.`,
+      allowedMentions: { parse: [] },
+    });
   },
 
   async badwords(app, i) {
@@ -682,7 +849,12 @@ const handlers = {
     const shop = app.shop;
     if (sub === 'list') {
       const items = shop.items();
-      return reply(i, items.length ? items.map((it, n) => `${n + 1}. <@&${it.roleId}> — **${it.price}**`).join('\n') : 'The shop is empty.');
+      return reply(
+        i,
+        items.length
+          ? items.map((it, n) => `${n + 1}. <@&${it.roleId}> — **${it.price}**`).join('\n')
+          : 'The shop is empty.',
+      );
     }
     if (!isShopManager(i.member, app)) return reply(i, DENIED);
     if (sub === 'open') {
@@ -706,12 +878,21 @@ const handlers = {
         warn('shop', `could not save item image for ${role.id}`, err);
         return reply(i, 'I could not save that image; the item was not added.');
       }
-      return reply(i, shop.add(role.id, price, media) ? `Added <@&${role.id}> for **${price}**.` : 'That role is already in the shop.');
+      return reply(
+        i,
+        shop.add(role.id, price, media)
+          ? `Added <@&${role.id}> for **${price}**.`
+          : 'That role is already in the shop.',
+      );
     }
-    if (sub === 'remove') return reply(i, shop.remove(role.id) ? `Removed <@&${role.id}>.` : 'That role is not in the shop.');
+    if (sub === 'remove')
+      return reply(i, shop.remove(role.id) ? `Removed <@&${role.id}>.` : 'That role is not in the shop.');
     if (sub === 'price') {
       const price = i.options.getInteger('price', true);
-      return reply(i, shop.setPrice(role.id, price) ? `<@&${role.id}> now costs **${price}**.` : 'That role is not in the shop.');
+      return reply(
+        i,
+        shop.setPrice(role.id, price) ? `<@&${role.id}> now costs **${price}**.` : 'That role is not in the shop.',
+      );
     }
     if (sub === 'change') {
       const price = i.options.getInteger('price');
@@ -753,18 +934,24 @@ async function handleSlash(app, interaction) {
       const body = { content: 'Something went wrong.', flags: EPH };
       if (interaction.deferred || interaction.replied) await interaction.followUp(body);
       else await interaction.reply(body);
-    } catch (_) { /* interaction expired */ }
+    } catch (_) {
+      /* interaction expired */
+    }
   }
   return true;
 }
 
 // Shop buttons (component interactions): paged buy browser + legacy select kept for old panels.
 async function handleShopComponent(app, interaction) {
-  const memberOf = async () => interaction.member || (await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
+  const memberOf = async () =>
+    interaction.member || (await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
 
   if (interaction.isButton?.() && interaction.customId === 'shop:open') {
     const member = await memberOf();
-    await interaction.reply({ ...(await app.shop.pagePayload(interaction.guild, member, app.shop.featuredIndex(interaction.guild))), flags: 64 });
+    await interaction.reply({
+      ...(await app.shop.pagePayload(interaction.guild, member, app.shop.featuredIndex(interaction.guild))),
+      flags: 64,
+    });
     return true;
   }
   if (interaction.isButton?.() && interaction.customId.startsWith('shop:page:')) {
@@ -779,7 +966,9 @@ async function handleShopComponent(app, interaction) {
   if (interaction.isButton?.() && interaction.customId.startsWith('shop:buy:')) {
     const roleId = interaction.customId.slice('shop:buy:'.length);
     const member = await memberOf();
-    const r = member ? await app.shop.buy(interaction.guild, member, roleId) : { ok: false, reason: 'Member not found.' };
+    const r = member
+      ? await app.shop.buy(interaction.guild, member, roleId)
+      : { ok: false, reason: 'Member not found.' };
     const text = r.ok ? `Purchased <@&${roleId}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
     await interaction.update({ content: text, allowedMentions: { parse: [] } });
     return true;
@@ -831,7 +1020,14 @@ async function handleAdminConfirm(app, interaction) {
       });
     } catch (err) {
       warn('slash', '/rst confirmation failed', err);
-      await interaction.editReply({ content: 'Reset failed. Check the logs.', components: [], embeds: [], allowedMentions: { parse: [] } }).catch(() => {});
+      await interaction
+        .editReply({
+          content: 'Reset failed. Check the logs.',
+          components: [],
+          embeds: [],
+          allowedMentions: { parse: [] },
+        })
+        .catch(() => {});
     }
     return true;
   }
@@ -855,10 +1051,22 @@ async function handleAdminConfirm(app, interaction) {
     backup.savePreRestore(app, interaction.guild);
     const r = await backup.restore(app, interaction.guild, snap);
     const extra = backupFile ? `\nPre-restore backup saved: \`${require('path').basename(backupFile)}\`.` : '';
-    await interaction.editReply({ content: `${restoreSummary(r)}${extra}`, components: [], embeds: [], allowedMentions: { parse: [] } });
+    await interaction.editReply({
+      content: `${restoreSummary(r)}${extra}`,
+      components: [],
+      embeds: [],
+      allowedMentions: { parse: [] },
+    });
   } catch (err) {
     warn('slash', '/rec restore confirmation failed', err);
-    await interaction.editReply({ content: 'Restore failed. Check the logs.', components: [], embeds: [], allowedMentions: { parse: [] } }).catch(() => {});
+    await interaction
+      .editReply({
+        content: 'Restore failed. Check the logs.',
+        components: [],
+        embeds: [],
+        allowedMentions: { parse: [] },
+      })
+      .catch(() => {});
   }
   return true;
 }

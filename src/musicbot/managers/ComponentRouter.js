@@ -14,7 +14,10 @@ class ComponentRouter {
 
   loadDir(dir, target) {
     if (!fs.existsSync(dir)) return 0;
-    const files = fs.readdirSync(dir).filter((file) => file.endsWith('.js')).sort();
+    const files = fs
+      .readdirSync(dir)
+      .filter((file) => file.endsWith('.js'))
+      .sort();
     let loaded = 0;
     for (const file of files) {
       const fullPath = path.resolve(dir, file);

@@ -87,7 +87,17 @@ function makeMath(ls) {
     return best;
   }
 
-  return { requiredMessages, levelFromMessages, progress, statusTier, rewardCoins, barBand, levelRoleFor, maxLevel, xpSpeed: speed };
+  return {
+    requiredMessages,
+    levelFromMessages,
+    progress,
+    statusTier,
+    rewardCoins,
+    barBand,
+    levelRoleFor,
+    maxLevel,
+    xpSpeed: speed,
+  };
 }
 
 module.exports = { makeMath, xpSpeedOf };

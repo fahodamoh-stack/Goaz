@@ -13,7 +13,9 @@ function resolveRole(guild, tokens) {
   if (m) return guild.roles.cache.get(m[1]) || null;
   const name = tokens.join(' ').toLowerCase();
   const roles = [...guild.roles.cache.values()];
-  return roles.find((r) => r.name.toLowerCase() === name) || roles.find((r) => r.name.toLowerCase().includes(name)) || null;
+  return (
+    roles.find((r) => r.name.toLowerCase() === name) || roles.find((r) => r.name.toLowerCase().includes(name)) || null
+  );
 }
 
 function roleCommand({ name, aliases, kind, description, usage }) {
@@ -44,7 +46,15 @@ function roleCommand({ name, aliases, kind, description, usage }) {
           mode: kind === 'roleremove' ? 'remove' : 'toggle',
         });
         if (!result.ok) return quick(message, result.reason);
-        await adminReply(message, { embeds: [resultEmbed(message, `${result.action === 'add' ? 'Added' : 'Removed'} <@&${role.id}> ${result.action === 'add' ? 'to' : 'from'} <@${t.id}>`, name)] });
+        await adminReply(message, {
+          embeds: [
+            resultEmbed(
+              message,
+              `${result.action === 'add' ? 'Added' : 'Removed'} <@&${role.id}> ${result.action === 'add' ? 'to' : 'from'} <@${t.id}>`,
+              name,
+            ),
+          ],
+        });
         return success(app, message);
       }
       const menu = await sendMenu(app, message, kind, t.member);

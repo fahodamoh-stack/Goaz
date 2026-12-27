@@ -51,53 +51,73 @@ module.exports = {
       s
         .setName('view')
         .setDescription('View a playlist and its tracks')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50))
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        )
         .addIntegerOption((o) => o.setName('page').setDescription('Page number').setMinValue(1).setRequired(false)),
     )
     .addSubcommand((s) =>
       s
         .setName('add')
         .setDescription('Add a link or searched song to a saved playlist')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50))
-        .addStringOption((o) => o.setName('query').setDescription('Song name or URL / playlist URL').setRequired(true).setMaxLength(500)),
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        )
+        .addStringOption((o) =>
+          o.setName('query').setDescription('Song name or URL / playlist URL').setRequired(true).setMaxLength(500),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('remove')
         .setDescription('Remove a track from a saved playlist')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50))
-        .addIntegerOption((o) => o.setName('index').setDescription('Track number from /playlist view').setRequired(true).setMinValue(1)),
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        )
+        .addIntegerOption((o) =>
+          o.setName('index').setDescription('Track number from /playlist view').setRequired(true).setMinValue(1),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('clear')
         .setDescription('Remove all tracks from a saved playlist')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50)),
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('rename')
         .setDescription('Rename one of your playlists')
-        .addStringOption((o) => o.setName('name').setDescription('Current name or ID').setRequired(true).setMaxLength(50))
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Current name or ID').setRequired(true).setMaxLength(50),
+        )
         .addStringOption((o) => o.setName('new_name').setDescription('New name').setRequired(true).setMaxLength(50)),
     )
     .addSubcommand((s) =>
       s
         .setName('delete')
         .setDescription('Delete one of your playlists')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50)),
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('play')
         .setDescription('Queue all tracks from a saved playlist')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50)),
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        ),
     )
     .addSubcommand((s) =>
       s
         .setName('share')
         .setDescription('Allow or stop other members from viewing/playing a playlist')
-        .addStringOption((o) => o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50))
+        .addStringOption((o) =>
+          o.setName('name').setDescription('Playlist name or ID').setRequired(true).setMaxLength(50),
+        )
         .addBooleanOption((o) => o.setName('public').setDescription('Share with the server?').setRequired(true)),
     ),
   cooldownMs: 1000,
@@ -111,9 +131,18 @@ module.exports = {
 
     if (sub === 'create') {
       const playlist = playlists.create(guildId, userId, interaction.options.getString('name', true));
-      await respond(interaction, {
-        embeds: [successEmbed(`Created playlist **${truncate(playlist.name, 50)}** (\`${playlist.id}\`).`, 'Playlist created')],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [
+            successEmbed(
+              `Created playlist **${truncate(playlist.name, 50)}** (\`${playlist.id}\`).`,
+              'Playlist created',
+            ),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
@@ -124,9 +153,15 @@ module.exports = {
         ...shared.map((p) => ({ section: 'shared', line: playlistSummary(p, { includeOwner: true }) })),
       ];
       if (entries.length === 0) {
-        await respond(interaction, {
-          embeds: [infoEmbed('You have no saved playlists yet. Use `/playlist create` to make one.', 'Saved playlists')],
-        }, { ephemeral: true });
+        await respond(
+          interaction,
+          {
+            embeds: [
+              infoEmbed('You have no saved playlists yet. Use `/playlist create` to make one.', 'Saved playlists'),
+            ],
+          },
+          { ephemeral: true },
+        );
         return;
       }
       const { page, pages, slice } = pageSlice(entries, interaction.options.getInteger('page'));
@@ -136,14 +171,17 @@ module.exports = {
         if (entry.section !== section) {
           if (lines.length) lines.push('');
           section = entry.section;
-          lines.push(section === 'owned'
-            ? `**Your playlists (${owned.length})**`
-            : `**Shared with the server (${shared.length})**`);
+          lines.push(
+            section === 'owned'
+              ? `**Your playlists (${owned.length})**`
+              : `**Shared with the server (${shared.length})**`,
+          );
         }
         lines.push(entry.line);
       }
-      const embed = infoEmbed(lines.join('\n').slice(0, 4000), 'Saved playlists')
-        .setFooter({ text: `Page ${page}/${pages}` });
+      const embed = infoEmbed(lines.join('\n').slice(0, 4000), 'Saved playlists').setFooter({
+        text: `Page ${page}/${pages}`,
+      });
       await respond(interaction, { embeds: [embed] }, { ephemeral: true });
       return;
     }
@@ -151,19 +189,26 @@ module.exports = {
     if (sub === 'view') {
       const playlist = playlists.view(guildId, userId, interaction.options.getString('name', true));
       const { page, pages, start, slice } = pageSlice(playlist.tracks, interaction.options.getInteger('page'));
-      const lines = slice.map((t, i) =>
-        `**${start + i + 1}.** ${truncate(t.title, 70)} \`${formatDuration(Math.round((t.duration || 0) * 1000))}\`${t.artist ? ` • ${truncate(t.artist, 30)}` : ''}`,
+      const lines = slice.map(
+        (t, i) =>
+          `**${start + i + 1}.** ${truncate(t.title, 70)} \`${formatDuration(Math.round((t.duration || 0) * 1000))}\`${t.artist ? ` • ${truncate(t.artist, 30)}` : ''}`,
       );
       const description = lines.length ? lines.join('\n') : 'This playlist is empty. Add songs with `/playlist add`.';
       const footer = [`Page ${page}/${pages}`, `ID: ${playlist.id}`];
       if (playlist.shared) footer.push('shared');
       if (playlist.ownerId !== userId) footer.push(`owner: ${playlist.ownerId}`);
-      await respond(interaction, {
-        embeds: [
-          infoEmbed(description.slice(0, 4000), `${truncate(playlist.name, 60)} • ${playlist.tracks.length} track(s)`)
-            .setFooter({ text: footer.join(' • ') }),
-        ],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [
+            infoEmbed(
+              description.slice(0, 4000),
+              `${truncate(playlist.name, 60)} • ${playlist.tracks.length} track(s)`,
+            ).setFooter({ text: footer.join(' • ') }),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
@@ -195,10 +240,23 @@ module.exports = {
       }
       const reasons = {};
       for (const s of skipped) reasons[s.reason || 'unknown'] = (reasons[s.reason || 'unknown'] || 0) + 1;
-      const skipText = skipped.length ? `\nSkipped: ${Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(', ')}` : '';
-      await respond(interaction, {
-        embeds: [successEmbed(`Added **${added.length}** track(s) to **${truncate(playlist.name, 50)}** (${playlist.tracks.length} total).${skipText}`, 'Playlist updated')],
-      }, { ephemeral: true });
+      const skipText = skipped.length
+        ? `\nSkipped: ${Object.entries(reasons)
+            .map(([k, v]) => `${v} ${k}`)
+            .join(', ')}`
+        : '';
+      await respond(
+        interaction,
+        {
+          embeds: [
+            successEmbed(
+              `Added **${added.length}** track(s) to **${truncate(playlist.name, 50)}** (${playlist.tracks.length} total).${skipText}`,
+              'Playlist updated',
+            ),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
@@ -206,34 +264,65 @@ module.exports = {
       const name = interaction.options.getString('name', true);
       const index = interaction.options.getInteger('index', true);
       const { playlist, track } = playlists.removeTrack(guildId, userId, name, index);
-      await respond(interaction, {
-        embeds: [successEmbed(`Removed **${truncate(track.title, 70)}** from **${truncate(playlist.name, 50)}**.`, 'Track removed')],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [
+            successEmbed(
+              `Removed **${truncate(track.title, 70)}** from **${truncate(playlist.name, 50)}**.`,
+              'Track removed',
+            ),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
     if (sub === 'clear') {
       const name = interaction.options.getString('name', true);
       const { playlist, removed } = playlists.clearTracks(guildId, userId, name);
-      await respond(interaction, {
-        embeds: [successEmbed(`Removed **${removed}** track(s) from **${truncate(playlist.name, 50)}**.`, 'Playlist cleared')],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [
+            successEmbed(
+              `Removed **${removed}** track(s) from **${truncate(playlist.name, 50)}**.`,
+              'Playlist cleared',
+            ),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
     if (sub === 'rename') {
-      const playlist = playlists.rename(guildId, userId, interaction.options.getString('name', true), interaction.options.getString('new_name', true));
-      await respond(interaction, {
-        embeds: [successEmbed(`Renamed to **${truncate(playlist.name, 50)}**.`, 'Playlist renamed')],
-      }, { ephemeral: true });
+      const playlist = playlists.rename(
+        guildId,
+        userId,
+        interaction.options.getString('name', true),
+        interaction.options.getString('new_name', true),
+      );
+      await respond(
+        interaction,
+        {
+          embeds: [successEmbed(`Renamed to **${truncate(playlist.name, 50)}**.`, 'Playlist renamed')],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
     if (sub === 'delete') {
       const playlist = playlists.delete(guildId, userId, interaction.options.getString('name', true));
-      await respond(interaction, {
-        embeds: [successEmbed(`Deleted **${truncate(playlist.name, 50)}**.`, 'Playlist deleted')],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [successEmbed(`Deleted **${truncate(playlist.name, 50)}**.`, 'Playlist deleted')],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
@@ -244,9 +333,18 @@ module.exports = {
         interaction.options.getString('name', true),
         interaction.options.getBoolean('public', true),
       );
-      await respond(interaction, {
-        embeds: [successEmbed(`**${truncate(playlist.name, 50)}** is now ${playlist.shared ? 'shared with the server' : 'private'}.`, 'Playlist sharing updated')],
-      }, { ephemeral: true });
+      await respond(
+        interaction,
+        {
+          embeds: [
+            successEmbed(
+              `**${truncate(playlist.name, 50)}** is now ${playlist.shared ? 'shared with the server' : 'private'}.`,
+              'Playlist sharing updated',
+            ),
+          ],
+        },
+        { ephemeral: true },
+      );
       return;
     }
 
@@ -259,7 +357,9 @@ module.exports = {
       } catch (error) {
         const fixedId = String(services.config.fixedVoiceChannelId || '');
         if (fixedId) {
-          const fixed = interaction.guild.channels.cache.get(fixedId) || (await interaction.guild.channels.fetch(fixedId).catch(() => null));
+          const fixed =
+            interaction.guild.channels.cache.get(fixedId) ||
+            (await interaction.guild.channels.fetch(fixedId).catch(() => null));
           if (fixed && fixed.isVoiceBased && fixed.isVoiceBased()) channel = fixed;
         }
         if (!channel) throw error;
@@ -269,21 +369,26 @@ module.exports = {
 
       const requesterId = interaction.user.id;
       const requesterName = interaction.user.username;
-      const tracks = playlist.tracks
-        .map((t) => Track.fromJSON({ ...t, requesterId, requesterName }))
-        .filter(Boolean);
+      const tracks = playlist.tracks.map((t) => Track.fromJSON({ ...t, requesterId, requesterName })).filter(Boolean);
       if (!tracks.length) throw new UserError('That playlist has no playable tracks.', { code: 'EMPTY_PLAYLIST' });
       const player = services.players.getOrCreate(guildId, { textChannelId: interaction.channelId });
       const { added, skipped } = await player.enqueue(tracks, { channel, textChannelId: interaction.channelId });
       if (added.length === 0) {
         const reason = skipped[0] ? skipped[0].reason : 'unknown';
-        if (reason === 'duplicate') throw new UserError('Those tracks are already in the queue.', { code: 'DUPLICATE' });
-        if (reason === 'full') throw new UserError(`The queue is full (${services.config.queueLimit} tracks).`, { code: 'QUEUE_FULL' });
+        if (reason === 'duplicate')
+          throw new UserError('Those tracks are already in the queue.', { code: 'DUPLICATE' });
+        if (reason === 'full')
+          throw new UserError(`The queue is full (${services.config.queueLimit} tracks).`, { code: 'QUEUE_FULL' });
         throw new UserError('I could not queue that playlist.', { code: 'PLAY_FAILED' });
       }
       const skipText = skipped.length ? ` (skipped ${skipped.length} duplicate/full)` : '';
       await respond(interaction, {
-        embeds: [successEmbed(`Queued **${added.length}** track(s) from **${truncate(playlist.name, 50)}**${skipText}.`, 'Playlist queued')],
+        embeds: [
+          successEmbed(
+            `Queued **${added.length}** track(s) from **${truncate(playlist.name, 50)}**${skipText}.`,
+            'Playlist queued',
+          ),
+        ],
       });
       return;
     }

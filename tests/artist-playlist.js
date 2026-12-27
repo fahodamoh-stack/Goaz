@@ -9,19 +9,51 @@ const { Track } = require('../src/musicbot/music/track');
 const { KeyedLock } = require('../src/musicbot/utils/lock');
 const { buildConfig } = require('../src/musicbot/config');
 
-const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return log; } };
+const log = {
+  info() {},
+  warn() {},
+  error() {},
+  debug() {},
+  child() {
+    return log;
+  },
+};
 const track = (t) => new Track({ id: t, title: t, url: `https://x/${t}`, duration: 100 });
-const code = async (fn) => { try { await fn(); return null; } catch (e) { return e.code; } };
+const code = async (fn) => {
+  try {
+    await fn();
+    return null;
+  } catch (e) {
+    return e.code;
+  }
+};
 
 function player() {
   return new GuildPlayer({
-    guildId: 'g', config: buildConfig({}, {}), logger: log, lock: new KeyedLock(), settings: {}, voice: {},
+    guildId: 'g',
+    config: buildConfig({}, {}),
+    logger: log,
+    lock: new KeyedLock(),
+    settings: {},
+    voice: {},
     panel: { schedule() {}, client: null },
     engine: {
-      createResource: async (t) => { if (t.title.startsWith('bad')) throw new Error('nope'); return { resource: {}, stop() {} }; },
+      createResource: async (t) => {
+        if (t.title.startsWith('bad')) throw new Error('nope');
+        return { resource: {}, stop() {} };
+      },
       search: async () => [],
     },
-    createPlayer: () => ({ state: { status: 'idle' }, on() {}, play() { this.state.status = 'playing'; }, stop() { this.state.status = 'idle'; } }),
+    createPlayer: () => ({
+      state: { status: 'idle' },
+      on() {},
+      play() {
+        this.state.status = 'playing';
+      },
+      stop() {
+        this.state.status = 'idle';
+      },
+    }),
   });
 }
 
@@ -29,32 +61,70 @@ async function spotify(handler, fn) {
   const real = global.fetch;
   global.fetch = async (url) => {
     const u = new URL(String(url));
-    if (u.hostname === 'accounts.spotify.com') return { ok: true, json: async () => ({ access_token: 't', expires_in: 3600 }) };
+    if (u.hostname === 'accounts.spotify.com')
+      return { ok: true, json: async () => ({ access_token: 't', expires_in: 3600 }) };
     const [status, body] = handler(u);
     return { ok: status < 400, status, headers: { get: () => '0.01' }, json: async () => body, text: async () => '' };
   };
   try {
-    return await fn(new YouTubeSource({ config: { databaseDir: '/tmp/glory-qa', spotifyClientId: 'a', spotifyClientSecret: 'b' }, logger: log }));
-  } finally { global.fetch = real; }
+    return await fn(
+      new YouTubeSource({
+        config: { databaseDir: '/tmp/glory-qa', spotifyClientId: 'a', spotifyClientSecret: 'b' },
+        logger: log,
+      }),
+    );
+  } finally {
+    global.fetch = real;
+  }
 }
 const artistApi = (albumStatus) => (u) => {
   if (u.pathname.endsWith('/artists/A')) return [200, { name: 'N' }];
   if (u.pathname.endsWith('/artists/A/albums')) {
     if (Number(u.searchParams.get('limit')) > 10) return [400, {}];
-    return [200, { items: [{ id: 'new', release_date: '2020' }, { id: 'old', release_date: '2001' }], next: null }];
+    return [
+      200,
+      {
+        items: [
+          { id: 'new', release_date: '2020' },
+          { id: 'old', release_date: '2001' },
+        ],
+        next: null,
+      },
+    ];
   }
   const id = u.pathname.split('/').at(-2);
-  return [albumStatus, { items: [{ id: `${id}2`, name: `${id} two`, track_number: 2 }, { id: `${id}1`, name: `${id} one`, track_number: 1 }], next: null }];
+  return [
+    albumStatus,
+    {
+      items: [
+        { id: `${id}2`, name: `${id} two`, track_number: 2 },
+        { id: `${id}1`, name: `${id} one`, track_number: 1 },
+      ],
+      next: null,
+    },
+  ];
 };
 
 test('/artist and /repeat reach their handlers through the app router', async () => {
   const w = createWorld();
   for (const commandName of ['artist', 'repeat']) {
     let replies = 0;
-    const respond = async () => { replies += 1; };
+    const respond = async () => {
+      replies += 1;
+    };
     await interactionCreate.execute(w.app, {
-      commandName, isChatInputCommand: () => true, guild: w.guild, guildId: w.guild.id, channelId: w.chat.id,
-      user: w.user.user, member: w.user, options: { getString: () => null }, reply: respond, deferReply: async () => {}, editReply: respond, followUp: respond,
+      commandName,
+      isChatInputCommand: () => true,
+      guild: w.guild,
+      guildId: w.guild.id,
+      channelId: w.chat.id,
+      user: w.user.user,
+      member: w.user,
+      options: { getString: () => null },
+      reply: respond,
+      deferReply: async () => {},
+      editReply: respond,
+      followUp: respond,
     });
     eq(replies, 1, `/${commandName} answers`);
   }
@@ -64,9 +134,21 @@ test('/artist and /repeat reach their handlers through the app router', async ()
 test('/repeat and /loop without a mode require the same voice channel', async () => {
   for (const name of ['repeat', 'loop']) {
     let cycled = false;
-    const services = { players: { get: () => ({ connection: { joinConfig: { channelId: 'v' } }, cycleLoop: async () => { cycled = true; } }) } };
+    const services = {
+      players: {
+        get: () => ({
+          connection: { joinConfig: { channelId: 'v' } },
+          cycleLoop: async () => {
+            cycled = true;
+          },
+        }),
+      },
+    };
     const command = require(`../src/musicbot/commands/${name}`);
-    eq(await code(() => command.execute({ interaction: { member: {}, options: { getString: () => null } }, services })), 'NO_VOICE');
+    eq(
+      await code(() => command.execute({ interaction: { member: {}, options: { getString: () => null } }, services })),
+      'NO_VOICE',
+    );
     assert(!cycled, `${name} must not change the mode`);
   }
 });
@@ -74,7 +156,10 @@ test('/repeat and /loop without a mode require the same voice channel', async ()
 test('artist tracks: allowed page size, oldest album first, track order kept', async () => {
   await spotify(artistApi(200), async (s) => {
     const r = await s.resolveSpotify('https://open.spotify.com/intl-ar/artist/A');
-    eq(r.tracks.map((t) => t.title), ['old one', 'old two', 'new one', 'new two']);
+    eq(
+      r.tracks.map((t) => t.title),
+      ['old one', 'old two', 'new one', 'new two'],
+    );
   });
 });
 
@@ -83,11 +168,21 @@ test('API failures are not reported as an empty artist', async () => {
 });
 
 test('playlist uses the /items endpoint and its response shape', async () => {
-  await spotify((u) => {
-    if (u.pathname.endsWith('/playlists/P')) return [200, { name: 'Mix' }];
-    if (!u.pathname.endsWith('/playlists/P/items')) return [403, {}];
-    return [200, { items: [{ item: { id: '1', name: 'a' } }, { item: null }, { item: { id: '1', name: 'a' } }], next: null }];
-  }, async (s) => eq((await s.resolveSpotifyPlaylist('P')).tracks.map((t) => t.title), ['a']));
+  await spotify(
+    (u) => {
+      if (u.pathname.endsWith('/playlists/P')) return [200, { name: 'Mix' }];
+      if (!u.pathname.endsWith('/playlists/P/items')) return [403, {}];
+      return [
+        200,
+        { items: [{ item: { id: '1', name: 'a' } }, { item: null }, { item: { id: '1', name: 'a' } }], next: null },
+      ];
+    },
+    async (s) =>
+      eq(
+        (await s.resolveSpotifyPlaylist('P')).tracks.map((t) => t.title),
+        ['a'],
+      ),
+  );
 });
 
 test('one unplayable track does not stall the queue', async () => {

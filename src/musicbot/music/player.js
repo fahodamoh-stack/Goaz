@@ -32,17 +32,7 @@ const FRY_FFMPEG_ARGS = [
  * fight over the same player.
  */
 class GuildPlayer {
-  constructor({
-    guildId,
-    config,
-    logger,
-    engine,
-    voice,
-    panel,
-    settings,
-    lock,
-    createPlayer = createAudioPlayer,
-  }) {
+  constructor({ guildId, config, logger, engine, voice, panel, settings, lock, createPlayer = createAudioPlayer }) {
     this.guildId = guildId;
     this.config = config;
     this.logger = logger;
@@ -151,7 +141,11 @@ class GuildPlayer {
         const track = this.queue.current;
         const key = track.url || track.title || 'unknown';
         if (this.failedTrackKey === key && this.failedTrackCount >= 3) {
-          this.logger.warn('stopping track loop after repeated failures', { guildId: this.guildId, track: track.title, failures: this.failedTrackCount });
+          this.logger.warn('stopping track loop after repeated failures', {
+            guildId: this.guildId,
+            track: track.title,
+            failures: this.failedTrackCount,
+          });
           this.queue.current = null;
           this.failedTrackKey = null;
           this.failedTrackCount = 0;
@@ -202,7 +196,11 @@ class GuildPlayer {
         await this.startTrack(next, options);
         return this.queue.current;
       } catch (error) {
-        this.logger.warn('skipping unplayable track', { guildId: this.guildId, track: next.title, error: describeError(error) });
+        this.logger.warn('skipping unplayable track', {
+          guildId: this.guildId,
+          track: next.title,
+          error: describeError(error),
+        });
       }
     }
     this.stopPlayerSilently();
@@ -225,16 +223,27 @@ class GuildPlayer {
       if (failed && !failed._fallbackTried && failed.title) {
         try {
           const q = [failed.artist || failed.author, failed.title].filter(Boolean).join(' - ').trim() || failed.title;
-          const results = await this.engine.search(q, { limit: 3, requester: { id: failed.requesterId || null, name: failed.requesterName || null } });
+          const results = await this.engine.search(q, {
+            limit: 3,
+            requester: { id: failed.requesterId || null, name: failed.requesterName || null },
+          });
           const alt = (results || []).find((r) => r && r.url && r.url !== failed.url);
           if (alt) {
             alt._fallbackTried = true;
-            this.logger.warn('trying fallback after stream failure', { guildId: this.guildId, from: failed.url, to: alt.url, query: q });
+            this.logger.warn('trying fallback after stream failure', {
+              guildId: this.guildId,
+              from: failed.url,
+              to: alt.url,
+              query: q,
+            });
             await this.startTrack(alt);
             return;
           }
         } catch (fallbackError) {
-          this.logger.warn('fallback after failure failed', { guildId: this.guildId, error: describeError(fallbackError) });
+          this.logger.warn('fallback after failure failed', {
+            guildId: this.guildId,
+            error: describeError(fallbackError),
+          });
         }
       }
 
@@ -296,15 +305,16 @@ class GuildPlayer {
           });
         }
       }
-    } catch { /* presence update is best-effort */ }
+    } catch {
+      /* presence update is best-effort */
+    }
 
     // Voice channel status (best-effort).
     if (!channel || typeof channel.setStatus !== 'function') return;
     try {
       if (playing) {
-        const status = this.status === 'paused'
-          ? (`?? ${name}`).slice(0, 500)
-          : (`${em.e('musicStatus')} ${name}`).slice(0, 500);
+        const status =
+          this.status === 'paused' ? `?? ${name}`.slice(0, 500) : `${em.e('musicStatus')} ${name}`.slice(0, 500);
         await channel.setStatus(status);
       } else {
         await channel.setStatus('');
@@ -328,7 +338,7 @@ class GuildPlayer {
       this.cleanupResource();
       this.resourceHandle = handle;
       if (handle.resource.volume && typeof handle.resource.volume.setVolume === 'function') {
-        handle.resource.volume.setVolume((this.fry ? 1 : this.volume / 100));
+        handle.resource.volume.setVolume(this.fry ? 1 : this.volume / 100);
       }
       this.queue.setCurrent(track);
       this.audioPlayer.play(handle.resource);
@@ -347,8 +357,8 @@ class GuildPlayer {
       return true;
     } catch (error) {
       this.loading = null;
-      const failKey = track ? (track.url || track.title || 'unknown') : 'unknown';
-      this.failedTrackCount = this.failedTrackKey === failKey ? (this.failedTrackCount + 1) : 1;
+      const failKey = track ? track.url || track.title || 'unknown' : 'unknown';
+      this.failedTrackCount = this.failedTrackKey === failKey ? this.failedTrackCount + 1 : 1;
       this.failedTrackKey = failKey;
       this.logger.error('start track failed', {
         guildId: this.guildId,
@@ -361,10 +371,18 @@ class GuildPlayer {
       if (!track?._fallbackTried && track?.title) {
         try {
           const q = [track.artist || track.author, track.title].filter(Boolean).join(' - ').trim() || track.title;
-          const results = await this.engine.search(q, { limit: 3, requester: { id: track.requesterId || null, name: track.requesterName || null } });
+          const results = await this.engine.search(q, {
+            limit: 3,
+            requester: { id: track.requesterId || null, name: track.requesterName || null },
+          });
           const alt = (results || []).find((r) => r && r.url && r.url !== track.url);
           if (alt) {
-            this.logger.warn('trying fallback source for failed track', { guildId: this.guildId, from: track.url, to: alt.url, query: q });
+            this.logger.warn('trying fallback source for failed track', {
+              guildId: this.guildId,
+              from: track.url,
+              to: alt.url,
+              query: q,
+            });
             alt._fallbackTried = true;
             return await this.startTrack(alt, { loadingMode });
           }
@@ -385,7 +403,9 @@ class GuildPlayer {
       if (this.destroyed) throw new UserError('This player is closed. Use /play again.', { code: 'PLAYER_DESTROYED' });
       // Checked inside the lock, recorded only after success, so a failed add can be retried.
       if (sourceUrl && Date.now() - (this._lastEnqueueUrls.get(sourceUrl) || 0) < 60000) {
-        throw new UserError('This playlist/link was just added recently. Wait a bit before adding it again.', { code: 'DUPLICATE_PLAYLIST' });
+        throw new UserError('This playlist/link was just added recently. Wait a bit before adding it again.', {
+          code: 'DUPLICATE_PLAYLIST',
+        });
       }
       if (channel) await this.connect(channel);
 
@@ -396,7 +416,8 @@ class GuildPlayer {
       if (textChannelId) this.textChannelId = textChannelId;
 
       if (added.length > 0 && (wasIdle || this.status === 'idle')) {
-        if (!(await this.startNext())) throw new UserError('I could not play that. Try another link.', { code: 'PLAY_FAILED' });
+        if (!(await this.startNext()))
+          throw new UserError('I could not play that. Try another link.', { code: 'PLAY_FAILED' });
       } else {
         this.refreshPanel();
       }
@@ -410,7 +431,10 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       if (this.status !== 'playing') throw new UserError('Nothing is playing right now.', { code: 'NOT_PLAYING' });
       const ok = this.audioPlayer.pause();
-      if (ok) { this.refreshPanel(); this.syncVoiceStatus().catch(() => {}); }
+      if (ok) {
+        this.refreshPanel();
+        this.syncVoiceStatus().catch(() => {});
+      }
       return ok;
     });
   }
@@ -419,7 +443,10 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       if (this.status !== 'paused') throw new UserError('Playback is not paused.', { code: 'NOT_PAUSED' });
       const ok = this.audioPlayer.unpause();
-      if (ok) { this.refreshPanel(); this.syncVoiceStatus().catch(() => {}); }
+      if (ok) {
+        this.refreshPanel();
+        this.syncVoiceStatus().catch(() => {});
+      }
       return ok;
     });
   }
@@ -551,7 +578,8 @@ class GuildPlayer {
 
   async shuffle() {
     return this.lock.run(this.guildId, async () => {
-      if (this.queue.size < 2) throw new UserError('The queue needs at least two tracks to shuffle.', { code: 'TOO_FEW' });
+      if (this.queue.size < 2)
+        throw new UserError('The queue needs at least two tracks to shuffle.', { code: 'TOO_FEW' });
       this.queue.shuffle();
       this.refreshPanel();
       return this.queue.size;
@@ -689,7 +717,9 @@ class GuildPlayer {
     try {
       const channel = this.voiceChannel;
       if (channel && typeof channel.setStatus === 'function') await channel.setStatus('');
-    } catch { /* channel status cleanup is best-effort */ }
+    } catch {
+      /* channel status cleanup is best-effort */
+    }
     if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
       await this.panel.cleanupPanelMessage(this).catch(() => {});
     }

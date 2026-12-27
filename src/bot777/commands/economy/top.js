@@ -13,10 +13,10 @@ const TYPES = {
 
 function parseType(args) {
   const a = (args[0] || 'cowoncy').toLowerCase();
-  if (['cowoncy','cash','money','coins','كوينز'].includes(a)) return 'cowoncy';
-  if (['zoo','animals','حيوانات','زو'].includes(a)) return 'zoo';
-  if (['luck','حظ'].includes(a)) return 'luck';
-  if (['level','lvl','لفل'].includes(a)) return 'level';
+  if (['cowoncy', 'cash', 'money', 'coins', 'كوينز'].includes(a)) return 'cowoncy';
+  if (['zoo', 'animals', 'حيوانات', 'زو'].includes(a)) return 'zoo';
+  if (['luck', 'حظ'].includes(a)) return 'luck';
+  if (['level', 'lvl', 'لفل'].includes(a)) return 'level';
   return 'cowoncy';
 }
 
@@ -30,7 +30,12 @@ async function buildPage(client, type, page) {
     const rank = offset + i + 1;
     const row = rows[i];
     let name = row.id;
-    try { const u = await client.users.fetch(row.id); name = u.username; } catch { /* fall back to raw user id */ }
+    try {
+      const u = await client.users.fetch(row.id);
+      name = u.username;
+    } catch {
+      /* fall back to raw user id */
+    }
     lines.push(`**#${rank}** — ${name} — **${Number(row.value || 0).toLocaleString()}** ${meta.emoji()}`);
   }
   const embed = new EmbedBuilder()
@@ -51,21 +56,31 @@ module.exports = {
     const type = parseType(args);
     let page = 0;
     const embed = await buildPage(client, type, page);
-    const row = () => new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('top_prev').setEmoji(btn('page_prev')).setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
-      new ButtonBuilder().setCustomId('top_next').setEmoji(btn('page_next')).setStyle(ButtonStyle.Secondary),
-    );
+    const row = () =>
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('top_prev')
+          .setEmoji(btn('page_prev'))
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(page <= 0),
+        new ButtonBuilder().setCustomId('top_next').setEmoji(btn('page_next')).setStyle(ButtonStyle.Secondary),
+      );
     const msg = await message.reply({ embeds: [embed], components: [row()] });
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
     collector.on('collect', async (i) => {
-      if (i.user.id !== message.author.id) return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
+      if (i.user.id !== message.author.id)
+        return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
       if (i.customId === 'top_prev') page = Math.max(0, page - 1);
       if (i.customId === 'top_next') page += 1;
       const em = await buildPage(client, type, page);
       await i.update({ embeds: [em], components: [row()] });
     });
     collector.on('end', async () => {
-      try { await msg.edit({ components: [] }); } catch { /* collector ended; message may be gone */ }
+      try {
+        await msg.edit({ components: [] });
+      } catch {
+        /* collector ended; message may be gone */
+      }
     });
   },
 };

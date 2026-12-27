@@ -22,7 +22,7 @@ module.exports = {
       now,
       compute: ({ streak: prevStreak, last: prevLast }) => {
         const prev = Number(prevLast || 0);
-        const streak = (now - prev < DAY * 2) ? Number(prevStreak || 0) + 1 : 1;
+        const streak = now - prev < DAY * 2 ? Number(prevStreak || 0) + 1 : 1;
         const base = Math.floor(Math.random() * (DAILY_MAX - DAILY_MIN + 1)) + DAILY_MIN;
         const bonus = Math.min(streak, 10) * DAILY_STREAK_BONUS;
         return { amount: base + bonus, streak };
@@ -33,7 +33,10 @@ module.exports = {
       return message.reply({ embeds: [errorEmbed(lang.dailyAlready(next))] });
     }
 
-    const embed = successEmbed('المكافأة اليومية', `${e('daily')} ${lang.dailyClaimed(res.amount, res.streak, res.balance)}`);
+    const embed = successEmbed(
+      'المكافأة اليومية',
+      `${e('daily')} ${lang.dailyClaimed(res.amount, res.streak, res.balance)}`,
+    );
     return message.reply({ embeds: [embed] });
   },
 };

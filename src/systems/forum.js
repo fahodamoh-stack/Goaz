@@ -16,13 +16,17 @@ async function resolveOwnerId(thread) {
       const owner = await thread.fetchOwner();
       if (owner?.id) return owner.id;
     }
-  } catch (_) { /* fall through */ }
+  } catch (_) {
+    /* fall through */
+  }
   try {
     if (typeof thread.fetchStarterMessage === 'function') {
       const starter = await thread.fetchStarterMessage();
       if (starter?.author?.id) return starter.author.id;
     }
-  } catch (_) { /* fall through */ }
+  } catch (_) {
+    /* fall through */
+  }
   return null;
 }
 
@@ -38,7 +42,10 @@ async function grantBoosterRole(app, guild, member, ownerId) {
     return 'failed';
   }
   if (roleObj.managed) {
-    warn('forum', `booster role ${roleId} is managed by Discord and cannot be granted; configure a custom role in forum.boosterRoleId`);
+    warn(
+      'forum',
+      `booster role ${roleId} is managed by Discord and cannot be granted; configure a custom role in forum.boosterRoleId`,
+    );
     return 'failed';
   }
   // Never auto-grant a protected/staff role (Administrator, ManageRoles, ...)
@@ -135,7 +142,8 @@ async function catchUpForumThanks(app) {
   try {
     const forumId = app.settings.channel('forumThanks');
     if (!forumId) return 0;
-    const forum = app.client.channels.cache.get(forumId) || (await app.client.channels.fetch(forumId).catch(() => null));
+    const forum =
+      app.client.channels.cache.get(forumId) || (await app.client.channels.fetch(forumId).catch(() => null));
     if (!forum || typeof forum.threads?.fetchActive !== 'function') return 0;
     const { threads } = await forum.threads.fetchActive();
     const cutoff = Date.now() - CATCH_UP_WINDOW_MS;

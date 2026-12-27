@@ -11,7 +11,8 @@ function isRelayChannel(app, channelId) {
 // Re-sends a member message as the bot (same room) and deletes the original.
 // Bots and webhooks are ignored so the relay can never loop on its own output.
 async function handleRelay(app, message) {
-  if (!message.guild || !isRelayChannel(app, message.channelId || message.channel?.id)) return { inRelay: false, relayed: false };
+  if (!message.guild || !isRelayChannel(app, message.channelId || message.channel?.id))
+    return { inRelay: false, relayed: false };
   if (message.author?.bot || message.webhookId || message.system) return { inRelay: true, relayed: false };
 
   let content = message.content || '';

@@ -38,14 +38,18 @@ class AudioEngine {
 
   async _fallbackSearchFromUrl(url, requester) {
     try {
-      const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`).then((x) => x.ok ? x.json() : null).catch(() => null);
+      const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`)
+        .then((x) => (x.ok ? x.json() : null))
+        .catch(() => null);
       const title = String(r?.title || '').trim();
       const author = String(r?.author_name || '').trim();
       const q = [author, title].filter(Boolean).join(' - ').trim();
       if (!q) return null;
       const results = await this.search(q, { limit: 1, requester });
       if (results.length) return { tracks: [results[0]], playlistTitle: null, fallback: true, query: q };
-    } catch { /* fall through to "no track found" */ }
+    } catch {
+      /* fall through to "no track found" */
+    }
     return null;
   }
 
@@ -58,7 +62,11 @@ class AudioEngine {
     } catch (error) {
       const fallback = await this._fallbackSearchFromUrl(url, requester);
       if (fallback) {
-        this.logger.warn('resolve failed, used fallback search', { url, query: fallback.query, error: describeError(error) });
+        this.logger.warn('resolve failed, used fallback search', {
+          url,
+          query: fallback.query,
+          error: describeError(error),
+        });
         return fallback;
       }
       if (error instanceof UserError) throw error;

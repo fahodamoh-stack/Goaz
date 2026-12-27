@@ -11,7 +11,9 @@ module.exports = {
   description: 'تحويل كوينز لعضو',
   category: 'economy',
   async execute(message, args, client) {
-    const target = message.mentions.users.first() || (args[0] && /^\d{15,20}$/.test(args[0]) ? await client.users.fetch(args[0]).catch(()=>null) : null);
+    const target =
+      message.mentions.users.first() ||
+      (args[0] && /^\d{15,20}$/.test(args[0]) ? await client.users.fetch(args[0]).catch(() => null) : null);
     const amount = Number(args.find((a) => /^\d+$/.test(a) && (!target || a !== target.id)));
     if (!target) return message.reply({ embeds: [errorEmbed(lang.invalidUser)] });
     if (target.id === message.author.id) return message.reply({ embeds: [errorEmbed('❌ متقدرش تحول لنفسك.')] });
@@ -26,14 +28,17 @@ module.exports = {
       new ButtonBuilder().setCustomId('give_no').setLabel('إلغاء').setStyle(ButtonStyle.Danger),
     );
     const msg = await message.reply({
-      embeds: [warnEmbed(`هل أنت متأكد إنك عايز تحول **${amount.toLocaleString()}** ${e('cowoncy')} لـ <@${target.id}>؟`)],
+      embeds: [
+        warnEmbed(`هل أنت متأكد إنك عايز تحول **${amount.toLocaleString()}** ${e('cowoncy')} لـ <@${target.id}>؟`),
+      ],
       components: [row],
     });
 
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30000 });
     let settled = false;
     collector.on('collect', async (i) => {
-      if (i.user.id !== message.author.id) return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
+      if (i.user.id !== message.author.id)
+        return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
       // A double-click on Confirm must never run two transfers.
       if (settled) return;
       settled = true;
@@ -44,11 +49,22 @@ module.exports = {
       const res = db.transferCoins(message.author.id, target.id, amount);
       collector.stop('done');
       if (!res.ok) return i.update({ embeds: [errorEmbed(lang.notEnoughCoins)], components: [] });
-      return i.update({ embeds: [successEmbed('تم التحويل', lang.gave(message.author.id, target.id, amount))], components: [] });
+      return i.update({
+        embeds: [successEmbed('تم التحويل', lang.gave(message.author.id, target.id, amount))],
+        components: [],
+      });
     });
     collector.on('end', async (_, reason) => {
       if (reason === 'time') {
-        try { await msg.edit({ components: [new ActionRowBuilder().addComponents(row.components.map((b) => ButtonBuilder.from(b).setDisabled(true)))] }); } catch { /* best-effort button disable after timeout */ }
+        try {
+          await msg.edit({
+            components: [
+              new ActionRowBuilder().addComponents(row.components.map((b) => ButtonBuilder.from(b).setDisabled(true))),
+            ],
+          });
+        } catch {
+          /* best-effort button disable after timeout */
+        }
       }
     });
   },

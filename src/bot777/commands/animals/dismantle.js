@@ -3,7 +3,7 @@ const { e } = require('../../utils/emojis');
 const { errorEmbed, successEmbed } = require('../../utils/embed');
 const db = require('../../database/db');
 
-const WEAPONS = ['weapon_sword','weapon_bow','weapon_staff','weapon_shield'];
+const WEAPONS = ['weapon_sword', 'weapon_bow', 'weapon_staff', 'weapon_shield'];
 
 module.exports = {
   name: 'dismantle',
@@ -12,13 +12,18 @@ module.exports = {
   category: 'animals',
   async execute(message, args) {
     const id = (args[0] || '').toLowerCase();
-    if (!id || !WEAPONS.includes(id)) return message.reply({ embeds: [errorEmbed('استخدم: `777dismantle <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')] });
+    if (!id || !WEAPONS.includes(id))
+      return message.reply({
+        embeds: [errorEmbed('استخدم: `777dismantle <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')],
+      });
     const owned = db.db.prepare('SELECT * FROM weapons WHERE user_id=? AND weapon_id=?').get(message.author.id, id);
     if (!owned) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده.')] });
     const essence = 20 + Math.floor(Math.random() * 20);
     // Weapon removal + Essence grant are one transaction.
     const res = db.dismantleWeapon(message.author.id, id, essence);
     if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده.')] });
-    return message.reply({ embeds: [successEmbed('تم الفك', `${e(id) || e('essence')} فكّيت **${id}** وخدت **${essence}** ${e('essence')}.`)] });
+    return message.reply({
+      embeds: [successEmbed('تم الفك', `${e(id) || e('essence')} فكّيت **${id}** وخدت **${essence}** ${e('essence')}.`)],
+    });
   },
 };

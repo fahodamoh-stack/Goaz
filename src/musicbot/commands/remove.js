@@ -37,13 +37,18 @@ module.exports = {
         );
       await respond(
         interaction,
-        { embeds: [infoEmbed('Pick the track you want to remove.')], components: [new ActionRowBuilder().addComponents(menu)] },
+        {
+          embeds: [infoEmbed('Pick the track you want to remove.')],
+          components: [new ActionRowBuilder().addComponents(menu)],
+        },
         { ephemeral: true },
       );
       return;
     }
 
     const removed = await player.removeAt(position - 1);
-    await respond(interaction, { embeds: [successEmbed(`Removed **${truncate(removed.title, 70)}** from the queue.`)] });
+    await respond(interaction, {
+      embeds: [successEmbed(`Removed **${truncate(removed.title, 70)}** from the queue.`)],
+    });
   },
 };

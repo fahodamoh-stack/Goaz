@@ -8,8 +8,16 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-777-bridge-'));
 process.env.GLORY_777_DB_PATH = path.join(tmpDir, '777.db');
 process.env.GLORY_DISABLE_DATA_BACKUP = '1';
 process.on('exit', () => {
-  try { require('../src/bot777/database/db').closeDatabase(); } catch (_) { /* already closed */ }
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+  try {
+    require('../src/bot777/database/db').closeDatabase();
+  } catch (_) {
+    /* already closed */
+  }
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch (_) {
+    /* best effort */
+  }
 });
 const { test, eq, assert, run } = require('./helpers/harness');
 const { Coins } = require('../src/systems/coins');
@@ -18,7 +26,12 @@ const db = require('../src/bot777/database/db');
 const bot777 = require('../src/bot777');
 
 const data = {};
-const store = { getPath: (k, d) => (k in data ? data[k] : d), setPath: (k, v) => { data[k] = v; } };
+const store = {
+  getPath: (k, d) => (k in data ? data[k] : d),
+  setPath: (k, v) => {
+    data[k] = v;
+  },
+};
 const coins = new Coins(store);
 bot777.configureBridge({ coins, store, guildId: 'g' });
 

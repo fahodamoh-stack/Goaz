@@ -11,15 +11,40 @@ const { PlaylistStore, JsonFileStore } = require('../src/musicbot/managers/Playl
 const { Track } = require('../src/musicbot/music/track');
 const { buildConfig } = require('../src/musicbot/config');
 
-const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return log; } };
-const track = (id, extra = {}) => new Track({ id, title: `Song ${id}`, url: `https://example.test/${id}`, duration: 120, source: 'youtube', ...extra });
-const plain = (id, extra = {}) => ({ id, title: `Song ${id}`, url: `https://example.test/${id}`, duration: 120, source: 'youtube', ...extra });
+const log = {
+  info() {},
+  warn() {},
+  error() {},
+  debug() {},
+  child() {
+    return log;
+  },
+};
+const track = (id, extra = {}) =>
+  new Track({ id, title: `Song ${id}`, url: `https://example.test/${id}`, duration: 120, source: 'youtube', ...extra });
+const plain = (id, extra = {}) => ({
+  id,
+  title: `Song ${id}`,
+  url: `https://example.test/${id}`,
+  duration: 120,
+  source: 'youtube',
+  ...extra,
+});
 const code = async (fn) => {
-  try { await fn(); return null; } catch (error) { return error.code || error.message; }
+  try {
+    await fn();
+    return null;
+  } catch (error) {
+    return error.code || error.message;
+  }
 };
 const withTempDir = async (fn) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goaz-playlists-'));
-  try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  try {
+    return await fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 };
 const text = (response) => {
   const embed = response && response.embeds && response.embeds[0];
@@ -57,12 +82,21 @@ test('playlist CRUD, name validation and persistence survive a restart', async (
     const reloaded = new PlaylistStore({ config: { databaseDir: dir }, logger: log });
     const restored = reloaded.view('g1', 'u1', p.id);
     eq(restored.name, 'Favorites');
-    eq(restored.tracks.map((t) => t.id), ['a', 'b']);
+    eq(
+      restored.tracks.map((t) => t.id),
+      ['a', 'b'],
+    );
     eq(reloaded.list('g1', 'u1').owned.length, 2);
-    eq(reloaded.list('g2', 'u1').owned.map((x) => x.name), ['My Mix']);
+    eq(
+      reloaded.list('g2', 'u1').owned.map((x) => x.name),
+      ['My Mix'],
+    );
 
     store.delete('g1', 'u1', p.id);
-    eq(store.list('g1', 'u1').owned.map((x) => x.name), ['Second']);
+    eq(
+      store.list('g1', 'u1').owned.map((x) => x.name),
+      ['Second'],
+    );
     eq(await code(() => store.delete('g1', 'u1', p.id)), 'PLAYLIST_NOT_FOUND');
     assert(fs.existsSync(path.join(dir, 'playlists.json')), 'playlists file exists');
     const raw = new JsonFileStore(path.join(dir, 'playlists.json'));
@@ -75,9 +109,21 @@ test('track limits, duplicate handling and ownership checks', async () => {
     const store = new PlaylistStore({ config: { databaseDir: dir, maxPlaylistTracks: 2 }, logger: log });
     store.create('g1', 'owner', 'Mix');
 
-    const first = store.addTracks('g1', 'owner', 'Mix', [plain('a'), plain('a', { url: 'https://other.test/a' }), plain('b'), plain('c')]);
-    eq(first.added.map((t) => t.id), ['a', 'b'], 'duplicate by source:id skipped, full limit enforced');
-    eq(first.skipped.map((s) => s.reason), ['duplicate', 'full']);
+    const first = store.addTracks('g1', 'owner', 'Mix', [
+      plain('a'),
+      plain('a', { url: 'https://other.test/a' }),
+      plain('b'),
+      plain('c'),
+    ]);
+    eq(
+      first.added.map((t) => t.id),
+      ['a', 'b'],
+      'duplicate by source:id skipped, full limit enforced',
+    );
+    eq(
+      first.skipped.map((s) => s.reason),
+      ['duplicate', 'full'],
+    );
 
     // Duplicate by source:id even when URL differs.
     store.removeTrack('g1', 'owner', 'Mix', 2); // leaves [a]
@@ -136,7 +182,10 @@ test('sharing is explicit, server-scoped and never grants write access', async (
     store.setShared('g1', 'alice', 'Chill', true);
     eq(store.view('g1', 'bob', 'Chill').id, p.id, 'shared playlist resolves by name');
     eq(store.view('g1', 'bob', p.id).tracks.length, 1, 'shared playlist resolves by id');
-    eq(store.list('g1', 'bob').shared.map((x) => x.id), [p.id]);
+    eq(
+      store.list('g1', 'bob').shared.map((x) => x.id),
+      [p.id],
+    );
 
     // Sharing still never allows another member to modify the playlist.
     for (const call of [
@@ -191,7 +240,11 @@ test('playlist limits are configurable from env/file and clamped to safe bounds'
   eq(defaults.maxPlaylists, 25);
   eq(defaults.maxPlaylistTracks, 500);
   const store = new PlaylistStore({
-    config: { maxPlaylists: cfg.maxPlaylists, maxPlaylistTracks: cfg.maxPlaylistTracks, databaseDir: path.join(os.tmpdir(), 'goaz-playlists-config-unused') },
+    config: {
+      maxPlaylists: cfg.maxPlaylists,
+      maxPlaylistTracks: cfg.maxPlaylistTracks,
+      databaseDir: path.join(os.tmpdir(), 'goaz-playlists-config-unused'),
+    },
     logger: log,
   });
   eq(store.maxPlaylists, 5);
@@ -214,7 +267,10 @@ test('main JSON Store integration persists under musicPlaylists and flushes', as
     const playlists2 = new PlaylistStore({ store: store2, config: {}, logger: log });
     const restored = playlists2.view('g1', 'u1', 'Saved');
     eq(restored.id, created.id);
-    eq(restored.tracks.map((t) => t.id), ['a']);
+    eq(
+      restored.tracks.map((t) => t.id),
+      ['a'],
+    );
     store2.close();
   });
 });
@@ -279,7 +335,10 @@ test('/playlist routes through the music bridge and runs create/add/list/view/sh
     const originalForUrl = registry.forUrl;
     const originalResolve = services.engine.resolve;
     registry.forUrl = () => ({ name: 'fake' });
-    services.engine.resolve = async () => ({ tracks: [track('u1'), track('u1'), track('u2')], playlistTitle: 'Imported' });
+    services.engine.resolve = async () => ({
+      tracks: [track('u1'), track('u1'), track('u2')],
+      playlistTitle: 'Imported',
+    });
     res = await invoke(w, w.user, { sub: 'add', name: 'Road Trip', query: 'https://example.test/list' });
     registry.forUrl = originalForUrl;
     services.engine.resolve = originalResolve;
@@ -332,7 +391,13 @@ test('/playlist routes through the music bridge and runs create/add/list/view/sh
     let enqueued = null;
     services.players.getOrCreate = (guildId, opts) => {
       enqueued = { guildId, opts };
-      return { enqueue: async (tracks, ctx) => { enqueued.tracks = tracks; enqueued.ctx = ctx; return { added: tracks, skipped: [] }; } };
+      return {
+        enqueue: async (tracks, ctx) => {
+          enqueued.tracks = tracks;
+          enqueued.ctx = ctx;
+          return { added: tracks, skipped: [] };
+        },
+      };
     };
     w.voiceChannel.permissionsFor = () => ({ has: () => true });
     res = await invoke(w, w.user2, { sub: 'play', name: playlistId }, { voice: w.voiceChannel });

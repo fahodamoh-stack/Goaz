@@ -38,7 +38,9 @@ async function resolveEmoji(client, id, guild) {
       remember(appEmoji);
       return format(key, cache.get(key));
     }
-  } catch (_) { /* fall through */ }
+  } catch (_) {
+    /* fall through */
+  }
   try {
     const g = guild || client.guilds?.cache?.first?.();
     const guildEmoji = g?.emojis?.cache?.get(key) || (await g?.emojis?.fetch?.(key));
@@ -46,7 +48,9 @@ async function resolveEmoji(client, id, guild) {
       remember(guildEmoji);
       return format(key, cache.get(key));
     }
-  } catch (_) { /* fall through */ }
+  } catch (_) {
+    /* fall through */
+  }
   return key;
 }
 
@@ -81,4 +85,13 @@ function _clear() {
   warned.clear();
 }
 
-module.exports = { loadApplicationEmojis, resolveEmoji, resolveEmojiText, parseEmojiInput, isRawId, remember, _clear, _cache: cache };
+module.exports = {
+  loadApplicationEmojis,
+  resolveEmoji,
+  resolveEmojiText,
+  parseEmojiInput,
+  isRawId,
+  remember,
+  _clear,
+  _cache: cache,
+};

@@ -90,7 +90,13 @@ class Levels {
     if (coinsTotal > 0) this.app.coins.add(guild.id, member.id, coinsTotal);
     this.save(guild.id, member.id, rec);
 
-    const result = { level, prev, coins: coinsTotal, rewards: { levelRole: null, bonus: false, max: false }, changed: level !== prev };
+    const result = {
+      level,
+      prev,
+      coins: coinsTotal,
+      rewards: { levelRole: null, bonus: false, max: false },
+      changed: level !== prev,
+    };
     if (level < 1) return result;
 
     // Highest achieved level role; all lower level roles are removed.
@@ -108,7 +114,11 @@ class Levels {
       }
     }
     if (level >= ls.permanentRoleLevel) {
-      const added = await this.safeAdd(member, this.app.settings.role('levelPermanent'), `Level ${ls.permanentRoleLevel}+`);
+      const added = await this.safeAdd(
+        member,
+        this.app.settings.role('levelPermanent'),
+        `Level ${ls.permanentRoleLevel}+`,
+      );
       result.rewards.bonus = added && prev < ls.permanentRoleLevel;
       result.crossedPermanent = prev < ls.permanentRoleLevel;
     }
@@ -201,7 +211,11 @@ class Levels {
     for (const key of [...this.sessions.keys()]) {
       if (String(key).startsWith(`${guildId}:`)) this.sessions.delete(key);
     }
-    try { await guild.members.fetch(); } catch (_) { /* cached roster is enough */ }
+    try {
+      await guild.members.fetch();
+    } catch (_) {
+      /* cached roster is enough */
+    }
     const roleIds = new Set(Object.values(this.ls.levelRoles || {}).filter(Boolean));
     for (const key of ['levelPermanent', 'max']) {
       const id = this.app.settings.role(key);

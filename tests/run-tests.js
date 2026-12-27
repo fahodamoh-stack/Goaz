@@ -51,9 +51,18 @@ test('config: valid snowflakes and spec IDs', () => {
   assert(config.permissions.roleManagerRoles.includes(config.buyBotId), 'buyBotId is still an active manager role');
   eq(config.commandSuccessEmoji, '1580923175489896448');
   eq(config.emojis.caution, '1579914731689345105', 'the owner-chosen caution emoji is the warning emoji');
-  assert(config.embedStyle.emojis.warning.includes('1579914731689345105'), 'embed theme warning uses the caution emoji');
-  assert(!/[\u2600-\u27BF\u{1F000}-\u{1FAFF}]/u.test(config.embedStyle.emojis.warning), 'no unicode warning symbol remains in the theme');
-  assert(Object.values(config.ticketOptions).every((o) => !o.emoji), 'ticket options carry no emojis');
+  assert(
+    config.embedStyle.emojis.warning.includes('1579914731689345105'),
+    'embed theme warning uses the caution emoji',
+  );
+  assert(
+    !/[\u2600-\u27BF\u{1F000}-\u{1FAFF}]/u.test(config.embedStyle.emojis.warning),
+    'no unicode warning symbol remains in the theme',
+  );
+  assert(
+    Object.values(config.ticketOptions).every((o) => !o.emoji),
+    'ticket options carry no emojis',
+  );
   eq(config.sticker.welcome, '749054660769218631');
   eq(Object.keys(config.reactionRoles).length, 5);
   eq(Object.keys(config.shop.items).length, 5);
@@ -78,8 +87,27 @@ test('store: get/set/collection/debounce/flush/atomic save/reload', async () => 
   const dir = tmp();
   const file = path.join(dir, 'milan-db.json');
   const store = new Store(file, { debounceMs: 30 });
-  for (const k of ['settings', 'tickets', 'warnings', 'autoEmoji', 'messages', 'levels', 'coins', 'inventories', 'shopItems', 'colorsPanel', 'gamesPanel', 'invites', 'meta']) assert(k in store.data, `default key ${k}`);
-  eq(store.getPath('settings.levelSystem.textXpPerMessage'), undefined, 'the DB never pins XP defaults over config.json (M8)');
+  for (const k of [
+    'settings',
+    'tickets',
+    'warnings',
+    'autoEmoji',
+    'messages',
+    'levels',
+    'coins',
+    'inventories',
+    'shopItems',
+    'colorsPanel',
+    'gamesPanel',
+    'invites',
+    'meta',
+  ])
+    assert(k in store.data, `default key ${k}`);
+  eq(
+    store.getPath('settings.levelSystem.textXpPerMessage'),
+    undefined,
+    'the DB never pins XP defaults over config.json (M8)',
+  );
   eq(store.getPath('nope.deep', 'fb'), 'fb');
   const before = store.saveCount;
   store.setPath('levels.g.u', { messages: 1 });
@@ -110,21 +138,34 @@ test('store: prototype keys cannot be read, written or polluted through paths or
   eq(store.getPath('constructor', 'fb'), 'fb');
   eq(store.collection('tickets').get('toString'), undefined);
   // Writes through dangerous path segments are rejected and change nothing.
-  for (const p of ['__proto__.polluted', 'settings.__proto__.polluted', 'settings.constructor.prototype.polluted', 'a.prototype.b']) {
+  for (const p of [
+    '__proto__.polluted',
+    'settings.__proto__.polluted',
+    'settings.constructor.prototype.polluted',
+    'a.prototype.b',
+  ]) {
     let threw = false;
-    try { store.setPath(p, 'yes'); } catch (_) { threw = true; }
+    try {
+      store.setPath(p, 'yes');
+    } catch (_) {
+      threw = true;
+    }
     assert(threw, `unsafe path rejected: ${p}`);
   }
-  eq(({}).polluted, undefined, 'Object.prototype is untouched by setPath');
+  eq({}.polluted, undefined, 'Object.prototype is untouched by setPath');
   eq(store.deletePath('__proto__.polluted'), false);
   eq(store.deletePath('settings.constructor'), false);
   const tickets = store.collection('tickets');
   let threw = false;
-  try { tickets.set('__proto__', { polluted: true }); } catch (_) { threw = true; }
+  try {
+    tickets.set('__proto__', { polluted: true });
+  } catch (_) {
+    threw = true;
+  }
   assert(threw, 'unsafe collection key rejected');
   eq(tickets.delete('__proto__'), false);
   eq(Object.getPrototypeOf(tickets.data), Object.prototype, 'collection prototype unchanged');
-  eq(({}).polluted, undefined, 'Object.prototype is untouched by collection.set');
+  eq({}.polluted, undefined, 'Object.prototype is untouched by collection.set');
   // Normal dotted paths and own keys still work.
   store.setPath('settings.logChannels.joinLogs', '123');
   eq(store.getPath('settings.logChannels.joinLogs'), '123');
@@ -198,30 +239,74 @@ test('level math (Hard curve): milestones, requiredMessages, inverse, progress',
   eq(math.levelFromMessages(100), 1);
   eq(math.levelFromMessages(999999), 101);
   const p = math.progress(150);
-  eq([p.level, p.next], [1, math.requiredMessages(2) - math.requiredMessages(1)], 'next counts inside the current level');
+  eq(
+    [p.level, p.next],
+    [1, math.requiredMessages(2) - math.requiredMessages(1)],
+    'next counts inside the current level',
+  );
   assert(p.pct >= 0 && p.pct <= 100);
-  eq([p.current, p.pct], [50, Math.floor((50 / (math.requiredMessages(2) - math.requiredMessages(1))) * 100)], 'current/pct agree with each other');
+  eq(
+    [p.current, p.pct],
+    [50, Math.floor((50 / (math.requiredMessages(2) - math.requiredMessages(1))) * 100)],
+    'current/pct agree with each other',
+  );
   const edge = math.progress(100); // exactly level 1
-  eq([edge.current, edge.next, edge.pct], [0, math.requiredMessages(2) - math.requiredMessages(1), 0], 'level-up caption starts at 0 / 156 · 0%, never 100 / 256 · 0%');
+  eq(
+    [edge.current, edge.next, edge.pct],
+    [0, math.requiredMessages(2) - math.requiredMessages(1), 0],
+    'level-up caption starts at 0 / 156 · 0%, never 100 / 256 · 0%',
+  );
   eq(math.progress(999999).pct, 100);
   eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 100, pct: 0, isMax: false });
 });
 
 test('rewards, status tiers and bar bands follow the decided boundaries', () => {
-  eq([1, 24, 25, 49, 50, 74, 75, 99, 100, 101].map((l) => math.rewardCoins(l)), [100, 100, 250, 250, 500, 500, 1000, 1000, 1000, 1000]);
-  eq([1, 24, 25, 49, 50, 74, 75, 100, 150].map((l) => math.statusTier(l).name), ['Yellow', 'Yellow', 'Green', 'Green', 'Blue', 'Blue', 'Purple', 'Purple', 'Purple']);
-  eq([1, 29, 30, 59, 60, 98, 99, 100].map((p) => math.barBand(p).file), ['bar.1.png', 'bar.1.png', 'bar.2.png', 'bar.2.png', 'bar.3.png', 'bar.3.png', 'bar.4.png', 'bar.4.png']);
+  eq(
+    [1, 24, 25, 49, 50, 74, 75, 99, 100, 101].map((l) => math.rewardCoins(l)),
+    [100, 100, 250, 250, 500, 500, 1000, 1000, 1000, 1000],
+  );
+  eq(
+    [1, 24, 25, 49, 50, 74, 75, 100, 150].map((l) => math.statusTier(l).name),
+    ['Yellow', 'Yellow', 'Green', 'Green', 'Blue', 'Blue', 'Purple', 'Purple', 'Purple'],
+  );
+  eq(
+    [1, 29, 30, 59, 60, 98, 99, 100].map((p) => math.barBand(p).file),
+    ['bar.1.png', 'bar.1.png', 'bar.2.png', 'bar.2.png', 'bar.3.png', 'bar.3.png', 'bar.4.png', 'bar.4.png'],
+  );
 });
 
 test('role images: config files exist, highest mapped role wins, special user overrides', () => {
   const fakeApp = { config, store: { getPath: () => undefined } };
-  const files = [...new Set([...Object.values(config.roleImages.roles), config.roleImages.defaultImage, ...Object.values(config.roleImages.specialUsers)])];
+  const files = [
+    ...new Set([
+      ...Object.values(config.roleImages.roles),
+      config.roleImages.defaultImage,
+      ...Object.values(config.roleImages.specialUsers),
+    ]),
+  ];
   for (const f of files) assert(fs.existsSync(path.join(ROOT, 'assets', f)), `role image file exists: ${f}`);
   eq(Object.keys(config.roleImages.roles).length, 16, 'all 16 configured roles');
-  const member = (id, entries) => ({ id, roles: { cache: new Map(entries.map(([roleId, position]) => [roleId, { id: roleId, position }])) } });
-  eq(roleImages.pickRoleImage(fakeApp, member('1', [['1566541164138594324', 40], ['1565025873067909211', 44]])).file, 'lvl.5.jpg', 'highest role by hierarchy wins');
+  const member = (id, entries) => ({
+    id,
+    roles: { cache: new Map(entries.map(([roleId, position]) => [roleId, { id: roleId, position }])) },
+  });
+  eq(
+    roleImages.pickRoleImage(
+      fakeApp,
+      member('1', [
+        ['1566541164138594324', 40],
+        ['1565025873067909211', 44],
+      ]),
+    ).file,
+    'lvl.5.jpg',
+    'highest role by hierarchy wins',
+  );
   eq(roleImages.pickRoleImage(fakeApp, member('1', [['1566541164138594324', 40]])).file, 'good.png');
-  eq(roleImages.pickRoleImage(fakeApp, member('1551340851047702528', [['1566541164138594324', 40]])), { file: 'fahod.png', roleId: null, special: true }, 'special person image wins over roles');
+  eq(
+    roleImages.pickRoleImage(fakeApp, member('1551340851047702528', [['1566541164138594324', 40]])),
+    { file: 'fahod.png', roleId: null, special: true },
+    'special person image wins over roles',
+  );
   eq(roleImages.pickRoleImage(fakeApp, member('1', [])), null, 'no mapped role -> no image');
   eq(roleImages.defaultImage(fakeApp), 'fahd.png', 'default image for new roles');
 });
@@ -262,30 +347,105 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
   const calls = [];
   const createdRoles = [];
   const createdChannels = [];
-  const adminRole = { id: '111111111111111111', name: 'Admins', color: 0, hoist: false, mentionable: false, managed: false, permissions: { bitfield: 8n }, position: 10, edit: async () => calls.push('edit-admin') };
-  const normalRole = { id: '222222222222222222', name: 'Changed', color: 1, hoist: false, mentionable: false, managed: false, permissions: { bitfield: 0n }, position: 5, edit: async (opts) => calls.push(['edit-normal', opts]) };
-  const extraRole = { id: '333333333333333333', name: 'Extra', color: 0, hoist: false, mentionable: false, managed: false, permissions: { bitfield: 0n }, position: 1, delete: async () => calls.push('delete-extra') };
+  const adminRole = {
+    id: '111111111111111111',
+    name: 'Admins',
+    color: 0,
+    hoist: false,
+    mentionable: false,
+    managed: false,
+    permissions: { bitfield: 8n },
+    position: 10,
+    edit: async () => calls.push('edit-admin'),
+  };
+  const normalRole = {
+    id: '222222222222222222',
+    name: 'Changed',
+    color: 1,
+    hoist: false,
+    mentionable: false,
+    managed: false,
+    permissions: { bitfield: 0n },
+    position: 5,
+    edit: async (opts) => calls.push(['edit-normal', opts]),
+  };
+  const extraRole = {
+    id: '333333333333333333',
+    name: 'Extra',
+    color: 0,
+    hoist: false,
+    mentionable: false,
+    managed: false,
+    permissions: { bitfield: 0n },
+    position: 1,
+    delete: async () => calls.push('delete-extra'),
+  };
   const guild = {
     id: '999999999999999999',
     roles: {
-      cache: new Map([[adminRole.id, adminRole], [normalRole.id, normalRole], [extraRole.id, extraRole]]),
-      create: async (opts) => { createdRoles.push(opts); return { id: '444444444444444444', ...opts }; },
+      cache: new Map([
+        [adminRole.id, adminRole],
+        [normalRole.id, normalRole],
+        [extraRole.id, extraRole],
+      ]),
+      create: async (opts) => {
+        createdRoles.push(opts);
+        return { id: '444444444444444444', ...opts };
+      },
     },
     channels: {
       cache: new Map(),
-      create: async (opts) => { createdChannels.push(opts); return { id: `77777777777777777${createdChannels.length}`, ...opts }; },
+      create: async (opts) => {
+        createdChannels.push(opts);
+        return { id: `77777777777777777${createdChannels.length}`, ...opts };
+      },
     },
   };
   const snap = {
     takenAt: 1,
     guildId: guild.id,
     roles: [
-      { id: adminRole.id, name: 'Admins', color: 0, hoist: false, mentionable: false, managed: false, permissions: '8', position: 10 },
-      { id: normalRole.id, name: 'Normal', color: 2, hoist: true, mentionable: false, managed: false, permissions: '0', position: 5 },
-      { id: '555555555555555555', name: 'Gone', color: 3, hoist: false, mentionable: true, managed: false, permissions: '16', position: 3 },
+      {
+        id: adminRole.id,
+        name: 'Admins',
+        color: 0,
+        hoist: false,
+        mentionable: false,
+        managed: false,
+        permissions: '8',
+        position: 10,
+      },
+      {
+        id: normalRole.id,
+        name: 'Normal',
+        color: 2,
+        hoist: true,
+        mentionable: false,
+        managed: false,
+        permissions: '0',
+        position: 5,
+      },
+      {
+        id: '555555555555555555',
+        name: 'Gone',
+        color: 3,
+        hoist: false,
+        mentionable: true,
+        managed: false,
+        permissions: '16',
+        position: 3,
+      },
     ],
     channels: [
-      { id: '666666666666666666', name: 'general2', type: 0, parentId: '600000000000000000', position: 1, topic: null, nsfw: false },
+      {
+        id: '666666666666666666',
+        name: 'general2',
+        type: 0,
+        parentId: '600000000000000000',
+        position: 1,
+        topic: null,
+        nsfw: false,
+      },
       { id: '600000000000000000', name: 'main-cat', type: 4, parentId: null, position: 0, topic: null, nsfw: false },
     ],
   };
@@ -311,15 +471,26 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
 test('temp voice panel: 18 actions, every action has its custom emoji in config', () => {
   eq(TV_ACTIONS.length, 18, '15 reference buttons + TIME/EDIT/CLOSE');
   eq(new Set(TV_ACTIONS.map((a) => a.action)).size, 18, 'actions are unique');
-  for (const def of TV_ACTIONS) assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
+  for (const def of TV_ACTIONS)
+    assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
   eq(TV_ACTIONS.find((a) => a.action === 'name').emojiKey, 'tvName');
   eq(TV_ACTIONS.find((a) => a.action === 'close').emojiKey, 'tvClose');
 });
 
 test('raw ID mentions: findIds strips mentions/URLs, dedupes, keeps order', () => {
   eq(findIds('الروم دي 1565806595785625700'), ['1565806595785625700']);
-  eq(findIds('رول <@&1563089554028634132> و <#1560996836808855593> https://discord.com/channels/1/2/1560996836808855593'), [], 'already-mentions and URLs are ignored');
-  eq(findIds('1563089554028634132 و 1563089554028634132 و 1581564564628185159'), ['1563089554028634132', '1581564564628185159'], 'deduped in order');
+  eq(
+    findIds(
+      'رول <@&1563089554028634132> و <#1560996836808855593> https://discord.com/channels/1/2/1560996836808855593',
+    ),
+    [],
+    'already-mentions and URLs are ignored',
+  );
+  eq(
+    findIds('1563089554028634132 و 1563089554028634132 و 1581564564628185159'),
+    ['1563089554028634132', '1581564564628185159'],
+    'deduped in order',
+  );
   eq(findIds('no ids here 12345'), [], 'short numbers are not snowflakes');
 });
 
@@ -405,7 +576,11 @@ test('emoji resolve: cache <- application <- guild <- raw id; text never prints 
   const w = createWorld();
   const { client, guild } = w;
   eq(await emojiUtil.resolveEmoji(client, '5550000000000000001', guild), '5550000000000000001');
-  client.application.emojis.cache.set('5550000000000000002', { id: '5550000000000000002', name: 'app', animated: false });
+  client.application.emojis.cache.set('5550000000000000002', {
+    id: '5550000000000000002',
+    name: 'app',
+    animated: false,
+  });
   eq(await emojiUtil.resolveEmoji(client, '5550000000000000002', guild), '<:app:5550000000000000002>');
   guild.emojis.cache.set('5550000000000000003', { id: '5550000000000000003', name: 'gld', animated: true });
   eq(await emojiUtil.resolveEmoji(client, '5550000000000000003', guild), '<a:gld:5550000000000000003>');
@@ -470,7 +645,8 @@ test('XP rules (anti-exploit): emoji/link/mention spam, one-liners and commands 
   eq(levels.user(w.guild.id, w.user.id).xp, 0, 'spam never grants XP');
   // Daily cap: after dailyMessageCap counted messages the day, nothing more counts.
   const cap = w.config.levelSystem.xpRules.dailyMessageCap;
-  for (let i = 0; i < cap + 5; i += 1) await levels.handleText(w.say(w.user, w.chat, 'real words here'), t0 + 3000 * (i + 1));
+  for (let i = 0; i < cap + 5; i += 1)
+    await levels.handleText(w.say(w.user, w.chat, 'real words here'), t0 + 3000 * (i + 1));
   const rec = levels.user(w.guild.id, w.user.id);
   eq(rec.messages, cap, `exactly ${cap} messages count per day`);
   // Next UTC day: the cap resets.
@@ -526,11 +702,19 @@ test('level rewards: a failed higher-role grant never strips lower level roles',
   assert(w.user.roles.cache.has(roles['1']), 'lower level role is kept when the new highest role cannot be granted');
   // Once the role is available again the next recalculation grants it and drops the old one.
   w.guild.roles.cache.set(roles['10'], {
-    id: roles['10'], name: 'Level 10', position: 11, managed: false, color: 0, permissions: { bitfield: 0n },
+    id: roles['10'],
+    name: 'Level 10',
+    position: 11,
+    managed: false,
+    color: 0,
+    permissions: { bitfield: 0n },
   });
   const again = await levels.applyLevelRewards(w.guild, w.user);
   eq(again.rewards.levelRole, roles['10'], 'higher role granted once available');
-  assert(w.user.roles.cache.has(roles['10']) && !w.user.roles.cache.has(roles['1']), 'lower role removed after a successful grant');
+  assert(
+    w.user.roles.cache.has(roles['10']) && !w.user.roles.cache.has(roles['1']),
+    'lower role removed after a successful grant',
+  );
   w.cleanup();
 });
 
@@ -588,7 +772,10 @@ test('level-up announcement: one Components V2 card (greeting + avatar + level b
   assert(!json.includes('levelup:noop:'), 'no buttons — the card is read-only');
   assert(json.includes('to level 11'), `xp caption: ${json}`);
   const username = w.user.displayName || w.user.user?.username || 'Member';
-  assert(json.indexOf('attachment://role-image.png') < json.lastIndexOf(username), 'the member name is the last line, under the bottom image');
+  assert(
+    json.indexOf('attachment://role-image.png') < json.lastIndexOf(username),
+    'the member name is the last line, under the bottom image',
+  );
   eq(cardMsgs[1].payload.content, 'Add *photo*');
   w.cleanup();
 });
@@ -638,7 +825,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   assert(!msg.files.some((f) => f.name === 'rank-banner.png'), 'banner image removed from rank');
   assert(!msg.embeds, 'cv2 message has no classic embeds');
   assert(msg.flags & 32768, 'components v2 flag set');
-  assert(JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`), 'the rank container mentions the member');
+  assert(
+    JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`),
+    'the rank container mentions the member',
+  );
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails (first progress read throws, the fallback
   // path's own read succeeds)
@@ -687,14 +877,24 @@ test('forum thanks: once per thread, owner from starter message, catch-up for of
   const w = createWorld();
   await w.loadEmojis();
   const sent = [];
-  const thread = { id: 't1', parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  const thread = {
+    id: 't1',
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user.id,
+    guild: w.guild,
+    createdTimestamp: Date.now(),
+    send: async (p) => sent.push(p),
+  };
   eq(await handleThreadCreate(w.app, thread), true);
   eq(await handleThreadCreate(w.app, thread), false, 'second thanks for the same thread is suppressed');
   eq(sent.length, 1);
 
   // Owner resolved from the starter message when ownerId is missing.
   const noOwner = {
-    id: 't9', parentId: w.config.channels.forumThanks, guild: w.guild, createdTimestamp: Date.now(),
+    id: 't9',
+    parentId: w.config.channels.forumThanks,
+    guild: w.guild,
+    createdTimestamp: Date.now(),
     fetchStarterMessage: async () => ({ author: { id: w.user2.id } }),
     send: async (p) => sent.push(p),
   };
@@ -702,9 +902,30 @@ test('forum thanks: once per thread, owner from starter message, catch-up for of
   assert(sent.at(-1).content.includes(w.user2.id), 'thanks mentions the starter author');
 
   // Catch-up on startup: recent unthanked posts get thanked, old ones do not, and it is idempotent.
-  const recent = { id: 't2', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now() - 3600e3, send: async (p) => sent.push(p) };
-  const old = { id: 't3', parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, createdTimestamp: Date.now() - 48 * 3600e3, send: async (p) => sent.push(p) };
-  w.ch('forumThanks').threads = { fetchActive: async () => ({ threads: new Map([['t2', recent], ['t3', old]]) }) };
+  const recent = {
+    id: 't2',
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user2.id,
+    guild: w.guild,
+    createdTimestamp: Date.now() - 3600e3,
+    send: async (p) => sent.push(p),
+  };
+  const old = {
+    id: 't3',
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user.id,
+    guild: w.guild,
+    createdTimestamp: Date.now() - 48 * 3600e3,
+    send: async (p) => sent.push(p),
+  };
+  w.ch('forumThanks').threads = {
+    fetchActive: async () => ({
+      threads: new Map([
+        ['t2', recent],
+        ['t3', old],
+      ]),
+    }),
+  };
   eq(await catchUpForumThanks(w.app), 1, 'only the recent unthanked post gets thanks');
   eq(await catchUpForumThanks(w.app), 0, 'catch-up does not repeat');
   w.cleanup();
@@ -714,7 +935,14 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
   const w = createWorld();
   await w.loadEmojis();
   const sent = [];
-  const thread = { id: 'tb1', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  const thread = {
+    id: 'tb1',
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user2.id,
+    guild: w.guild,
+    createdTimestamp: Date.now(),
+    send: async (p) => sent.push(p),
+  };
   eq(await handleThreadCreate(w.app, thread), true);
   assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted to the poster');
   const desc = sent[0].embeds[0].data.description;
@@ -724,7 +952,10 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
   assert(desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented with a mention');
   assert(desc.includes('بقيت تلفل أسرع'), 'x2 XP explained');
   const fields = sent[0].embeds[0].data.fields;
-  eq(fields.map((f) => f.name), ['Level up', 'Rewards', 'Status']);
+  eq(
+    fields.map((f) => f.name),
+    ['Level up', 'Rewards', 'Status'],
+  );
   assert(fields[0].value.includes('**10**'), 'level raised to 10 shown');
   assert(fields[1].value.includes('Coins: +5000'), '5000 coins reward line');
   eq(w.app.levels.user(w.guild.id, w.user2.id).level, 10, 'stored level raised to 10');
@@ -744,10 +975,20 @@ test('forum thanks: a configured booster role with privileged permissions is nev
   const role = w.guild.roles.cache.get(w.config.forum.boosterRoleId);
   role.permissions = { bitfield: PermissionFlagsBits.Administrator };
   const sent = [];
-  const thread = { id: 'tbp', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  const thread = {
+    id: 'tbp',
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user2.id,
+    guild: w.guild,
+    createdTimestamp: Date.now(),
+    send: async (p) => sent.push(p),
+  };
   eq(await handleThreadCreate(w.app, thread), true, 'thanks message still posts');
   assert(!w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'privileged role is not handed out automatically');
-  assert(!w.user2.roleOps.some(([op, id]) => op === 'add' && id === w.config.forum.boosterRoleId), 'no add attempt for the privileged role');
+  assert(
+    !w.user2.roleOps.some(([op, id]) => op === 'add' && id === w.config.forum.boosterRoleId),
+    'no add attempt for the privileged role',
+  );
   const desc = sent[0].embeds[0].data.description;
   assert(!desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'message does not claim the role was granted');
   eq(w.app.coins.balance(w.guild.id, w.user2.id), 6000, 'other post rewards still apply');
@@ -789,10 +1030,22 @@ test('daily stats: joins/leaves/messages tracked, embed sent once to the stats c
   assert(sent, 'stats embed sent to the daily stats channel');
   const e = sent.payload.embeds[0].data;
   assert(e.title.includes('إحصائيات اليوم'), `title: ${e.title}`);
-  assert(e.fields.some((f) => f.value === '2'), 'joins counted');
-  assert(e.fields.some((f) => f.value === '1'), 'leaves counted');
-  assert(e.fields.some((f) => f.value === '4'), 'messages counted');
-  assert(e.fields.some((f) => f.value === '2'), 'active members counted');
+  assert(
+    e.fields.some((f) => f.value === '2'),
+    'joins counted',
+  );
+  assert(
+    e.fields.some((f) => f.value === '1'),
+    'leaves counted',
+  );
+  assert(
+    e.fields.some((f) => f.value === '4'),
+    'messages counted',
+  );
+  assert(
+    e.fields.some((f) => f.value === '2'),
+    'active members counted',
+  );
   const top = e.fields.find((f) => f.name.includes('أنشط'));
   assert(top.value.includes(`<@${w.user.id}>`), 'most active member listed first');
   assert(top.value.indexOf(w.user.id) < top.value.indexOf(w.user2.id), 'top members sorted by activity');
@@ -804,8 +1057,19 @@ test('relay: loop guard, text/embends/attachments/stickers re-sent, original del
   const w = createWorld();
   const relayCh = w.ch('relay');
   const link = 'https://example.com/a';
-  const embeds = [{ url: link, title: 'dup', toJSON: () => ({ title: 'dup', url: link }), data: { title: 'dup', url: link } }, { url: 'https://other', toJSON: () => ({ title: 'keep', url: 'https://other' }), data: { title: 'keep', url: 'https://other' } }];
-  const m = w.say(w.user, relayCh, `look ${link}`, { embeds, attachments: [{ url: 'https://cdn.test/f.txt', name: 'f.txt' }], stickers: [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }] });
+  const embeds = [
+    { url: link, title: 'dup', toJSON: () => ({ title: 'dup', url: link }), data: { title: 'dup', url: link } },
+    {
+      url: 'https://other',
+      toJSON: () => ({ title: 'keep', url: 'https://other' }),
+      data: { title: 'keep', url: 'https://other' },
+    },
+  ];
+  const m = w.say(w.user, relayCh, `look ${link}`, {
+    embeds,
+    attachments: [{ url: 'https://cdn.test/f.txt', name: 'f.txt' }],
+    stickers: [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }],
+  });
   const res = await handleRelay(w.app, m);
   eq(res, { inRelay: true, relayed: true });
   const out = w.lastSent(relayCh.id).payload;
@@ -876,12 +1140,12 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   // A double-click on Buy must never charge twice.
   const raceItem = '1566541164138594324';
   const beforeRace = coins.balance(g, w.user2.id);
-  const [b1, b2] = await Promise.all([
-    shop.buy(w.guild, w.user2, raceItem),
-    shop.buy(w.guild, w.user2, raceItem),
-  ]);
+  const [b1, b2] = await Promise.all([shop.buy(w.guild, w.user2, raceItem), shop.buy(w.guild, w.user2, raceItem)]);
   eq([b1, b2].filter((r) => r.ok).length, 1, `exactly one concurrent buy succeeds: ${JSON.stringify([b1, b2])}`);
-  assert([b1, b2].some((r) => !r.ok && /in progress/.test(r.reason || '')), 'second concurrent buy rejected as in progress');
+  assert(
+    [b1, b2].some((r) => !r.ok && /in progress/.test(r.reason || '')),
+    'second concurrent buy rejected as in progress',
+  );
   eq(coins.balance(g, w.user2.id), beforeRace - 5000, 'coins deducted exactly once');
   w.cleanup();
 });
@@ -891,19 +1155,36 @@ test('tickets panel: select menu ticket:select with Support + Partner options an
   // Ticket UI carries no emojis at all, even after application emojis are loaded.
   let menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
+  eq(
+    menu.options.map((o) => [o.label, o.value, o.emoji || null]),
+    [
+      ['Support', 'support', null],
+      ['Partner', 'partner', null],
+    ],
+  );
   // The panel offers Support + Partner (Buy Bot was dropped when the owner
   // asked to keep Support only, then to add Partner next to it).
   await w.loadEmojis();
   menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
-  eq(menu.options.map((o) => [o.label, o.value, o.emoji || null]), [['Support', 'support', null], ['Partner', 'partner', null]]);
+  eq(
+    menu.options.map((o) => [o.label, o.value, o.emoji || null]),
+    [
+      ['Support', 'support', null],
+      ['Partner', 'partner', null],
+    ],
+  );
   const data = w.app.tickets.panelPayload().embeds[0].data;
   eq(data.title, 'Tickets');
   const serializedPanel = JSON.stringify(data);
-  const hasEmojiChar = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u.test(serializedPanel) || serializedPanel.includes('\uFE0F');
+  const hasEmojiChar =
+    /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u.test(serializedPanel) ||
+    serializedPanel.includes('\uFE0F');
   assert(!hasEmojiChar, 'panel embed has no emoji');
   assert(!String(w.app.tickets.warningText(w.guild)).includes('\u26A0'), 'ticket modal notice has no warning symbol');
-  eq(w.app.tickets.warningText(w.guild), `This form will be submitted to **${w.guild.name}**. Do not share passwords or other sensitive information.`);
+  eq(
+    w.app.tickets.warningText(w.guild),
+    `This form will be submitted to **${w.guild.name}**. Do not share passwords or other sensitive information.`,
+  );
   w.cleanup();
 });
 
@@ -914,7 +1195,10 @@ test('color panel: V2 rows — accent container, emoji + role name (never a ping
   const content = await w.app.reactionRoles.panelContent(w.guild);
   eq(content.split('\n').length, 5);
   for (const [role, emoji] of Object.entries(w.config.reactionRoles)) {
-    assert(content.split('\n').some((l) => l.startsWith(`❖│<@&${role}>˚₊⊹ <:`) && l.endsWith(`${emoji}>`)), `line for ${role}`);
+    assert(
+      content.split('\n').some((l) => l.startsWith(`❖│<@&${role}>˚₊⊹ <:`) && l.endsWith(`${emoji}>`)),
+      `line for ${role}`,
+    );
   }
   const [firstRole] = Object.keys(w.config.reactionRoles);
   w.user.roles.cache.set(firstRole, w.guild.roles.cache.get(firstRole)); // one wearer -> pill shows 1
@@ -928,7 +1212,11 @@ test('color panel: V2 rows — accent container, emoji + role name (never a ping
   eq(json.length, 6, 'header + five rows');
   eq(json[0].type, 17, 'header container');
   assert(!JSON.stringify(json).includes('اضغط على كبسولة'), 'the hint line is gone from the color banner');
-  eq(json[0].components[0].content.includes('\n'), false, 'the color banner header is the title only, no hint line under it');
+  eq(
+    json[0].components[0].content.includes('\n'),
+    false,
+    'the color banner header is the title only, no hint line under it',
+  );
   const row = json[1];
   eq(row.type, 17, 'one container (left accent bar) per row');
   const section = row.components[0];
@@ -936,7 +1224,10 @@ test('color panel: V2 rows — accent container, emoji + role name (never a ping
   // Owner request: no role mentions in the panel (they pinged everyone), so the
   // row carries the plain role name instead of <@&…>.
   assert(!section.components[0].content.includes('<@&'), 'the row shows the role name, never a mention');
-  assert(section.components[0].content.includes(w.guild.roles.cache.get(firstRole)?.name || firstRole), 'role name in the row');
+  assert(
+    section.components[0].content.includes(w.guild.roles.cache.get(firstRole)?.name || firstRole),
+    'role name in the row',
+  );
   assert(section.components[0].content.startsWith('<:'), 'emoji leads the row');
   eq(section.accessory.type, 2, 'the pill is a button');
   eq(section.accessory.custom_id, `color:toggle:${firstRole}`);
@@ -952,7 +1243,11 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq(payload.files.map((f) => f.name), ['role-image.png'], 'role image attached, no banner png');
+  eq(
+    payload.files.map((f) => f.name),
+    ['role-image.png'],
+    'role image attached, no banner png',
+  );
   const json = JSON.stringify(payload.components[0].toJSON());
   assert(json.includes('attachment://role-image.png'), 'role image shows at the top');
   assert(json.includes('XP to level 1'), 'caption writes the XP line with a plain format');
@@ -991,7 +1286,13 @@ test('logging: every event routes to exactly one of the configured channels', as
   await handlers.guildMemberAdd(w.app, w.user);
   eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Member Joined');
   w.app.store.setPath('settings.logChannels.inviteLogs', w.chat.id);
-  await handlers.inviteCreate(w.app, { guild: w.guild, code: 'abc123', inviter: w.user.user, channel: w.chat, maxUses: 5 });
+  await handlers.inviteCreate(w.app, {
+    guild: w.guild,
+    code: 'abc123',
+    inviter: w.user.user,
+    channel: w.chat,
+    maxUses: 5,
+  });
   eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Created');
   await handlers.inviteUsed(w.app, w.user, w.user2.id, 'abc123');
   eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Used');
@@ -1018,19 +1319,31 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
 
   // Profile changes arrive as one embed (nickname + username + avatar + timeout).
   const oldM = {
-    guild: w.guild, id: w.user.id, roles: w.user.roles, nickname: 'old',
-    communicationDisabledUntilTimestamp: 0, premiumSinceTimestamp: null,
+    guild: w.guild,
+    id: w.user.id,
+    roles: w.user.roles,
+    nickname: 'old',
+    communicationDisabledUntilTimestamp: 0,
+    premiumSinceTimestamp: null,
     user: { ...w.user.user, username: 'oldname', avatar: null },
   };
   const newM = {
-    ...oldM, nickname: 'new', communicationDisabledUntilTimestamp: Date.now() + 60000,
+    ...oldM,
+    nickname: 'new',
+    communicationDisabledUntilTimestamp: Date.now() + 60000,
     user: { ...oldM.user, username: 'newname', avatar: 'abc' },
   };
   await handlers.guildMemberUpdate(w.app, oldM, newM);
   const profile = w.lastSent(w.chat.id).payload.embeds[0].data;
   const fields = JSON.stringify(profile.fields);
   for (const name of ['Nickname', 'Username', 'Avatar', 'Timeout']) assert(fields.includes(name), `${name} logged`);
-  eq(w.sent.filter((s) => s.message.channelId === w.chat.id && s.payload.embeds?.[0]?.data?.title.includes('Member Updated')).length, 1, 'one embed for the whole update');
+  eq(
+    w.sent.filter(
+      (s) => s.message.channelId === w.chat.id && s.payload.embeds?.[0]?.data?.title.includes('Member Updated'),
+    ).length,
+    1,
+    'one embed for the whole update',
+  );
 
   // A mute change inside the same channel is a voice log (not a join/leave).
   await handlers.voiceStateUpdate(
@@ -1043,22 +1356,39 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
   assert(JSON.stringify(voice.fields).includes('Server Mute'), 'mute change logged');
 
   // Emoji changes: one added, one renamed, one removed.
-  const before = new Map([['1', { id: '1', name: 'old', guild: w.guild }], ['2', { id: '2', name: 'gone', guild: w.guild }]]);
-  const after = new Map([['1', { id: '1', name: 'renamed', guild: w.guild }], ['3', { id: '3', name: 'added', guild: w.guild }]]);
+  const before = new Map([
+    ['1', { id: '1', name: 'old', guild: w.guild }],
+    ['2', { id: '2', name: 'gone', guild: w.guild }],
+  ]);
+  const after = new Map([
+    ['1', { id: '1', name: 'renamed', guild: w.guild }],
+    ['3', { id: '3', name: 'added', guild: w.guild }],
+  ]);
   await handlers.guildEmojisUpdate(w.app, before, after);
   const emojis = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data.fields);
-  assert(emojis.includes('added') && emojis.includes('gone') && emojis.includes('old'), 'added/removed/renamed all reported');
+  assert(
+    emojis.includes('added') && emojis.includes('gone') && emojis.includes('old'),
+    'added/removed/renamed all reported',
+  );
   w.cleanup();
 });
 
 test('moderation log carries moderator, target, command, reason, channel and time', async () => {
   const w = createWorld();
-  await logModeration(w.app, { guild: w.guild, moderator: w.mod.user, target: w.user.user, command: 'ban', reason: 'spam', channel: w.chat });
+  await logModeration(w.app, {
+    guild: w.guild,
+    moderator: w.mod.user,
+    target: w.user.user,
+    command: 'ban',
+    reason: 'spam',
+    channel: w.chat,
+  });
   // House style: all details live in one quoted body, not separate inline fields.
   const fields = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.fields;
   eq(fields.length, 1);
   const body = fields[0].value;
-  for (const name of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time']) assert(body.includes(`**${name}**`), `${name} in the body`);
+  for (const name of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time'])
+    assert(body.includes(`**${name}**`), `${name} in the body`);
   assert(body.startsWith('> '), 'the body is a blockquote (the left accent bar)');
   assert(body.includes(w.mod.id) && body.includes(w.user.id));
   assert(body.includes('spam'));
@@ -1070,7 +1400,12 @@ test('forum thanks embed for threads under the forum channel only', async () => 
   const w = createWorld();
   await w.loadEmojis();
   const sent = [];
-  const thread = { parentId: w.config.channels.forumThanks, ownerId: w.user.id, guild: w.guild, send: async (p) => sent.push(p) };
+  const thread = {
+    parentId: w.config.channels.forumThanks,
+    ownerId: w.user.id,
+    guild: w.guild,
+    send: async (p) => sent.push(p),
+  };
   eq(await handleThreadCreate(w.app, thread), true);
   eq(sent[0].embeds[0].data.color, 0xffc817, 'embed border uses the Yellow tier color at level 10');
   assert(sent[0].embeds[0].data.description.startsWith('شكرا علي البوستت يحبي'));
@@ -1143,17 +1478,25 @@ test('store: rotating backups and corrupt-file recovery', () => {
   s.setPath('coins.g.u', 42);
   s.flush(); // snapshots the previous file, then writes 42
   const wait = Date.now() + 8;
-  while (Date.now() < wait) { /* ensure a newer mtime for the next backup */ }
+  while (Date.now() < wait) {
+    /* ensure a newer mtime for the next backup */
+  }
   s.setPath('coins.g.u', 99);
   s.flush(); // snapshots 42, then writes 99
   const backupDir = path.join(dir, 'backups');
-  assert(fs.readdirSync(backupDir).some((f) => f.startsWith('milan-db.json.') && f.endsWith('.bak')), 'rotating backup exists');
+  assert(
+    fs.readdirSync(backupDir).some((f) => f.startsWith('milan-db.json.') && f.endsWith('.bak')),
+    'rotating backup exists',
+  );
 
   // Corrupt the main database: it is moved aside and the newest valid backup is restored.
   fs.writeFileSync(dbPath, '{not json');
   const recovered = new Store(dbPath, { backupIntervalMs: 60000, backupKeep: 3 });
   eq(recovered.getPath('coins.g.u'), 42, 'recovered data comes from the latest valid backup');
-  assert(fs.readdirSync(dir).some((f) => f.startsWith('milan-db.json.corrupt-')), 'corrupt file kept for inspection');
+  assert(
+    fs.readdirSync(dir).some((f) => f.startsWith('milan-db.json.corrupt-')),
+    'corrupt file kept for inspection',
+  );
   eq(JSON.parse(fs.readFileSync(dbPath, 'utf8')).coins.g.u, 42, 'recovered file written back atomically');
 
   // Rotation keeps only the configured number of snapshots.
@@ -1182,7 +1525,11 @@ test('music logger: rotates the daily file and stats it once per file, not once 
     logger.info('after rotate');
     const rotated = fs.readdirSync(dir).filter((f) => /^bot-\d{4}-\d{2}-\d{2}\.\d{4}-/.test(f));
     eq(rotated.length, 1, 'oversized day file rotated once');
-    eq(fs.readFileSync(path.join(dir, rotated[0]), 'utf8').length, 2 * 1024 * 1024, 'rotated file keeps the earlier bytes');
+    eq(
+      fs.readFileSync(path.join(dir, rotated[0]), 'utf8').length,
+      2 * 1024 * 1024,
+      'rotated file keeps the earlier bytes',
+    );
     assert(fs.statSync(file).size < 1024, 'fresh file starts small');
     assert(fs.readFileSync(file, 'utf8').includes('after rotate'), 'new line goes to the fresh file');
     const afterRotate = stats;
@@ -1198,7 +1545,9 @@ test('music logger: rotates the daily file and stats it once per file, not once 
 
 test('sqlite backups: snapshot and restore keep the original data', () => {
   let DatabaseSync;
-  try { ({ DatabaseSync } = require('node:sqlite')); } catch (_) {
+  try {
+    ({ DatabaseSync } = require('node:sqlite'));
+  } catch (_) {
     return; // older Node without node:sqlite (engines now requires >=22.5)
   }
   const backupsApi = require('../src/database/backups');
@@ -1254,9 +1603,18 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   eq(res.written, 5, 'changed files written; preserved .env/data/badwords skipped');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs);
   eq(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'SECRET=keep', '.env never overwritten');
-  eq(JSON.parse(fs.readFileSync(path.join(root, 'badwords.json'), 'utf8')).words, ['keep-me'], 'badwords.json never overwritten');
+  eq(
+    JSON.parse(fs.readFileSync(path.join(root, 'badwords.json'), 'utf8')).words,
+    ['keep-me'],
+    'badwords.json never overwritten',
+  );
   assert(!fs.existsSync(path.join(root, 'data', 'milan-db.json')), 'data files in archive are skipped');
-  assert(JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-manifest.json'), 'utf8'))).includes('src/extra.js'), 'manifest tracks archive files');
+  assert(
+    JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-manifest.json'), 'utf8'))).includes(
+      'src/extra.js',
+    ),
+    'manifest tracks archive files',
+  );
 
   res = applyUpdate(
     mk([
@@ -1274,7 +1632,13 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   // Invalid JS never reaches the live tree.
   let threw = false;
   try {
-    applyUpdate(mk([['index.js', 'function ('], ['package.json', '{}']]), quiet);
+    applyUpdate(
+      mk([
+        ['index.js', 'function ('],
+        ['package.json', '{}'],
+      ]),
+      quiet,
+    );
   } catch (err) {
     threw = true;
     assert(/syntax check/i.test(err.message), `syntax error reported: ${err.message}`);
@@ -1293,7 +1657,9 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
       ],
       quiet,
     );
-  } catch (_) { threw = true; }
+  } catch (_) {
+    threw = true;
+  }
   assert(threw, 'unsafe archive rejected');
   assert(!fs.existsSync(path.join(root, '..', 'evil.js')), 'nothing written outside root');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs, 'live tree untouched after path rejection');
@@ -1304,8 +1670,16 @@ test('start.js safe updater: staging, validation, rollback, removed files', () =
   fs.mkdirSync(manifestPath);
   threw = false;
   try {
-    applyUpdate(mk([['index.js', brokenJs], ['package.json', '{"name":"y"}']]), quiet);
-  } catch (_) { threw = true; }
+    applyUpdate(
+      mk([
+        ['index.js', brokenJs],
+        ['package.json', '{"name":"y"}'],
+      ]),
+      quiet,
+    );
+  } catch (_) {
+    threw = true;
+  }
   assert(threw, 'commit failure surfaces');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), newJs, 'applied file rolled back');
   eq(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), '{"name":"x"}', 'second applied file rolled back');
@@ -1325,19 +1699,37 @@ test('start.js updater rejects bad archive versions and never touches .env/data'
   const quiet = { root, log: () => {} };
 
   const bads = [
-    mk([['index.js', 'module.exports = "broken"'], ['package.json', '{bad json']]),
-    mk([['index.js', 'function('], ['package.json', '{"name":"x"}']]),
-    mk([['index.js', 'module.exports = 1;'], ['package.json', '{"name":"x"}'], ['config.json', '{bad']]),
+    mk([
+      ['index.js', 'module.exports = "broken"'],
+      ['package.json', '{bad json'],
+    ]),
+    mk([
+      ['index.js', 'function('],
+      ['package.json', '{"name":"x"}'],
+    ]),
+    mk([
+      ['index.js', 'module.exports = 1;'],
+      ['package.json', '{"name":"x"}'],
+      ['config.json', '{bad'],
+    ]),
   ];
   for (const entries of bads) {
     let threw = false;
-    try { applyUpdate(entries, quiet); } catch (_) { threw = true; }
+    try {
+      applyUpdate(entries, quiet);
+    } catch (_) {
+      threw = true;
+    }
     assert(threw, 'bad archive must be rejected');
   }
 
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "live";', 'live code untouched');
   eq(fs.readFileSync(path.join(root, '.env'), 'utf8'), 'SECRET=keep', '.env untouched');
-  eq(fs.readFileSync(path.join(root, 'badwords.json'), 'utf8'), '{"seeded":true,"words":["keep"]}', 'badwords untouched');
+  eq(
+    fs.readFileSync(path.join(root, 'badwords.json'), 'utf8'),
+    '{"seeded":true,"words":["keep"]}',
+    'badwords untouched',
+  );
   eq(fs.readFileSync(path.join(root, 'data', 'milan-db.json'), 'utf8'), '{"ok":true}', 'data untouched');
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -1397,7 +1789,10 @@ test('ticket model: schema v3 migration is idempotent and state machine is stric
   eq(rec.updatedAt, now - 5000);
   eq(rec.priority, 'normal');
   eq(rec.notes, []);
-  eq([rec.locked, rec.messageId, rec.firstResponseAt, rec.reopenCount, rec.rating, rec.reminderSentAt], [false, null, null, 0, null, null]);
+  eq(
+    [rec.locked, rec.messageId, rec.firstResponseAt, rec.reopenCount, rec.rating, rec.reminderSentAt],
+    [false, null, null, 0, null, null],
+  );
   const v2 = plan.records.v2Record;
   eq(v2.schemaVersion, 3);
   eq(v2.priority, 'urgent', 'known v2 values survive the upgrade');
@@ -1419,7 +1814,15 @@ test('ticket model: schema v3 migration is idempotent and state machine is stric
   assert(model.canTransition('closed', 'open'));
   assert(!model.canTransition('closed', 'closed'));
   assert(!model.canTransition('deleted', 'open'));
-  const r = model.createTicketRecord({ channelId: 'c', channelName: 'support-x', guildId: 'g', userId: 'u', type: 'support', number: 1, now });
+  const r = model.createTicketRecord({
+    channelId: 'c',
+    channelName: 'support-x',
+    guildId: 'g',
+    userId: 'u',
+    type: 'support',
+    number: 1,
+    now,
+  });
   eq(r.schemaVersion, 3);
   eq(r.status, 'open');
   eq(r.lastActivityAt, now);
@@ -1429,7 +1832,9 @@ test('ticket model: schema v3 migration is idempotent and state machine is stric
   assert(model.isPriority('HIGH'));
   assert(!model.isPriority('bogus'));
   eq(model.normalizePriority('bogus'), 'normal');
-  eq(model.normalizeNotes([{ by: 'a', at: 5, text: ' hi ' }, { text: '' }, null, 'x'], now), [{ by: 'a', at: 5, text: 'hi' }]);
+  eq(model.normalizeNotes([{ by: 'a', at: 5, text: ' hi ' }, { text: '' }, null, 'x'], now), [
+    { by: 'a', at: 5, text: 'hi' },
+  ]);
   eq(model.normalizeRating({ stars: 6, by: 'a' }), null);
   eq(model.normalizeRating({ stars: 4, by: 'a', at: 9 }), { stars: 4, by: 'a', at: 9 });
   model.transition(r, 'closed', { at: now + 5 });
@@ -1490,7 +1895,12 @@ test('ticket stats: aggregates by type/staff/rating and normalizes missing field
   eq([s.ratings.count, s.ratings.total, s.ratings.byStars[5]], [1, 5, 1]);
   ticketStats.recordClose(app, rec, { by: null, auto: true });
   eq(ticketStats.read(app, 'g1').autoClosed, 1);
-  const bad = ticketStats.normalize({ opened: '3', byType: null, byStaff: { s2: { claimed: '2' } }, ratings: { count: 2, total: 9, byStars: { 5: 2 } } });
+  const bad = ticketStats.normalize({
+    opened: '3',
+    byType: null,
+    byStaff: { s2: { claimed: '2' } },
+    ratings: { count: 2, total: 9, byStars: { 5: 2 } },
+  });
   eq(bad.opened, 3);
   eq(bad.byStaff.s2, { claimed: 2, closed: 0 });
   eq(Object.keys(bad.byStaff), ['s2']);
@@ -1528,32 +1938,40 @@ test('embed style: every EmbedBuilder serializes its fields as one quoted house-
 
 test('embed variants: sections have bold headings + description, blank line between them, and survive the global hook', () => {
   const { buildEmbed } = require('../src/utils/embedStyle');
-  const embed = buildEmbed('error', {
-    title: 'Command failed',
-    intro: 'Could not run `ban`.',
-    sections: [
-      { heading: 'Missing permissions', text: 'The bot needs **Ban Members**.' },
-      { heading: 'Need help?', text: 'Use `.help ban`.' },
-    ],
-    footer: 'Extra note',
-    thumbnail: 'https://example.test/thumb.png',
-    image: 'https://example.test/image.png',
-    author: { name: 'Glory' },
-    url: 'https://example.test/msg',
-    timestamp: '2026-12-25T08:00:00.000Z',
-  }, {});
+  const embed = buildEmbed(
+    'error',
+    {
+      title: 'Command failed',
+      intro: 'Could not run `ban`.',
+      sections: [
+        { heading: 'Missing permissions', text: 'The bot needs **Ban Members**.' },
+        { heading: 'Need help?', text: 'Use `.help ban`.' },
+      ],
+      footer: 'Extra note',
+      thumbnail: 'https://example.test/thumb.png',
+      image: 'https://example.test/image.png',
+      author: { name: 'Glory' },
+      url: 'https://example.test/msg',
+      timestamp: '2026-12-25T08:00:00.000Z',
+    },
+    {},
+  );
   const data = embed.toJSON();
   eq(data.title, 'Command failed', 'no emoji unless the theme sets one');
   eq(data.description, 'Could not run `ban`.', 'short intro is the description');
   eq(data.fields.length, 1, 'all sections live in one quoted field');
   eq(data.fields[0].name, '\u200b');
-  eq(data.fields[0].value, [
-    '> **Missing permissions**',
-    '> The bot needs **Ban Members**.',
-    '>',
-    '> **Need help?**',
-    '> Use `.help ban`.',
-  ].join('\n'), 'bold headings, description under each, blank quoted line between sections');
+  eq(
+    data.fields[0].value,
+    [
+      '> **Missing permissions**',
+      '> The bot needs **Ban Members**.',
+      '>',
+      '> **Need help?**',
+      '> Use `.help ban`.',
+    ].join('\n'),
+    'bold headings, description under each, blank quoted line between sections',
+  );
   eq(data.footer.text, 'Extra note • Glory', 'context footer + branding');
   eq(data.thumbnail.url, 'https://example.test/thumb.png');
   eq(data.image.url, 'https://example.test/image.png');
@@ -1561,12 +1979,21 @@ test('embed variants: sections have bold headings + description, blank line betw
   eq(data.url, 'https://example.test/msg');
   assert(data.timestamp, 'timestamp kept');
   eq(embed.toJSON(), data, 'serializing through the global hook never double-quotes a sectioned body');
-  eq(require('../src/utils/embedStyle').applyHouseStyle(embed).toJSON(), data, 'applyHouseStyle is idempotent on sectioned bodies');
+  eq(
+    require('../src/utils/embedStyle').applyHouseStyle(embed).toJSON(),
+    data,
+    'applyHouseStyle is idempotent on sectioned bodies',
+  );
 });
 
 test('embed theme: colors, footer, branding and emojis come from one configurable place', () => {
   const {
-    buildEmbed, configureEmbedStyle, getTheme, resetTheme, EmbedLimitError, LIMITS,
+    buildEmbed,
+    configureEmbedStyle,
+    getTheme,
+    resetTheme,
+    EmbedLimitError,
+    LIMITS,
   } = require('../src/utils/embedStyle');
   const { validateConfig } = require('../src/utils/config');
   resetTheme();
@@ -1584,7 +2011,11 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
   eq(err.color, 0xff0000);
   eq(err.title, '! Boom', 'variant emoji prefixes the title');
   eq(err.footer.text, 'GOAZ • House', '{branding} token expands in the footer');
-  const info = buildEmbed('info', { title: 'Rules', sections: [{ heading: 'One', text: 'two' }], footer: 'Context' }).toJSON();
+  const info = buildEmbed('info', {
+    title: 'Rules',
+    sections: [{ heading: 'One', text: 'two' }],
+    footer: 'Context',
+  }).toJSON();
   eq(info.color, 0x112233);
   eq(info.title, 'Rules');
   eq(info.footer.text, 'Context • GOAZ • House');
@@ -1592,7 +2023,11 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
   // Header limits never truncate silently.
   const throws = (fn, label) => {
     let got = null;
-    try { fn(); } catch (e) { got = e; }
+    try {
+      fn();
+    } catch (e) {
+      got = e;
+    }
     assert(got instanceof EmbedLimitError, label);
   };
   throws(() => buildEmbed('info', { title: 'x'.repeat(LIMITS.title + 1) }), 'oversize title throws');
@@ -1602,16 +2037,23 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
   // Config validation rejects bad embedStyle entries.
   const cfg = loadConfig(ROOT);
   eq(validateConfig(cfg), [], 'repo config passes validation');
-  const bad = validateConfig({ ...cfg, embedStyle: { ...cfg.embedStyle, colors: { info: 'blue' }, emojis: { info: 5 } } });
-  assert(bad.some((p) => p.includes('embedStyle.colors.info')), 'bad color reported');
-  assert(bad.some((p) => p.includes('embedStyle.emojis.info')), 'bad emoji reported');
+  const bad = validateConfig({
+    ...cfg,
+    embedStyle: { ...cfg.embedStyle, colors: { info: 'blue' }, emojis: { info: 5 } },
+  });
+  assert(
+    bad.some((p) => p.includes('embedStyle.colors.info')),
+    'bad color reported',
+  );
+  assert(
+    bad.some((p) => p.includes('embedStyle.emojis.info')),
+    'bad emoji reported',
+  );
   configureEmbedStyle(cfg);
 });
 
 test('embed limits: long bodies split into pages without losing text; overflow throws instead of truncating', () => {
-  const {
-    buildEmbed, buildEmbeds, EmbedLimitError, LIMITS, serializedEmbedSize,
-  } = require('../src/utils/embedStyle');
+  const { buildEmbed, buildEmbeds, EmbedLimitError, LIMITS, serializedEmbedSize } = require('../src/utils/embedStyle');
   const longText = `start ${'abcdefghij'.repeat(520)} end`;
   const pages = buildEmbeds('paginated', {
     title: 'Long card',
@@ -1627,15 +2069,29 @@ test('embed limits: long bodies split into pages without losing text; overflow t
     assert(serializedEmbedSize(data) <= LIMITS.total, 'every embed stays under the 6000-character total');
     assert(data.footer.text.includes(`Page ${i + 1}/${pages.length}`), 'page indicator shows position');
     if (i > 0) eq(data.description, undefined, 'intro only appears once');
-    rebuilt += data.fields[0].value.split('\n').map((line) => line.slice(2)).join('');
+    rebuilt += data.fields[0].value
+      .split('\n')
+      .map((line) => line.slice(2))
+      .join('');
   }
   eq(rebuilt, `**Long section**${longText}`, 'no character is dropped while splitting');
   let threw = null;
-  try { buildEmbed('paginated', { title: 'Long', sections: [{ heading: 'S', text: longText }] }); } catch (e) { threw = e; }
+  try {
+    buildEmbed('paginated', { title: 'Long', sections: [{ heading: 'S', text: longText }] });
+  } catch (e) {
+    threw = e;
+  }
   assert(threw instanceof EmbedLimitError, 'single-embed builder refuses to drop extra pages');
   threw = null;
-  try { buildEmbeds('info', { title: 'Huge', sections: [{ heading: 'S', text: 'z'.repeat(30000) }] }); } catch (e) { threw = e; }
-  assert(threw instanceof EmbedLimitError && /10 embeds/.test(threw.message), 'more than 10 pages throws instead of truncating');
+  try {
+    buildEmbeds('info', { title: 'Huge', sections: [{ heading: 'S', text: 'z'.repeat(30000) }] });
+  } catch (e) {
+    threw = e;
+  }
+  assert(
+    threw instanceof EmbedLimitError && /10 embeds/.test(threw.message),
+    'more than 10 pages throws instead of truncating',
+  );
 });
 
 test('badwords: stored in its own badwords.json file, not in the database, with a one-time migration backup', () => {
@@ -1688,7 +2144,13 @@ test('badwords: third warning note is truthful and does not claim a wipe/role re
   const sendWarning = async (content) => {
     const msg = w.say(member, w.chat, content);
     await bw.handleBadWordMessage(w.app, msg);
-    return w.sentTo(w.chat.id).map((s) => s.payload?.embeds?.[0]?.data?.description || '').filter(Boolean).at(-1) || '';
+    return (
+      w
+        .sentTo(w.chat.id)
+        .map((s) => s.payload?.embeds?.[0]?.data?.description || '')
+        .filter(Boolean)
+        .at(-1) || ''
+    );
   };
   await sendWarning('badword one');
   await sendWarning('badword two');
@@ -1719,18 +2181,18 @@ test('maintenance: cleans stale staging/temp files and prunes old backups/logs',
   for (let i = 0; i < 12; i += 1) {
     const p = path.join(backups, `milan-db.json.pre-${String(i).padStart(2, '0')}-2026-01-01T00-00-00-000Z.bak`);
     fs.writeFileSync(p, JSON.stringify({ i }));
-    const t = Date.now() - (i * DAY_MS);
+    const t = Date.now() - i * DAY_MS;
     fs.utimesSync(p, t / 1000, t / 1000);
   }
   // old log
   for (let i = 0; i < 16; i += 1) {
     const p = path.join(logs, `bot-2026-01-${String(i + 1).padStart(2, '0')}.log`);
     fs.writeFileSync(p, 'x'.repeat(2000));
-    const t = Date.now() - (i * DAY_MS);
+    const t = Date.now() - i * DAY_MS;
     fs.utimesSync(p, t / 1000, t / 1000);
   }
   // make staging/temp old
-  const old = (Date.now() - (2 * DAY_MS)) / 1000;
+  const old = (Date.now() - 2 * DAY_MS) / 1000;
   fs.utimesSync(path.join(data, '.update-staging-old'), old, old);
   fs.utimesSync(path.join(data, 'milan-db.json.123.tmp'), old, old);
   fs.utimesSync(path.join(data, 'tmp', 'old-audio.part'), old, old);
@@ -1758,12 +2220,12 @@ test('maintenance: keeps newest valid backup per data file even when very old', 
   fs.mkdirSync(backups, { recursive: true });
   const old = path.join(backups, 'milan-db.json.pre-old-2020-01-01T00-00-00-000Z.bak');
   fs.writeFileSync(old, JSON.stringify({ ok: true }));
-  const veryOld = (Date.now() - (365 * DAY_MS)) / 1000;
+  const veryOld = (Date.now() - 365 * DAY_MS) / 1000;
   fs.utimesSync(old, veryOld, veryOld);
   // corrupted newer backup should not be treated as the kept valid one
   const bad = path.join(backups, 'milan-db.json.pre-bad-2026-01-01T00-00-00-000Z.bak');
   fs.writeFileSync(bad, '{broken');
-  const newer = (Date.now() - (10 * DAY_MS)) / 1000;
+  const newer = (Date.now() - 10 * DAY_MS) / 1000;
   fs.utimesSync(bad, newer, newer);
   maintenance.runMaintenance({ rootDir: root, dataDir: path.join(root, 'data'), logsDir: path.join(root, 'logs') });
   assert(fs.existsSync(old), 'oldest valid backup is kept');
@@ -1791,8 +2253,12 @@ test('process handlers: unhandledRejection logs and continues; uncaughtException
     crashLimit: 3,
     crashWindowMs: 5000,
     crashLoopDelayMs: 0,
-    shutdownFn: async () => { shutdowns += 1; },
-    exit: (code) => { exited = code; },
+    shutdownFn: async () => {
+      shutdowns += 1;
+    },
+    exit: (code) => {
+      exited = code;
+    },
     setTimeoutFn: (fn) => fn(),
   });
   eq(exited, 1);
@@ -1808,10 +2274,13 @@ test('start.js runtime rollback: failed boot restores previous version and skips
   const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
   const quiet = { root, log: () => {} };
 
-  const res = start.applyUpdate(mk([
-    ['index.js', 'module.exports = "new";\n'],
-    ['package.json', '{"name":"x"}\n'],
-  ]), quiet);
+  const res = start.applyUpdate(
+    mk([
+      ['index.js', 'module.exports = "new";\n'],
+      ['package.json', '{"name":"x"}\n'],
+    ]),
+    quiet,
+  );
   eq(res.written, 1);
   start.markPendingBoot(root, { repo: 'fahodamoh-stack/Goaz', ref: 'main', commit: 'abc1234def' });
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "new";\n');
@@ -1826,7 +2295,10 @@ test('start.js runtime rollback: failed boot restores previous version and skips
   const out = await start.selfUpdate({
     root,
     env: { GLORY_UPDATE_COMMIT: 'abc1234def', GLORY_AUTO_UPDATE: '1' },
-    fetchImpl: async () => { fetched = true; throw new Error('should not fetch'); },
+    fetchImpl: async () => {
+      fetched = true;
+      throw new Error('should not fetch');
+    },
   });
   assert(out.skipped, 'update skipped');
   eq(fetched, false, 'same bad commit was not downloaded again');
@@ -1860,20 +2332,36 @@ test('start.js updater: optional SHA-256 pin rejects mismatched archives and acc
   let badFormat = null;
   try {
     await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_SHA256: 'not-a-sha' }, fetchImpl });
-  } catch (err) { badFormat = err; }
+  } catch (err) {
+    badFormat = err;
+  }
   assert(badFormat && /64-character hex/.test(badFormat.message), 'invalid digest format rejected');
   eq(fetchCount, 0, 'no download for malformed digest');
 
   // A mismatched digest aborts before any file is touched.
   let rejected = null;
   try {
-    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: '0'.repeat(64) }, fetchImpl });
-  } catch (err) { rejected = err; }
+    await start.selfUpdate({
+      root,
+      env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: '0'.repeat(64) },
+      fetchImpl,
+    });
+  } catch (err) {
+    rejected = err;
+  }
   assert(rejected && /SHA-256 mismatch/.test(rejected.message), 'mismatched digest rejected');
-  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'files untouched after mismatch');
+  eq(
+    fs.readFileSync(path.join(root, 'index.js'), 'utf8'),
+    'module.exports = "old";\n',
+    'files untouched after mismatch',
+  );
 
   // The matching digest applies the update.
-  const ok = await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: good }, fetchImpl });
+  const ok = await start.selfUpdate({
+    root,
+    env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: good },
+    fetchImpl,
+  });
   eq(ok.written, 1, 'matching digest applies update');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "new";\n');
   fs.rmSync(root, { recursive: true, force: true });
@@ -1894,15 +2382,37 @@ test('config validation: optional IDs, nested sections and non-object input are 
     [{ imageAllowedChannels: 'not-array' }, /imageAllowedChannels/],
     [{ defaultBadwords: ['ok', ''] }, /defaultBadwords\[1\]/],
     [{ roleImages: { ...config.roleImages, roles: { notarole: 'x.png' } } }, /roleImages\.roles\.notarole/],
-    [{ roleImages: { ...config.roleImages, roles: { [config.roles.admin]: 5 } } }, /roleImages\.roles\..*non-empty string/],
+    [
+      { roleImages: { ...config.roleImages, roles: { [config.roles.admin]: 5 } } },
+      /roleImages\.roles\..*non-empty string/,
+    ],
     [{ games: { roles: [{ roleId: 'bad', emojiId: config.emojis.coins }] } }, /games\.roles\[0\]\.roleId/],
     [{ games: { roles: 'nope' } }, /games\.roles must be an array/],
     [{ forum: { boosterRoleId: 'bad' } }, /forum\.boosterRoleId/],
-    [{ ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, roleId: 'bad' } } }, /ticketOptions\.partner\.roleId/],
-    [{ ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, mentionRoleId: 'bad' } } }, /ticketOptions\.partner\.mentionRoleId/],
+    [
+      { ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, roleId: 'bad' } } },
+      /ticketOptions\.partner\.roleId/,
+    ],
+    [
+      {
+        ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, mentionRoleId: 'bad' } },
+      },
+      /ticketOptions\.partner\.mentionRoleId/,
+    ],
     [{ levelSystem: { ...config.levelSystem, milestones: [[1, 'x']] } }, /levelSystem\.milestones\[0\]/],
-    [{ levelSystem: { ...config.levelSystem, statusTiers: [{ min: 1, max: 2, name: '', roleId: config.roles.support }] } }, /levelSystem\.statusTiers\[0\]\.name/],
-    [{ levelSystem: { ...config.levelSystem, rewardTiers: [{ min: 1, max: 2, coins: -1 }] } }, /levelSystem\.rewardTiers\[0\]\.coins/],
+    [
+      {
+        levelSystem: {
+          ...config.levelSystem,
+          statusTiers: [{ min: 1, max: 2, name: '', roleId: config.roles.support }],
+        },
+      },
+      /levelSystem\.statusTiers\[0\]\.name/,
+    ],
+    [
+      { levelSystem: { ...config.levelSystem, rewardTiers: [{ min: 1, max: 2, coins: -1 }] } },
+      /levelSystem\.rewardTiers\[0\]\.coins/,
+    ],
     [{ levelSystem: { ...config.levelSystem, barTrackFallback: [1, 2] } }, /levelSystem\.barTrackFallback/],
     [{ levelSystem: { ...config.levelSystem, levelRoles: { x: config.roles.support } } }, /levelSystem\.levelRoles\.x/],
     [{ welcome: { ...config.welcome, width: 'wide' } }, /welcome\.width/],
@@ -1921,9 +2431,16 @@ test('config validation: optional IDs, nested sections and non-object input are 
   ];
   for (const [patch, pattern] of cases) {
     const problems = validateConfig({ ...config, ...patch });
-    assert(problems.some((p) => pattern.test(p)), `expected ${pattern} in ${JSON.stringify(problems)}`);
+    assert(
+      problems.some((p) => pattern.test(p)),
+      `expected ${pattern} in ${JSON.stringify(problems)}`,
+    );
   }
-  eq(validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length, 1, 'single bad channel still yields exactly one problem');
+  eq(
+    validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length,
+    1,
+    'single bad channel still yields exactly one problem',
+  );
 });
 
 test('backup: permission overwrites are captured, sanitized, mapped to recreated roles and restored safely', async () => {
@@ -1941,8 +2458,15 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
   const uncachedMemberId = '100000000000000005';
   const unknownRoleId = '888888888888888888';
   const makeRole = (id, name, position, bits = 0n) => ({
-    id, name, position, managed: false, color: 0, hoist: false, mentionable: false,
-    permissions: { bitfield: bits }, edit: async () => {},
+    id,
+    name,
+    position,
+    managed: false,
+    color: 0,
+    hoist: false,
+    mentionable: false,
+    permissions: { bitfield: bits },
+    edit: async () => {},
   });
   const adminRole = makeRole(adminId, 'Admins', 10, PF.Administrator);
   const existingRole = makeRole(existingRoleId, 'Existing', 5, 0n);
@@ -1962,14 +2486,24 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
     const manager = {
       cache,
       async set(list) {
-        calls.set.push(list.map((o) => ({
-          id: String(o.id), type: Number(o.type) || 0, allow: BigInt(o.allow), deny: BigInt(o.deny),
-        })));
+        calls.set.push(
+          list.map((o) => ({
+            id: String(o.id),
+            type: Number(o.type) || 0,
+            allow: BigInt(o.allow),
+            deny: BigInt(o.deny),
+          })),
+        );
         cache.clear();
         for (const o of list) cache.set(String(o.id), toEntry(o));
       },
-      async edit(id, opts) { calls.edit.push({ id: String(id), opts }); },
-      async delete(id) { calls.delete.push(String(id)); cache.delete(String(id)); },
+      async edit(id, opts) {
+        calls.edit.push({ id: String(id), opts });
+      },
+      async delete(id) {
+        calls.delete.push(String(id));
+        cache.delete(String(id));
+      },
     };
     for (const o of initial) cache.set(String(o.id), toEntry(o));
     return { manager, cache, calls };
@@ -1985,10 +2519,21 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
     id: guildId,
     roles: { cache: new Map([[existingRole.id, existingRole]]) },
     channels: {
-      cache: new Map([['666666666666666666', {
-        id: '666666666666666666', name: 'general2', type: 0, parentId: null, position: 0,
-        topic: null, nsfw: false, permissionOverwrites: capManager.manager,
-      }]]),
+      cache: new Map([
+        [
+          '666666666666666666',
+          {
+            id: '666666666666666666',
+            name: 'general2',
+            type: 0,
+            parentId: null,
+            position: 0,
+            topic: null,
+            nsfw: false,
+            permissionOverwrites: capManager.manager,
+          },
+        ],
+      ]),
     },
   };
   const cap = backup.capture(capGuild);
@@ -2000,18 +2545,27 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
   assert(JSON.stringify(cap), 'snapshot with overwrites is JSON-safe');
 
   // Restore: existing channel has an uncached member overwrite that must be preserved.
-  const existingOverwrites = makeManager([
-    { id: uncachedMemberId, type: 1, allow: PF.ViewChannel, deny: 0n },
-  ]);
+  const existingOverwrites = makeManager([{ id: uncachedMemberId, type: 1, allow: PF.ViewChannel, deny: 0n }]);
   const existingChannel = {
-    id: '666666666666666666', name: 'general2', type: 0, parentId: null, topic: null, nsfw: false,
-    permissionOverwrites: existingOverwrites.manager, edit: async () => {}, setParent: async () => {},
+    id: '666666666666666666',
+    name: 'general2',
+    type: 0,
+    parentId: null,
+    topic: null,
+    nsfw: false,
+    permissionOverwrites: existingOverwrites.manager,
+    edit: async () => {},
+    setParent: async () => {},
   };
   const recreatedManagers = [];
   const guild = {
     id: guildId,
     roles: {
-      cache: new Map([[adminRole.id, adminRole], [existingRole.id, existingRole], [extraRole.id, extraRole]]),
+      cache: new Map([
+        [adminRole.id, adminRole],
+        [existingRole.id, existingRole],
+        [extraRole.id, extraRole],
+      ]),
       create: async (opts) => {
         const r = makeRole(recreatedRoleId, opts.name, opts.position ?? 3);
         createdRoles.push(opts);
@@ -2025,8 +2579,12 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
         const mgr = makeManager();
         recreatedManagers.push(mgr);
         const ch = {
-          id: `77777777777777776${createdChannels.length}`, name: opts.name, type: opts.type,
-          parentId: opts.parent || null, permissionOverwrites: mgr.manager, guild,
+          id: `77777777777777776${createdChannels.length}`,
+          name: opts.name,
+          type: opts.type,
+          parentId: opts.parent || null,
+          permissionOverwrites: mgr.manager,
+          guild,
         };
         createdChannels.push(ch);
         return ch;
@@ -2040,23 +2598,74 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
     takenAt: 1,
     guildId,
     roles: [
-      { id: adminId, name: 'Admins', color: 0, hoist: false, mentionable: false, managed: false, permissions: PF.Administrator.toString(), position: 10 },
-      { id: existingRoleId, name: 'Existing', color: 0, hoist: false, mentionable: false, managed: false, permissions: '0', position: 5 },
-      { id: goneRoleId, name: 'Gone', color: 0, hoist: false, mentionable: false, managed: false, permissions: '0', position: 3 },
+      {
+        id: adminId,
+        name: 'Admins',
+        color: 0,
+        hoist: false,
+        mentionable: false,
+        managed: false,
+        permissions: PF.Administrator.toString(),
+        position: 10,
+      },
+      {
+        id: existingRoleId,
+        name: 'Existing',
+        color: 0,
+        hoist: false,
+        mentionable: false,
+        managed: false,
+        permissions: '0',
+        position: 5,
+      },
+      {
+        id: goneRoleId,
+        name: 'Gone',
+        color: 0,
+        hoist: false,
+        mentionable: false,
+        managed: false,
+        permissions: '0',
+        position: 3,
+      },
     ],
     channels: [
       {
-        id: existingChannel.id, name: 'general2', type: 0, parentId: null, position: 0, topic: null, nsfw: false,
+        id: existingChannel.id,
+        name: 'general2',
+        type: 0,
+        parentId: null,
+        position: 0,
+        topic: null,
+        nsfw: false,
         overwrites: [
           { id: guildId, type: 0, allow: (PF.ViewChannel | PF.Connect).toString(), deny: PF.SendMessages.toString() },
-          { id: existingRoleId, type: 0, allow: (PF.SendMessages | PF.Administrator | PF.ManageRoles | PF.KickMembers | PF.BanMembers | PF.ManageGuild).toString(), deny: PF.ViewChannel.toString() },
+          {
+            id: existingRoleId,
+            type: 0,
+            allow: (
+              PF.SendMessages |
+              PF.Administrator |
+              PF.ManageRoles |
+              PF.KickMembers |
+              PF.BanMembers |
+              PF.ManageGuild
+            ).toString(),
+            deny: PF.ViewChannel.toString(),
+          },
           { id: goneRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
           { id: cachedMemberId, type: 1, allow: '0', deny: PF.ViewChannel.toString() },
           { id: unknownRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
         ],
       },
       {
-        id: '667777777777777777', name: 'new-room', type: 0, parentId: null, position: 1, topic: null, nsfw: false,
+        id: '667777777777777777',
+        name: 'new-room',
+        type: 0,
+        parentId: null,
+        position: 1,
+        topic: null,
+        nsfw: false,
         overwrites: [
           { id: existingRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
           { id: unknownRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
@@ -2076,47 +2685,84 @@ test('backup: permission overwrites are captured, sanitized, mapped to recreated
   assert(byId.has(cachedMemberId), 'cached member overwrite restored');
   assert(!byId.has(unknownRoleId), 'unknown role target skipped');
   assert(byId.get(uncachedMemberId)?.allow === PF.ViewChannel, 'uncached member current overwrite preserved');
-  for (const o of setCall) assert((o.allow & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous allow bits stripped for ${o.id}`);
-  for (const o of setCall) assert((o.deny & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous deny bits stripped for ${o.id}`);
+  for (const o of setCall)
+    assert((o.allow & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous allow bits stripped for ${o.id}`);
+  for (const o of setCall)
+    assert((o.deny & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous deny bits stripped for ${o.id}`);
   assert((byId.get(existingRoleId).allow & PF.SendMessages) === PF.SendMessages, 'safe allow bit kept');
   assert((byId.get(guildId).allow & PF.Connect) === PF.Connect, 'safe allow bit kept for @everyone');
   assert((byId.get(existingRoleId).deny & PF.ViewChannel) === PF.ViewChannel, 'safe deny bit kept');
   eq(recreatedManagers.length, 1, 'one channel recreated');
   const newSet = recreatedManagers[0].calls.set.at(-1);
-  assert(newSet && newSet.some((o) => o.id === existingRoleId) && newSet.every((o) => o.id !== unknownRoleId), 'recreated channel gets sanitized overwrites');
+  assert(
+    newSet && newSet.some((o) => o.id === existingRoleId) && newSet.every((o) => o.id !== unknownRoleId),
+    'recreated channel gets sanitized overwrites',
+  );
 
   // Legacy snapshots without overwrite data never touch channel permissions.
   existingOverwrites.calls.set.length = 0;
   existingOverwrites.calls.edit.length = 0;
   existingOverwrites.calls.delete.length = 0;
   await backup.restoreChannels(app, guild, { channels: [{ ...snap.channels[0], overwrites: undefined }] }, new Map());
-  eq(existingOverwrites.calls.set.length + existingOverwrites.calls.edit.length + existingOverwrites.calls.delete.length, 0, 'legacy snapshot skips overwrites');
+  eq(
+    existingOverwrites.calls.set.length + existingOverwrites.calls.edit.length + existingOverwrites.calls.delete.length,
+    0,
+    'legacy snapshot skips overwrites',
+  );
 
   // Fallback when permissionOverwrites.set is unavailable: per-overwrite edit/delete.
   const fallbackCache = new Collection();
   fallbackCache.set(guildId, { id: guildId, type: 0, allow: { bitfield: PF.SendMessages }, deny: { bitfield: 0n } });
   const fallbackCalls = { edit: [], delete: [] };
   const fallbackChannel = {
-    id: '661111111111111111', name: 'fallback', type: 0, parentId: null, topic: null, nsfw: false,
+    id: '661111111111111111',
+    name: 'fallback',
+    type: 0,
+    parentId: null,
+    topic: null,
+    nsfw: false,
     permissionOverwrites: {
       cache: fallbackCache,
-      async edit(id, opts) { fallbackCalls.edit.push({ id, opts }); },
-      async delete(id) { fallbackCalls.delete.push(id); },
+      async edit(id, opts) {
+        fallbackCalls.edit.push({ id, opts });
+      },
+      async delete(id) {
+        fallbackCalls.delete.push(id);
+      },
     },
   };
   const fallbackGuild = {
     ...guild,
     channels: { cache: new Map([[fallbackChannel.id, fallbackChannel]]), create: guild.channels.create },
   };
-  await backup.restoreChannels(app, fallbackGuild, {
-    channels: [{
-      id: fallbackChannel.id, name: 'fallback', type: 0, parentId: null, position: 0, topic: null, nsfw: false,
-      overwrites: [{ id: existingRoleId, type: 0, allow: (PF.ViewChannel | PF.Administrator).toString(), deny: '0' }],
-    }],
-  }, new Map());
+  await backup.restoreChannels(
+    app,
+    fallbackGuild,
+    {
+      channels: [
+        {
+          id: fallbackChannel.id,
+          name: 'fallback',
+          type: 0,
+          parentId: null,
+          position: 0,
+          topic: null,
+          nsfw: false,
+          overwrites: [
+            { id: existingRoleId, type: 0, allow: (PF.ViewChannel | PF.Administrator).toString(), deny: '0' },
+          ],
+        },
+      ],
+    },
+    new Map(),
+  );
   const editCall = fallbackCalls.edit.find((e) => e.id === existingRoleId);
   assert(editCall, 'fallback uses per-overwrite edit');
-  assert((BigInt(editCall.opts.allow) & PF.Administrator) === 0n && (BigInt(editCall.opts.allow) & PF.ViewChannel) === PF.ViewChannel, 'fallback edit strips dangerous bits');
+  assert(
+    (BigInt(editCall.opts.allow) & PF.Administrator) === 0n &&
+      (BigInt(editCall.opts.allow) & PF.ViewChannel) === PF.ViewChannel,
+    'fallback edit strips dangerous bits',
+  );
   assert(fallbackCalls.delete.includes(guildId), 'fallback deletes stale overwrites');
   store.flush();
   fs.rmSync(dir, { recursive: true, force: true });
@@ -2136,7 +2782,9 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
   const fetchZip = (zip) => async () => {
     fetchCount += 1;
     return {
-      ok: true, status: 200, headers: { get: () => null },
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
       arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength),
     };
   };
@@ -2144,19 +2792,35 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
   // Malformed commit pin is rejected before any network request.
   let err = null;
   try {
-    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'not-hex!' }, fetchImpl: fetchZip(goodZip) });
-  } catch (e) { err = e; }
+    await start.selfUpdate({
+      root,
+      env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'not-hex!' },
+      fetchImpl: fetchZip(goodZip),
+    });
+  } catch (e) {
+    err = e;
+  }
   assert(err && /7-40 character hex/.test(err.message), `malformed commit error: ${err?.message}`);
   eq(fetchCount, 0, 'no download for malformed commit pin');
 
   // A branch archive does not match a pinned commit.
   err = null;
   try {
-    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(goodZip) });
-  } catch (e) { err = e; }
+    await start.selfUpdate({
+      root,
+      env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' },
+      fetchImpl: fetchZip(goodZip),
+    });
+  } catch (e) {
+    err = e;
+  }
   assert(err && /does not match pinned commit/.test(err.message), `pinned mismatch error: ${err?.message}`);
   eq(fetchCount, 1, 'archive downloaded once');
-  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'files untouched on pin mismatch');
+  eq(
+    fs.readFileSync(path.join(root, 'index.js'), 'utf8'),
+    'module.exports = "old";\n',
+    'files untouched on pin mismatch',
+  );
 
   // Short pin matches GitHub's full hash folder and applies the update.
   const full = 'abcdef1234567890abcdef1234567890abcdef12';
@@ -2164,7 +2828,11 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
     [`Goaz-${full}/index.js`, 'module.exports = "pinned";\n'],
     [`Goaz-${full}/package.json`, '{"name":"x"}\n'],
   ]);
-  const ok = await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(pinnedZip) });
+  const ok = await start.selfUpdate({
+    root,
+    env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' },
+    fetchImpl: fetchZip(pinnedZip),
+  });
   eq(ok.written, 1, 'matching pinned archive applied');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "pinned";\n');
   start.clearPendingBoot(root);
@@ -2176,32 +2844,60 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
   ]);
   err = null;
   try {
-    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(mixedZip) });
-  } catch (e) { err = e; }
+    await start.selfUpdate({
+      root,
+      env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' },
+      fetchImpl: fetchZip(mixedZip),
+    });
+  } catch (e) {
+    err = e;
+  }
   assert(err && /does not match pinned commit/.test(err.message), 'mixed top folders rejected');
-  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "pinned";\n', 'files untouched on mixed archive');
+  eq(
+    fs.readFileSync(path.join(root, 'index.js'), 'utf8'),
+    'module.exports = "pinned";\n',
+    'files untouched on mixed archive',
+  );
 
   // Malformed central directory signature throws instead of silently returning partial entries.
-  const zip = storedZip([['Goaz-main/index.js', 'a'], ['Goaz-main/package.json', '{}']]);
+  const zip = storedZip([
+    ['Goaz-main/index.js', 'a'],
+    ['Goaz-main/package.json', '{}'],
+  ]);
   const cdOffset = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
   assert(cdOffset > 0, 'central directory found in fixture');
   const badSig = Buffer.from(zip);
   badSig[cdOffset] = 0x00;
   let threw = false;
-  try { start.parseZip(badSig); } catch (e) { threw = /central directory/.test(e.message); }
+  try {
+    start.parseZip(badSig);
+  } catch (e) {
+    threw = /central directory/.test(e.message);
+  }
   assert(threw, 'bad central directory signature rejected');
 
   // Encrypted entries are rejected.
   const encrypted = Buffer.from(zip);
   encrypted.writeUInt16LE(1, cdOffset + 8);
   threw = false;
-  try { start.parseZip(encrypted); } catch (e) { threw = /encrypted/.test(e.message); }
+  try {
+    start.parseZip(encrypted);
+  } catch (e) {
+    threw = /encrypted/.test(e.message);
+  }
   assert(threw, 'encrypted zip entry rejected');
 
   // Duplicate entry names (case-insensitive) are rejected.
-  const duplicate = storedZip([['Goaz-main/index.js', 'a'], ['Goaz-main/INDEX.js', 'b']]);
+  const duplicate = storedZip([
+    ['Goaz-main/index.js', 'a'],
+    ['Goaz-main/INDEX.js', 'b'],
+  ]);
   threw = false;
-  try { start.parseZip(duplicate); } catch (e) { threw = /duplicate/.test(e.message); }
+  try {
+    start.parseZip(duplicate);
+  } catch (e) {
+    threw = /duplicate/.test(e.message);
+  }
   assert(threw, 'duplicate zip entries rejected');
 
   // Bounded body reader stops oversized streams and cancels the reader.
@@ -2217,14 +2913,20 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
             if (i < chunkList.length) return { done: false, value: new Uint8Array(chunkList[i++]) };
             return { done: true, value: undefined };
           },
-          async cancel() { cancelled = true; },
+          async cancel() {
+            cancelled = true;
+          },
           releaseLock() {},
         };
       },
     },
   };
   let bigErr = null;
-  try { await start.readResponseLimited(streamRes, 8); } catch (e) { bigErr = e; }
+  try {
+    await start.readResponseLimited(streamRes, 8);
+  } catch (e) {
+    bigErr = e;
+  }
   assert(bigErr && /too large/.test(bigErr.message), 'oversized stream rejected');
   assert(cancelled, 'oversized stream reader cancelled');
 
@@ -2232,32 +2934,43 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
   let readBody = false;
   let declaredErr = null;
   try {
-    await start.readResponseLimited({
-      headers: { get: (k) => (k === 'content-length' ? '999999999' : null) },
-      arrayBuffer: async () => { readBody = true; return new ArrayBuffer(0); },
-    }, 10);
-  } catch (e) { declaredErr = e; }
+    await start.readResponseLimited(
+      {
+        headers: { get: (k) => (k === 'content-length' ? '999999999' : null) },
+        arrayBuffer: async () => {
+          readBody = true;
+          return new ArrayBuffer(0);
+        },
+      },
+      10,
+    );
+  } catch (e) {
+    declaredErr = e;
+  }
   assert(declaredErr && /too large/.test(declaredErr.message), 'declared oversized body rejected');
   eq(readBody, false, 'body not read when content-length is too large');
 
   // Stream within the limit is concatenated intact.
   chunkList.length = 2;
-  const small = await start.readResponseLimited({
-    headers: { get: () => null },
-    body: {
-      getReader() {
-        let i = 0;
-        return {
-          async read() {
-            if (i < 2) return { done: false, value: new Uint8Array(chunkList[i++]) };
-            return { done: true, value: undefined };
-          },
-          async cancel() {},
-          releaseLock() {},
-        };
+  const small = await start.readResponseLimited(
+    {
+      headers: { get: () => null },
+      body: {
+        getReader() {
+          let i = 0;
+          return {
+            async read() {
+              if (i < 2) return { done: false, value: new Uint8Array(chunkList[i++]) };
+              return { done: true, value: undefined };
+            },
+            async cancel() {},
+            releaseLock() {},
+          };
+        },
       },
     },
-  }, 10);
+    10,
+  );
   eq(small.toString(), '1234567890', 'stream chunks concatenated');
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -2273,22 +2986,36 @@ test('start.js updater hardening: invalid JSON rejected in staging and rollback 
 
   let threw = false;
   try {
-    start.applyUpdate(mk([
+    start.applyUpdate(
+      mk([
+        ['index.js', 'module.exports = "new";\n'],
+        ['package.json', '{"name":"x"}\n'],
+        ['src/data.json', '{broken'],
+      ]),
+      quiet,
+    );
+  } catch (e) {
+    threw = /invalid JSON in src\/data\.json/.test(e.message);
+  }
+  assert(threw, 'invalid non-root JSON rejected during staging validation');
+  eq(
+    fs.readFileSync(path.join(root, 'index.js'), 'utf8'),
+    'module.exports = "old";\n',
+    'live tree untouched after JSON failure',
+  );
+
+  const res = start.applyUpdate(
+    mk([
       ['index.js', 'module.exports = "new";\n'],
       ['package.json', '{"name":"x"}\n'],
-      ['src/data.json', '{broken'],
-    ]), quiet);
-  } catch (e) { threw = /invalid JSON in src\/data\.json/.test(e.message); }
-  assert(threw, 'invalid non-root JSON rejected during staging validation');
-  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'live tree untouched after JSON failure');
-
-  const res = start.applyUpdate(mk([
-    ['index.js', 'module.exports = "new";\n'],
-    ['package.json', '{"name":"x"}\n'],
-    ['src/newfile.js', 'module.exports = 42;\n'],
-  ]), quiet);
+      ['src/newfile.js', 'module.exports = 42;\n'],
+    ]),
+    quiet,
+  );
   eq(res.written, 2, 'changed index and new file written');
-  const rollbackManifest = JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-rollback', 'manifest.json'), 'utf8'));
+  const rollbackManifest = JSON.parse(
+    fs.readFileSync(path.join(root, 'data', '.update-rollback', 'manifest.json'), 'utf8'),
+  );
   assert(rollbackManifest.files.includes('index.js'), 'replaced file backup recorded');
   assert(rollbackManifest.created.includes('src/newfile.js'), 'created file recorded in rollback manifest');
   start.markPendingBoot(root, { repo: 'fahodamoh-stack/Goaz', commit: 'abcdef123456' });

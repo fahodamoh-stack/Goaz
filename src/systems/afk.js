@@ -36,7 +36,9 @@ function setAfk(app, guildId, userId, reason, channelId) {
 }
 
 function snippetOf(message) {
-  const text = String(message.content || '').replace(/\s+/g, ' ').trim();
+  const text = String(message.content || '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (text) return text.length > 80 ? `${text.slice(0, 79)}…` : text;
   return message.attachments?.size ? '(attachment)' : '—';
 }
@@ -116,13 +118,7 @@ function parseAfkFor(app, content) {
 async function handleAfkSet(app, message) {
   const parsed = parseAfkFor(app, message.content);
   if (!parsed) return false;
-  const rec = setAfk(
-    app,
-    message.guild.id,
-    message.author.id,
-    parsed.reason,
-    message.channelId || message.channel?.id,
-  );
+  const rec = setAfk(app, message.guild.id, message.author.id, parsed.reason, message.channelId || message.channel?.id);
   const name = message.member?.displayName || message.author.username || 'User';
   const text = rec.reason ? `**${name}** is AFK — ${rec.reason}` : `**${name}** is AFK`;
   await safeSend(message, resultEmbed(message, text, 'afk'));
@@ -136,7 +132,10 @@ function welcomeBackDescription(rec, now = Date.now()) {
   const queue = Array.isArray(rec.queue) ? rec.queue : [];
   if (queue.length) {
     const shown = queue.slice(-10);
-    const lines = shown.map((entry) => `• **${entry.fromName}** in <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`);
+    const lines = shown.map(
+      (entry) =>
+        `• **${entry.fromName}** in <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`,
+    );
     let section = `\n\n**While you were away (${queue.length} message${queue.length === 1 ? '' : 's'}):**\n${lines.join('\n')}`;
     if (queue.length > shown.length) section += `\n… and ${queue.length - shown.length} more`;
     description += section;
@@ -150,7 +149,9 @@ async function welcomeBackEmbed(app, { rec, guild, client, avatarUrl }) {
   if (avatarUrl) {
     try {
       embed.setThumbnail(avatarUrl);
-    } catch (_) { /* no avatar, the card still sends */ }
+    } catch (_) {
+      /* no avatar, the card still sends */
+    }
   }
   return embed;
 }
@@ -181,10 +182,16 @@ async function checkWelcomeBack(app, message) {
 
 function mentionedUserIds(message) {
   const ids = new Set();
-  const add = (id) => { if (id && String(id) !== message.author.id) ids.add(String(id)); };
+  const add = (id) => {
+    if (id && String(id) !== message.author.id) ids.add(String(id));
+  };
   for (const m of String(message.content || '').matchAll(/<@!?(\d{15,25})>/g)) add(m[1]);
   for (const coll of [message.mentions?.users, message.mentions?.members]) {
-    try { for (const [id] of coll || []) add(id); } catch (_) { /* partially built mentions */ }
+    try {
+      for (const [id] of coll || []) add(id);
+    } catch (_) {
+      /* partially built mentions */
+    }
   }
   return ids;
 }
@@ -195,7 +202,9 @@ function displayNameOf(message, userId) {
     if (mem?.displayName) return mem.displayName;
     const user = message.client?.users?.cache?.get?.(userId);
     if (user?.username) return user.username;
-  } catch (_) { /* fall through */ }
+  } catch (_) {
+    /* fall through */
+  }
   return userId;
 }
 
@@ -214,7 +223,9 @@ async function notifyAfkMentions(app, message) {
       const rid = replied?.author?.id;
       if (rid && rid !== message.author.id) targets.add(String(rid));
     }
-  } catch (_) { /* reply target is best-effort */ }
+  } catch (_) {
+    /* reply target is best-effort */
+  }
 
   const entries = [];
   for (const userId of targets) {
@@ -247,7 +258,10 @@ async function notifyAfkMentions(app, message) {
   } else {
     title = `${head}${entries.length} members are AFK`;
     description = entries
-      .map((e) => `• **${e.name}** — ${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`)
+      .map(
+        (e) =>
+          `• **${e.name}** — ${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`,
+      )
       .join('\n');
   }
   await safeSend(message, afkEmbed(title, description));
@@ -268,8 +282,7 @@ async function handleVoiceState(app, oldState, newState) {
   if (!channelId) return;
   try {
     const channel =
-      app.client.channels.cache.get(channelId) ||
-      (await app.client.channels.fetch(channelId).catch(() => null));
+      app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
     if (!channel?.send) return;
     const embed = await welcomeBackEmbed(app, {
       rec,

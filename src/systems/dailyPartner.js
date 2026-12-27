@@ -16,11 +16,22 @@ function dayKey(date = new Date()) {
 }
 
 function roomIdOf(app) {
-  return (app.settings && app.settings.channel && app.settings.channel('dailyPartner')) || app.config.channels?.dailyPartner || null;
+  return (
+    (app.settings && app.settings.channel && app.settings.channel('dailyPartner')) ||
+    app.config.channels?.dailyPartner ||
+    null
+  );
 }
 
 function dayRecord(app, key) {
-  return app.store.getPath(`dailyPartner.${key}`) || { entries: [], openingMessageId: null, queueMessageId: null, openedAt: null };
+  return (
+    app.store.getPath(`dailyPartner.${key}`) || {
+      entries: [],
+      openingMessageId: null,
+      queueMessageId: null,
+      openedAt: null,
+    }
+  );
 }
 
 function saveDay(app, key, rec) {
@@ -65,7 +76,9 @@ async function refreshQueue(app, channel, key, rec) {
       const msg = await channel.messages.fetch(rec.queueMessageId);
       await msg.edit({ content: text, allowedMentions: { parse: [] } });
       return;
-    } catch (_) { /* queue message gone — repost below */ }
+    } catch (_) {
+      /* queue message gone — repost below */
+    }
   }
   const sent = await channel.send({ content: text, allowedMentions: { parse: [] } });
   rec.queueMessageId = sent.id;

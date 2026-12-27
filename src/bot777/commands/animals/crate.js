@@ -27,7 +27,9 @@ module.exports = {
     const lines = animals.map((a) => `${a.rarityEmoji} ${a.emoji} **${a.name}**`);
     const embed = mainEmbed()
       .setTitle(`${e('crate_legendary')} فتحت Crate!`)
-      .setDescription(`${lines.join('\n')}\n\n${e('cowoncy')} +${coins.toLocaleString()} كوين\n${e('essence')} +${essence} Essence`);
+      .setDescription(
+        `${lines.join('\n')}\n\n${e('cowoncy')} +${coins.toLocaleString()} كوين\n${e('essence')} +${essence} Essence`,
+      );
     return message.reply({ embeds: [embed] });
   },
 };

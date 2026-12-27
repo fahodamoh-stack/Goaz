@@ -36,7 +36,9 @@ function noteCrash(root = ROOT) {
   try {
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, JSON.stringify({ crashes }, null, 2));
-  } catch (_) { /* do not block fatal handling */ }
+  } catch (_) {
+    /* do not block fatal handling */
+  }
   return { count: crashes.length, windowMs: CRASH_WINDOW_MS };
 }
 
@@ -63,20 +65,60 @@ async function shutdown(app, client, reason = 'shutdown', options = {}) {
   console.log(`[main] ${reason}: shutting down (persistStore=${persistStore})`);
   const work = (async () => {
     try {
-      try { app.levels.flushVoice(); } catch (_) { /* best effort */ }
-      try { app.tickets.clearTimers(); } catch (_) { /* best effort */ }
-      try { app.tempVoice.clearTimers(); } catch (_) { /* best effort */ }
-      try { app.games?.clearTimers?.(); } catch (_) { /* best effort */ }
-      try { app.voice.stop(); } catch (_) { /* best effort */ }
-      for (const t of app.timers || []) { try { clearInterval(t); } catch (_) { /* ignore */ } }
-      try { require('./src/bot777').shutdown(); } catch (_) { /* 777 was never loaded */ }
+      try {
+        app.levels.flushVoice();
+      } catch (_) {
+        /* best effort */
+      }
+      try {
+        app.tickets.clearTimers();
+      } catch (_) {
+        /* best effort */
+      }
+      try {
+        app.tempVoice.clearTimers();
+      } catch (_) {
+        /* best effort */
+      }
+      try {
+        app.games?.clearTimers?.();
+      } catch (_) {
+        /* best effort */
+      }
+      try {
+        app.voice.stop();
+      } catch (_) {
+        /* best effort */
+      }
+      for (const t of app.timers || []) {
+        try {
+          clearInterval(t);
+        } catch (_) {
+          /* ignore */
+        }
+      }
+      try {
+        require('./src/bot777').shutdown();
+      } catch (_) {
+        /* 777 was never loaded */
+      }
       if (persistStore) {
-        try { app.store.flush(); } catch (err) { console.error(`[main] store flush failed: ${err && err.message ? err.message : err}`); }
+        try {
+          app.store.flush();
+        } catch (err) {
+          console.error(`[main] store flush failed: ${err && err.message ? err.message : err}`);
+        }
       } else {
-        console.error('[main] skipping store flush after fatal error to avoid overwriting healthy data with suspect state');
+        console.error(
+          '[main] skipping store flush after fatal error to avoid overwriting healthy data with suspect state',
+        );
       }
     } finally {
-      try { await client.destroy(); } catch (_) { /* already closed */ }
+      try {
+        await client.destroy();
+      } catch (_) {
+        /* already closed */
+      }
     }
   })();
   await Promise.race([work, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
@@ -91,7 +133,9 @@ async function main() {
     console.error(`[main] config.json is invalid:\n - ${problems.join('\n - ')}`);
     process.exit(1);
   }
-  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
   if (!isValidToken(token)) {
     console.error('[main] DISCORD_TOKEN is missing or malformed. Put it in .env (see .env.example).');
     process.exit(1);
@@ -126,7 +170,9 @@ async function main() {
         const cleaned = Object.values(res).reduce((a, b) => a + b, 0);
         if (cleaned > 0) console.log(`[maintenance] cleanup: ${JSON.stringify(res)}`);
         const stats = maintenance.collectStorageStats({ rootDir: ROOT, dataDir, logsDir: path.join(ROOT, 'logs') });
-        console.log(`[storage] data=${maintenance.formatBytes(stats.dataBytes)} logs=${maintenance.formatBytes(stats.logsBytes)} assets=${maintenance.formatBytes(stats.assetsBytes)} node_modules=${maintenance.formatBytes(stats.nodeModulesBytes)}`);
+        console.log(
+          `[storage] data=${maintenance.formatBytes(stats.dataBytes)} logs=${maintenance.formatBytes(stats.logsBytes)} assets=${maintenance.formatBytes(stats.assetsBytes)} node_modules=${maintenance.formatBytes(stats.nodeModulesBytes)}`,
+        );
       } catch (err) {
         console.error(`[maintenance] cleanup failed: ${err && err.message ? err.message : err}`);
       }
@@ -142,8 +188,12 @@ async function main() {
     try {
       const m = process.memoryUsage();
       const mb = (v) => `${Math.round((v / 1024 / 1024) * 10) / 10}MB`;
-      console.log(`[memory:${label}] rss=${mb(m.rss)} heapUsed=${mb(m.heapUsed)} heapTotal=${mb(m.heapTotal)} external=${mb(m.external)} arrayBuffers=${mb(m.arrayBuffers || 0)} uptimeMin=${Math.round(process.uptime() / 60)}`);
-    } catch (_) { /* ignore */ }
+      console.log(
+        `[memory:${label}] rss=${mb(m.rss)} heapUsed=${mb(m.heapUsed)} heapTotal=${mb(m.heapTotal)} external=${mb(m.external)} arrayBuffers=${mb(m.arrayBuffers || 0)} uptimeMin=${Math.round(process.uptime() / 60)}`,
+      );
+    } catch (_) {
+      /* ignore */
+    }
   };
   logMemory('startup');
   app.timers.push(setInterval(() => logMemory('periodic'), 5 * 60 * 1000));
@@ -155,9 +205,15 @@ async function main() {
     await shutdown(app, client, signal, { persistStore: true, timeoutMs: 5000 });
     process.exit(0);
   };
-  process.once('SIGINT', () => { void stop('SIGINT'); });
-  process.once('SIGTERM', () => { void stop('SIGTERM'); });
-  process.on('unhandledRejection', (err) => { handleUnhandledRejection(err, console); });
+  process.once('SIGINT', () => {
+    void stop('SIGINT');
+  });
+  process.once('SIGTERM', () => {
+    void stop('SIGTERM');
+  });
+  process.on('unhandledRejection', (err) => {
+    handleUnhandledRejection(err, console);
+  });
   process.on('uncaughtException', (err) => {
     if (closing) return;
     closing = true;
@@ -174,7 +230,11 @@ async function main() {
   client.on('warn', (msg) => console.warn(`[client] ${msg}`));
 
   await client.login(token.trim());
-  try { require('./start').clearPendingBoot(ROOT); } catch (_) { /* start.js helper unavailable */ }
+  try {
+    require('./start').clearPendingBoot(ROOT);
+  } catch (_) {
+    /* start.js helper unavailable */
+  }
 }
 
 if (require.main === module) {

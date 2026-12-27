@@ -22,12 +22,10 @@ async function respond(interaction, payload, { ephemeral = false } = {}) {
 }
 
 async function respondError(interaction, error, { logger = null, ephemeral = true } = {}) {
-  const message = isUserError(error)
-    ? error.message
-    : 'Something went wrong. The error was logged.';
+  const message = isUserError(error) ? error.message : 'Something went wrong. The error was logged.';
   if (logger && !isUserError(error)) {
     logger.error('interaction error', {
-      command: interaction.commandName || (interaction.customId || 'component'),
+      command: interaction.commandName || interaction.customId || 'component',
       error: describeError(error),
     });
   }

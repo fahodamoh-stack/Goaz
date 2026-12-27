@@ -14,11 +14,14 @@ module.exports = {
   balanceTitle: 'رصيدك',
   balanceLine: (bal) => `معاك **${bal.toLocaleString()}** كوين`,
   gave: (from, to, amount) => `✅ <@${from}> حوّل **${amount.toLocaleString()}** كوين لـ <@${to}>`,
-  dailyClaimed: (amount, streak, total) => `✅ استلمت **${amount.toLocaleString()}** كوين!\nستريك: **${streak}** يوم\nرصيدك: **${total.toLocaleString()}**`,
+  dailyClaimed: (amount, streak, total) =>
+    `✅ استلمت **${amount.toLocaleString()}** كوين!\nستريك: **${streak}** يوم\nرصيدك: **${total.toLocaleString()}**`,
   dailyAlready: (ts) => `⏳ استلمت المكافأة اليومية بالفعل. ارجع <t:${ts}:R>`,
   // Admin coins
-  coinsAdded: (amount, user, total) => `✅ تمت إضافة **${amount.toLocaleString()}** كوين لـ <@${user}>. الرصيد الجديد: **${total.toLocaleString()}**`,
-  coinsRemoved: (amount, user, total) => `✅ تم خصم **${amount.toLocaleString()}** كوين من <@${user}>. الرصيد الجديد: **${total.toLocaleString()}**`,
+  coinsAdded: (amount, user, total) =>
+    `✅ تمت إضافة **${amount.toLocaleString()}** كوين لـ <@${user}>. الرصيد الجديد: **${total.toLocaleString()}**`,
+  coinsRemoved: (amount, user, total) =>
+    `✅ تم خصم **${amount.toLocaleString()}** كوين من <@${user}>. الرصيد الجديد: **${total.toLocaleString()}**`,
   coinsSet: (amount, user) => `✅ تم تعيين رصيد <@${user}> إلى **${amount.toLocaleString()}** كوين.`,
   // Animals
   huntTitle: 'الصيد',

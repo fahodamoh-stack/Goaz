@@ -9,10 +9,15 @@ const ROOT = path.resolve(__dirname, '..');
 require('dotenv').config({ path: path.join(ROOT, '.env'), override: true });
 
 async function main() {
-  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  const token = String(process.env.GLORY_BOT_TOKEN || process.env.DISCORD_TOKEN || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   await client.login(token);
-  await new Promise((r) => { if (client.isReady()) r(); else client.once(Events.ClientReady, r); });
+  await new Promise((r) => {
+    if (client.isReady()) r();
+    else client.once(Events.ClientReady, r);
+  });
   const guild = client.guilds.cache.first();
   const states = guild.voiceStates.cache;
   console.log(`[check] guild=${guild.name} voice states=${states.size}`);
@@ -25,4 +30,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => { console.error(`[check] fatal: ${err.message}`); process.exit(1); });
+main().catch((err) => {
+  console.error(`[check] fatal: ${err.message}`);
+  process.exit(1);
+});

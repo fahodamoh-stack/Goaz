@@ -48,7 +48,9 @@ module.exports = {
           try {
             const ch = await guild.client.channels.fetch(fixedId).catch(() => null);
             if (ch && ch.isVoiceBased && ch.isVoiceBased()) await player.connect(ch);
-          } catch { /* reconnect/connect failure is retried on the next voice state update */ }
+          } catch {
+            /* reconnect/connect failure is retried on the next voice state update */
+          }
         }
         player.refreshPanel();
       }

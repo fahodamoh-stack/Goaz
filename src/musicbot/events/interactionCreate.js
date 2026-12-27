@@ -43,7 +43,10 @@ module.exports = {
       try {
         const handled = await components.dispatch(interaction, services);
         if (!handled) {
-          await interaction.reply({ embeds: [errorEmbed('This control is no longer available.')], flags: MessageFlags.Ephemeral });
+          await interaction.reply({
+            embeds: [errorEmbed('This control is no longer available.')],
+            flags: MessageFlags.Ephemeral,
+          });
         }
       } catch (error) {
         await respondError(interaction, error, { logger });

@@ -15,7 +15,10 @@ function key(message) {
 }
 
 function normalize(content) {
-  return String(content || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return String(content || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
 }
 
 // The state Map grows with every distinct key; entries older than the window
@@ -38,7 +41,7 @@ async function handleRepeatedMessages(app, message) {
     const now = Date.now();
     const prev = state.get(k);
 
-    if (!prev || prev.content !== content || (now - prev.lastAt) > WINDOW_MS) {
+    if (!prev || prev.content !== content || now - prev.lastAt > WINDOW_MS) {
       state.set(k, { content, count: 1, messageIds: [message.id], lastAt: now });
       return false;
     }
@@ -63,11 +66,14 @@ async function handleRepeatedMessages(app, message) {
         if (id === message.id) {
           if (message.deletable) await message.delete().catch(() => {});
         } else {
-          const msg = message.channel?.messages?.cache?.get(id)
-            || await message.channel?.messages?.fetch?.(id).catch(() => null);
+          const msg =
+            message.channel?.messages?.cache?.get(id) ||
+            (await message.channel?.messages?.fetch?.(id).catch(() => null));
           if (msg?.deletable) await msg.delete().catch(() => {});
         }
-      } catch { /* timeout is best-effort; the warning message still goes out */ }
+      } catch {
+        /* timeout is best-effort; the warning message still goes out */
+      }
     }
 
     // Optional gentle notice (auto-deleted by quick reply style not used here; keep silent to avoid more spam).

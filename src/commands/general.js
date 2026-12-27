@@ -93,7 +93,10 @@ const avatar = {
     const user = t?.user || message.author;
     const member = t?.member || (t ? null : message.member);
     const url = (member || user).displayAvatarURL({ size: 1024 });
-    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(`${member?.displayName || user.username}`).setImage(url);
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle(`${member?.displayName || user.username}`)
+      .setImage(url);
     const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
     await success(app, message);
@@ -111,7 +114,9 @@ const say = {
   access: 'admin',
   async run({ message, rest }) {
     const text = rest.trim();
-    const files = [...(message.attachments?.values?.() || [])].slice(0, 10).map((a) => ({ attachment: a.url, name: a.name || 'file' }));
+    const files = [...(message.attachments?.values?.() || [])]
+      .slice(0, 10)
+      .map((a) => ({ attachment: a.url, name: a.name || 'file' }));
     const attached = [...(message.stickers?.values?.() || [])].map((s) => s.id);
     const payload = { allowedMentions: { parse: [] } };
     const stickers = [];
@@ -124,7 +129,8 @@ const say = {
     if (stickers.length) payload.stickers = stickers;
     if (files.length) payload.files = files;
     if (!payload.content && !payload.files && !payload.stickers) return quick(message, 'Write something to say.');
-    if (message.reference?.messageId) payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };
+    if (message.reference?.messageId)
+      payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };
     try {
       await message.channel.send(payload);
     } catch (err) {
@@ -170,10 +176,12 @@ const boost = {
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
-      .setDescription([
-        already ? `انت معاك رول البوستر أصلاً <@&${roleId}>` : `اتفضل <@&${roleId}>`,
-        'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
-      ].join('\n'));
+      .setDescription(
+        [
+          already ? `انت معاك رول البوستر أصلاً <@&${roleId}>` : `اتفضل <@&${roleId}>`,
+          'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+        ].join('\n'),
+      );
     const sent = await message.channel.send({
       content: `<@${message.author.id}>`,
       embeds: [embed],

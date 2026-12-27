@@ -403,7 +403,10 @@ async function restoreChannels(app, guild, snap, roleIdMap = new Map()) {
       if (existing) {
         idMap.set(snapCh.id, existing.id);
         let changed = false;
-        if (typeof existing.edit === 'function' && (existing.name !== snapCh.name || (existing.topic || null) !== (snapCh.topic || null))) {
+        if (
+          typeof existing.edit === 'function' &&
+          (existing.name !== snapCh.name || (existing.topic || null) !== (snapCh.topic || null))
+        ) {
           await existing.edit({ name: snapCh.name, topic: snapCh.topic || undefined }, 'Glory /rec restore');
           changed = true;
         }

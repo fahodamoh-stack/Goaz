@@ -28,10 +28,12 @@ module.exports = {
 
     for (const r of RARITIES) {
       const list = ANIMALS[r.key];
-      const parts = list.map((id) => {
-        const count = byId.get(id) || 0;
-        return count > 0 ? `${e(id)}\`${count}\`` : null;
-      }).filter(Boolean);
+      const parts = list
+        .map((id) => {
+          const count = byId.get(id) || 0;
+          return count > 0 ? `${e(id)}\`${count}\`` : null;
+        })
+        .filter(Boolean);
       if (parts.length) {
         embed.addFields({ name: `${e(r.emojiKey)} ${r.name}`, value: parts.join(' '), inline: false });
       }

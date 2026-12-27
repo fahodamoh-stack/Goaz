@@ -107,25 +107,34 @@ async function runParent() {
     w.app.cooldowns.clear();
     w.app.config.channels.rankRoom = w.chat.id;
     // plain chat messages
-    const plain = await measure(async () => {
-      const m = w.say(w.user, w.chat, 'hello there this is a normal chat message');
-      await messageCreate.execute(w.app, m);
-    }, { warmup: 3, runs: 20 });
+    const plain = await measure(
+      async () => {
+        const m = w.say(w.user, w.chat, 'hello there this is a normal chat message');
+        await messageCreate.execute(w.app, m);
+      },
+      { warmup: 3, runs: 20 },
+    );
     out.plainMessageMs = plain.medianMs;
 
     // .help command
-    const help = await measure(async () => {
-      w.app.cooldowns.clear();
-      const m = w.say(w.user, w.chat, '.help');
-      await messageCreate.execute(w.app, m);
-    }, { warmup: 3, runs: 15 });
+    const help = await measure(
+      async () => {
+        w.app.cooldowns.clear();
+        const m = w.say(w.user, w.chat, '.help');
+        await messageCreate.execute(w.app, m);
+      },
+      { warmup: 3, runs: 15 },
+    );
     out.helpCommandMs = help.medianMs;
 
     // rank word command (buildRankMessage + send)
-    const rankWord = await measure(async () => {
-      const m = w.say(w.user, w.chat, 'رانك');
-      await messageCreate.execute(w.app, m);
-    }, { warmup: 2, runs: 10 });
+    const rankWord = await measure(
+      async () => {
+        const m = w.say(w.user, w.chat, 'رانك');
+        await messageCreate.execute(w.app, m);
+      },
+      { warmup: 2, runs: 10 },
+    );
     out.rankWordMs = rankWord.medianMs;
 
     // canvas ranking card
@@ -162,11 +171,22 @@ async function runParent() {
     }
     out.assetImagesKb = total / 1024;
     out.assetImageCount = count;
-    const big = ['music-skip.gif', 'music-loading.gif', 'voice.png', 'shp.gif', 'd9bcef84-9c30-4561-9eca-c0c5242d15aa.png', 'color.gif', '1.prn.gif', 'music-idle.gif', 'dv.jpg'];
-    out.bigAssetsKb = big.reduce((sum, f) => {
-      const p = path.join(ROOT, 'assets', f);
-      return sum + (fs.existsSync(p) ? fs.statSync(p).size : 0);
-    }, 0) / 1024;
+    const big = [
+      'music-skip.gif',
+      'music-loading.gif',
+      'voice.png',
+      'shp.gif',
+      'd9bcef84-9c30-4561-9eca-c0c5242d15aa.png',
+      'color.gif',
+      '1.prn.gif',
+      'music-idle.gif',
+      'dv.jpg',
+    ];
+    out.bigAssetsKb =
+      big.reduce((sum, f) => {
+        const p = path.join(ROOT, 'assets', f);
+        return sum + (fs.existsSync(p) ? fs.statSync(p).size : 0);
+      }, 0) / 1024;
   }
 
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);

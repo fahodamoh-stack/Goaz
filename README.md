@@ -20,13 +20,13 @@ Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 data
 
 ## Scripts
 
-| Script | What it does |
-| --- | --- |
-| `npm start` | Starts the bot (`node index.js`) |
-| `npm run check` | `node --check` on every JavaScript file + `config.json` validation |
-| `npm test` | Unit tests, integration flows, economy bridge, artist/playlist, saved-playlist, security hardening and 777 atomicity suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`, `security-hardening.js`, `bot777-atomicity.js`) |
-| `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test |
-| `npm run samples` | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent) |
+| Script             | What it does                                                                                                                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm start`        | Starts the bot (`node index.js`)                                                                                                                                                                                                                                                            |
+| `npm run check`    | `node --check` on every JavaScript file + `config.json` validation                                                                                                                                                                                                                          |
+| `npm test`         | Unit tests, integration flows, economy bridge, artist/playlist, saved-playlist, security hardening and 777 atomicity suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`, `security-hardening.js`, `bot777-atomicity.js`) |
+| `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test                                                                                                                                                                                          |
+| `npm run samples`  | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent)                                                                                                                                                                                           |
 
 ## Music & saved playlists
 

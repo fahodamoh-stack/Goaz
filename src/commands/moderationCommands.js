@@ -1,6 +1,16 @@
 'use strict';
 
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  LabelBuilder,
+  ModalBuilder,
+  TextDisplayBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} = require('discord.js');
 const { quick, success, scheduleDelete, timings } = require('../utils/reply');
 const { isAdmin } = require('../utils/permissions');
 const { takeDuration, formatDuration, MAX_TIMEOUT_MS } = require('../utils/time');
@@ -23,7 +33,15 @@ const WARN_TIMEOUT_1M_MS = 60 * 1000;
 function managementRoleIds(app) {
   const ids = new Set();
   const roles = app.config.roles || {};
-  for (const k of ['admin', 'support', 'escalation', 'levelManager', 'staffManagerRole', 'shopManagerRole', 'coinsManagerRole']) {
+  for (const k of [
+    'admin',
+    'support',
+    'escalation',
+    'levelManager',
+    'staffManagerRole',
+    'shopManagerRole',
+    'coinsManagerRole',
+  ]) {
     if (roles[k]) ids.add(String(roles[k]));
   }
   const perms = app.config.permissions || {};
@@ -34,7 +52,7 @@ function managementRoleIds(app) {
     if (perms[k]) ids.add(String(perms[k]));
   }
   // also include any configured roleManagers from settings
-  for (const id of (app.settings.roleManagers || [])) if (id) ids.add(String(id));
+  for (const id of app.settings.roleManagers || []) if (id) ids.add(String(id));
   return [...ids].filter(Boolean);
 }
 
@@ -46,7 +64,9 @@ async function wipeMemberPunishment(app, { guild, member, moderator, channel, to
   app.coins.set(guild.id, member.id, 0);
 
   // Reset levels/xp/messages/voice progress and remove level roles
-  const levelRoleIds = new Set(Object.values(app.settings.levelSystem?.levelRoles || app.config.levelSystem?.levelRoles || {}).filter(Boolean));
+  const levelRoleIds = new Set(
+    Object.values(app.settings.levelSystem?.levelRoles || app.config.levelSystem?.levelRoles || {}).filter(Boolean),
+  );
   for (const key of ['levelPermanent', 'max']) {
     const id = app.settings.role(key);
     if (id) levelRoleIds.add(id);
@@ -100,8 +120,21 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
     try {
       await member.timeout(WARN_TIMEOUT_1M_MS, `Automatic: ${total} warnings`);
       recordTimeout(app, guild.id, member.id);
-      await sendModerationDm(app, { guild, member, kind: 'timeout', reason: `Reached ${total} warnings`, durationMs: WARN_TIMEOUT_1M_MS });
-      await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'time out', reason: `Automatic: ${total} warnings (1 minute)`, channel });
+      await sendModerationDm(app, {
+        guild,
+        member,
+        kind: 'timeout',
+        reason: `Reached ${total} warnings`,
+        durationMs: WARN_TIMEOUT_1M_MS,
+      });
+      await mod.logModeration(app, {
+        guild,
+        moderator,
+        target: { id: member.id },
+        command: 'time out',
+        reason: `Automatic: ${total} warnings (1 minute)`,
+        channel,
+      });
       return { action: 'warn2', timedOut: true };
     } catch (err) {
       warn('moderation', `automatic 1m timeout after ${total} warnings failed for ${member.id}`, err);
@@ -113,7 +146,14 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
   if (total >= 3) {
     const wipeEnabled = app?.config?.warnPunishment?.wipeOnThird === true;
     if (!wipeEnabled) {
-      await mod.logModeration(app, { guild, moderator, target: { id: member.id }, command: 'warn', reason: `Automatic warning #${total}: limit reached (auto wipe/role removal disabled)`, channel });
+      await mod.logModeration(app, {
+        guild,
+        moderator,
+        target: { id: member.id },
+        command: 'warn',
+        reason: `Automatic warning #${total}: limit reached (auto wipe/role removal disabled)`,
+        channel,
+      });
       return { action: 'warn3', wipe: { coinsReset: 0, rolesRemoved: 0, skipped: true } };
     }
     const wipe = await wipeMemberPunishment(app, { guild, member, moderator, channel, total });
@@ -125,7 +165,9 @@ async function escalateWarn(app, { guild, member, total, moderator, channel }) {
         reason: `Reached ${total} warnings: your admin/management roles, levels, coins, and saved data were reset.`,
         total,
       });
-    } catch { /* DM failure must not abort the punishment flow */ }
+    } catch {
+      /* DM failure must not abort the punishment flow */
+    }
     return { action: 'warn3', wipe };
   }
 
@@ -173,7 +215,12 @@ const unban = {
     if (m) id = m[1];
     else if (first) {
       const bans = await message.guild.bans.fetch().catch(() => null);
-      const found = bans && [...bans.values()].find((b) => b.user.username.toLowerCase() === first.toLowerCase() || b.user.tag?.toLowerCase() === first.toLowerCase());
+      const found =
+        bans &&
+        [...bans.values()].find(
+          (b) =>
+            b.user.username.toLowerCase() === first.toLowerCase() || b.user.tag?.toLowerCase() === first.toLowerCase(),
+        );
       if (found) id = found.user.id;
     }
     if (!id) return quick(message, 'Give the banned user ID, mention or name.');
@@ -215,7 +262,8 @@ const kick = {
 const timeout = {
   name: 'تايم',
   category: cat,
-  description: 'Timeout a member (default 10 minutes). Duration: 30s, 10m, 10h, 2d, 1h30m — or a bare number = minutes (e.g. 10). Units: s/sec/ثانية, m/min/دقيقة, h/ساعة, d/يوم.',
+  description:
+    'Timeout a member (default 10 minutes). Duration: 30s, 10m, 10h, 2d, 1h30m — or a bare number = minutes (e.g. 10). Units: s/sec/ثانية, m/min/دقيقة, h/ساعة, d/يوم.',
   usage: 'تايم <member> [10m|10h|10|1h30m] [reason]',
   userPerm: 'ModerateMembers',
   botPerms: ['ModerateMembers'],
@@ -236,8 +284,20 @@ const timeout = {
       return fail(message, err, 'Time out');
     }
     recordTimeout(ctx.app, message.guild.id, t.id);
-    await sendModerationDm(ctx.app, { guild: message.guild, member: t.member, kind: 'timeout', reason, durationMs: ms });
-    await finish(ctx, { text: `Timed out <@${t.id}> for ${formatDuration(ms)} - ${reason}`, target: t, command: 'time out', reason, extra: `Duration: ${formatDuration(ms)}` });
+    await sendModerationDm(ctx.app, {
+      guild: message.guild,
+      member: t.member,
+      kind: 'timeout',
+      reason,
+      durationMs: ms,
+    });
+    await finish(ctx, {
+      text: `Timed out <@${t.id}> for ${formatDuration(ms)} - ${reason}`,
+      target: t,
+      command: 'time out',
+      reason,
+      extra: `Duration: ${formatDuration(ms)}`,
+    });
   },
 };
 
@@ -276,7 +336,8 @@ const warnCmd = {
   cooldown: 'moderation',
   async run(ctx) {
     const { app, message, args } = ctx;
-    if (app.settings.warnsEnabled === false) return quick(message, '???? ????????? ????? ??????. ?????? `/warn on` ???????.');
+    if (app.settings.warnsEnabled === false)
+      return quick(message, '???? ????????? ????? ??????. ?????? `/warn on` ???????.');
     const t = await needTarget(ctx, { requireMember: true });
     if (!t || !(await guardHierarchy(ctx, t))) return;
     const reason = reasonOf(args, t.consumed);
@@ -309,7 +370,13 @@ const warnCmd = {
       });
     }
 
-    const esc = await escalateWarn(app, { guild: message.guild, member: t.member, total, moderator: message.author, channel: message.channel });
+    const esc = await escalateWarn(app, {
+      guild: message.guild,
+      member: t.member,
+      total,
+      moderator: message.author,
+      channel: message.channel,
+    });
 
     let extraText = '';
     if (total === 1) {
@@ -349,7 +416,12 @@ function warningsEmbed(app, guild, target) {
   if (!list.length) {
     embed.setDescription('No warnings found.\nUse **Add Warning** to add one.');
   } else {
-    embed.setDescription(list.slice(-20).map((w, i) => `**${i + 1}.** ${w.reason} — <@${w.moderatorId}> (<t:${Math.floor(w.at / 1000)}:R>)`).join('\n'));
+    embed.setDescription(
+      list
+        .slice(-20)
+        .map((w, i) => `**${i + 1}.** ${w.reason} — <@${w.moderatorId}> (<t:${Math.floor(w.at / 1000)}:R>)`)
+        .join('\n'),
+    );
   }
   const icon = guildIconUrl(guild);
   if (icon) embed.setThumbnail(icon);
@@ -361,9 +433,18 @@ function warningsPayload(app, guild, target, requesterId) {
     embeds: [warningsEmbed(app, guild, target)],
     components: [
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`warnpanel:add:${target.id}:${requesterId}`).setLabel('Add Warning').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`warnpanel:reverse:${target.id}:${requesterId}`).setLabel('Reverse Warning').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`warnpanel:remove:${target.id}:${requesterId}`).setLabel('Remove Warning').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId(`warnpanel:add:${target.id}:${requesterId}`)
+          .setLabel('Add Warning')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`warnpanel:reverse:${target.id}:${requesterId}`)
+          .setLabel('Reverse Warning')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(`warnpanel:remove:${target.id}:${requesterId}`)
+          .setLabel('Remove Warning')
+          .setStyle(ButtonStyle.Danger),
       ),
     ],
     allowedMentions: { parse: [] },
@@ -387,7 +468,9 @@ async function handleWarnPanelInteraction(app, interaction) {
     return true;
   }
   const guild = interaction.guild;
-  const target = guild.members.cache.get(targetId)?.user || (await app.client.users.fetch(targetId).catch(() => ({ id: targetId, username: targetId })));
+  const target =
+    guild.members.cache.get(targetId)?.user ||
+    (await app.client.users.fetch(targetId).catch(() => ({ id: targetId, username: targetId })));
   const caution = await resolveEmojiText(app.client, app.config.emojis?.caution, guild);
   const cautionPrefix = caution ? `${caution} ` : '';
 
@@ -397,34 +480,75 @@ async function handleWarnPanelInteraction(app, interaction) {
       .setCustomId(`warnpanel:addmodal:${targetId}:${requesterId}`)
       .setTitle('Add Warning')
       .addComponents(
-        new TextDisplayBuilder().setContent(`${cautionPrefix}This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`),
+        new TextDisplayBuilder().setContent(
+          `${cautionPrefix}This form will be submitted to **${serverName}**. Do not share passwords or other sensitive information.`,
+        ),
         new LabelBuilder()
           .setLabel('Reason')
-          .setTextInputComponent(new TextInputBuilder().setCustomId('reason').setPlaceholder('Warning reason...').setStyle(TextInputStyle.Short).setRequired(true)),
+          .setTextInputComponent(
+            new TextInputBuilder()
+              .setCustomId('reason')
+              .setPlaceholder('Warning reason...')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true),
+          ),
       );
     return interaction.showModal(modal);
   }
   if (action === 'addmodal') {
-    if (app.settings.warnsEnabled === false) return interaction.reply({ content: 'نظام التحذيرات مقفول حالياً. استخدم `/warn on` لتفعيله.', flags: 64 });
+    if (app.settings.warnsEnabled === false)
+      return interaction.reply({ content: 'نظام التحذيرات مقفول حالياً. استخدم `/warn on` لتفعيله.', flags: 64 });
     const reason = (interaction.fields.getTextInputValue('reason') || '').trim() || 'No reason provided';
     const { total } = mod.addWarning(app, guild.id, targetId, interaction.user.id, reason);
     const member = guild.members.cache.get(targetId) || (await guild.members.fetch(targetId).catch(() => null));
     if (total === 1) {
-      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
+      await sendModerationDm(app, {
+        guild,
+        user: target,
+        kind: 'warn',
+        reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`,
+        total,
+      });
     } else if (total === 2) {
-      await sendModerationDm(app, { guild, user: target, kind: 'warn', reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
+      await sendModerationDm(app, {
+        guild,
+        user: target,
+        kind: 'warn',
+        reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`,
+        total,
+      });
     } else {
       await sendModerationDm(app, { guild, user: target, kind: 'warn', reason, total });
     }
     await escalateWarn(app, { guild, member, total, moderator: interaction.user, channel: interaction.channel });
-    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'وارن', reason, channel: interaction.channel });
+    await mod.logModeration(app, {
+      guild,
+      moderator: interaction.user,
+      target: { id: targetId },
+      command: 'وارن',
+      reason,
+      channel: interaction.channel,
+    });
     return interaction.update(warningsPayload(app, guild, target, requesterId));
   }
   if (action === 'reverse') {
     const removed = mod.removeWarning(app, guild.id, targetId, 0);
     if (!removed) return interaction.reply({ content: 'No warnings found.', flags: 64 });
-    await sendModerationDm(app, { guild, user: target, kind: 'unwarn', reason: removed.reason, total: mod.warningsOf(app, guild.id, targetId).length });
-    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'انوارن', reason: removed.reason, channel: interaction.channel });
+    await sendModerationDm(app, {
+      guild,
+      user: target,
+      kind: 'unwarn',
+      reason: removed.reason,
+      total: mod.warningsOf(app, guild.id, targetId).length,
+    });
+    await mod.logModeration(app, {
+      guild,
+      moderator: interaction.user,
+      target: { id: targetId },
+      command: 'انوارن',
+      reason: removed.reason,
+      channel: interaction.channel,
+    });
     return interaction.update(warningsPayload(app, guild, target, requesterId));
   }
   if (action === 'remove') {
@@ -432,7 +556,14 @@ async function handleWarnPanelInteraction(app, interaction) {
     if (!count) return interaction.reply({ content: 'No warnings found.', flags: 64 });
     mod.clearWarnings(app, guild.id, targetId);
     await sendModerationDm(app, { guild, user: target, kind: 'warnall' });
-    await mod.logModeration(app, { guild, moderator: interaction.user, target: { id: targetId }, command: 'وارن كلو', reason: `${count} warnings cleared`, channel: interaction.channel });
+    await mod.logModeration(app, {
+      guild,
+      moderator: interaction.user,
+      target: { id: targetId },
+      command: 'وارن كلو',
+      reason: `${count} warnings cleared`,
+      channel: interaction.channel,
+    });
     return interaction.update(warningsPayload(app, guild, target, requesterId));
   }
   return false;
@@ -469,8 +600,19 @@ const unwarn = {
     const n = Number(args[t.consumed]);
     const removed = mod.removeWarning(app, message.guild.id, t.id, Number.isInteger(n) && n > 0 ? n : 0);
     if (!removed) return quick(message, 'No such warning.');
-    await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'unwarn', reason: removed.reason, total: mod.warningsOf(app, message.guild.id, t.id).length });
-    await finish(ctx, { text: `Removed a warning from <@${t.id}>`, target: t, command: 'انوارن', reason: removed.reason });
+    await sendModerationDm(app, {
+      guild: message.guild,
+      user: t.user,
+      kind: 'unwarn',
+      reason: removed.reason,
+      total: mod.warningsOf(app, message.guild.id, t.id).length,
+    });
+    await finish(ctx, {
+      text: `Removed a warning from <@${t.id}>`,
+      target: t,
+      command: 'انوارن',
+      reason: removed.reason,
+    });
   },
 };
 
@@ -487,7 +629,12 @@ const warnall = {
     if (!t) return;
     const count = mod.clearWarnings(app, message.guild.id, t.id);
     await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'warnall' });
-    await finish(ctx, { text: `Cleared ${count} warning(s) for <@${t.id}>`, target: t, command: 'وارن كلو', reason: `${count} warnings cleared` });
+    await finish(ctx, {
+      text: `Cleared ${count} warning(s) for <@${t.id}>`,
+      target: t,
+      command: 'وارن كلو',
+      reason: `${count} warnings cleared`,
+    });
   },
 };
 
@@ -507,16 +654,27 @@ const softban = {
     const { ms, consumed } = takeDuration(rest);
     const reason = reasonOf(rest, consumed);
     // DM first: a softbanned user may no longer be reachable through the guild.
-    await sendModerationDm(app, { guild: message.guild, user: t.user, kind: 'softban', reason, durationMs: ms || undefined });
+    await sendModerationDm(app, {
+      guild: message.guild,
+      user: t.user,
+      kind: 'softban',
+      reason,
+      durationMs: ms || undefined,
+    });
     try {
-      await message.guild.members.ban(t.user, { reason: audit(message, `softban: ${reason}`), deleteMessageSeconds: 86400 });
+      await message.guild.members.ban(t.user, {
+        reason: audit(message, `softban: ${reason}`),
+        deleteMessageSeconds: 86400,
+      });
       if (ms) mod.trackTempBan(app, message.guild.id, t.id, Date.now() + ms);
       else await message.guild.members.unban(t.id, 'Softban');
     } catch (err) {
       return fail(message, err, 'Softban');
     }
     await finish(ctx, {
-      text: ms ? `Temporarily banned <@${t.id}> for ${formatDuration(ms)} — ${reason}` : `Softbanned <@${t.id}> — ${reason}`,
+      text: ms
+        ? `Temporarily banned <@${t.id}> for ${formatDuration(ms)} — ${reason}`
+        : `Softbanned <@${t.id}> — ${reason}`,
       target: t,
       command: 'سوفت',
       reason,

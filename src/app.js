@@ -28,7 +28,15 @@ async function defaultFetchBuffer(url, options) {
 }
 
 // Wires every system into one container shared by commands, events and slash handlers.
-function createApp({ client, config, store, rootDir = path.join(__dirname, '..'), fetchBuffer, voiceLib, badwordsFile }) {
+function createApp({
+  client,
+  config,
+  store,
+  rootDir = path.join(__dirname, '..'),
+  fetchBuffer,
+  voiceLib,
+  badwordsFile,
+}) {
   installEmbedStyle();
   configureEmbedStyle(config);
   const app = {
@@ -36,8 +44,9 @@ function createApp({ client, config, store, rootDir = path.join(__dirname, '..')
     config,
     store,
     rootDir,
-    badwordsFile: badwordsFile
-      || (process.env.GLORY_BADWORDS_FILE
+    badwordsFile:
+      badwordsFile ||
+      (process.env.GLORY_BADWORDS_FILE
         ? path.resolve(rootDir, process.env.GLORY_BADWORDS_FILE)
         : path.join(rootDir, 'badwords.json')),
     _guildId: null,

@@ -29,7 +29,10 @@ const reopen = {
     if (!isTicketStaff(message.member, app)) return quick(message, "You don't have permission!");
     const r = await app.tickets.reopen(message.channel, message.author.id);
     if (!r.ok) return quick(message, r.reason);
-    await message.channel.send({ content: `Ticket reopened by <@${message.author.id}>.`, allowedMentions: { users: [message.author.id] } });
+    await message.channel.send({
+      content: `Ticket reopened by <@${message.author.id}>.`,
+      allowedMentions: { users: [message.author.id] },
+    });
     await success(app, message);
   },
 };
@@ -64,7 +67,9 @@ async function sendAllPanels({ app, message }, { includeTickets = false } = {}) 
     try {
       const ch = app.client.channels.cache.get(d.channelId) || (await app.client.channels.fetch(d.channelId));
       await (await ch.messages.fetch(d.messageId)).delete();
-    } catch (_) { /* divider already gone */ }
+    } catch (_) {
+      /* divider already gone */
+    }
   }
   const jobs = [];
   if (includeTickets) jobs.push(['Ticket panel', () => app.tickets.sendPanel(message.channel)]);
@@ -128,9 +133,11 @@ const clr = {
 
     if (action === 'list') {
       const entries = panel.entries();
-      return reply(entries.length
-        ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> -> \`${e.emojiId}\``).join('\n')
-        : 'بانل الألوان فاضي. ضيف رول بـ `clr add <role> <emoji>`.');
+      return reply(
+        entries.length
+          ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> -> \`${e.emojiId}\``).join('\n')
+          : 'بانل الألوان فاضي. ضيف رول بـ `clr add <role> <emoji>`.',
+      );
     }
 
     const rest = args.slice(1);
@@ -139,7 +146,8 @@ const clr = {
       if (!role) return quick(message, 'مش لاقي الرول ده.');
       if (!panel.remove(role.id)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
       const refreshed = await panel.syncPanel();
-      if (refreshed === 'none') return reply(`شيلت <@&${role.id}> من بانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+      if (refreshed === 'none')
+        return reply(`شيلت <@&${role.id}> من بانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
       return reply(`شيلت <@&${role.id}> من بانل الألوان وتم تحديث البانل.`);
     }
 
@@ -155,15 +163,18 @@ const clr = {
         if (isRawId(resolved)) return quick(message, 'مش عارف الإيموجي ده — ارفعه كـ application emoji الأول.');
       }
       if (action === 'add') {
-        if (isPrivilegedRole(role, app)) return quick(message, 'This role is protected and cannot be used in a self-service panel.');
+        if (isPrivilegedRole(role, app))
+          return quick(message, 'This role is protected and cannot be used in a self-service panel.');
         if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> موجود بالفعل في بانل الألوان.`);
         const refreshed = await panel.syncPanel();
-        if (refreshed === 'none') return reply(`ضفت <@&${role.id}> لبانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+        if (refreshed === 'none')
+          return reply(`ضفت <@&${role.id}> لبانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
         return reply(`ضفت <@&${role.id}> لبانل الألوان وتم تحديث البانل.`);
       }
       if (!panel.setEmoji(role.id, emojiId)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
       const refreshed = await panel.syncPanel();
-      if (refreshed === 'none') return reply(`حدثت إيموجي <@&${role.id}>. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
+      if (refreshed === 'none')
+        return reply(`حدثت إيموجي <@&${role.id}>. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
       return reply(`حدثت إيموجي <@&${role.id}> وتم تحديث البانل.`);
     }
 
@@ -230,9 +241,11 @@ const games = {
 
     if (action === 'list') {
       const entries = panel.entries;
-      return reply(entries.length
-        ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> — \`${e.emojiId}\``).join('\n')
-        : 'The games panel is empty. Add an entry with `games add <role> <emoji>`.');
+      return reply(
+        entries.length
+          ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> — \`${e.emojiId}\``).join('\n')
+          : 'The games panel is empty. Add an entry with `games add <role> <emoji>`.',
+      );
     }
 
     const rest = args.slice(1);
@@ -253,10 +266,12 @@ const games = {
       const emojiId = parsed.type === 'unicode' ? parsed.value : parsed.id || parsed.value;
       if (parsed.type !== 'unicode') {
         const resolved = await resolveEmoji(app.client, emojiId, message.guild);
-        if (isRawId(resolved)) return quick(message, 'I do not know that emoji — upload it as an application emoji first.');
+        if (isRawId(resolved))
+          return quick(message, 'I do not know that emoji — upload it as an application emoji first.');
       }
       if (action === 'add') {
-        if (isPrivilegedRole(role, app)) return quick(message, 'This role is protected and cannot be used in a self-service panel.');
+        if (isPrivilegedRole(role, app))
+          return quick(message, 'This role is protected and cannot be used in a self-service panel.');
         if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> is already in the games panel.`);
         await panel.syncPanel();
         return reply(`Added <@&${role.id}> to the games panel.`);
@@ -266,7 +281,10 @@ const games = {
       return reply(`Emoji for <@&${role.id}> updated.`);
     }
 
-    return quick(message, 'Unknown action. Try `games`, `games list`, `games add <role> <emoji>`, `games remove <role>` or `games emoji <role <emoji>`.');
+    return quick(
+      message,
+      'Unknown action. Try `games`, `games list`, `games add <role> <emoji>`, `games remove <role>` or `games emoji <role <emoji>`.',
+    );
   },
 };
 
@@ -283,7 +301,8 @@ const lvl = {
     const t = await resolveTarget(app, message, args);
     if (!t || !t.member) return quick(message, 'Mention a member (or reply) and give an amount from 1 to 100.');
     const amount = Number(args[t.consumed]);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 100) return quick(message, 'The amount must be between 1 and 100.');
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100)
+      return quick(message, 'The amount must be between 1 and 100.');
     const r = await app.levels.addLevels(message.guild, t.member, amount);
     await adminReply(message, { embeds: [resultEmbed(message, `<@${t.id}> is now level **${r.level}**.`, 'lvl')] });
     await success(app, message);
@@ -305,12 +324,22 @@ const rst = {
       const e = new EmbedBuilder()
         .setColor(0x2b2d31)
         .setTitle('Confirm reset')
-        .setDescription('This wipes every member\'s coins and level progress, and removes level roles.\nA data backup is saved before the reset.\n\nRun `.rst confirm` (or use `/rst`) to proceed.');
+        .setDescription(
+          "This wipes every member's coins and level progress, and removes level roles.\nA data backup is saved before the reset.\n\nRun `.rst confirm` (or use `/rst`) to proceed.",
+        );
       return adminReply(message, { embeds: [e], allowedMentions: { parse: [] } });
     }
     const r = await app.levels.resetGuild(message.guild);
     const backupNote = r.backup ? ` Backup: ${r.backup}.` : '';
-    await adminReply(message, { embeds: [resultEmbed(message, `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).${backupNote}`, 'rst')] });
+    await adminReply(message, {
+      embeds: [
+        resultEmbed(
+          message,
+          `Reset coins and levels for **${r.users}** member(s); removed **${r.rolesRemoved}** level role(s).${backupNote}`,
+          'rst',
+        ),
+      ],
+    });
     await success(app, message);
   },
 };
@@ -369,7 +398,13 @@ const tst = {
       return fail(message, err, 'Test channels');
     }
     await adminReply(message, {
-      embeds: [resultEmbed(message, `Test voice channels ready: created ${r.created.length}, already existed ${r.existed.length} (tst1..tst${r.count}). Join one and run \`.joinvc\` to try the sound.`, 'tst')],
+      embeds: [
+        resultEmbed(
+          message,
+          `Test voice channels ready: created ${r.created.length}, already existed ${r.existed.length} (tst1..tst${r.count}). Join one and run \`.joinvc\` to try the sound.`,
+          'tst',
+        ),
+      ],
     });
     await success(app, message);
   },
@@ -404,7 +439,13 @@ const tstdel = {
       ? ` ${r.failed.length} could not be deleted (check my **Manage Channels** permission).`
       : ' Run `.tst` any time to bring them back.';
     await adminReply(message, {
-      embeds: [resultEmbed(message, `Deleted **${r.deleted.length}** test voice channel(s) (${r.deleted.slice(0, 10).join(', ')}${r.deleted.length > 10 ? ', …' : ''}).${note}`, 'tstdel')],
+      embeds: [
+        resultEmbed(
+          message,
+          `Deleted **${r.deleted.length}** test voice channel(s) (${r.deleted.slice(0, 10).join(', ')}${r.deleted.length > 10 ? ', …' : ''}).${note}`,
+          'tstdel',
+        ),
+      ],
     });
     await success(app, message);
   },
@@ -419,7 +460,8 @@ const tvpanel = {
   cooldown: 'setup',
   async run({ app, message, args }) {
     const mode = String(args[0] || '').toLowerCase();
-    if (mode && mode !== 'hide' && mode !== 'show') return quick(message, 'Usage: `.tvpanel`, `.tvpanel hide`, or `.tvpanel show`.');
+    if (mode && mode !== 'hide' && mode !== 'show')
+      return quick(message, 'Usage: `.tvpanel`, `.tvpanel hide`, or `.tvpanel show`.');
     if (mode) app.store.setPath('settings.tempVoicePanelHidden', mode === 'hide');
     let r;
     try {
@@ -428,9 +470,17 @@ const tvpanel = {
       return fail(message, err, 'TempVoice panel');
     }
     if (!r) return quick(message, 'Could not post the panel (check the panel channel + my permissions).');
-    const visibility = app.tempVoice.panelHidden() ? ' The room is currently **hidden** from regular members.' : ' The room is currently **visible** to members.';
+    const visibility = app.tempVoice.panelHidden()
+      ? ' The room is currently **hidden** from regular members.'
+      : ' The room is currently **visible** to members.';
     await adminReply(message, {
-      embeds: [resultEmbed(message, `TempVoice panel ${r.created ? 'posted' : 'refreshed'} in <#${r.channel.id}>.${visibility}`, 'tvpanel')],
+      embeds: [
+        resultEmbed(
+          message,
+          `TempVoice panel ${r.created ? 'posted' : 'refreshed'} in <#${r.channel.id}>.${visibility}`,
+          'tvpanel',
+        ),
+      ],
     });
     await success(app, message);
   },
@@ -461,11 +511,14 @@ const setprefix = {
     // "none" (or no argument) clears the prefix: commands run bare.
     if (!p || /^(none|off|no|0|-)$/i.test(p)) {
       app.store.setPath('settings.prefix', '');
-      await adminReply(message, { embeds: [resultEmbed(message, 'Prefix cleared - commands need no prefix now', 'setprefix')] });
+      await adminReply(message, {
+        embeds: [resultEmbed(message, 'Prefix cleared - commands need no prefix now', 'setprefix')],
+      });
       await success(app, message);
       return;
     }
-    if (p.length > 5 || /[\s<@>`]/.test(p)) return quick(message, 'Give a prefix of 1-5 characters (no spaces, mentions or backticks), or "none".');
+    if (p.length > 5 || /[\s<@>`]/.test(p))
+      return quick(message, 'Give a prefix of 1-5 characters (no spaces, mentions or backticks), or "none".');
     app.store.setPath('settings.prefix', p);
     await adminReply(message, { embeds: [resultEmbed(message, `Prefix is now \`${p}\``, 'setprefix')] });
     await success(app, message);
@@ -482,7 +535,9 @@ const autorole = {
   async run({ app, message, args }) {
     if (!args.length) {
       const cur = app.settings.autoroleId;
-      return adminReply(message, { embeds: [resultEmbed(message, cur ? `Autorole: <@&${cur}>` : 'Autorole is not set.', 'autorole')] });
+      return adminReply(message, {
+        embeds: [resultEmbed(message, cur ? `Autorole: <@&${cur}>` : 'Autorole is not set.', 'autorole')],
+      });
     }
     if (args[0].toLowerCase() === 'off') {
       app.store.setPath('settings.autoroleId', null);
@@ -509,9 +564,12 @@ const welcome = {
   async run({ app, message, args }) {
     const sub = (args[0] || '').toLowerCase();
     if (!sub) {
-      const e = new EmbedBuilder().setColor(0x2b2d31).setTitle('Welcome settings').setDescription(
-        `Enabled: **${app.settings.welcomeEnabled}**\nChat: <#${app.settings.welcomeChannel('firstWelcome')}>\nGIF: <#${app.settings.welcomeChannel('gifWelcome')}>`,
-      );
+      const e = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle('Welcome settings')
+        .setDescription(
+          `Enabled: **${app.settings.welcomeEnabled}**\nChat: <#${app.settings.welcomeChannel('firstWelcome')}>\nGIF: <#${app.settings.welcomeChannel('gifWelcome')}>`,
+        );
       return adminReply(message, { embeds: [e] });
     }
     if (sub === 'on' || sub === 'off') app.store.setPath('settings.welcomeEnabled', sub === 'on');
@@ -541,7 +599,9 @@ const rules = {
           const ch = app.client.channels.cache.get(oldChannelId) || (await app.client.channels.fetch(oldChannelId));
           const old = await ch.messages.fetch(oldId);
           await old.delete();
-        } catch (_) { /* previous rules message already gone */ }
+        } catch (_) {
+          /* previous rules message already gone */
+        }
       }
       const sent = await message.channel.send(buildRulesPayload(app, message.guild));
       app.store.setPath('messages.rules', sent.id);
@@ -562,7 +622,10 @@ const logs = {
   cooldown: 'setup',
   async run({ app, message, args }) {
     if (!args.length) {
-      const e = new EmbedBuilder().setColor(0x2b2d31).setTitle('Log channels').setDescription(LOG_KEYS.map((k) => `**${k}**: <#${app.settings.logChannel(k)}>`).join('\n'));
+      const e = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle('Log channels')
+        .setDescription(LOG_KEYS.map((k) => `**${k}**: <#${app.settings.logChannel(k)}>`).join('\n'));
       return adminReply(message, { embeds: [e] });
     }
     const key = LOG_KEYS.find((k) => k.toLowerCase() === args[0].toLowerCase());
@@ -577,4 +640,24 @@ const logs = {
   },
 };
 
-module.exports = [reopen, tct, clr, panels, games, picture, lvl, rst, wlc, joinvc, tst, tstdel, tvpanel, leavevc, setprefix, autorole, welcome, logs, rules];
+module.exports = [
+  reopen,
+  tct,
+  clr,
+  panels,
+  games,
+  picture,
+  lvl,
+  rst,
+  wlc,
+  joinvc,
+  tst,
+  tstdel,
+  tvpanel,
+  leavevc,
+  setprefix,
+  autorole,
+  welcome,
+  logs,
+  rules,
+];

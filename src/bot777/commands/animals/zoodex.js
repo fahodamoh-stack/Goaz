@@ -19,7 +19,7 @@ module.exports = {
 
     for (const r of RARITIES) {
       const list = ANIMALS[r.key];
-      const line = list.map((id) => owned.has(id) ? e(id) : '❓').join(' ');
+      const line = list.map((id) => (owned.has(id) ? e(id) : '❓')).join(' ');
       embed.addFields({ name: `${e(r.emojiKey)} ${r.name}`, value: line, inline: false });
     }
     return message.reply({ embeds: [embed] });

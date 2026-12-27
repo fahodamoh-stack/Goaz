@@ -14,7 +14,11 @@ module.exports = {
       option.setName('query').setDescription('Song name or link').setRequired(false).setMaxLength(500),
     )
     .addStringOption((option) =>
-      option.setName('playlist').setDescription('Playlist/album URL to enqueue fully').setRequired(false).setMaxLength(500),
+      option
+        .setName('playlist')
+        .setDescription('Playlist/album URL to enqueue fully')
+        .setRequired(false)
+        .setMaxLength(500),
     ),
   cooldownMs: 1500,
 
@@ -26,10 +30,14 @@ module.exports = {
     if (!query) throw new UserError('Provide a song name/link or a playlist URL.', { code: 'EMPTY_QUERY' });
 
     let channel;
-    try { channel = requireUserVoice(interaction); } catch (e) {
+    try {
+      channel = requireUserVoice(interaction);
+    } catch (e) {
       const fixedId = String(services.config.fixedVoiceChannelId || '');
       if (fixedId) {
-        const fixed = interaction.guild.channels.cache.get(fixedId) || await interaction.guild.channels.fetch(fixedId).catch(()=>null);
+        const fixed =
+          interaction.guild.channels.cache.get(fixedId) ||
+          (await interaction.guild.channels.fetch(fixedId).catch(() => null));
         if (fixed && fixed.isVoiceBased && fixed.isVoiceBased()) channel = fixed;
       }
       if (!channel) throw e;
@@ -56,21 +64,38 @@ module.exports = {
 
       if (added.length === 0) {
         const reason = skipped[0] ? skipped[0].reason : 'unknown';
-        if (reason === 'duplicate') throw new UserError('That song/playlist is already in the queue (or all tracks were duplicates).', { code: 'DUPLICATE' });
-        if (reason === 'full') throw new UserError(`The queue is full (${config.queueLimit} tracks).`, { code: 'QUEUE_FULL' });
+        if (reason === 'duplicate')
+          throw new UserError('That song/playlist is already in the queue (or all tracks were duplicates).', {
+            code: 'DUPLICATE',
+          });
+        if (reason === 'full')
+          throw new UserError(`The queue is full (${config.queueLimit} tracks).`, { code: 'QUEUE_FULL' });
         throw new UserError('I could not add that link.', { code: 'ADD_FAILED' });
       }
 
-      const label = playlistTitle ? `playlist **${truncate(playlistTitle, 60)}**` : `**${truncate(added[0].title, 80)}**`;
+      const label = playlistTitle
+        ? `playlist **${truncate(playlistTitle, 60)}**`
+        : `**${truncate(added[0].title, 80)}**`;
       const reasonCounts = {};
       for (const s of skipped) reasonCounts[s.reason || 'unknown'] = (reasonCounts[s.reason || 'unknown'] || 0) + 1;
-      const skippedText = skipped.length > 0 ? `\nSkipped: ${Object.entries(reasonCounts).map(([k,v])=>`${v} ${k}`).join(', ')}` : '';
+      const skippedText =
+        skipped.length > 0
+          ? `\nSkipped: ${Object.entries(reasonCounts)
+              .map(([k, v]) => `${v} ${k}`)
+              .join(', ')}`
+          : '';
       const description =
         added.length === 1 && !playlistTitle
           ? `Added ${label} • \`${formatDuration(added[0].durationMs)}\`${skippedText}`
           : `Added **${added.length}** tracks${playlistTitle ? ` from ${label}` : ''}.${skippedText}\nSource items detected: **${tracks.length}**.`;
       await interaction.editReply({ embeds: [successEmbed(description, 'Added to queue')] });
-      logger.info('play url', { guildId: interaction.guildId, query, added: added.length, skipped: skipped.length, playlist: Boolean(playlistTitle) });
+      logger.info('play url', {
+        guildId: interaction.guildId,
+        query,
+        added: added.length,
+        skipped: skipped.length,
+        playlist: Boolean(playlistTitle),
+      });
       return;
     }
 

@@ -28,7 +28,7 @@ function writeBadWordsFile(app, list, seeded = true) {
 }
 
 function storedWords(parsed) {
-  const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.words) ? parsed.words : []);
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.words) ? parsed.words : [];
   return list.map((w) => String(w || '').trim()).filter(Boolean);
 }
 
@@ -76,7 +76,11 @@ function loadBadWords(app) {
       return list;
     } catch (err) {
       const corrupt = `${file}.corrupt-${Date.now()}`;
-      try { fs.renameSync(file, corrupt); } catch (_) { /* keep going, legacy/defaults still load */ }
+      try {
+        fs.renameSync(file, corrupt);
+      } catch (_) {
+        /* keep going, legacy/defaults still load */
+      }
       warn('badwords', `unreadable badwords file moved to ${path.basename(corrupt)}`, err);
     }
   }
@@ -102,7 +106,9 @@ function loadBadWords(app) {
       const backup = app.store?.backupNow ? app.store.backupNow('pre-badwords-file-migration') : null;
       app.store?.deletePath?.('badwords');
       app.store?.deletePath?.('meta.badwordsSeeded');
-      console.log(`[badwords] moved ${list.length} word(s) to ${file}${backup ? ` (backup: ${path.basename(backup)})` : ''}`);
+      console.log(
+        `[badwords] moved ${list.length} word(s) to ${file}${backup ? ` (backup: ${path.basename(backup)})` : ''}`,
+      );
     } catch (err) {
       warn('badwords', 'could not clear old badwords keys from the database', err);
     }
@@ -121,8 +127,21 @@ async function escalateBadWordWarn(app, { guild, member, total, channel }) {
     try {
       await member.timeout(BADWORD_TIMEOUT_1M_MS, `Automatic bad word warning #${total}`);
       recordTimeout(app, guild.id, member.id);
-      await sendModerationDm(app, { guild, member, kind: 'timeout', reason: `Reached ${total} warnings (bad words)`, durationMs: BADWORD_TIMEOUT_1M_MS });
-      await mod.logModeration(app, { guild, moderator: app.client.user, target: { id: member.id }, command: 'تايم', reason: `Automatic bad word warning #${total} (1 minute)`, channel });
+      await sendModerationDm(app, {
+        guild,
+        member,
+        kind: 'timeout',
+        reason: `Reached ${total} warnings (bad words)`,
+        durationMs: BADWORD_TIMEOUT_1M_MS,
+      });
+      await mod.logModeration(app, {
+        guild,
+        moderator: app.client.user,
+        target: { id: member.id },
+        command: 'تايم',
+        reason: `Automatic bad word warning #${total} (1 minute)`,
+        channel,
+      });
       return { action: 'warn2', timedOut: true };
     } catch (err) {
       warn('moderation', `automatic badword timeout failed for ${member.id}`, err);
@@ -131,7 +150,14 @@ async function escalateBadWordWarn(app, { guild, member, total, channel }) {
   }
   if (total >= 3) {
     // No automatic wipe / no admin-role removal for bad words.
-    await mod.logModeration(app, { guild, moderator: app.client.user, target: { id: member.id }, command: 'warn', reason: `Automatic bad word warning #${total}: limit reached (no auto wipe / no role removal)`, channel });
+    await mod.logModeration(app, {
+      guild,
+      moderator: app.client.user,
+      target: { id: member.id },
+      command: 'warn',
+      reason: `Automatic bad word warning #${total}: limit reached (no auto wipe / no role removal)`,
+      channel,
+    });
     return { action: 'warn3', wipe: { coinsReset: 0, rolesRemoved: 0, skipped: true } };
   }
   return { action: 'warn1' };
@@ -230,7 +256,12 @@ function normEntries(list) {
         entries.push({ norm: n, word: w });
       }
     }
-    Object.defineProperty(list, '__gloryNormEntries', { value: entries, enumerable: false, configurable: true, writable: true });
+    Object.defineProperty(list, '__gloryNormEntries', {
+      value: entries,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
   }
   return list.__gloryNormEntries;
 }
@@ -270,9 +301,11 @@ async function repliedAuthorId(message) {
 // to the configured badwordLogs channel.
 async function logBadWord(app, message, hit, repliedToId) {
   try {
-    const channelId = (app.settings && app.settings.channel && app.settings.channel('badwordLogs')) || app.config.channels?.badwordLogs;
+    const channelId =
+      (app.settings && app.settings.channel && app.settings.channel('badwordLogs')) || app.config.channels?.badwordLogs;
     if (!channelId) return;
-    const channel = app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
+    const channel =
+      app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
     if (!channel || typeof channel.send !== 'function') return;
     const embed = new EmbedBuilder()
       .setColor(0xed4245)
@@ -322,18 +355,43 @@ async function handleBadWordMessage(app, message) {
     const reason = `Bad word: ${String(hit).slice(0, 100)}`;
     const { total } = mod.addWarning(app, message.guild.id, message.author.id, app.client.user?.id || 'system', reason);
     if (total === 1) {
-      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`, total });
+      await sendModerationDm(app, {
+        guild: message.guild,
+        user: message.author,
+        kind: 'warn',
+        reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`,
+        total,
+      });
       warnNote = ` — ${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم.`;
     } else if (total === 2) {
-      await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`, total });
-      const esc = await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
+      await sendModerationDm(app, {
+        guild: message.guild,
+        user: message.author,
+        kind: 'warn',
+        reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`,
+        total,
+      });
+      const esc = await escalateBadWordWarn(app, {
+        guild: message.guild,
+        member: message.member,
+        total,
+        channel: message.channel,
+      });
       warnNote = esc.timedOut ? ' — (Warn #2) تم إعطاء تايم أوت دقيقة.' : ' — (Warn #2).';
     } else {
       await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason, total });
       await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
       warnNote = ` — (Warn #${total}) تم تسجيل التحذير، بدون تصفير بيانات أو سحب رولات تلقائياً.`;
     }
-    await mod.logModeration(app, { guild: message.guild, moderator: app.client.user, target: { id: message.author.id }, command: 'وارن (badword)', reason, channel: message.channel, extra: `Total warnings: ${total}` });
+    await mod.logModeration(app, {
+      guild: message.guild,
+      moderator: app.client.user,
+      target: { id: message.author.id },
+      command: 'وارن (badword)',
+      reason,
+      channel: message.channel,
+      extra: `Total warnings: ${total}`,
+    });
   }
 
   // The warning stays in chat (never auto-deleted) and is sent as an embed.

@@ -13,7 +13,16 @@ const {
   SeparatorBuilder,
   TextDisplayBuilder,
 } = require('discord.js');
-const { createCanvas, roundRectPath, drawCircleImage, drawCover, loadImage, loadAvatar, hexToRgb, fitText } = require('../utils/draw');
+const {
+  createCanvas,
+  roundRectPath,
+  drawCircleImage,
+  drawCover,
+  loadImage,
+  loadAvatar,
+  hexToRgb,
+  fitText,
+} = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const roleImages = require('./roleImages');
 
@@ -304,19 +313,23 @@ async function buildRankMessage(app, member) {
     const nf = (n) => Number(n).toLocaleString('en-US');
     const username = member.user?.username || member.displayName || member.id;
     const pillButton = (customId, label, emojiId) => {
-      const b = new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(ButtonStyle.Secondary).setDisabled(true);
+      const b = new ButtonBuilder()
+        .setCustomId(customId)
+        .setLabel(label)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(true);
       if (emojiId) b.setEmoji({ id: emojiId });
       return b;
     };
     const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
-    const row = (text, accessory) => new SectionBuilder()
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
-      .setButtonAccessory(accessory);
+    const row = (text, accessory) =>
+      new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+        .setButtonAccessory(accessory);
     const caption = prog.isMax
       ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
       : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
-    const container = new ContainerBuilder()
-      .setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0));
+    const container = new ContainerBuilder().setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0));
 
     // Highest-role image at the top (special-person image wins). Skipped
     // silently when the picked file is missing or not a valid image.
@@ -328,8 +341,9 @@ async function buildRankMessage(app, member) {
         const ext = (pick.file.split('.').pop() || 'png').toLowerCase();
         const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
         files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
-        container
-          .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)));
+        container.addMediaGalleryComponents(
+          new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)),
+        );
       }
     }
 
@@ -359,7 +373,9 @@ async function buildRankMessage(app, member) {
     const prog = app.levels.math.progress(rec.messages);
     const band = app.levels.math.barBand(prog.pct);
     const data = app.assets.readImage(band.file);
-    const embed = new EmbedBuilder().setColor(hexToRgb(app.levels.math.statusTier(prog.level).color).reduce((a, c) => a * 256 + c, 0));
+    const embed = new EmbedBuilder().setColor(
+      hexToRgb(app.levels.math.statusTier(prog.level).color).reduce((a, c) => a * 256 + c, 0),
+    );
     if (!data) return { ...mention, embeds: [embed], fallback: true };
     embed.setImage(`attachment://${band.file}`);
     return {

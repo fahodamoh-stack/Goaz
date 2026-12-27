@@ -34,7 +34,10 @@ class VoiceManager {
     const everyone = channel.guild.roles.everyone || { id: channel.guild.id };
     const ow = channel.permissionOverwrites?.cache?.get(everyone.id);
     if (ow && ow.deny?.has?.('Connect')) {
-      warn('voice', `#${channel.name || channel.id} denies Connect for @everyone — open it manually in Server Settings if the bot should sit there`);
+      warn(
+        'voice',
+        `#${channel.name || channel.id} denies Connect for @everyone — open it manually in Server Settings if the bot should sit there`,
+      );
     }
   }
 
@@ -47,21 +50,28 @@ class VoiceManager {
     let permanent = false;
     try {
       const guild = this.guild;
-      const channel = guild && (guild.channels.cache.get(channelId) || (await guild.channels.fetch(channelId).catch(() => null)));
+      const channel =
+        guild && (guild.channels.cache.get(channelId) || (await guild.channels.fetch(channelId).catch(() => null)));
       if (!channel || !channel.isVoiceBased?.()) {
         permanent = true;
         throw new Error(`channel ${channelId} is not a voice channel`);
       }
       await this.openConnect(channel);
       const existing = this.lib.getVoiceConnection(guild.id);
-      if (existing && existing.joinConfig?.channelId === channelId && existing.state.status === this.lib.VoiceConnectionStatus.Ready) {
+      if (
+        existing &&
+        existing.joinConfig?.channelId === channelId &&
+        existing.state.status === this.lib.VoiceConnectionStatus.Ready
+      ) {
         if (persist) this.app.store.setPath('settings.voiceChannel', channelId);
         return true;
       }
       if (existing) {
         try {
           existing.destroy();
-        } catch (_) { /* already destroyed */ }
+        } catch (_) {
+          /* already destroyed */
+        }
       }
       const connection = this.lib.joinVoiceChannel({
         channelId,
@@ -78,7 +88,9 @@ class VoiceManager {
       warn('voice', `could not join voice channel ${channelId}`, err);
       try {
         this.lib.getVoiceConnection(this.guild?.id)?.destroy();
-      } catch (_) { /* ignore */ }
+      } catch (_) {
+        /* ignore */
+      }
       // Keep the saved channel on transient failures (the watchdog retries);
       // clear it only for an explicit join that failed or a channel that is gone.
       if (persist || permanent) this.app.store.setPath('settings.voiceChannel', null);
@@ -102,7 +114,9 @@ class VoiceManager {
       } catch (_) {
         try {
           connection.destroy();
-        } catch (__) { /* already destroyed */ }
+        } catch (__) {
+          /* already destroyed */
+        }
       }
     });
     connection.on(VoiceConnectionStatus.Destroyed, () => this.scheduleRetry());
@@ -172,7 +186,9 @@ class VoiceManager {
       const conn = guild && this.lib.getVoiceConnection(guild.id);
       if (conn) conn.removeAllListeners?.();
       if (conn) conn.destroy();
-    } catch (_) { /* ignore */ }
+    } catch (_) {
+      /* ignore */
+    }
   }
 }
 

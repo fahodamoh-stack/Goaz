@@ -19,7 +19,11 @@ function resolveFfmpeg(configured) {
         try {
           fs.accessSync(bin, fs.constants.X_OK);
         } catch {
-          try { fs.chmodSync(bin, 0o755); } catch { /* read-only: keep the path and let the error say so */ }
+          try {
+            fs.chmodSync(bin, 0o755);
+          } catch {
+            /* read-only: keep the path and let the error say so */
+          }
         }
       }
       return bin;

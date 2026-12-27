@@ -149,7 +149,9 @@ function isBlockedIpv6(ip) {
 
 // True when the address is NOT a safe public destination.
 function isBlockedAddress(ip) {
-  const raw = String(ip || '').trim().replace(/^\[|\]$/g, '');
+  const raw = String(ip || '')
+    .trim()
+    .replace(/^\[|\]$/g, '');
   const version = net.isIP(raw);
   if (version === 4) return isBlockedIpv4(raw);
   if (version === 6) return isBlockedIpv6(raw);
@@ -157,10 +159,18 @@ function isBlockedAddress(ip) {
 }
 
 function isBlockedHostname(hostname) {
-  const host = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+  const host = String(hostname || '')
+    .toLowerCase()
+    .replace(/\.+$/, '');
   if (!host) return true;
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
-  if (host.endsWith('.local') || host.endsWith('.localdomain') || host.endsWith('.internal') || host.endsWith('.home.arpa')) return true;
+  if (
+    host.endsWith('.local') ||
+    host.endsWith('.localdomain') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  )
+    return true;
   if (host === 'metadata' || host === 'metadata.google.internal' || host === 'instance-data') return true;
   // A public internet hostname always has at least one dot.
   if (!host.includes('.') && !host.includes(':')) return true;
@@ -183,7 +193,7 @@ function validateHttpUrl(rawUrl, { allowedPorts = DEFAULT_PORTS } = {}) {
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (!hostname) throw new SafeFetchError('URL has no hostname', 'ERR_UNSAFE_URL');
-  const port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+  const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
   const ports = (allowedPorts || DEFAULT_PORTS).map(Number).filter((p) => Number.isInteger(p) && p > 0 && p <= 65535);
   if (!ports.includes(port)) {
     throw new SafeFetchError(`Blocked URL port: ${port}`, 'ERR_UNSAFE_URL');
@@ -223,7 +233,11 @@ async function assertSafeHttpUrl(rawUrl, { lookup = defaultLookup, allowedPorts 
   }
   const list = (Array.isArray(resolved) ? resolved : [resolved])
     .filter(Boolean)
-    .map((r) => (typeof r === 'string' ? { address: r, family: net.isIP(r) } : { address: String(r.address || ''), family: r.family || net.isIP(r.address) }));
+    .map((r) =>
+      typeof r === 'string'
+        ? { address: r, family: net.isIP(r) }
+        : { address: String(r.address || ''), family: r.family || net.isIP(r.address) },
+    );
   if (!list.length) throw new SafeFetchError(`Could not resolve host: ${info.hostname}`, 'ERR_DNS');
   for (const entry of list) {
     if (!entry.address || !net.isIP(entry.address) || isBlockedAddress(entry.address)) {
@@ -304,7 +318,11 @@ function defaultRequest({ url, address, family, timeoutMs, maxBytes, headers }) 
     req.on('error', (err) => finish(reject, err));
     // Hard wall-clock timeout: the socket timeout above only catches inactivity.
     timer = setTimeout(() => {
-      try { req.destroy(new SafeFetchError(`Request timed out after ${timeoutMs}ms`, 'ERR_TIMEOUT')); } catch (_) { /* ignore */ }
+      try {
+        req.destroy(new SafeFetchError(`Request timed out after ${timeoutMs}ms`, 'ERR_TIMEOUT'));
+      } catch (_) {
+        /* ignore */
+      }
       finish(reject, new SafeFetchError(`Request timed out after ${timeoutMs}ms`, 'ERR_TIMEOUT'));
     }, timeoutMs);
     if (typeof timer.unref === 'function') timer.unref();

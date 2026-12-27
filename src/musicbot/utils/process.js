@@ -71,7 +71,9 @@ function runCommand(command, args, options = {}) {
       const out = Buffer.concat(stdout).toString('utf8');
       const err = Buffer.concat(stderr).toString('utf8');
       if (code !== 0) {
-        const error = new Error(`${label} exited with code ${code}${signal ? ` signal ${signal}` : ''}: ${err.trim().slice(-400)}`);
+        const error = new Error(
+          `${label} exited with code ${code}${signal ? ` signal ${signal}` : ''}: ${err.trim().slice(-400)}`,
+        );
         error.code = 'EPROCESS';
         error.stderr = err;
         error.exitCode = code;

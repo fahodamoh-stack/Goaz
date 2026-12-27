@@ -1,6 +1,19 @@
 'use strict';
 
-const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SectionBuilder,
+  SeparatorBuilder,
+  TextDisplayBuilder,
+  ThumbnailBuilder,
+} = require('discord.js');
 const { gifBadge, loadAvatar, renderGif, createCanvas } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const { resolveEmojiText } = require('../utils/emoji');
@@ -11,7 +24,8 @@ const { resolveEmojiText } = require('../utils/emoji');
 // All the wording lives in the Components V2 card the GIF is posted under.
 async function renderWelcomeGif(app, member, overrides = {}) {
   const cfg = { ...app.config.welcome, ...overrides };
-  const bg = await app.assets.loadImage(app.config.assets.welcomeBackground) || await app.assets.loadImage('wlc.png');
+  const bg =
+    (await app.assets.loadImage(app.config.assets.welcomeBackground)) || (await app.assets.loadImage('wlc.png'));
   if (!bg) throw new Error('welcome background unavailable');
   const avatar = await loadAvatar(app, member, cfg.avatarFetchSize || 512, member.displayName);
   const width = bg.width;
@@ -103,159 +117,170 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
   if (!force) {
     const cooldownMs = (Number(app.config.welcome?.cooldownSeconds) || 60) * 1000;
     const key = `welcomeCooldowns.${guildId}.${member.id}`;
-    try { if (typeof app.store.reload === 'function') app.store.reload(); } catch { /* cooldown read falls back to cached store */ }
+    try {
+      if (typeof app.store.reload === 'function') app.store.reload();
+    } catch {
+      /* cooldown read falls back to cached store */
+    }
     const last = Number(app.store.getPath(key, 0)) || 0;
     if (last && Date.now() - last < cooldownMs) return { skipped: true, cooldown: true };
     app.store.setPath(key, Date.now());
-    try { if (typeof app.store.flush === 'function') app.store.flush(); } catch { /* flush is best-effort; the store keeps the value in memory */ }
+    try {
+      if (typeof app.store.flush === 'function') app.store.flush();
+    } catch {
+      /* flush is best-effort; the store keeps the value in memory */
+    }
   }
   if (!force) _welcomeInFlight.add(inflightKey);
   try {
-
-  // Welcome delivery:
-  // - chat/firstWelcome room (1560996836808855593): simple mention message with role-based text/emoji.
-  // - gifWelcome room (1567429021707538562): the full V2 card.
-  const chatRoomId = String(app.config.channels.firstWelcome || '1560996836808855593');
-  const chatRoomCandidates = [
-    app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
-  ].filter(Boolean);
-  const primaryGifId = app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome;
-  const fallbackGifId = app.config.channels.gifWelcome;
-  const rooms = [];
-  for (const id of [...new Set(chatRoomCandidates.map(String))]) {
-    const ch = await fetchChannel(app, id);
-    if (ch && !rooms.some((r) => r.id === ch.id)) rooms.push(ch);
-  }
-  // gifWelcome room from settings is primary; config gifWelcome is fallback only.
-  const primaryGifRoom = primaryGifId ? await fetchChannel(app, primaryGifId) : null;
-  if (primaryGifRoom && !rooms.some((r) => r.id === primaryGifRoom.id)) rooms.push(primaryGifRoom);
-  let gifFallbackRoom = null;
-  if (!primaryGifRoom && fallbackGifId && String(fallbackGifId) !== String(primaryGifId || '')) {
-    gifFallbackRoom = await fetchChannel(app, fallbackGifId);
-    if (gifFallbackRoom && !rooms.some((r) => r.id === gifFallbackRoom.id)) rooms.push(gifFallbackRoom);
-  }
-  if (!rooms.length) return { skipped: true, card: false };
-
-  const mention = `<@${member.id}>`;
-  // Discord rejects allowed_mentions.users with the same id twice (50035),
-  // and the inviter can be the member themself.
-  const users = [...new Set([member.id, inviterId].filter(Boolean).map(String))];
-  const allowed = { users };
-
-  const seenKey = `welcomeSeen.${guildId}.${member.id}`;
-  const hasSeen = Boolean(app.store.getPath(seenKey));
-  const welcomeEmoji = await resolveEmojiText(app.client, '1583899199588794388', member.guild) || '<:e:1583899199588794388>';
-  const chatText = hasSeen
-    ? `Welcome back ${mention} ${welcomeEmoji}`
-    : `Welcome ${mention} ${welcomeEmoji}`;
-  app.store.setPath(seenKey, Date.now());
-  try { if (typeof app.store.flush === 'function') app.store.flush(); } catch { /* flush is best-effort; the store keeps the value in memory */ }
-
-  const welcomeButtons = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setLabel('Take your role')
-      .setStyle(ButtonStyle.Link)
-      .setURL('https://discord.com/channels/1539363168579747840/1560996831645798441'),
-    new ButtonBuilder()
-      .setLabel('Read rules')
-      .setStyle(ButtonStyle.Link)
-      .setURL('https://discord.com/channels/1539363168579747840/1539365749418762311'),
-    new ButtonBuilder()
-      .setLabel('Talk with ppl')
-      .setStyle(ButtonStyle.Link)
-      .setURL('https://discord.com/channels/1539363168579747840/1560996836808855593'),
-  );
-
-  let gifBuffer = null;
-  // Only render GIF if we actually need to send the V2 card somewhere.
-  const needsCard = rooms.some((r) => String(r.id) !== chatRoomId);
-  if (needsCard) {
-    try {
-      gifBuffer = await renderWelcomeGif(app, member, gifOverrides);
-    } catch (err) {
-      warn('welcome', 'gif generation failed; sending the text card only', err);
+    // Welcome delivery:
+    // - chat/firstWelcome room (1560996836808855593): simple mention message with role-based text/emoji.
+    // - gifWelcome room (1567429021707538562): the full V2 card.
+    const chatRoomId = String(app.config.channels.firstWelcome || '1560996836808855593');
+    const chatRoomCandidates = [
+      app.settings.welcomeChannel('firstWelcome') || app.config.channels.firstWelcome || app.config.channels.chat,
+    ].filter(Boolean);
+    const primaryGifId = app.settings.welcomeChannel('gifWelcome') || app.config.channels.gifWelcome;
+    const fallbackGifId = app.config.channels.gifWelcome;
+    const rooms = [];
+    for (const id of [...new Set(chatRoomCandidates.map(String))]) {
+      const ch = await fetchChannel(app, id);
+      if (ch && !rooms.some((r) => r.id === ch.id)) rooms.push(ch);
     }
-  }
+    // gifWelcome room from settings is primary; config gifWelcome is fallback only.
+    const primaryGifRoom = primaryGifId ? await fetchChannel(app, primaryGifId) : null;
+    if (primaryGifRoom && !rooms.some((r) => r.id === primaryGifRoom.id)) rooms.push(primaryGifRoom);
+    let gifFallbackRoom = null;
+    if (!primaryGifRoom && fallbackGifId && String(fallbackGifId) !== String(primaryGifId || '')) {
+      gifFallbackRoom = await fetchChannel(app, fallbackGifId);
+      if (gifFallbackRoom && !rooms.some((r) => r.id === gifFallbackRoom.id)) rooms.push(gifFallbackRoom);
+    }
+    if (!rooms.length) return { skipped: true, card: false };
 
-  // Channel ids live in config.json so they can be swapped without code edits.
-  const rulesId = app.config.channels.rules || '1539365749418762311';
-  const chatId = app.config.channels.chat || '1560996836808855593';
-  const lines = [
-    '## Welcome!',
-    `## Welcome ${mention} to GLORY!`,
-    `### pls read the <#${rulesId}>`,
-    `### talk with ppl here <#${chatId}>`,
-    `members A� ${member.guild?.memberCount || '�?"'}`,
-  ];
-  if (inviterId) lines.push(`invite by <@${inviterId}>`);
+    const mention = `<@${member.id}>`;
+    // Discord rejects allowed_mentions.users with the same id twice (50035),
+    // and the inviter can be the member themself.
+    const users = [...new Set([member.id, inviterId].filter(Boolean).map(String))];
+    const allowed = { users };
 
-  const avatarUrl =
-    (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
-    (typeof member.user?.displayAvatarURL === 'function' && member.user.displayAvatarURL({ size: 256 })) ||
-    null;
-
-  const container = new ContainerBuilder().setAccentColor(0xf0b232);
-  const text = new TextDisplayBuilder().setContent(lines.join('\n'));
-  if (avatarUrl) {
-    // Section thumbnail = the member's avatar, top-right of the greeting block.
-    container.addSectionComponents(
-      new SectionBuilder()
-        .addTextDisplayComponents(text)
-        .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false)),
-    );
-  } else {
-    container.addTextDisplayComponents(text);
-  }
-  // Divider between the text block and the artwork.
-  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
-  if (gifBuffer) {
-    container.addMediaGalleryComponents(
-      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://welcome.gif')),
-    );
-  }
-
-  const cardPayload = {
-    flags: MessageFlags.IsComponentsV2,
-    components: [container],
-    files: gifBuffer ? [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })] : [],
-    allowedMentions: allowed,
-  };
-  let delivered = 0;
-  let gifDelivered = false;
-  for (const room of rooms) {
+    const seenKey = `welcomeSeen.${guildId}.${member.id}`;
+    const hasSeen = Boolean(app.store.getPath(seenKey));
+    const welcomeEmoji =
+      (await resolveEmojiText(app.client, '1583899199588794388', member.guild)) || '<:e:1583899199588794388>';
+    const chatText = hasSeen ? `Welcome back ${mention} ${welcomeEmoji}` : `Welcome ${mention} ${welcomeEmoji}`;
+    app.store.setPath(seenKey, Date.now());
     try {
-      if (String(room.id) === chatRoomId) {
-        const chatPanel = new ContainerBuilder()
-          .setAccentColor(0xf0b232)
-          .addTextDisplayComponents(new TextDisplayBuilder().setContent(chatText))
-          .addActionRowComponents(welcomeButtons);
-        await room.send({ flags: MessageFlags.IsComponentsV2, components: [chatPanel], allowedMentions: allowed });
-      } else {
-        await room.send(cardPayload);
-        gifDelivered = true;
+      if (typeof app.store.flush === 'function') app.store.flush();
+    } catch {
+      /* flush is best-effort; the store keeps the value in memory */
+    }
+
+    const welcomeButtons = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setLabel('Take your role')
+        .setStyle(ButtonStyle.Link)
+        .setURL('https://discord.com/channels/1539363168579747840/1560996831645798441'),
+      new ButtonBuilder()
+        .setLabel('Read rules')
+        .setStyle(ButtonStyle.Link)
+        .setURL('https://discord.com/channels/1539363168579747840/1539365749418762311'),
+      new ButtonBuilder()
+        .setLabel('Talk with ppl')
+        .setStyle(ButtonStyle.Link)
+        .setURL('https://discord.com/channels/1539363168579747840/1560996836808855593'),
+    );
+
+    let gifBuffer = null;
+    // Only render GIF if we actually need to send the V2 card somewhere.
+    const needsCard = rooms.some((r) => String(r.id) !== chatRoomId);
+    if (needsCard) {
+      try {
+        gifBuffer = await renderWelcomeGif(app, member, gifOverrides);
+      } catch (err) {
+        warn('welcome', 'gif generation failed; sending the text card only', err);
       }
-      delivered += 1;
-    } catch (err) {
-      warn('welcome', `welcome message failed in ${room.id}`, err);
-      // Fallback only: if the configured primary gif room failed, try config gifWelcome.
-      const isPrimaryGif = primaryGifId && String(room.id) === String(primaryGifId);
-      const canFallback = isPrimaryGif && fallbackGifId && String(fallbackGifId) !== String(primaryGifId) && !gifDelivered;
-      if (canFallback) {
-        const fallback = gifFallbackRoom || await fetchChannel(app, fallbackGifId);
-        if (fallback && String(fallback.id) !== String(room.id)) {
-          try {
-            await fallback.send(cardPayload);
-            delivered += 1;
-            gifDelivered = true;
-          } catch (fallbackErr) {
-            warn('welcome', `welcome fallback gif room failed in ${fallback.id}`, fallbackErr);
+    }
+
+    // Channel ids live in config.json so they can be swapped without code edits.
+    const rulesId = app.config.channels.rules || '1539365749418762311';
+    const chatId = app.config.channels.chat || '1560996836808855593';
+    const lines = [
+      '## Welcome!',
+      `## Welcome ${mention} to GLORY!`,
+      `### pls read the <#${rulesId}>`,
+      `### talk with ppl here <#${chatId}>`,
+      `members A� ${member.guild?.memberCount || '�?"'}`,
+    ];
+    if (inviterId) lines.push(`invite by <@${inviterId}>`);
+
+    const avatarUrl =
+      (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
+      (typeof member.user?.displayAvatarURL === 'function' && member.user.displayAvatarURL({ size: 256 })) ||
+      null;
+
+    const container = new ContainerBuilder().setAccentColor(0xf0b232);
+    const text = new TextDisplayBuilder().setContent(lines.join('\n'));
+    if (avatarUrl) {
+      // Section thumbnail = the member's avatar, top-right of the greeting block.
+      container.addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(text)
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false)),
+      );
+    } else {
+      container.addTextDisplayComponents(text);
+    }
+    // Divider between the text block and the artwork.
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+    if (gifBuffer) {
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://welcome.gif')),
+      );
+    }
+
+    const cardPayload = {
+      flags: MessageFlags.IsComponentsV2,
+      components: [container],
+      files: gifBuffer ? [new AttachmentBuilder(gifBuffer, { name: 'welcome.gif' })] : [],
+      allowedMentions: allowed,
+    };
+    let delivered = 0;
+    let gifDelivered = false;
+    for (const room of rooms) {
+      try {
+        if (String(room.id) === chatRoomId) {
+          const chatPanel = new ContainerBuilder()
+            .setAccentColor(0xf0b232)
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(chatText))
+            .addActionRowComponents(welcomeButtons);
+          await room.send({ flags: MessageFlags.IsComponentsV2, components: [chatPanel], allowedMentions: allowed });
+        } else {
+          await room.send(cardPayload);
+          gifDelivered = true;
+        }
+        delivered += 1;
+      } catch (err) {
+        warn('welcome', `welcome message failed in ${room.id}`, err);
+        // Fallback only: if the configured primary gif room failed, try config gifWelcome.
+        const isPrimaryGif = primaryGifId && String(room.id) === String(primaryGifId);
+        const canFallback =
+          isPrimaryGif && fallbackGifId && String(fallbackGifId) !== String(primaryGifId) && !gifDelivered;
+        if (canFallback) {
+          const fallback = gifFallbackRoom || (await fetchChannel(app, fallbackGifId));
+          if (fallback && String(fallback.id) !== String(room.id)) {
+            try {
+              await fallback.send(cardPayload);
+              delivered += 1;
+              gifDelivered = true;
+            } catch (fallbackErr) {
+              warn('welcome', `welcome fallback gif room failed in ${fallback.id}`, fallbackErr);
+            }
           }
         }
       }
     }
-  }
-  if (!delivered) return { skipped: true, card: false, gifBuffer };
-  return { card: true, gif: Boolean(gifBuffer), gifBuffer, rooms: delivered };
+    if (!delivered) return { skipped: true, card: false, gifBuffer };
+    return { card: true, gif: Boolean(gifBuffer), gifBuffer, rooms: delivered };
   } finally {
     _welcomeInFlight.delete(inflightKey);
   }
@@ -263,7 +288,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
 
 // Humans get the configured autorole; every bot that joins gets the bot role.
 async function applyAutorole(app, member) {
-  const roleId = member.user?.bot ? (app.config.botAutoroleId || null) : app.settings.autoroleId;
+  const roleId = member.user?.bot ? app.config.botAutoroleId || null : app.settings.autoroleId;
   if (!roleId) return false;
   const { canSelfAssignRole } = require('../utils/permissions');
   const allowed = canSelfAssignRole(app, member.guild, member.guild?.roles?.cache?.get(String(roleId)));
