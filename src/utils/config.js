@@ -4,6 +4,11 @@ const fs = require('fs');
 const path = require('path');
 
 const SNOWFLAKE = /^\d{15,25}$/;
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+const isSnowflakeLike = (v) => (typeof v === 'string' || typeof v === 'number') && SNOWFLAKE.test(String(v));
+const hasValue = (v) => v !== undefined && v !== null && v !== '';
 
 function loadConfig(rootDir) {
   const file = path.join(rootDir, 'config.json');
@@ -17,29 +22,336 @@ function* walkIds(config) {
   for (const [k, v] of Object.entries(config.sticker || {})) yield [`sticker.${k}`, v];
   yield ['commandSuccessEmoji', config.commandSuccessEmoji];
   yield ['buyBotId', config.buyBotId];
-  for (const [k, v] of Object.entries(config.ticketOptions || {})) {
-    if (v && v.emoji) yield [`ticketOptions.${k}.emoji`, v.emoji];
+  for (const key of ['autoroleId', 'botAutoroleId', 'allRoleId', 'pictureRoleId']) {
+    if (hasValue(config[key])) yield [key, config[key]];
+  }
+  if (isObject(config.forum) && hasValue(config.forum.boosterRoleId)) yield ['forum.boosterRoleId', config.forum.boosterRoleId];
+  for (const [k, v] of Object.entries(isObject(config.ticketOptions) ? config.ticketOptions : {})) {
+    if (!isObject(v)) continue;
+    if (v.emoji) yield [`ticketOptions.${k}.emoji`, v.emoji];
+    if (hasValue(v.roleId)) yield [`ticketOptions.${k}.roleId`, v.roleId];
+    if (hasValue(v.mentionRoleId)) yield [`ticketOptions.${k}.mentionRoleId`, v.mentionRoleId];
   }
   for (const [r, e] of Object.entries(config.reactionRoles || {})) {
     yield [`reactionRoles.role.${r}`, r];
     yield [`reactionRoles.emoji.${r}`, e];
   }
   for (const r of Object.keys(config.shop?.items || {})) yield [`shop.items.${r}`, r];
+  if (Array.isArray(config.games?.roles)) {
+    for (const [i, entry] of config.games.roles.entries()) {
+      if (!isObject(entry)) continue;
+      yield [`games.roles[${i}].roleId`, entry.roleId];
+      yield [`games.roles[${i}].emojiId`, entry.emojiId];
+    }
+  }
+  if (isObject(config.roleImages)) {
+    for (const key of Object.keys(isObject(config.roleImages.specialUsers) ? config.roleImages.specialUsers : {})) {
+      yield [`roleImages.specialUsers.${key}`, key];
+    }
+    for (const key of Object.keys(isObject(config.roleImages.roles) ? config.roleImages.roles : {})) {
+      yield [`roleImages.roles.${key}`, key];
+    }
+  }
+  for (const key of ['badwordsExemptChannels', 'badwordsExemptUsers', 'imageAllowedChannels']) {
+    if (Array.isArray(config[key])) {
+      for (const [i, id] of config[key].entries()) yield [`${key}[${i}]`, id];
+    }
+  }
   for (const [lv, r] of Object.entries(config.levelSystem?.levelRoles || {})) yield [`levelSystem.levelRoles.${lv}`, r];
-  for (const t of config.levelSystem?.statusTiers || []) yield [`levelSystem.statusTiers.${t.name}`, t.roleId];
+  if (Array.isArray(config.levelSystem?.statusTiers)) {
+    for (const t of config.levelSystem.statusTiers) {
+      if (t && typeof t === 'object') yield [`levelSystem.statusTiers.${t.name}`, t.roleId];
+    }
+  }
   for (const r of config.permissions?.roleManagerRoles || []) yield ['permissions.roleManagerRoles', r];
-  for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) yield [`permissions.${k}`, config.permissions?.[k]];
+  for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
+    yield [`permissions.${k}`, config.permissions?.[k]];
+  }
 }
 
 // Returns a list of problems (empty = valid).
 function validateConfig(config) {
   const problems = [];
+  if (!isObject(config)) return ['config must be an object'];
+
   for (const [label, id] of walkIds(config)) {
-    if (!SNOWFLAKE.test(String(id))) problems.push(`${label}: "${id}" is not a valid snowflake`);
+    if (!isSnowflakeLike(id)) problems.push(`${label}: "${id}" is not a valid snowflake`);
   }
-  if (config.guildId !== '0' && !SNOWFLAKE.test(String(config.guildId))) problems.push('guildId must be "0" or a snowflake');
+  if (config.guildId !== '0' && !isSnowflakeLike(config.guildId)) problems.push('guildId must be "0" or a snowflake');
   if (typeof config.prefix !== 'string' || !config.prefix) problems.push('prefix is missing');
+  if (config.activity !== undefined && typeof config.activity !== 'string') problems.push('activity must be a string');
+  if (config.tempVoicePanelHidden !== undefined && typeof config.tempVoicePanelHidden !== 'boolean') {
+    problems.push('tempVoicePanelHidden must be a boolean');
+  }
+
+  const needObject = (label, value, required = false) => {
+    if (value === undefined || value === null) {
+      if (required) problems.push(`${label} is missing`);
+      return false;
+    }
+    if (!isObject(value)) {
+      problems.push(`${label} must be an object`);
+      return false;
+    }
+    return true;
+  };
+  const needArray = (label, value, required = false) => {
+    if (value === undefined || value === null) {
+      if (required) problems.push(`${label} is missing`);
+      return false;
+    }
+    if (!Array.isArray(value)) {
+      problems.push(`${label} must be an array`);
+      return false;
+    }
+    return true;
+  };
+  const checkNumbers = (label, obj, keys, { min = 0, integer = false, max = Infinity } = {}) => {
+    if (!isObject(obj)) return;
+    for (const key of keys) {
+      if (obj[key] === undefined) continue;
+      const v = obj[key];
+      const ok = integer ? Number.isInteger(v) && v >= min && v <= max : isNumber(v) && v >= min && v <= max;
+      if (!ok) problems.push(`${label}.${key} must be a ${integer ? 'whole number' : 'number'} between ${min} and ${max === Infinity ? 'infinity' : max}`);
+    }
+  };
+  const checkBooleans = (label, obj, keys) => {
+    if (!isObject(obj)) return;
+    for (const key of keys) {
+      if (obj[key] !== undefined && typeof obj[key] !== 'boolean') problems.push(`${label}.${key} must be a boolean`);
+    }
+  };
+  const checkStrings = (label, obj, keys, { nonEmpty = false } = {}) => {
+    if (!isObject(obj)) return;
+    for (const key of keys) {
+      if (obj[key] === undefined) continue;
+      if (typeof obj[key] !== 'string' || (nonEmpty && !obj[key])) problems.push(`${label}.${key} must be a ${nonEmpty ? 'non-empty ' : ''}string`);
+    }
+  };
+
+  for (const key of ['channels', 'roles', 'emojis', 'sticker']) needObject(key, config[key], true);
+  needObject('reactionRoles', config.reactionRoles);
+  needObject('permissions', config.permissions);
+  needObject('cooldowns', config.cooldowns);
+  needObject('shop', config.shop);
+  needObject('ticketOptions', config.ticketOptions);
+  needObject('tickets', config.tickets);
+  needObject('games', config.games);
+  needObject('roleImages', config.roleImages);
+  needObject('welcome', config.welcome);
+  needObject('levelUp', config.levelUp);
+  needObject('rankCard', config.rankCard);
+  needObject('voice', config.voice);
+  needObject('assets', config.assets);
+  needObject('forum', config.forum);
+
+  // Array/list fields and simple collections.
+  needArray('defaultBadwords', config.defaultBadwords);
+  if (Array.isArray(config.defaultBadwords)) {
+    config.defaultBadwords.forEach((word, i) => {
+      if (typeof word !== 'string' || !word.trim()) problems.push(`defaultBadwords[${i}] must be a non-empty string`);
+    });
+  }
+  for (const key of ['badwordsExemptChannels', 'badwordsExemptUsers', 'imageAllowedChannels']) {
+    needArray(key, config[key]);
+  }
+
+  // Permissions.
+  if (isObject(config.permissions)) {
+    if (config.permissions.roleManagerRoles !== undefined && !Array.isArray(config.permissions.roleManagerRoles)) {
+      problems.push('permissions.roleManagerRoles must be an array');
+    }
+  }
+
+  // Cooldowns: every configured cooldown must be a finite non-negative number.
+  if (isObject(config.cooldowns)) {
+    for (const [key, value] of Object.entries(config.cooldowns)) {
+      if (!isNumber(value) || value < 0) problems.push(`cooldowns.${key} must be a non-negative number`);
+    }
+  }
+
+  // Ticket option cards.
+  if (isObject(config.ticketOptions)) {
+    for (const [key, option] of Object.entries(config.ticketOptions)) {
+      if (!isObject(option)) {
+        problems.push(`ticketOptions.${key} must be an object`);
+        continue;
+      }
+      if (option.label !== undefined && typeof option.label !== 'string') problems.push(`ticketOptions.${key}.label must be a string`);
+      if (option.emoji !== undefined && typeof option.emoji !== 'string') problems.push(`ticketOptions.${key}.emoji must be a string`);
+    }
+  }
+  if (isObject(config.tickets)) {
+    checkBooleans('tickets', config.tickets, ['deleteOnClose']);
+    checkNumbers('tickets', config.tickets, ['deleteDelaySeconds', 'autoDeleteAfterHours', 'reminderAfterHours']);
+  }
+
+  // Shop prices.
+  if (isObject(config.shop) && config.shop.items !== undefined) {
+    if (!isObject(config.shop.items)) {
+      problems.push('shop.items must be an object');
+    } else {
+      for (const [roleId, price] of Object.entries(config.shop.items)) {
+        if (!isNumber(price) || price < 0) problems.push(`shop.items.${roleId} must be a non-negative number`);
+      }
+    }
+  }
+
+  // Games role/emoji pairs.
+  if (isObject(config.games) && config.games.roles !== undefined) {
+    if (!Array.isArray(config.games.roles)) {
+      problems.push('games.roles must be an array');
+    } else {
+      config.games.roles.forEach((entry, i) => {
+        if (!isObject(entry)) problems.push(`games.roles[${i}] must be an object`);
+      });
+    }
+  }
+
+  // Role images map.
+  if (isObject(config.roleImages)) {
+    checkStrings('roleImages', config.roleImages, ['defaultImage']);
+    for (const field of ['specialUsers', 'roles']) {
+      if (config.roleImages[field] === undefined) continue;
+      if (!isObject(config.roleImages[field])) {
+        problems.push(`roleImages.${field} must be an object`);
+        continue;
+      }
+      for (const [id, file] of Object.entries(config.roleImages[field])) {
+        if (typeof file !== 'string' || !file.trim()) problems.push(`roleImages.${field}.${id} must be a non-empty string`);
+      }
+    }
+  }
+
+  // Level system.
+  if (config.levelSystem !== undefined && !isObject(config.levelSystem)) {
+    problems.push('levelSystem must be an object');
+  }
   if (!config.levelSystem?.milestones?.length) problems.push('levelSystem.milestones is missing');
+  if (isObject(config.levelSystem)) {
+    const ls = config.levelSystem;
+    checkBooleans('levelSystem', ls, ['enabled', 'voiceXpEnabled']);
+    checkNumbers('levelSystem', ls, [
+      'textXpPerMessage', 'textCooldownSeconds', 'voiceXpPerMinute', 'maxLevel',
+      'permanentRoleLevel', 'maxRoleLevel',
+    ]);
+    if (ls.xpRules !== undefined) {
+      if (!isObject(ls.xpRules)) problems.push('levelSystem.xpRules must be an object');
+      else checkNumbers('levelSystem.xpRules', ls.xpRules, ['minChars', 'dailyMessageCap']);
+    }
+    if (ls.milestones !== undefined) {
+      if (!Array.isArray(ls.milestones)) {
+        problems.push('levelSystem.milestones must be an array');
+      } else {
+        ls.milestones.forEach((pair, i) => {
+          const ok = Array.isArray(pair) && pair.length === 2 && isNumber(pair[0]) && isNumber(pair[1]) && pair[0] >= 0 && pair[1] >= 0;
+          if (!ok) problems.push(`levelSystem.milestones[${i}] must be [level, xp]`);
+        });
+      }
+    }
+    if (ls.levelRoles !== undefined) {
+      if (!isObject(ls.levelRoles)) problems.push('levelSystem.levelRoles must be an object');
+      else {
+        for (const level of Object.keys(ls.levelRoles)) {
+          if (!/^\d+$/.test(level)) problems.push(`levelSystem.levelRoles.${level}: level must be a non-negative integer`);
+        }
+      }
+    }
+    if (ls.rewardTiers !== undefined) {
+      if (!Array.isArray(ls.rewardTiers)) problems.push('levelSystem.rewardTiers must be an array');
+      else {
+        ls.rewardTiers.forEach((tier, i) => {
+          if (!isObject(tier)) { problems.push(`levelSystem.rewardTiers[${i}] must be an object`); return; }
+          for (const key of ['min', 'max', 'coins']) {
+            if (!isNumber(tier[key]) || tier[key] < 0) problems.push(`levelSystem.rewardTiers[${i}].${key} must be a non-negative number`);
+          }
+        });
+      }
+    }
+    if (ls.statusTiers !== undefined) {
+      if (!Array.isArray(ls.statusTiers)) problems.push('levelSystem.statusTiers must be an array');
+      else {
+        ls.statusTiers.forEach((tier, i) => {
+          if (!isObject(tier)) { problems.push(`levelSystem.statusTiers[${i}] must be an object`); return; }
+          for (const key of ['min', 'max']) {
+            if (!isNumber(tier[key]) || tier[key] < 0) problems.push(`levelSystem.statusTiers[${i}].${key} must be a non-negative number`);
+          }
+          if (typeof tier.name !== 'string' || !tier.name) problems.push(`levelSystem.statusTiers[${i}].name must be a non-empty string`);
+          if (tier.color !== undefined) {
+            const isNum = Number.isInteger(tier.color) && tier.color >= 0 && tier.color <= 0xffffff;
+            if (!isNum && !(typeof tier.color === 'string' && HEX_COLOR.test(tier.color))) {
+              problems.push(`levelSystem.statusTiers[${i}].color must be a #rrggbb color`);
+            }
+          }
+        });
+      }
+    }
+    if (ls.barBands !== undefined) {
+      if (!Array.isArray(ls.barBands)) problems.push('levelSystem.barBands must be an array');
+      else {
+        ls.barBands.forEach((band, i) => {
+          if (!isObject(band)) { problems.push(`levelSystem.barBands[${i}] must be an object`); return; }
+          for (const key of ['minPct', 'maxPct']) {
+            if (!isNumber(band[key]) || band[key] < 0 || band[key] > 100) problems.push(`levelSystem.barBands[${i}].${key} must be a number between 0 and 100`);
+          }
+          if (typeof band.file !== 'string' || !band.file) problems.push(`levelSystem.barBands[${i}].file must be a non-empty string`);
+          if (band.fallbackFill !== undefined) {
+            const fill = band.fallbackFill;
+            const ok = Array.isArray(fill) && fill.length === 3 && fill.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+            if (!ok) problems.push(`levelSystem.barBands[${i}].fallbackFill must be [r, g, b] bytes`);
+          }
+        });
+      }
+    }
+    if (ls.barTrackFallback !== undefined) {
+      const track = ls.barTrackFallback;
+      const ok = Array.isArray(track) && track.length === 3 && track.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+      if (!ok) problems.push('levelSystem.barTrackFallback must be [r, g, b] bytes');
+    }
+  }
+
+  // Rendering / media config blocks.
+  if (isObject(config.welcome)) {
+    checkBooleans('welcome', config.welcome, ['enabled']);
+    checkStrings('welcome', config.welcome, ['text', 'subtitle']);
+    checkNumbers('welcome', config.welcome, [
+      'cooldownSeconds', 'width', 'height', 'centerX', 'centerY', 'avatarSize',
+      'avatarFetchSize', 'bounceAmplitude', 'frames', 'delayMs', 'quality',
+    ]);
+  }
+  if (isObject(config.levelUp)) {
+    checkNumbers('levelUp', config.levelUp, ['frames', 'delayMs', 'quality', 'width', 'height', 'waveAmplitude']);
+  }
+  if (isObject(config.rankCard)) {
+    checkStrings('rankCard', config.rankCard, ['background']);
+    checkNumbers('rankCard', config.rankCard, ['width', 'height', 'gifFrames', 'gifDelayMs']);
+  }
+  if (isObject(config.voice)) {
+    checkNumbers('voice', config.voice, ['watchdogMs', 'retryMs', 'joinTimeoutMs']);
+  }
+  if (isObject(config.assets)) {
+    checkStrings('assets', config.assets, ['dir', 'levelUpBackground', 'shopBanner', 'ticketPanel', 'welcomeBackground']);
+    if (config.assets.fonts !== undefined) {
+      if (!isObject(config.assets.fonts)) problems.push('assets.fonts must be an object');
+      else {
+        for (const [name, file] of Object.entries(config.assets.fonts)) {
+          if (typeof file !== 'string' || !file) problems.push(`assets.fonts.${name} must be a non-empty string`);
+        }
+      }
+    }
+    if (config.assets.bars !== undefined) {
+      if (!Array.isArray(config.assets.bars)) problems.push('assets.bars must be an array');
+      else config.assets.bars.forEach((file, i) => {
+        if (typeof file !== 'string' || !file) problems.push(`assets.bars[${i}] must be a non-empty string`);
+      });
+    }
+  }
+  if (isObject(config.forum) && config.forum.color !== undefined) {
+    if (!Number.isInteger(config.forum.color) || config.forum.color < 0 || config.forum.color > 0xffffff) {
+      problems.push('forum.color must be an integer color between 0 and 0xffffff');
+    }
+  }
+
   const style = config.embedStyle;
   if (style !== undefined) {
     if (!style || typeof style !== 'object' || Array.isArray(style)) {

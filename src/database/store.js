@@ -51,10 +51,17 @@ function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+// Keys that would mutate a prototype instead of creating an own property when
+// used in dot paths or collection keys.
+const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const isUnsafeKey = (key) => UNSAFE_KEYS.has(String(key));
+const hasUnsafePath = (dotPath) => String(dotPath).split('.').some(isUnsafeKey);
+
 // Fill missing keys from defaults without dropping any stored key.
 function mergeDefaults(target, defaults) {
   for (const key of Object.keys(defaults)) {
-    if (!(key in target) || target[key] === undefined) {
+    if (!hasOwn(target, key) || target[key] === undefined) {
       target[key] = JSON.parse(JSON.stringify(defaults[key]));
     } else if (isPlainObject(defaults[key]) && isPlainObject(target[key])) {
       mergeDefaults(target[key], defaults[key]);
@@ -73,17 +80,19 @@ class Collection {
     return this.store.data[this.name];
   }
   get(key) {
-    return this.data[key];
+    return hasOwn(this.data, key) ? this.data[key] : undefined;
   }
   has(key) {
-    return Object.prototype.hasOwnProperty.call(this.data, key);
+    return hasOwn(this.data, key);
   }
   set(key, value) {
+    if (isUnsafeKey(key)) throw new TypeError(`Refusing unsafe store collection key: ${key}`);
     this.data[key] = value;
     this.store.markDirty();
     return value;
   }
   delete(key) {
+    if (isUnsafeKey(key)) return false;
     const existed = this.has(key);
     delete this.data[key];
     if (existed) this.store.markDirty();
@@ -102,7 +111,7 @@ class Collection {
     return Object.entries(this.data);
   }
   update(key, fn) {
-    const next = fn(this.data[key]);
+    const next = fn(this.get(key));
     this.set(key, next);
     return next;
   }
@@ -185,19 +194,21 @@ class Store {
 
   getPath(dotPath, fallback) {
     if (!dotPath) return this.data;
+    if (hasUnsafePath(dotPath)) return fallback;
     let cur = this.data;
     for (const part of String(dotPath).split('.')) {
-      if (cur === null || typeof cur !== 'object' || !(part in cur)) return fallback;
+      if (cur === null || typeof cur !== 'object' || !hasOwn(cur, part)) return fallback;
       cur = cur[part];
     }
     return cur === undefined ? fallback : cur;
   }
 
   setPath(dotPath, value) {
+    if (hasUnsafePath(dotPath)) throw new TypeError(`Refusing unsafe store path: ${dotPath}`);
     const parts = String(dotPath).split('.');
     let cur = this.data;
     for (let i = 0; i < parts.length - 1; i += 1) {
-      if (!isPlainObject(cur[parts[i]])) cur[parts[i]] = {};
+      if (!hasOwn(cur, parts[i]) || !isPlainObject(cur[parts[i]])) cur[parts[i]] = {};
       cur = cur[parts[i]];
     }
     cur[parts[parts.length - 1]] = value;
@@ -206,13 +217,14 @@ class Store {
   }
 
   deletePath(dotPath) {
+    if (hasUnsafePath(dotPath)) return false;
     const parts = String(dotPath).split('.');
     let cur = this.data;
     for (let i = 0; i < parts.length - 1; i += 1) {
-      if (!isPlainObject(cur[parts[i]])) return false;
+      if (!isPlainObject(cur[parts[i]]) || !hasOwn(cur, parts[i])) return false;
       cur = cur[parts[i]];
     }
-    const existed = Object.prototype.hasOwnProperty.call(cur, parts[parts.length - 1]);
+    const existed = hasOwn(cur, parts[parts.length - 1]);
     delete cur[parts[parts.length - 1]];
     if (existed) this.markDirty();
     return existed;

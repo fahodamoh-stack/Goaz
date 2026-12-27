@@ -265,6 +265,12 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
 async function applyAutorole(app, member) {
   const roleId = member.user?.bot ? (app.config.botAutoroleId || null) : app.settings.autoroleId;
   if (!roleId) return false;
+  const { canSelfAssignRole } = require('../utils/permissions');
+  const allowed = canSelfAssignRole(app, member.guild, member.guild?.roles?.cache?.get(String(roleId)));
+  if (!allowed.ok) {
+    warn('welcome', `autorole ${roleId} skipped: ${allowed.reason}`);
+    return false;
+  }
   try {
     await member.roles.add(roleId, 'Autorole');
     return true;

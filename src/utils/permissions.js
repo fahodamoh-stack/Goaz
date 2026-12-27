@@ -1,5 +1,7 @@
 'use strict';
 
+const { PermissionFlagsBits } = require('discord.js');
+
 function hasRole(member, roleId) {
   return Boolean(member && roleId && member.roles?.cache?.has(roleId));
 }
@@ -61,6 +63,103 @@ function topPosition(member) {
   return member?.roles?.highest?.position ?? 0;
 }
 
+// Any role carrying one of these permissions is "privileged": handing it out
+// through bot commands or self-service panels would be a privilege escalation.
+const PRIVILEGED_ROLE_BITS =
+  PermissionFlagsBits.Administrator |
+  PermissionFlagsBits.KickMembers |
+  PermissionFlagsBits.BanMembers |
+  PermissionFlagsBits.ManageChannels |
+  PermissionFlagsBits.ManageGuild |
+  PermissionFlagsBits.ManageRoles |
+  PermissionFlagsBits.ManageWebhooks |
+  PermissionFlagsBits.ManageNicknames |
+  PermissionFlagsBits.ManageEmojisAndStickers |
+  PermissionFlagsBits.ManageEvents |
+  PermissionFlagsBits.MentionEveryone |
+  PermissionFlagsBits.ModerateMembers;
+
+function roleBits(role) {
+  try {
+    const bits = role?.permissions?.bitfield;
+    return bits === undefined || bits === null ? 0n : BigInt(bits);
+  } catch (_) {
+    return 0n;
+  }
+}
+
+// Role IDs that grant staff / management powers and must never be handed out
+// by role managers, self-service panels, the shop or autorole.
+function protectedRoleIds(app) {
+  const ids = new Set();
+  const add = (v) => { if (v) ids.add(String(v)); };
+  const cfg = app?.config || {};
+  for (const key of ['admin', 'support', 'escalation', 'levelManager']) add(cfg.roles?.[key]);
+  add(cfg.buyBotId);
+  const perms = cfg.permissions || {};
+  for (const key of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) add(perms[key]);
+  for (const id of perms.roleManagerRoles || []) add(id);
+  for (const id of app?.settings?.roleManagers || []) add(id);
+  return ids;
+}
+
+function isPrivilegedRole(role, app) {
+  if (!role) return false;
+  if (app && protectedRoleIds(app).has(String(role.id))) return true;
+  return (roleBits(role) & PRIVILEGED_ROLE_BITS) !== 0n;
+}
+
+// Can `moderator` add/remove `role` through the bot? The guild owner may
+// manage any role the bot is above; everybody else may only touch roles that
+// are strictly below their own highest role and are not privileged. This is
+// independent of the target so self-assignment cannot bypass it either.
+function canManageRole(app, moderator, role, guild) {
+  if (!role) return { ok: false, reason: 'Role not found.' };
+  if (!moderator) return { ok: false, reason: 'Member not found.' };
+  const g = guild || moderator.guild || null;
+  if (g && role.id === g.id) return { ok: false, reason: 'You cannot assign @everyone.' };
+  if (role.managed) {
+    return { ok: false, reason: `${role.name || 'That role'} is managed by an integration and cannot be assigned manually.` };
+  }
+  const bot = g ? botMember(g) : null;
+  if (g && (!bot || !bot.permissions?.has?.('ManageRoles'))) {
+    return { ok: false, reason: "I don't have the Manage Roles permission." };
+  }
+  if (g && role.position >= topPosition(bot)) {
+    return { ok: false, reason: `${role.name} is higher than or equal to my highest role.` };
+  }
+  if (isOwner(moderator)) return { ok: true };
+  if (isPrivilegedRole(role, app)) {
+    return { ok: false, reason: `${role.name} is a protected role and cannot be changed through the bot.` };
+  }
+  if (topPosition(moderator) <= Number(role.position || 0)) {
+    return { ok: false, reason: `${role.name} is at or above your highest role.` };
+  }
+  return { ok: true };
+}
+
+// Self-service grant guard (reaction/panel roles, shop purchases, level and
+// autorole grants): the bot must be able to assign the role and the role must
+// not be @everyone, managed, or privileged. Members may receive roles above
+// their own rank through these configured flows — never privileged ones.
+function canSelfAssignRole(app, guild, role) {
+  if (!role) return { ok: false, reason: 'Role not found.' };
+  if (!guild) return { ok: false, reason: 'Guild not found.' };
+  if (role.id === guild.id) return { ok: false, reason: 'You cannot assign @everyone.' };
+  if (role.managed) return { ok: false, reason: `${role.name || 'That role'} is managed by an integration.` };
+  if (isPrivilegedRole(role, app)) {
+    return { ok: false, reason: `${role.name || 'That role'} is a protected role and cannot be granted by the bot.` };
+  }
+  const bot = botMember(guild);
+  if (!bot || !bot.permissions?.has?.('ManageRoles')) {
+    return { ok: false, reason: "I don't have the Manage Roles permission." };
+  }
+  if (Number(role.position || 0) >= topPosition(bot)) {
+    return { ok: false, reason: `${role.name || 'That role'} is higher than or equal to my highest role.` };
+  }
+  return { ok: true };
+}
+
 // Hierarchy guard for actions on members. Returns {ok, reason}.
 function canModerate(moderator, target, bot) {
   if (!target) return { ok: true };
@@ -88,5 +187,11 @@ module.exports = {
   botMember,
   botHasPerms,
   canModerate,
+  canManageRole,
+  canSelfAssignRole,
+  isPrivilegedRole,
+  protectedRoleIds,
+  roleBits,
   topPosition,
+  PRIVILEGED_ROLE_BITS,
 };

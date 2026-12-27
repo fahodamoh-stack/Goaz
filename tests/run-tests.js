@@ -101,6 +101,40 @@ test('store: get/set/collection/debounce/flush/atomic save/reload', async () => 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('store: prototype keys cannot be read, written or polluted through paths or collections', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'milan-db.json');
+  const store = new Store(file, { debounceMs: 10 });
+  const clean = {};
+  // Inherited members are not data: reads fall back instead of leaking functions.
+  eq(store.getPath('settings.toString', 'fb'), 'fb');
+  eq(store.getPath('constructor', 'fb'), 'fb');
+  eq(store.collection('tickets').get('toString'), undefined);
+  // Writes through dangerous path segments are rejected and change nothing.
+  for (const p of ['__proto__.polluted', 'settings.__proto__.polluted', 'settings.constructor.prototype.polluted', 'a.prototype.b']) {
+    let threw = false;
+    try { store.setPath(p, 'yes'); } catch (_) { threw = true; }
+    assert(threw, `unsafe path rejected: ${p}`);
+  }
+  eq(({}).polluted, undefined, 'Object.prototype is untouched by setPath');
+  eq(store.deletePath('__proto__.polluted'), false);
+  eq(store.deletePath('settings.constructor'), false);
+  const tickets = store.collection('tickets');
+  let threw = false;
+  try { tickets.set('__proto__', { polluted: true }); } catch (_) { threw = true; }
+  assert(threw, 'unsafe collection key rejected');
+  eq(tickets.delete('__proto__'), false);
+  eq(Object.getPrototypeOf(tickets.data), Object.prototype, 'collection prototype unchanged');
+  eq(({}).polluted, undefined, 'Object.prototype is untouched by collection.set');
+  // Normal dotted paths and own keys still work.
+  store.setPath('settings.logChannels.joinLogs', '123');
+  eq(store.getPath('settings.logChannels.joinLogs'), '123');
+  tickets.set('123', { userId: 'u' });
+  eq(tickets.get('123').userId, 'u');
+  store.flush();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('duration parsing: s/sec/ثانية m/min/دقيقة h/ساعة d/يوم', () => {
   eq(parseDuration('10s'), 10000);
   eq(parseDuration('5sec'), 5000);
@@ -475,6 +509,32 @@ test('level rewards: roles (highest kept), permanent at >=10, MAX at 100, status
   w.cleanup();
 });
 
+test('level rewards: a failed higher-role grant never strips lower level roles', async () => {
+  const w = createWorld();
+  const { levels } = w.app;
+  const roles = w.config.levelSystem.levelRoles;
+  let rec = levels.user(w.guild.id, w.user.id);
+  rec.messages = levels.math.requiredMessages(1);
+  await levels.applyLevelRewards(w.guild, w.user);
+  assert(w.user.roles.cache.has(roles['1']), 'level 1 role held');
+  // The level 10 role becomes unavailable (deleted / above the bot / protected).
+  w.guild.roles.cache.delete(roles['10']);
+  rec = levels.user(w.guild.id, w.user.id);
+  rec.messages = levels.math.requiredMessages(10);
+  const r = await levels.applyLevelRewards(w.guild, w.user);
+  eq(r.level, 10);
+  eq(r.rewards.levelRole, null, 'higher role was not granted');
+  assert(w.user.roles.cache.has(roles['1']), 'lower level role is kept when the new highest role cannot be granted');
+  // Once the role is available again the next recalculation grants it and drops the old one.
+  w.guild.roles.cache.set(roles['10'], {
+    id: roles['10'], name: 'Level 10', position: 11, managed: false, color: 0, permissions: { bitfield: 0n },
+  });
+  const again = await levels.applyLevelRewards(w.guild, w.user);
+  eq(again.rewards.levelRole, roles['10'], 'higher role granted once available');
+  assert(w.user.roles.cache.has(roles['10']) && !w.user.roles.cache.has(roles['1']), 'lower role removed after a successful grant');
+  w.cleanup();
+});
+
 test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async () => {
   const w = createWorld();
   const { levels } = w.app;
@@ -678,6 +738,23 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
   w.cleanup();
 });
 
+test('forum thanks: a configured booster role with privileged permissions is never auto-granted', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const { PermissionFlagsBits } = require('discord.js');
+  const role = w.guild.roles.cache.get(w.config.forum.boosterRoleId);
+  role.permissions = { bitfield: PermissionFlagsBits.Administrator };
+  const sent = [];
+  const thread = { id: 'tbp', parentId: w.config.channels.forumThanks, ownerId: w.user2.id, guild: w.guild, createdTimestamp: Date.now(), send: async (p) => sent.push(p) };
+  eq(await handleThreadCreate(w.app, thread), true, 'thanks message still posts');
+  assert(!w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'privileged role is not handed out automatically');
+  assert(!w.user2.roleOps.some(([op, id]) => op === 'add' && id === w.config.forum.boosterRoleId), 'no add attempt for the privileged role');
+  const desc = sent[0].embeds[0].data.description;
+  assert(!desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'message does not claim the role was granted');
+  eq(w.app.coins.balance(w.guild.id, w.user2.id), 6000, 'other post rewards still apply');
+  w.cleanup();
+});
+
 test('forum booster role doubles text XP', async () => {
   const w = createWorld();
   const { levels } = w.app;
@@ -796,6 +873,17 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   eq(panel.embeds[0].data.title, 'Shop');
   assert(!panel.embeds[0].data.description, 'panel carries no item list, just the Shop button below');
   eq(panel.components[0].components[0].data.custom_id, 'shop:open');
+
+  // A double-click on Buy must never charge twice.
+  const raceItem = '1566541164138594324';
+  const beforeRace = coins.balance(g, w.user2.id);
+  const [b1, b2] = await Promise.all([
+    shop.buy(w.guild, w.user2, raceItem),
+    shop.buy(w.guild, w.user2, raceItem),
+  ]);
+  eq([b1, b2].filter((r) => r.ok).length, 1, `exactly one concurrent buy succeeds: ${JSON.stringify([b1, b2])}`);
+  assert([b1, b2].some((r) => !r.ok && /in progress/.test(r.reason || '')), 'second concurrent buy rejected as in progress');
+  eq(coins.balance(g, w.user2.id), beforeRace - 5000, 'coins deducted exactly once');
   w.cleanup();
 });
 
@@ -1787,6 +1875,426 @@ test('start.js updater: optional SHA-256 pin rejects mismatched archives and acc
   const ok = await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_BRANCH: 'main', GLORY_UPDATE_SHA256: good }, fetchImpl });
   eq(ok.written, 1, 'matching digest applies update');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "new";\n');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('config validation: optional IDs, nested sections and non-object input are covered', () => {
+  eq(validateConfig(config), []);
+  eq(validateConfig(null), ['config must be an object']);
+  eq(validateConfig('nope'), ['config must be an object']);
+  eq(validateConfig({ ...config, guildId: '0' }), [], 'guildId "0" sentinel remains valid');
+  const cases = [
+    [{ autoroleId: 'nope' }, /autoroleId/],
+    [{ botAutoroleId: '123' }, /botAutoroleId/],
+    [{ allRoleId: 'abc' }, /allRoleId/],
+    [{ pictureRoleId: 'abc' }, /pictureRoleId/],
+    [{ badwordsExemptChannels: ['abc'] }, /badwordsExemptChannels\[0\]/],
+    [{ badwordsExemptUsers: ['abc'] }, /badwordsExemptUsers\[0\]/],
+    [{ imageAllowedChannels: 'not-array' }, /imageAllowedChannels/],
+    [{ defaultBadwords: ['ok', ''] }, /defaultBadwords\[1\]/],
+    [{ roleImages: { ...config.roleImages, roles: { notarole: 'x.png' } } }, /roleImages\.roles\.notarole/],
+    [{ roleImages: { ...config.roleImages, roles: { [config.roles.admin]: 5 } } }, /roleImages\.roles\..*non-empty string/],
+    [{ games: { roles: [{ roleId: 'bad', emojiId: config.emojis.coins }] } }, /games\.roles\[0\]\.roleId/],
+    [{ games: { roles: 'nope' } }, /games\.roles must be an array/],
+    [{ forum: { boosterRoleId: 'bad' } }, /forum\.boosterRoleId/],
+    [{ ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, roleId: 'bad' } } }, /ticketOptions\.partner\.roleId/],
+    [{ ticketOptions: { ...config.ticketOptions, partner: { ...config.ticketOptions.partner, mentionRoleId: 'bad' } } }, /ticketOptions\.partner\.mentionRoleId/],
+    [{ levelSystem: { ...config.levelSystem, milestones: [[1, 'x']] } }, /levelSystem\.milestones\[0\]/],
+    [{ levelSystem: { ...config.levelSystem, statusTiers: [{ min: 1, max: 2, name: '', roleId: config.roles.support }] } }, /levelSystem\.statusTiers\[0\]\.name/],
+    [{ levelSystem: { ...config.levelSystem, rewardTiers: [{ min: 1, max: 2, coins: -1 }] } }, /levelSystem\.rewardTiers\[0\]\.coins/],
+    [{ levelSystem: { ...config.levelSystem, barTrackFallback: [1, 2] } }, /levelSystem\.barTrackFallback/],
+    [{ levelSystem: { ...config.levelSystem, levelRoles: { x: config.roles.support } } }, /levelSystem\.levelRoles\.x/],
+    [{ welcome: { ...config.welcome, width: 'wide' } }, /welcome\.width/],
+    [{ rankCard: { ...config.rankCard, gifFrames: -1 } }, /rankCard\.gifFrames/],
+    [{ voice: { ...config.voice, watchdogMs: 'soon' } }, /voice\.watchdogMs/],
+    [{ levelUp: { ...config.levelUp, frames: 'many' } }, /levelUp\.frames/],
+    [{ assets: { ...config.assets, fonts: 'nope' } }, /assets\.fonts must be an object/],
+    [{ assets: { ...config.assets, bars: [5] } }, /assets\.bars\[0\]/],
+    [{ tickets: { ...config.tickets, deleteDelaySeconds: -5 } }, /tickets\.deleteDelaySeconds/],
+    [{ cooldowns: { ...config.cooldowns, default: -1 } }, /cooldowns\.default/],
+    [{ permissions: { ...config.permissions, roleManagerRoles: 'x' } }, /permissions\.roleManagerRoles/],
+    [{ shop: { items: { [Object.keys(config.shop.items)[0]]: -1 } } }, /shop\.items/],
+    [{ channels: { ...config.channels, relay: 'abc' } }, /channels\.relay/],
+    [{ tempVoicePanelHidden: 'yes' }, /tempVoicePanelHidden/],
+    [{ activity: 5 }, /activity/],
+  ];
+  for (const [patch, pattern] of cases) {
+    const problems = validateConfig({ ...config, ...patch });
+    assert(problems.some((p) => pattern.test(p)), `expected ${pattern} in ${JSON.stringify(problems)}`);
+  }
+  eq(validateConfig({ ...config, channels: { ...config.channels, relay: 'abc' } }).length, 1, 'single bad channel still yields exactly one problem');
+});
+
+test('backup: permission overwrites are captured, sanitized, mapped to recreated roles and restored safely', async () => {
+  const { PermissionFlagsBits: PF, Collection } = require('discord.js');
+  const dir = tmp();
+  const store = new Store(path.join(dir, 'db.json'));
+  const app = { config: { ...config, roles: { ...config.roles, admin: '111111111111111111' } }, store };
+  const adminId = '111111111111111111';
+  const existingRoleId = '222222222222222222';
+  const extraRoleId = '333333333333333333';
+  const goneRoleId = '555555555555555555';
+  const recreatedRoleId = '444444444444444444';
+  const guildId = '999999999999999999';
+  const cachedMemberId = '100000000000000004';
+  const uncachedMemberId = '100000000000000005';
+  const unknownRoleId = '888888888888888888';
+  const makeRole = (id, name, position, bits = 0n) => ({
+    id, name, position, managed: false, color: 0, hoist: false, mentionable: false,
+    permissions: { bitfield: bits }, edit: async () => {},
+  });
+  const adminRole = makeRole(adminId, 'Admins', 10, PF.Administrator);
+  const existingRole = makeRole(existingRoleId, 'Existing', 5, 0n);
+  const extraRole = makeRole(extraRoleId, 'Extra', 1, 0n);
+  const createdRoles = [];
+  const createdChannels = [];
+
+  function makeManager(initial = []) {
+    const cache = new Collection();
+    const calls = { set: [], edit: [], delete: [] };
+    const toEntry = (o) => ({
+      id: String(o.id),
+      type: Number(o.type) || 0,
+      allow: { bitfield: BigInt(o.allow ?? 0) },
+      deny: { bitfield: BigInt(o.deny ?? 0) },
+    });
+    const manager = {
+      cache,
+      async set(list) {
+        calls.set.push(list.map((o) => ({
+          id: String(o.id), type: Number(o.type) || 0, allow: BigInt(o.allow), deny: BigInt(o.deny),
+        })));
+        cache.clear();
+        for (const o of list) cache.set(String(o.id), toEntry(o));
+      },
+      async edit(id, opts) { calls.edit.push({ id: String(id), opts }); },
+      async delete(id) { calls.delete.push(String(id)); cache.delete(String(id)); },
+    };
+    for (const o of initial) cache.set(String(o.id), toEntry(o));
+    return { manager, cache, calls };
+  }
+
+  // Capture: overwrites are serialized as strings and JSON-safe.
+  const capManager = makeManager([
+    { id: guildId, type: 0, allow: PF.ViewChannel, deny: PF.SendMessages },
+    { id: existingRoleId, type: 0, allow: 0n, deny: PF.ViewChannel },
+    { id: cachedMemberId, type: 1, allow: PF.Connect, deny: 0n },
+  ]);
+  const capGuild = {
+    id: guildId,
+    roles: { cache: new Map([[existingRole.id, existingRole]]) },
+    channels: {
+      cache: new Map([['666666666666666666', {
+        id: '666666666666666666', name: 'general2', type: 0, parentId: null, position: 0,
+        topic: null, nsfw: false, permissionOverwrites: capManager.manager,
+      }]]),
+    },
+  };
+  const cap = backup.capture(capGuild);
+  eq(cap.channels[0].overwrites, [
+    { id: guildId, type: 0, allow: PF.ViewChannel.toString(), deny: PF.SendMessages.toString() },
+    { id: existingRoleId, type: 0, allow: '0', deny: PF.ViewChannel.toString() },
+    { id: cachedMemberId, type: 1, allow: PF.Connect.toString(), deny: '0' },
+  ]);
+  assert(JSON.stringify(cap), 'snapshot with overwrites is JSON-safe');
+
+  // Restore: existing channel has an uncached member overwrite that must be preserved.
+  const existingOverwrites = makeManager([
+    { id: uncachedMemberId, type: 1, allow: PF.ViewChannel, deny: 0n },
+  ]);
+  const existingChannel = {
+    id: '666666666666666666', name: 'general2', type: 0, parentId: null, topic: null, nsfw: false,
+    permissionOverwrites: existingOverwrites.manager, edit: async () => {}, setParent: async () => {},
+  };
+  const recreatedManagers = [];
+  const guild = {
+    id: guildId,
+    roles: {
+      cache: new Map([[adminRole.id, adminRole], [existingRole.id, existingRole], [extraRole.id, extraRole]]),
+      create: async (opts) => {
+        const r = makeRole(recreatedRoleId, opts.name, opts.position ?? 3);
+        createdRoles.push(opts);
+        guild.roles.cache.set(r.id, r);
+        return r;
+      },
+    },
+    channels: {
+      cache: new Map([[existingChannel.id, existingChannel]]),
+      create: async (opts) => {
+        const mgr = makeManager();
+        recreatedManagers.push(mgr);
+        const ch = {
+          id: `77777777777777776${createdChannels.length}`, name: opts.name, type: opts.type,
+          parentId: opts.parent || null, permissionOverwrites: mgr.manager, guild,
+        };
+        createdChannels.push(ch);
+        return ch;
+      },
+    },
+    members: { cache: new Map([[cachedMemberId, { id: cachedMemberId }]]) },
+  };
+  existingChannel.guild = guild;
+
+  const snap = {
+    takenAt: 1,
+    guildId,
+    roles: [
+      { id: adminId, name: 'Admins', color: 0, hoist: false, mentionable: false, managed: false, permissions: PF.Administrator.toString(), position: 10 },
+      { id: existingRoleId, name: 'Existing', color: 0, hoist: false, mentionable: false, managed: false, permissions: '0', position: 5 },
+      { id: goneRoleId, name: 'Gone', color: 0, hoist: false, mentionable: false, managed: false, permissions: '0', position: 3 },
+    ],
+    channels: [
+      {
+        id: existingChannel.id, name: 'general2', type: 0, parentId: null, position: 0, topic: null, nsfw: false,
+        overwrites: [
+          { id: guildId, type: 0, allow: (PF.ViewChannel | PF.Connect).toString(), deny: PF.SendMessages.toString() },
+          { id: existingRoleId, type: 0, allow: (PF.SendMessages | PF.Administrator | PF.ManageRoles | PF.KickMembers | PF.BanMembers | PF.ManageGuild).toString(), deny: PF.ViewChannel.toString() },
+          { id: goneRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
+          { id: cachedMemberId, type: 1, allow: '0', deny: PF.ViewChannel.toString() },
+          { id: unknownRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
+        ],
+      },
+      {
+        id: '667777777777777777', name: 'new-room', type: 0, parentId: null, position: 1, topic: null, nsfw: false,
+        overwrites: [
+          { id: existingRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
+          { id: unknownRoleId, type: 0, allow: PF.ViewChannel.toString(), deny: '0' },
+        ],
+      },
+    ],
+  };
+  const r = await backup.restore(app, guild, snap);
+  eq(r.roles.recreated, 1, 'missing role recreated');
+  eq(r.channels.overwrites, 2, 'both existing and recreated channels synced overwrites');
+  const setCall = existingOverwrites.calls.set.at(-1);
+  assert(setCall, 'existing channel overwrites applied through permissionOverwrites.set');
+  const byId = new Map(setCall.map((o) => [o.id, o]));
+  assert(byId.has(guildId), '@everyone overwrite restored');
+  assert(byId.has(existingRoleId), 'known role overwrite restored');
+  assert(byId.has(recreatedRoleId) && !byId.has(goneRoleId), 'recreated role id mapped; old snapshot id skipped');
+  assert(byId.has(cachedMemberId), 'cached member overwrite restored');
+  assert(!byId.has(unknownRoleId), 'unknown role target skipped');
+  assert(byId.get(uncachedMemberId)?.allow === PF.ViewChannel, 'uncached member current overwrite preserved');
+  for (const o of setCall) assert((o.allow & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous allow bits stripped for ${o.id}`);
+  for (const o of setCall) assert((o.deny & backup.DANGEROUS_OVERWRITE_BITS) === 0n, `dangerous deny bits stripped for ${o.id}`);
+  assert((byId.get(existingRoleId).allow & PF.SendMessages) === PF.SendMessages, 'safe allow bit kept');
+  assert((byId.get(guildId).allow & PF.Connect) === PF.Connect, 'safe allow bit kept for @everyone');
+  assert((byId.get(existingRoleId).deny & PF.ViewChannel) === PF.ViewChannel, 'safe deny bit kept');
+  eq(recreatedManagers.length, 1, 'one channel recreated');
+  const newSet = recreatedManagers[0].calls.set.at(-1);
+  assert(newSet && newSet.some((o) => o.id === existingRoleId) && newSet.every((o) => o.id !== unknownRoleId), 'recreated channel gets sanitized overwrites');
+
+  // Legacy snapshots without overwrite data never touch channel permissions.
+  existingOverwrites.calls.set.length = 0;
+  existingOverwrites.calls.edit.length = 0;
+  existingOverwrites.calls.delete.length = 0;
+  await backup.restoreChannels(app, guild, { channels: [{ ...snap.channels[0], overwrites: undefined }] }, new Map());
+  eq(existingOverwrites.calls.set.length + existingOverwrites.calls.edit.length + existingOverwrites.calls.delete.length, 0, 'legacy snapshot skips overwrites');
+
+  // Fallback when permissionOverwrites.set is unavailable: per-overwrite edit/delete.
+  const fallbackCache = new Collection();
+  fallbackCache.set(guildId, { id: guildId, type: 0, allow: { bitfield: PF.SendMessages }, deny: { bitfield: 0n } });
+  const fallbackCalls = { edit: [], delete: [] };
+  const fallbackChannel = {
+    id: '661111111111111111', name: 'fallback', type: 0, parentId: null, topic: null, nsfw: false,
+    permissionOverwrites: {
+      cache: fallbackCache,
+      async edit(id, opts) { fallbackCalls.edit.push({ id, opts }); },
+      async delete(id) { fallbackCalls.delete.push(id); },
+    },
+  };
+  const fallbackGuild = {
+    ...guild,
+    channels: { cache: new Map([[fallbackChannel.id, fallbackChannel]]), create: guild.channels.create },
+  };
+  await backup.restoreChannels(app, fallbackGuild, {
+    channels: [{
+      id: fallbackChannel.id, name: 'fallback', type: 0, parentId: null, position: 0, topic: null, nsfw: false,
+      overwrites: [{ id: existingRoleId, type: 0, allow: (PF.ViewChannel | PF.Administrator).toString(), deny: '0' }],
+    }],
+  }, new Map());
+  const editCall = fallbackCalls.edit.find((e) => e.id === existingRoleId);
+  assert(editCall, 'fallback uses per-overwrite edit');
+  assert((BigInt(editCall.opts.allow) & PF.Administrator) === 0n && (BigInt(editCall.opts.allow) & PF.ViewChannel) === PF.ViewChannel, 'fallback edit strips dangerous bits');
+  assert(fallbackCalls.delete.includes(guildId), 'fallback deletes stale overwrites');
+  store.flush();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('start.js updater hardening: commit pin, strict folder match, zip integrity and bounded body', async () => {
+  const start = require('../start');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.js'), 'module.exports = "old";\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"x"}\n');
+  const goodZip = storedZip([
+    ['Goaz-main/index.js', 'module.exports = "branch";\n'],
+    ['Goaz-main/package.json', '{"name":"x"}\n'],
+  ]);
+  let fetchCount = 0;
+  const fetchZip = (zip) => async () => {
+    fetchCount += 1;
+    return {
+      ok: true, status: 200, headers: { get: () => null },
+      arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength),
+    };
+  };
+
+  // Malformed commit pin is rejected before any network request.
+  let err = null;
+  try {
+    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'not-hex!' }, fetchImpl: fetchZip(goodZip) });
+  } catch (e) { err = e; }
+  assert(err && /7-40 character hex/.test(err.message), `malformed commit error: ${err?.message}`);
+  eq(fetchCount, 0, 'no download for malformed commit pin');
+
+  // A branch archive does not match a pinned commit.
+  err = null;
+  try {
+    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(goodZip) });
+  } catch (e) { err = e; }
+  assert(err && /does not match pinned commit/.test(err.message), `pinned mismatch error: ${err?.message}`);
+  eq(fetchCount, 1, 'archive downloaded once');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'files untouched on pin mismatch');
+
+  // Short pin matches GitHub's full hash folder and applies the update.
+  const full = 'abcdef1234567890abcdef1234567890abcdef12';
+  const pinnedZip = storedZip([
+    [`Goaz-${full}/index.js`, 'module.exports = "pinned";\n'],
+    [`Goaz-${full}/package.json`, '{"name":"x"}\n'],
+  ]);
+  const ok = await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(pinnedZip) });
+  eq(ok.written, 1, 'matching pinned archive applied');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "pinned";\n');
+  start.clearPendingBoot(root);
+
+  // Mixed top-level folders make commit pinning untrustworthy.
+  const mixedZip = storedZip([
+    [`Goaz-${full}/index.js`, 'module.exports = "evil";\n'],
+    [`Evil-${full}/package.json`, '{"name":"x"}\n'],
+  ]);
+  err = null;
+  try {
+    await start.selfUpdate({ root, env: { GLORY_AUTO_UPDATE: '1', GLORY_UPDATE_COMMIT: 'abcdef1' }, fetchImpl: fetchZip(mixedZip) });
+  } catch (e) { err = e; }
+  assert(err && /does not match pinned commit/.test(err.message), 'mixed top folders rejected');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "pinned";\n', 'files untouched on mixed archive');
+
+  // Malformed central directory signature throws instead of silently returning partial entries.
+  const zip = storedZip([['Goaz-main/index.js', 'a'], ['Goaz-main/package.json', '{}']]);
+  const cdOffset = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert(cdOffset > 0, 'central directory found in fixture');
+  const badSig = Buffer.from(zip);
+  badSig[cdOffset] = 0x00;
+  let threw = false;
+  try { start.parseZip(badSig); } catch (e) { threw = /central directory/.test(e.message); }
+  assert(threw, 'bad central directory signature rejected');
+
+  // Encrypted entries are rejected.
+  const encrypted = Buffer.from(zip);
+  encrypted.writeUInt16LE(1, cdOffset + 8);
+  threw = false;
+  try { start.parseZip(encrypted); } catch (e) { threw = /encrypted/.test(e.message); }
+  assert(threw, 'encrypted zip entry rejected');
+
+  // Duplicate entry names (case-insensitive) are rejected.
+  const duplicate = storedZip([['Goaz-main/index.js', 'a'], ['Goaz-main/INDEX.js', 'b']]);
+  threw = false;
+  try { start.parseZip(duplicate); } catch (e) { threw = /duplicate/.test(e.message); }
+  assert(threw, 'duplicate zip entries rejected');
+
+  // Bounded body reader stops oversized streams and cancels the reader.
+  let cancelled = false;
+  const chunkList = [Buffer.from('12345'), Buffer.from('67890'), Buffer.from('x')];
+  const streamRes = {
+    headers: { get: () => null },
+    body: {
+      getReader() {
+        let i = 0;
+        return {
+          async read() {
+            if (i < chunkList.length) return { done: false, value: new Uint8Array(chunkList[i++]) };
+            return { done: true, value: undefined };
+          },
+          async cancel() { cancelled = true; },
+          releaseLock() {},
+        };
+      },
+    },
+  };
+  let bigErr = null;
+  try { await start.readResponseLimited(streamRes, 8); } catch (e) { bigErr = e; }
+  assert(bigErr && /too large/.test(bigErr.message), 'oversized stream rejected');
+  assert(cancelled, 'oversized stream reader cancelled');
+
+  // Declared oversized content-length is rejected before reading the body.
+  let readBody = false;
+  let declaredErr = null;
+  try {
+    await start.readResponseLimited({
+      headers: { get: (k) => (k === 'content-length' ? '999999999' : null) },
+      arrayBuffer: async () => { readBody = true; return new ArrayBuffer(0); },
+    }, 10);
+  } catch (e) { declaredErr = e; }
+  assert(declaredErr && /too large/.test(declaredErr.message), 'declared oversized body rejected');
+  eq(readBody, false, 'body not read when content-length is too large');
+
+  // Stream within the limit is concatenated intact.
+  chunkList.length = 2;
+  const small = await start.readResponseLimited({
+    headers: { get: () => null },
+    body: {
+      getReader() {
+        let i = 0;
+        return {
+          async read() {
+            if (i < 2) return { done: false, value: new Uint8Array(chunkList[i++]) };
+            return { done: true, value: undefined };
+          },
+          async cancel() {},
+          releaseLock() {},
+        };
+      },
+    },
+  }, 10);
+  eq(small.toString(), '1234567890', 'stream chunks concatenated');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('start.js updater hardening: invalid JSON rejected in staging and rollback removes created files', () => {
+  const start = require('../start');
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'index.js'), 'module.exports = "old";\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"x"}\n');
+  const mk = (files) => files.map(([name, content]) => ({ name: `Goaz-main/${name}`, data: Buffer.from(content) }));
+  const quiet = { root, log: () => {} };
+
+  let threw = false;
+  try {
+    start.applyUpdate(mk([
+      ['index.js', 'module.exports = "new";\n'],
+      ['package.json', '{"name":"x"}\n'],
+      ['src/data.json', '{broken'],
+    ]), quiet);
+  } catch (e) { threw = /invalid JSON in src\/data\.json/.test(e.message); }
+  assert(threw, 'invalid non-root JSON rejected during staging validation');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'live tree untouched after JSON failure');
+
+  const res = start.applyUpdate(mk([
+    ['index.js', 'module.exports = "new";\n'],
+    ['package.json', '{"name":"x"}\n'],
+    ['src/newfile.js', 'module.exports = 42;\n'],
+  ]), quiet);
+  eq(res.written, 2, 'changed index and new file written');
+  const rollbackManifest = JSON.parse(fs.readFileSync(path.join(root, 'data', '.update-rollback', 'manifest.json'), 'utf8'));
+  assert(rollbackManifest.files.includes('index.js'), 'replaced file backup recorded');
+  assert(rollbackManifest.created.includes('src/newfile.js'), 'created file recorded in rollback manifest');
+  start.markPendingBoot(root, { repo: 'fahodamoh-stack/Goaz', commit: 'abcdef123456' });
+  const rb = start.rollbackPendingBoot(root, () => {});
+  assert(rb.rolledBack, 'rollback ran');
+  eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'replaced file restored');
+  assert(!fs.existsSync(path.join(root, 'src', 'newfile.js')), 'newly created file removed on rollback');
   fs.rmSync(root, { recursive: true, force: true });
 });
 

@@ -6,10 +6,12 @@ const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBu
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const { assertSafeHttpUrl } = require('../utils/safeFetch');
+const { canSelfAssignRole } = require('../utils/permissions');
 
 class Shop {
   constructor(app) {
     this.app = app;
+    this.pendingBuys = new Set(); // `${guildId}:${memberId}:${roleId}` single-flight guard
   }
 
   // Default catalogue comes from config.shop.items; it is seeded once and then managed in the DB.
@@ -244,25 +246,38 @@ class Shop {
 
   // Deduct first, then grant; refund in full when the grant fails.
   async buy(guild, member, roleId) {
-    const item = this.find(roleId);
-    if (!item) return { ok: false, reason: 'This item is no longer in the shop.' };
-    if (member.roles.cache.has(roleId)) return { ok: false, reason: 'You already own this role.' };
-    const balance = this.app.coins.balance(guild.id, member.id);
-    if (balance < item.price) {
-      return { ok: false, reason: `Not enough coins. Price: ${item.price}, your balance: ${balance}.` };
-    }
-    if (!this.app.coins.spend(guild.id, member.id, item.price)) return { ok: false, reason: 'Not enough coins.' };
+    const key = `${guild?.id}:${member?.id}:${roleId}`;
+    // A double-click must never charge twice: the first call owns the key until
+    // its role grant (or refund) settles.
+    if (this.pendingBuys.has(key)) return { ok: false, reason: 'A purchase for this item is already in progress.' };
+    this.pendingBuys.add(key);
     try {
-      await member.roles.add(roleId, 'Shop purchase');
-    } catch (err) {
-      this.app.coins.add(guild.id, member.id, item.price);
-      warn('shop', `grant failed for ${roleId}; refunded ${item.price}`, err);
-      return { ok: false, refunded: true, reason: 'I could not give you that role, so your coins were refunded.' };
+      const item = this.find(roleId);
+      if (!item) return { ok: false, reason: 'This item is no longer in the shop.' };
+      // Defense in depth: never sell a protected/staff role or one the bot
+      // cannot assign, even if it was seeded/added to the shop catalogue.
+      const allowed = canSelfAssignRole(this.app, guild, guild?.roles?.cache?.get(String(roleId)));
+      if (!allowed.ok) return { ok: false, reason: allowed.reason };
+      if (member.roles.cache.has(roleId)) return { ok: false, reason: 'You already own this role.' };
+      const balance = this.app.coins.balance(guild.id, member.id);
+      if (balance < item.price) {
+        return { ok: false, reason: `Not enough coins. Price: ${item.price}, your balance: ${balance}.` };
+      }
+      if (!this.app.coins.spend(guild.id, member.id, item.price)) return { ok: false, reason: 'Not enough coins.' };
+      try {
+        await member.roles.add(roleId, 'Shop purchase');
+      } catch (err) {
+        this.app.coins.add(guild.id, member.id, item.price);
+        warn('shop', `grant failed for ${roleId}; refunded ${item.price}`, err);
+        return { ok: false, refunded: true, reason: 'I could not give you that role, so your coins were refunded.' };
+      }
+      const path = `inventories.${guild.id}.${member.id}`;
+      const inv = this.app.store.getPath(path, []) || [];
+      if (!inv.includes(roleId)) this.app.store.setPath(path, [...inv, roleId]);
+      return { ok: true, price: item.price, balance: this.app.coins.balance(guild.id, member.id) };
+    } finally {
+      this.pendingBuys.delete(key);
     }
-    const path = `inventories.${guild.id}.${member.id}`;
-    const inv = this.app.store.getPath(path, []) || [];
-    if (!inv.includes(roleId)) this.app.store.setPath(path, [...inv, roleId]);
-    return { ok: true, price: item.price, balance: this.app.coins.balance(guild.id, member.id) };
   }
 }
 

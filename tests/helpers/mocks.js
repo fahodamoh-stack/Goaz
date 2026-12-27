@@ -161,8 +161,28 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   function makeChannel(id, { name, voice = false, parentId = null, type = null } = {}) {
     const messageStore = new Map();
     const ch = {
-      id, name: name || `chan-${id.slice(-4)}`, guild, parentId, type: type ?? (voice ? 2 : 0), messageStore, overwriteEdits: [], rateLimit: null,
-      permissionOverwrites: { cache: new Collection(), async edit(oid, perms) { ch.overwriteEdits.push({ id: oid, perms }); } },
+      id, name: name || `chan-${id.slice(-4)}`, guild, parentId, type: type ?? (voice ? 2 : 0), messageStore, overwriteEdits: [], overwriteSets: [], overwriteDeletes: [], rateLimit: null,
+      permissionOverwrites: {
+        cache: new Collection(),
+        async edit(oid, perms) { ch.overwriteEdits.push({ id: oid, perms }); },
+        async set(list) {
+          const arr = [...list].map((o) => ({
+            id: String(o.id),
+            type: o.type === 1 || o.type === 'member' ? 1 : 0,
+            allow: { bitfield: BigInt(o.allow ?? 0) },
+            deny: { bitfield: BigInt(o.deny ?? 0) },
+          }));
+          ch.overwriteSets.push(arr);
+          ch.permissionOverwrites.cache.clear();
+          for (const o of arr) ch.permissionOverwrites.cache.set(o.id, o);
+          return ch;
+        },
+        async delete(oid) {
+          ch.overwriteDeletes.push(String(oid));
+          ch.permissionOverwrites.cache.delete(String(oid));
+          return ch;
+        },
+      },
       isVoiceBased: () => voice,
       async setRateLimitPerUser(s) { ch.rateLimit = s; },
       async delete() { world.channelsDeleted = [...(world.channelsDeleted || []), id]; guild.channels.cache.delete(id); client.channels.cache.delete(id); },

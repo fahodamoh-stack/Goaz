@@ -1238,7 +1238,9 @@ ${htmlRows}
       warn('tickets', `could not add ${member.id} to ticket`, err);
       return interaction.reply({ content: 'I could not add that member (missing permissions).', flags: 64 });
     }
-    if (!record.added.includes(member.id)) record.added.push(member.id);
+    const added = Array.isArray(record.added) ? record.added : [];
+    if (!added.includes(member.id)) added.push(member.id);
+    record.added = added;
     record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
     await interaction.reply({ content: `Added <@${member.id}> to the ticket.`, allowedMentions: { users: [member.id] } });

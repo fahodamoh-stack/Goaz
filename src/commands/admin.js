@@ -3,7 +3,7 @@
 const { EmbedBuilder, MessageFlags, SeparatorBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
-const { isTicketStaff } = require('../utils/permissions');
+const { isTicketStaff, canSelfAssignRole, isPrivilegedRole } = require('../utils/permissions');
 const { sendWelcome } = require('../welcome/welcome');
 const { LOG_KEYS } = require('../utils/settings');
 const { fail } = require('./helpers');
@@ -155,6 +155,7 @@ const clr = {
         if (isRawId(resolved)) return quick(message, 'مش عارف الإيموجي ده — ارفعه كـ application emoji الأول.');
       }
       if (action === 'add') {
+        if (isPrivilegedRole(role, app)) return quick(message, 'This role is protected and cannot be used in a self-service panel.');
         if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> موجود بالفعل في بانل الألوان.`);
         const refreshed = await panel.syncPanel();
         if (refreshed === 'none') return reply(`ضفت <@&${role.id}> لبانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
@@ -255,6 +256,7 @@ const games = {
         if (isRawId(resolved)) return quick(message, 'I do not know that emoji — upload it as an application emoji first.');
       }
       if (action === 'add') {
+        if (isPrivilegedRole(role, app)) return quick(message, 'This role is protected and cannot be used in a self-service panel.');
         if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> is already in the games panel.`);
         await panel.syncPanel();
         return reply(`Added <@&${role.id}> to the games panel.`);
@@ -488,6 +490,8 @@ const autorole = {
     } else {
       const role = resolveRole(message.guild, args);
       if (!role || role.id === message.guild.id) return quick(message, 'Role not found.');
+      const allowed = canSelfAssignRole(app, message.guild, role);
+      if (!allowed.ok) return quick(message, allowed.reason);
       app.store.setPath('settings.autoroleId', role.id);
       await adminReply(message, { embeds: [resultEmbed(message, `New members now get <@&${role.id}>.`, 'autorole')] });
     }

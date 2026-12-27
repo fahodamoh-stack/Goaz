@@ -1,7 +1,7 @@
 'use strict';
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, SlashCommandBuilder } = require('discord.js');
-const { hasRole, isAdmin, isLevelManager, isShopManager, isStaffManager } = require('../utils/permissions');
+const { hasRole, isAdmin, isLevelManager, isShopManager, isStaffManager, canSelfAssignRole } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
 const { makeMath } = require('../systems/levelMath');
@@ -284,7 +284,7 @@ function restoreSummary(r) {
   return [
     'Snapshot restored:',
     `Roles: recreated ${r.roles.recreated}, updated ${r.roles.updated}, deleted ${r.roles.deleted}, admin roles skipped ${r.roles.skippedAdmin}${r.roles.failed ? `, failed ${r.roles.failed}` : ''}.`,
-    `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
+    `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.overwrites ? `, permissions synced ${r.channels.overwrites}` : ''}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
   ].join('\n');
 }
 
@@ -566,7 +566,10 @@ const handlers = {
     const picked = i.options.getRole('role') || null;
     const roleId = picked?.id || app.config.allRoleId;
     if (!roleId) return reply(i, 'No role is configured for /all.');
-    const botRoleId = app.config.botAutoroleId || null;
+    const roleCheck = canSelfAssignRole(app, i.guild, i.guild?.roles?.cache?.get(String(roleId)));
+    if (!roleCheck.ok) return reply(i, roleCheck.reason);
+    const botRoleConfigured = app.config.botAutoroleId || null;
+    const botRoleId = botRoleConfigured && canSelfAssignRole(app, i.guild, i.guild?.roles?.cache?.get(String(botRoleConfigured))).ok ? botRoleConfigured : null;
     await i.deferReply({ flags: EPH });
     try {
       await i.guild.members.fetch(); // populate the full roster; a partial cache still works
@@ -690,6 +693,8 @@ const handlers = {
     }
     const role = i.options.getRole('role', true);
     if (sub === 'add') {
+      const roleCheck = canSelfAssignRole(app, i.guild, role);
+      if (!roleCheck.ok) return reply(i, roleCheck.reason);
       const price = i.options.getInteger('price', true);
       let media = null;
       try {

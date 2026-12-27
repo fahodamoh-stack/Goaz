@@ -3,6 +3,7 @@
 const { makeMath } = require('./levelMath');
 const { isXpWorthy, dayKey } = require('./xpRules');
 const { warn } = require('../utils/errors');
+const { canSelfAssignRole } = require('../utils/permissions');
 
 function newRecord() {
   return { messages: 0, xp: 0, level: 0, lastTextXpAt: 0, voiceMs: 0, rewardsGiven: [], xpDay: '', xpDayCount: 0 };
@@ -45,6 +46,12 @@ class Levels {
   async safeAdd(member, roleId, why) {
     if (!roleId || this.forbiddenRoleIds().has(roleId)) return false;
     if (member.roles.cache.has(roleId)) return false;
+    // Never auto-grant a protected/staff role from level configuration.
+    const allowed = canSelfAssignRole(this.app, member.guild, member.guild?.roles?.cache?.get(String(roleId)));
+    if (!allowed.ok) {
+      warn('levels', `refusing to grant role ${roleId} to ${member.id}: ${allowed.reason}`);
+      return false;
+    }
     try {
       await member.roles.add(roleId, why);
       return true;
@@ -89,9 +96,15 @@ class Levels {
     // Highest achieved level role; all lower level roles are removed.
     const best = this.math.levelRoleFor(level);
     if (best) {
-      if (await this.safeAdd(member, best.roleId, `Level ${level}`)) result.rewards.levelRole = best.roleId;
-      for (const roleId of Object.values(ls.levelRoles)) {
-        if (roleId !== best.roleId) await this.safeRemove(member, roleId, `Level ${level}`);
+      const granted = await this.safeAdd(member, best.roleId, `Level ${level}`);
+      if (granted) result.rewards.levelRole = best.roleId;
+      // Only drop lower level roles once the member actually holds the new
+      // highest one; a failed grant (hierarchy/permissions/protected role)
+      // must not demote them by stripping roles they already earned.
+      if (granted || member.roles.cache.has(best.roleId)) {
+        for (const roleId of Object.values(ls.levelRoles)) {
+          if (roleId !== best.roleId) await this.safeRemove(member, roleId, `Level ${level}`);
+        }
       }
     }
     if (level >= ls.permanentRoleLevel) {

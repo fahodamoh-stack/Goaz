@@ -4,6 +4,7 @@ const { EmbedBuilder } = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
 const { hexToRgb } = require('../utils/draw');
 const { warn } = require('../utils/errors');
+const { canSelfAssignRole } = require('../utils/permissions');
 
 const CATCH_UP_WINDOW_MS = 24 * 3600 * 1000;
 
@@ -31,8 +32,20 @@ async function grantBoosterRole(app, guild, member, ownerId) {
   const roleId = app.config.forum?.boosterRoleId || app.config.roles?.boosterReward;
   if (!roleId || !member) return 'none';
   if (member.roles.cache.has(roleId)) return 'already';
-  if (guild.roles?.cache?.get(roleId)?.managed) {
+  const roleObj = guild?.roles?.cache?.get(roleId);
+  if (!roleObj) {
+    warn('forum', `booster role ${roleId} was not found in this server; cannot grant it`);
+    return 'failed';
+  }
+  if (roleObj.managed) {
     warn('forum', `booster role ${roleId} is managed by Discord and cannot be granted; configure a custom role in forum.boosterRoleId`);
+    return 'failed';
+  }
+  // Never auto-grant a protected/staff role (Administrator, ManageRoles, ...)
+  // from configuration; the bot hierarchy must also allow it.
+  const allowed = canSelfAssignRole(app, guild, roleObj);
+  if (!allowed.ok) {
+    warn('forum', `booster role ${roleId} was not granted: ${allowed.reason}`);
     return 'failed';
   }
   try {

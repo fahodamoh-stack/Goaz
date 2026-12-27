@@ -2,6 +2,7 @@
 
 const { resolveEmoji, resolveEmojiText } = require('../utils/emoji');
 const { describeError, warn } = require('../utils/errors');
+const { canSelfAssignRole } = require('../utils/permissions');
 const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('./panelView');
 
 const PANEL_TITLE = '🎨 Colors — الالوان';
@@ -215,6 +216,16 @@ class ReactionRoles {
   }
 
   async roleOp(member, roleId, op) {
+    // Defense in depth: self-service panels may only toggle ordinary roles the
+    // bot can assign. A misconfigured entry pointing at an admin/staff role
+    // must never become a self-grant path.
+    const guild = member?.guild;
+    const role = guild?.roles?.cache?.get(String(roleId)) || null;
+    const allowed = canSelfAssignRole(this.app, guild, role);
+    if (!allowed.ok) {
+      warn('reactionRoles', `refusing ${op} of role ${roleId} for ${member?.id}: ${allowed.reason}`);
+      return false;
+    }
     try {
       await member.roles[op](roleId, 'Color reaction role');
       return true;

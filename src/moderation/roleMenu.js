@@ -1,7 +1,7 @@
 'use strict';
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder } = require('discord.js');
-const { botMember, isOwner, topPosition } = require('../utils/permissions');
+const { botMember, isOwner, isRoleManager, canManageRole, topPosition, isPrivilegedRole } = require('../utils/permissions');
 const { logRoleChange } = require('./moderation');
 const { scheduleDelete, timings } = require('../utils/reply');
 const { describeError, isIgnorableDiscordError, warn } = require('../utils/errors');
@@ -13,26 +13,54 @@ function giveable(role, guild, bot) {
   return role.id !== guild.id && !role.managed && role.position < topPosition(bot);
 }
 
-function assignableRoles(guild, bot) {
-  return [...guild.roles.cache.values()].filter((r) => giveable(r, guild, bot)).sort((a, b) => b.position - a.position);
+// Requester-aware visibility check. When no requester is supplied (older
+// callers), privileged roles are still hidden by permission bit.
+function roleAllowed(requester, app, guild, role) {
+  const g = guild || requester?.guild || null;
+  if (!requester) return !isPrivilegedRole(role, app);
+  if (app) return canManageRole(app, requester, role, g).ok;
+  if (!role || role.managed || !g || role.id === g.id) return false;
+  if (Number(role.position || 0) >= topPosition(botMember(g))) return false;
+  if (isOwner(requester)) return true;
+  if (isPrivilegedRole(role, null)) return false;
+  return topPosition(requester) > Number(role.position || 0);
 }
 
-function removableRoles(member, bot) {
-  return [...member.roles.cache.values()].filter((r) => giveable(r, member.guild, bot)).sort((a, b) => b.position - a.position);
+function assignableRoles(guild, bot, requester = null, app = null) {
+  return [...guild.roles.cache.values()]
+    .filter((r) => giveable(r, guild, bot) && roleAllowed(requester, app, guild, r))
+    .sort((a, b) => b.position - a.position);
 }
 
-function rolesFor(kind, guild, member, bot) {
-  return kind === 'roleremove' ? removableRoles(member, bot) : assignableRoles(guild, bot);
+function removableRoles(member, bot, requester = null, app = null) {
+  return [...member.roles.cache.values()]
+    .filter((r) => giveable(r, member.guild, bot) && roleAllowed(requester, app, member.guild, r))
+    .sort((a, b) => b.position - a.position);
+}
+
+function rolesFor(kind, guild, member, bot, requester = null, app = null) {
+  if (kind === 'roleremove') return removableRoles(member, bot, requester, app);
+  if (kind === 'rolepick') return assignableRoles(guild, bot, requester, app);
+  return [];
 }
 
 function pageCount(total) {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
-function buildMenu({ kind, targetId, requesterId, roles, page }) {
-  const pages = pageCount(roles.length);
+function buildMenu({ kind, targetId, requesterId, roles, page, guild = null, requester = null, app = null }) {
+  // Defense in depth: even if a caller hands over an unfiltered list, only
+  // roles the requester may currently manage (and that still exist in the
+  // authoritative guild cache) can appear as options.
+  let list = Array.isArray(roles) ? roles.filter((r) => r && r.id) : [];
+  if (guild && requester) {
+    list = list.filter((r) => guild.roles?.cache?.has?.(r.id) && roleAllowed(requester, app, guild, r));
+  } else {
+    list = list.filter((r) => roleAllowed(requester, app, guild, r));
+  }
+  const pages = pageCount(list.length);
   const p = ((page % pages) + pages) % pages;
-  const slice = roles.slice(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE);
+  const slice = list.slice(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE);
   let description = `اختار رول\n<@${targetId}>`;
   if (pages > 1) description += `\nصفحة ${p + 1} من ${pages}`;
   const embed = new EmbedBuilder().setColor(0x2b2d31).setDescription(description);
@@ -52,17 +80,30 @@ function buildMenu({ kind, targetId, requesterId, roles, page }) {
   return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu), buttons], allowedMentions: { parse: [] }, pages, page: p };
 }
 
-// Add/remove one role on a member, with explicit hierarchy reasons. mode: 'toggle' | 'remove'
+// Add/remove one role on a member, with explicit hierarchy reasons.
+// mode: 'toggle' | 'remove'. Authorization is enforced here so every caller
+// (text command, select menu, future callers) gets the same protection:
+//  - the bot must be able to manage roles above the role and above the target,
+//  - non-owners may only touch roles strictly below their own highest role,
+//  - privileged/staff roles (Administrator, ManageRoles, configured staff
+//    roles, ...) are never granted or removed by non-owners,
+//  - non-owners may only act on members below their own rank (self allowed).
 async function toggleRole(app, { guild, moderator, target, role, mode = 'toggle' }) {
   const bot = botMember(guild);
   if (!role) return { ok: false, reason: 'Role not found.' };
-  if (role.id === guild.id) return { ok: false, reason: 'You cannot assign @everyone.' };
-  if (role.managed) return { ok: false, reason: `${role.name} is managed by an integration and cannot be assigned manually.` };
-  if (!bot || !bot.permissions.has('ManageRoles')) return { ok: false, reason: "I don't have the Manage Roles permission." };
-  if (role.position >= topPosition(bot)) return { ok: false, reason: `${role.name} is higher than or equal to my highest role.` };
-  // Hierarchy: nobody may act on a member at or above their own rank. Members
-  // picking roles for themselves (self-service panels) are still allowed.
-  if (moderator && moderator.id !== target.id && !isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
+  if (!target) return { ok: false, reason: 'Member not found.' };
+  if (mode !== 'toggle' && mode !== 'remove') return { ok: false, reason: 'Unknown role action.' };
+
+  const allowed = canManageRole(app, moderator, role, guild);
+  if (!allowed.ok) return allowed;
+
+  const isSelf = moderator.id === target.id;
+  const owner = isOwner(moderator);
+  if (!isSelf && target.guild && target.guild.ownerId === target.id) {
+    return { ok: false, reason: "You cannot change the server owner's roles." };
+  }
+  // Hierarchy: nobody may act on a member at or above their own rank.
+  if (!isSelf && !owner && topPosition(moderator) <= topPosition(target)) {
     return { ok: false, reason: `You cannot change the roles of ${target.displayName || target.id}: their roles are equal to or higher than yours.` };
   }
   if (bot && topPosition(bot) <= topPosition(target)) {
@@ -86,9 +127,9 @@ async function toggleRole(app, { guild, moderator, target, role, mode = 'toggle'
 async function sendMenu(app, message, kind, target) {
   const guild = message.guild;
   const bot = botMember(guild);
-  const roles = rolesFor(kind, guild, target, bot);
+  const roles = rolesFor(kind, guild, target, bot, message.member, app);
   if (!roles.length) return { ok: false, reason: kind === 'roleremove' ? 'No removable roles on that member.' : 'No assignable roles.' };
-  const payload = buildMenu({ kind, targetId: target.id, requesterId: message.author.id, roles, page: 0 });
+  const payload = buildMenu({ kind, targetId: target.id, requesterId: message.author.id, roles, page: 0, guild, requester: message.member, app });
   const { pages, page, ...send } = payload;
   const sent = await message.channel.send(send);
   if (sent) scheduleDelete(sent, timings.menuExpire);
@@ -96,7 +137,7 @@ async function sendMenu(app, message, kind, target) {
 }
 
 async function handleInteraction(app, interaction) {
-  const parts = interaction.customId.split(':');
+  const parts = String(interaction.customId || '').split(':');
   const head = parts[0];
   let kind;
   let targetId;
@@ -107,6 +148,7 @@ async function handleInteraction(app, interaction) {
   else if (head === 'rolepage') [, dir, kind, targetId, requesterId, page] = parts;
   else if (head === 'roleclose') [, kind, targetId, requesterId] = parts;
   else return false;
+  if (kind !== 'rolepick' && kind !== 'roleremove') return false;
   page = Number(page) || 0;
 
   if (interaction.user.id !== requesterId) {
@@ -114,6 +156,7 @@ async function handleInteraction(app, interaction) {
     return true;
   }
   const guild = interaction.guild;
+  if (!guild) return false;
   const bot = botMember(guild);
   const closeAfter = () => {
     if (interaction.message) scheduleDelete(interaction.message, timings.menuClose);
@@ -125,6 +168,16 @@ async function handleInteraction(app, interaction) {
       closeAfter();
       return true;
     }
+    // Re-check the requester's current permissions on every click: a menu
+    // opened earlier must stop working the moment the manager role is removed.
+    let requester = interaction.member || null;
+    if (!requester || requester.id !== requesterId || requester.guild?.id !== guild.id || !requester.roles?.cache) {
+      requester = await guild.members.fetch(requesterId).catch(() => null);
+    }
+    if (!requester || !isRoleManager(requester, app)) {
+      await interaction.reply({ content: "You don't have permission!", flags: 64 });
+      return true;
+    }
     const target = await guild.members.fetch(targetId).catch(() => null);
     if (!target) {
       await interaction.update({ content: 'Member not found.', embeds: [], components: [] });
@@ -132,17 +185,21 @@ async function handleInteraction(app, interaction) {
       return true;
     }
     if (head === 'rolepage') {
-      const roles = rolesFor(kind, guild, target, bot);
+      const roles = rolesFor(kind, guild, target, bot, requester, app);
+      if (!roles.length) {
+        await interaction.update({ content: kind === 'roleremove' ? 'No removable roles on that member.' : 'No assignable roles.', embeds: [], components: [] });
+        closeAfter();
+        return true;
+      }
       const pages = pageCount(roles.length);
       const next = dir === 'next' ? (page + 1) % pages : (page - 1 + pages) % pages;
-      const { pages: _p, page: _pg, ...payload } = buildMenu({ kind, targetId, requesterId, roles, page: next });
+      const { pages: _p, page: _pg, ...payload } = buildMenu({ kind, targetId, requesterId, roles, page: next, guild, requester, app });
       await interaction.update(payload);
       return true;
     }
-    // roleselect
-    const role = guild.roles.cache.get(interaction.values[0]);
-    const moderator = interaction.member || (await guild.members.fetch(interaction.user.id));
-    const result = await toggleRole(app, { guild, moderator, target, role, mode: kind === 'roleremove' ? 'remove' : 'toggle' });
+    // roleselect: resolve the role from authoritative guild state.
+    const role = guild.roles.cache.get(String(interaction.values?.[0] || '')) || null;
+    const result = await toggleRole(app, { guild, moderator: requester, target, role, mode: kind === 'roleremove' ? 'remove' : 'toggle' });
     const text = result.ok
       ? `${result.action === 'add' ? 'تمت إضافة' : 'تمت إزالة'} <@&${role.id}> ${result.action === 'add' ? 'إلى' : 'من'} <@${targetId}>`
       : result.reason;

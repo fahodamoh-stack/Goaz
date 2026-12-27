@@ -1908,6 +1908,118 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   w.cleanup();
 });
 
+test('temp voice: claim requires claimant in room and owner truly absent; concurrent claims and stale transfers are serialized', async () => {
+  const w = await newWorld();
+  w.register();
+  const creator = w.ch('tempVoiceCreator');
+  const owner = w.makeMember('100000000000000090', { name: 'TVOwner' });
+  owner.voice.setChannel = async (ch) => { owner.voice.channelId = ch.id; };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: owner, channelId: null },
+    { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  const room = (w.created || []).find((ch) => ch.createOpts?.type === 2);
+  assert(room, 'temp room created');
+  const roomId = room.id;
+  const tv = w.app.tempVoice;
+  const claimer = w.makeMember('100000000000000091', { name: 'TVClaimer' });
+  const claimer2 = w.makeMember('100000000000000092', { name: 'TVClaimer2' });
+  const press = (action, member) => w.interaction('button', { customId: `tv:${action}:${roomId}`, user: member.user, member, channel: room });
+  const submit = (action, member, fields) => w.interaction('modal', { customId: `tvmodal:${action}:${roomId}`, user: member.user, member, channel: room, fields });
+
+  // 1. A member who is not inside the room cannot claim it.
+  claimer.voice.channelId = null;
+  owner.voice.channelId = roomId;
+  let i = press('claim', claimer);
+  await act(w, i);
+  assert(i.last().content.includes('must be in this voice channel'), `outside claimant refused: ${i.last().content}`);
+  eq(tv.getRecord(roomId).ownerId, owner.id, 'record untouched by outside claimant');
+
+  // 2. Owner still in the room (live voice state) blocks the claim — even when the
+  //    channel member list is empty or stale (mocks never set channel.members).
+  claimer.voice.channelId = roomId;
+  room.members = new Map();
+  i = press('claim', claimer);
+  await act(w, i);
+  assert(i.last().content.includes('owner is still here'), `present owner blocks claim: ${i.last().content}`);
+  eq(tv.getRecord(roomId).ownerId, owner.id, 'present owner keeps the room');
+
+  // 2b. Conservative fallback: when the owner's voice state is missing but the
+  //     channel member list still contains them, the claim is refused too.
+  owner.voice.channelId = null;
+  room.members = new Map([[owner.id, owner]]);
+  i = press('claim', claimer);
+  await act(w, i);
+  assert(i.last().content.includes('owner is still here'), 'stale member list still protects the owner');
+  eq(tv.getRecord(roomId).ownerId, owner.id);
+
+  // 3. Owner truly absent + claimant in the room -> claim succeeds; the old owner
+  //    becomes trusted and the new owner is removed from trusted.
+  room.members = undefined;
+  owner.voice.channelId = null;
+  let rec = tv.getRecord(roomId);
+  rec.trusted = [claimer2.id];
+  tv.saveRecord(rec);
+  i = press('claim', claimer);
+  await act(w, i);
+  assert(i.last().content.includes('You are now the owner'), `claim succeeds: ${i.last().content}`);
+  rec = tv.getRecord(roomId);
+  eq(rec.ownerId, claimer.id, 'claimer becomes owner');
+  assert(rec.trusted.includes(owner.id), 'previous owner kept as trusted');
+  assert(!rec.trusted.includes(claimer.id), 'new owner is not duplicated in trusted');
+
+  // 4. Two simultaneous claims: the lock guarantees exactly one winner. Without
+  //    serialization both would read the old owner and both would "win".
+  rec.ownerId = owner.id;
+  rec.trusted = [];
+  tv.saveRecord(rec);
+  owner.voice.channelId = null;
+  claimer.voice.channelId = roomId;
+  claimer2.voice.channelId = roomId;
+  const a = press('claim', claimer);
+  const b = press('claim', claimer2);
+  await Promise.all([act(w, a), act(w, b)]);
+  const texts = [a.last().content, b.last().content];
+  const wins = texts.filter((t) => t.includes('You are now the owner'));
+  eq(wins.length, 1, `exactly one concurrent claim wins: ${texts.join(' | ')}`);
+  assert(texts.some((t) => t.includes('owner is still here')), 'the loser sees the new owner present in the room');
+  const winner = a.last().content.includes('You are now the owner') ? claimer : claimer2;
+  eq(tv.getRecord(roomId).ownerId, winner.id, 'record owner matches the single winner');
+
+  // 5. Transfer: non-owner denied, target outside the room denied, success, and a
+  //    stale second transfer from the old owner is rejected inside the lock.
+  rec = tv.getRecord(roomId);
+  rec.ownerId = owner.id;
+  rec.trusted = [];
+  tv.saveRecord(rec);
+  owner.voice.channelId = roomId;
+  claimer.voice.channelId = roomId;
+  claimer2.voice.channelId = roomId;
+  const target = w.makeMember('100000000000000093', { name: 'TVTarget' });
+  let m = submit('transfer', claimer, { value: target.id });
+  await act(w, m);
+  assert(m.last().content.includes('Only the channel owner'), `non-owner transfer refused: ${m.last().content}`);
+  target.voice.channelId = null;
+  m = submit('transfer', owner, { value: target.id });
+  await act(w, m);
+  assert(m.last().content.includes('must be in this channel'), `outside target refused: ${m.last().content}`);
+  eq(tv.getRecord(roomId).ownerId, owner.id, 'failed transfers leave the owner unchanged');
+  target.voice.channelId = roomId;
+  m = submit('transfer', owner, { value: target.id });
+  await act(w, m);
+  assert(m.last().content.includes('is now the channel owner'), `transfer succeeds: ${m.last().content}`);
+  rec = tv.getRecord(roomId);
+  eq(rec.ownerId, target.id, 'target becomes owner');
+  assert(rec.trusted.includes(owner.id), 'old owner kept as trusted after transfer');
+  const third = w.makeMember('100000000000000094', { name: 'TVThird' });
+  third.voice.channelId = roomId;
+  m = submit('transfer', owner, { value: third.id });
+  await act(w, m);
+  assert(m.last().content.includes('Only the channel owner'), 'stale transfer from the old owner is refused');
+  eq(tv.getRecord(roomId).ownerId, target.id, 'stale transfer does not overwrite the new owner');
+  w.cleanup();
+});
+
 test('.panels sends ticket + color + games + picture panels in one go', async () => {
   const w = await newWorld();
   await cmd(w, w.user, '.panels');

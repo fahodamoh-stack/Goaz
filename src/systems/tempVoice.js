@@ -80,6 +80,22 @@ class TempVoice {
   constructor(app) {
     this.app = app;
     this.timers = new Map();
+    this.locks = new Map(); // per-room promise chain: serializes claim/transfer/delete
+  }
+
+  // Runs fn exclusively for one room. Concurrent calls queue behind each other
+  // so claim/transfer/delete can never interleave on stale record reads.
+  runLocked(channelId, fn) {
+    const key = String(channelId);
+    const prev = this.locks.get(key) || Promise.resolve();
+    let release;
+    const current = new Promise((resolve) => { release = resolve; });
+    const tail = prev.then(() => current);
+    this.locks.set(key, tail);
+    return prev.then(fn).finally(() => {
+      release();
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    });
   }
 
   creatorId() {
@@ -173,19 +189,21 @@ class TempVoice {
   }
 
   async deleteChannel(guildId, channelId, reason = 'Temporary voice channel closed') {
-    const rec = this.getRecord(channelId);
-    this.clearTimer(channelId);
-    const guild = this.app.client.guilds.cache.get(guildId) || null;
-    if (rec?.waitingRoomId && guild) {
-      const waiting = await this.fetchChannel(guild, rec.waitingRoomId).catch(() => null);
-      if (waiting && typeof waiting.delete === 'function') await waiting.delete(reason).catch(() => {});
-    }
-    if (guild) {
-      const channel = await this.fetchChannel(guild, channelId).catch(() => null);
-      if (channel && typeof channel.delete === 'function') await channel.delete(reason).catch(() => {});
-    }
-    this.deleteRecord(channelId);
-    return true;
+    return this.runLocked(channelId, async () => {
+      const rec = this.getRecord(channelId);
+      this.clearTimer(channelId);
+      const guild = this.app.client.guilds.cache.get(guildId) || null;
+      if (rec?.waitingRoomId && guild) {
+        const waiting = await this.fetchChannel(guild, rec.waitingRoomId).catch(() => null);
+        if (waiting && typeof waiting.delete === 'function') await waiting.delete(reason).catch(() => {});
+      }
+      if (guild) {
+        const channel = await this.fetchChannel(guild, channelId).catch(() => null);
+        if (channel && typeof channel.delete === 'function') await channel.delete(reason).catch(() => {});
+      }
+      this.deleteRecord(channelId);
+      return true;
+    });
   }
 
   // The Components V2 control panel: gold title/text, a separator, then the
@@ -681,6 +699,26 @@ class TempVoice {
     return members.some((m) => m.id === rec.ownerId);
   }
 
+  // Authoritative-enough "is this member currently in this voice room?" check.
+  // Prefers the member's live voice state (voice.channelId) and falls back to
+  // the channel member list for stale/partial caches.
+  async memberInChannel(guild, userId, channelId, memberHint = null) {
+    if (!guild || !userId || !channelId) return false;
+    let member = memberHint && memberHint.id === userId && memberHint.voice ? memberHint : null;
+    if (!member) member = guild.members?.cache?.get(userId) || (memberHint && memberHint.id === userId ? memberHint : null);
+    if (!member && typeof guild.members?.fetch === 'function') {
+      member = await guild.members.fetch(userId).catch(() => null);
+    }
+    const voiceChannelId = member?.voice?.channelId || member?.voice?.channel?.id || null;
+    if (voiceChannelId) return String(voiceChannelId) === String(channelId);
+    const channel = guild.channels?.cache?.get?.(channelId) || null;
+    if (channel?.members?.has?.(userId)) return true;
+    if (channel?.members?.values) {
+      for (const m of channel.members.values()) if (m?.id === userId) return true;
+    }
+    return false;
+  }
+
   showModal(interaction, action, channelId, rec) {
     const modal = new ModalBuilder().setCustomId(`tvmodal:${action}:${channelId}`).setTitle(`${action.toUpperCase()} — TempVoice`);
     const input = (customId, label, opts = {}) => {
@@ -751,13 +789,31 @@ class TempVoice {
 
     // Button press.
     if (action === 'claim') {
-      if (rec.ownerId === userId) return ephem(interaction, 'You already own this channel.');
-      if (this.isOwnerHere(rec, channel)) return ephem(interaction, 'The owner is still here — claim is only available when they have left.');
-      const oldOwner = rec.ownerId;
-      rec.ownerId = userId;
-      if (oldOwner && oldOwner !== userId && !(rec.trusted || []).includes(oldOwner)) rec.trusted = [...(rec.trusted || []), oldOwner];
-      this.saveRecord(rec);
-      return ephem(interaction, 'You are now the owner of this channel.');
+      return this.runLocked(channelId, async () => {
+        // Re-read everything inside the lock: a concurrent claim, transfer or
+        // delete may have changed the record after the initial lookup.
+        const fresh = this.getRecord(channelId);
+        if (!fresh || fresh.guildId !== guild.id) return ephem(interaction, 'This temporary voice channel no longer exists.');
+        const liveChannel = await this.fetchChannel(guild, channelId);
+        if (!liveChannel) return ephem(interaction, 'This temporary voice channel no longer exists.');
+        if (fresh.ownerId === userId) return ephem(interaction, 'You already own this channel.');
+        // The claimant must actually be inside the room.
+        if (!(await this.memberInChannel(guild, userId, channelId, interaction.member))) {
+          return ephem(interaction, 'You must be in this voice channel to claim it.');
+        }
+        // The owner must have left: check their live voice state (and the
+        // channel member list as a fallback), not just a stale cache.
+        if (await this.memberInChannel(guild, fresh.ownerId, channelId)) {
+          return ephem(interaction, 'The owner is still here — claim is only available when they have left.');
+        }
+        const oldOwner = fresh.ownerId;
+        fresh.ownerId = userId;
+        const trusted = (fresh.trusted || []).filter((id) => id !== userId);
+        if (oldOwner && oldOwner !== userId && !trusted.includes(oldOwner)) trusted.push(oldOwner);
+        fresh.trusted = trusted;
+        this.saveRecord(fresh);
+        return ephem(interaction, 'You are now the owner of this channel.');
+      });
     }
 
     if (!this.canControl(rec, userId)) {
@@ -935,15 +991,23 @@ class TempVoice {
             await this.setOverwrite(channel, target.id, { Connect: null });
             return ephem(interaction, `<@${target.id}> is no longer blocked.`);
           }
-          // transfer
-          if (this.memberChannelId(target) !== channelId) return ephem(interaction, `<@${target.id}> must be in this channel to receive ownership.`);
-          const oldOwner = rec.ownerId;
-          rec.ownerId = target.id;
-          if (oldOwner !== target.id && !(rec.trusted || []).includes(oldOwner)) rec.trusted = [...(rec.trusted || []), oldOwner];
-          rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
-          this.saveRecord(rec);
-          await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true, Speak: true });
-          return ephem(interaction, `<@${target.id}> is now the channel owner.`);
+          // transfer — serialized with claim/delete and re-validated inside the lock.
+          return this.runLocked(channelId, async () => {
+            const fresh = this.getRecord(channelId);
+            if (!fresh || fresh.guildId !== guild.id) return ephem(interaction, 'This temporary voice channel no longer exists.');
+            if (fresh.ownerId !== userId) return ephem(interaction, 'Only the channel owner can do that.');
+            if (!(await this.memberInChannel(guild, target.id, channelId, target))) {
+              return ephem(interaction, `<@${target.id}> must be in this channel to receive ownership.`);
+            }
+            const oldOwner = fresh.ownerId;
+            fresh.ownerId = target.id;
+            const trusted = (fresh.trusted || []).filter((id) => id !== target.id);
+            if (oldOwner !== target.id && !trusted.includes(oldOwner)) trusted.push(oldOwner);
+            fresh.trusted = trusted;
+            this.saveRecord(fresh);
+            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true, Speak: true });
+            return ephem(interaction, `<@${target.id}> is now the channel owner.`);
+          });
         }
         default:
           return ephem(interaction, 'Unknown TempVoice action.');

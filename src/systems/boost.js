@@ -1,5 +1,7 @@
 'use strict';
 
+const { isPrivilegedRole } = require('../utils/permissions');
+
 // Shared booster claim used by the .bost text command and the /bost slash command.
 // Returns { ok:true, already, roleId } or { ok:false, reason } with a user-facing explanation.
 async function claimBooster(app, guild, member) {
@@ -20,6 +22,9 @@ async function claimBooster(app, guild, member) {
       ok: false,
       reason: `I can't give you that role: **${roleObj.name}** is managed by Discord (the official Server Booster role), and bots cannot assign it. Create a regular custom role for boosters and set its ID as forum.boosterRoleId in config.json.`,
     };
+  }
+  if (isPrivilegedRole(roleObj, app)) {
+    return { ok: false, reason: `I can't give you that role: **${roleObj.name}** is a protected staff role.` };
   }
   const me = guild.members.me;
   if (!me?.permissions?.has?.('ManageRoles')) {

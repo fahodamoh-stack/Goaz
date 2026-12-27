@@ -54,21 +54,35 @@ function parseZip(buf) {
   }
   if (eocd < 0) throw new Error('not a zip file (no end of central directory)');
   const count = buf.readUInt16LE(eocd + 10);
+  const cdSize = buf.readUInt32LE(eocd + 12);
   let off = buf.readUInt32LE(eocd + 16);
+  if (count === 0xffff || off === 0xffffffff) throw new Error('unsupported zip64 archive');
+  if (off + cdSize > buf.length) throw new Error('corrupt zip (central directory outside archive)');
   const entries = [];
+  const seenNames = new Set();
   let total = 0;
   for (let n = 0; n < count; n += 1) {
-    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) break;
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) {
+      throw new Error('corrupt zip (bad central directory entry)');
+    }
+    const flags = buf.readUInt16LE(off + 8);
     const method = buf.readUInt16LE(off + 10);
     const compSize = buf.readUInt32LE(off + 20);
     const nameLen = buf.readUInt16LE(off + 28);
     const extraLen = buf.readUInt16LE(off + 30);
     const commentLen = buf.readUInt16LE(off + 32);
     const localOff = buf.readUInt32LE(off + 42);
+    if (off + 46 + nameLen + extraLen + commentLen > buf.length) {
+      throw new Error('corrupt zip (central directory entry overflows archive)');
+    }
     if (localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) {
       throw new Error('corrupt zip (bad local header)');
     }
     const name = buf.toString('utf8', off + 46, off + 46 + nameLen);
+    if (flags & 0x1) throw new Error(`encrypted zip entries are not supported: ${name}`);
+    const normName = name.replace(/\\/g, '/').toLowerCase();
+    if (seenNames.has(normName)) throw new Error(`duplicate zip entry: ${name}`);
+    seenNames.add(normName);
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
@@ -93,6 +107,7 @@ function parseZip(buf) {
     entries.push({ name, data });
     off += 46 + nameLen + extraLen + commentLen;
   }
+  if (entries.length !== count) throw new Error('corrupt zip (missing central directory entries)');
   return entries;
 }
 
@@ -132,10 +147,69 @@ function writeJsonSafe(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2));
 }
 
+// Every entry must live under one common top-level folder; mixed roots make
+// the archive untrustworthy for commit pinning.
+function archiveTopFolder(entries) {
+  let top = null;
+  for (const entry of entries || []) {
+    const raw = String(entry?.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const first = raw.split('/')[0];
+    if (!first) continue;
+    if (top === null) top = first;
+    else if (top !== first) return null;
+  }
+  return top;
+}
+
 function archiveCommitHint(entries) {
-  const top = String(entries?.[0]?.name || '').split('/')[0];
+  const top = archiveTopFolder(entries);
+  if (!top) return null;
   const m = top.match(/-([0-9a-f]{7,40})$/i);
   return m ? m[1].toLowerCase() : null;
+}
+
+// Strict pinned-commit match: the single top-level folder must end with a
+// commit SHA that is prefix-compatible with the pin (short 7-char pins match
+// GitHub's full 40-char archive folder, and vice versa).
+function commitMatchesTopFolder(commit, entries) {
+  const top = archiveTopFolder(entries);
+  if (!top) return { ok: false, top: null };
+  const m = top.match(/-([0-9a-f]{7,40})$/i);
+  if (!m) return { ok: false, top };
+  const folderHash = m[1].toLowerCase();
+  const want = String(commit || '').toLowerCase();
+  const ok = Boolean(want) && (folderHash === want || folderHash.startsWith(want) || want.startsWith(folderHash));
+  return { ok, top, folderHash };
+}
+
+async function readResponseLimited(res, maxBytes) {
+  const declared = Number(res?.headers?.get?.('content-length') || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`archive too large (${declared} bytes)`);
+  if (res?.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.from(value);
+        total += chunk.length;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch (_) { /* stream already closed */ }
+          throw new Error(`archive too large (more than ${maxBytes} bytes)`);
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      try { reader.releaseLock(); } catch (_) { /* lock already released */ }
+    }
+    return Buffer.concat(chunks, total);
+  }
+  if (typeof res?.arrayBuffer !== 'function') throw new Error('update response has no readable body');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) throw new Error(`archive too large (${buf.length} bytes)`);
+  return buf;
 }
 
 function markPendingBoot(root, meta = {}) {
@@ -168,10 +242,15 @@ function rollbackPendingBoot(root = ROOT, log = console.warn) {
       if (fs.existsSync(src)) {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.copyFileSync(src, dest);
-      } else {
-        fs.rmSync(dest, { force: true });
       }
     } catch (_) { /* best effort */ }
+  }
+  // Files the update created (no previous copy) are deleted on rollback.
+  const created = Array.isArray(manifest?.created) ? manifest.created : [];
+  for (const rel of created) {
+    if (typeof rel !== 'string' || !isSafeRelative(rel)) continue;
+    const dest = path.join(root, ...rel.split('/'));
+    try { fs.rmSync(dest, { force: true }); } catch (_) { /* best effort */ }
   }
   markSkipUpdate(root, { reason: 'runtime-crash-after-update', ...pending });
   clearPendingBoot(root);
@@ -266,6 +345,12 @@ function validateStaged(stagedRoot, changes, log = () => {}) {
       if (r.status !== 0) {
         throw new Error(`syntax check failed for ${change.rel}: ${String(r.stderr || r.error || 'unknown error').split('\n')[0]}`);
       }
+    } else if (change.rel.endsWith('.json')) {
+      try {
+        JSON.parse(fs.readFileSync(staged, 'utf8'));
+      } catch (err) {
+        throw new Error(`invalid JSON in ${change.rel}: ${err.message}`);
+      }
     }
   }
   log(`[update] validated ${changes.length} changed file(s)`);
@@ -304,9 +389,14 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
     // 2. Keep a rollback copy of everything that will be replaced or removed.
     rmrf(rollbackDir);
     fs.mkdirSync(rollbackFiles, { recursive: true });
-    const rollback = { at: Date.now(), files: [] };
+    const rollback = { at: Date.now(), files: [], created: [] };
     for (const change of plan.changes) {
-      if (!change.existed) continue;
+      if (!change.existed) {
+        // Newly created files leave no backup copy; record them so a runtime
+        // rollback deletes them instead of leaving them behind.
+        rollback.created.push(change.rel);
+        continue;
+      }
       const src = path.join(root, ...change.rel.split('/'));
       const dst = path.join(rollbackFiles, ...change.rel.split('/'));
       fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -375,6 +465,9 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
   if (env.GLORY_AUTO_UPDATE === '0') return { skipped: true, reason: 'GLORY_AUTO_UPDATE=0' };
   const repo = env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
   const commit = (env.GLORY_UPDATE_COMMIT || env.GLORY_UPDATE_SHA || '').trim();
+  if (commit && !/^[0-9a-f]{7,40}$/i.test(commit)) {
+    throw new Error('GLORY_UPDATE_COMMIT must be a 7-40 character hex commit SHA');
+  }
   const ref = commit || env.GLORY_UPDATE_BRANCH || 'main';
   const skip = readSkipUpdate(root);
   if (commit && skip?.commit && commit.toLowerCase().startsWith(String(skip.commit).toLowerCase())) {
@@ -405,10 +498,7 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
       },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const declared = Number(res.headers?.get?.('content-length') || 0);
-    if (declared > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${declared} bytes)`);
-    const zip = Buffer.from(await res.arrayBuffer());
-    if (zip.length > MAX_ZIP_DOWNLOAD_BYTES) throw new Error(`archive too large (${zip.length} bytes)`);
+    const zip = await readResponseLimited(res, MAX_ZIP_DOWNLOAD_BYTES);
     if (expectedSha256) {
       const actualSha256 = crypto.createHash('sha256').update(zip).digest('hex');
       if (actualSha256 !== expectedSha256) {
@@ -418,10 +508,8 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
     const entries = parseZip(zip);
     const archiveCommit = archiveCommitHint(entries);
     if (commit) {
-      const top = String(entries[0]?.name || '').split('/')[0].toLowerCase();
-      const short = commit.toLowerCase().slice(0, 7);
-      if (short.length >= 7 && !/^[0-9a-f]+$/.test(short)) throw new Error('GLORY_UPDATE_COMMIT must be a hex commit SHA');
-      if (!top.includes(short)) throw new Error(`archive does not match pinned commit ${short} (got ${top || 'empty'})`);
+      const match = commitMatchesTopFolder(commit, entries);
+      if (!match.ok) throw new Error(`archive does not match pinned commit ${commit} (got ${match.top || 'empty'})`);
     }
     if (skip?.commit && archiveCommit && String(skip.commit).toLowerCase().startsWith(archiveCommit.slice(0, 7))) {
       console.warn(`[update] skipping previously bad archive commit ${archiveCommit}`);
@@ -467,4 +555,7 @@ module.exports = {
   readSkipUpdate,
   markSkipUpdate,
   archiveCommitHint,
+  archiveTopFolder,
+  commitMatchesTopFolder,
+  readResponseLimited,
 };
