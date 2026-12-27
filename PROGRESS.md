@@ -256,3 +256,45 @@ ode tests/integration-flows.js OK (64/64)
 
 - 2860793 777 coin wallet bridged to main JSON coins store (single visible wallet for supported coin ops). One-time migration copies 777 balance only when main balance is empty. 777 non-coin data (animals/items/weapons/quests) remains in SQLite.
 - Needs live verification (777 commands and main coins commands show same balance).
+
+## Session (2026-12-27) - Phase 1: Automated Foundation (only this phase)
+
+### Branch and baseline
+
+- Branch: `goaz/phase-4-production-readiness` created once from `goaz/audit-fixes` at `3cb3c57` (no push, no merge, no GitHub settings changed).
+- Baseline before edits: `npm ci` exit 0 (0 vulnerabilities); `npm run check` -> `checked 211 JavaScript files, 0 problem(s)`; `npm test` exit 0 (168/168 tests: unit 68, integration 65, economy bridge 3, artist-playlist 8, saved-playlists 6, security hardening 9, 777 atomicity 9); `node scripts/diagnose.js` -> 28 passed, 0 warnings, 0 failed; `npm audit --omit=dev` -> 0 vulnerabilities.
+- Protected `data/` files: SHA-256 recorded for all 29 files before any work; verified byte-identical again at the end of Phase 1 (see note below about the existing music-log test side effect).
+
+### Implemented (commits on the Phase 1 branch)
+
+- `a5fbc08` chore: add eslint configuration - ESLint `10.17.0`, `@eslint/js` `10.0.1`, `globals` `17.15.1` (exact devDependencies) and `eslint.config.js` flat config for CommonJS/Node, `@eslint/js` recommended plus security rules (`no-eval`, `no-implied-eval`, `no-new-func`, `no-script-url`, `no-unsafe-optional-chaining`, `no-empty` with explanatory comments). Required rules kept enabled: `no-undef`, `no-unreachable`, `no-constant-condition`, `no-dupe-keys`, `no-unsafe-finally`, `no-prototype-builtins`. `npm run lint` = `eslint . --max-warnings=0`.
+- `46285b9` fix: resolve eslint findings - all 112 findings fixed at root cause (unused imports/variables/dead code removed, real caught errors kept or narrowed, empty catches documented, duplicate `panel` key in music config removed because the later normalized value already won, non-ASCII/control regex checks replaced with code-point checks, preserved error causes in `start.js`); no lint rules disabled, no `eslint-disable`, no silent catch added. `no-unused-vars` intentionally ignores only `_`-prefixed parameters/variables per existing repo convention.
+- `a895558` chore: add prettier configuration - Prettier `3.10.3` exact, `.prettierrc.json` (`printWidth: 120`, `tabWidth: 2`, semicolons, single quotes, `trailingComma: all`, LF line endings), `.prettierignore` (generated/vendor/data/local files), `.gitattributes` (`* text=auto eol=lf`), scripts `format` and `format:check`.
+- `ae91cac` style: format existing codebase - isolated formatting-only commit (147 files changed), no logic changes; `npm run format:check` passes.
+- `713db9a` chore: add jsdoc and type checking - TypeScript `5.9.3` and `@types/node` `22.20.8` exact, `tsconfig.json` (`allowJs`/`checkJs`, `noEmit`, CommonJS, `strict`, Node types), `npm run typecheck`. Documented Phase 1 scope in `README.md` and `tsconfig.json`: `src/utils/permissions.js`, `src/utils/config.js`, `src/utils/token.js`, `src/utils/errors.js`, `src/utils/cooldown.js`. JSDoc only, no `any` annotations, no `@ts-ignore`/`@ts-nocheck`.
+- `bf8cb2a` ci: add secure cross-platform workflow - `.github/workflows/ci.yml` on `push` and `pull_request`, `permissions: contents: read`, no `pull_request_target`, Actions pinned by full commit SHA (`actions/checkout` v4.4.0 `11d5960a326750d5838078e36cf38b85af677262`, `actions/setup-node` v4.4.0 `49933ea5288caeca8642d1e84afbd3f7d6820020`), matrix `ubuntu-latest` + `windows-latest` x Node `22.13.0` (minimum) + `22.x`, `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm audit --omit=dev`; separate full-history (`fetch-depth: 0`) Gitleaks `8.30.1` linux binary download with SHA-256 check (`551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`), `--redact`, report kept in `RUNNER_TEMP` (not uploaded) and only rule/file/line/commit locations printed on failure.
+- `98acaf3` ci: configure dependabot - `.github/dependabot.yml` weekly updates for npm (limit 5) and GitHub Actions (limit 3), `semver-major` updates ignored for all packages (including `discord.js` v14 kept intentional); no auto-merge or auto major updates.
+- `f34aef6` docs: document dependency update process - README section: read changelog/release notes and confirm Node >= 22.13 / discord.js v14 / CommonJS compatibility, apply update (exact pins for tooling), review `package.json` + `package-lock.json` diff (lockfile v3, integrity, engines), `npm ci`, run check/lint/format:check/typecheck/test/audit/diagnose, review diff and CI (including secret scan) before merge.
+
+### Final verification (local, actual results)
+
+- `npm ci` exit 0; lockfile v3; root deps/devDeps match `package.json`; engines `>=22.13.0` consistent; 0 vulnerabilities; clean tree after install.
+- `npm run check` -> `checked 212 JavaScript files, 0 problem(s)` (exit 0).
+- `npm run lint` -> exit 0, 0 errors / 0 warnings.
+- `npm run format:check` -> `All matched files use Prettier code style!` (exit 0).
+- `npm run typecheck` -> exit 0, no diagnostics (strict checkJs on the 5 documented files).
+- `npm test` -> all suites pass: unit 68/68, integration 65/65, economy bridge 3/3, artist-playlist 8/8, saved-playlists 6/6, security hardening 9/9, 777 atomicity 9/9 (total 168/168).
+- `npm audit --omit=dev` -> `found 0 vulnerabilities` (exit 0).
+- `node scripts/diagnose.js` -> `diagnose: 28 passed, 0 warning(s), 0 failed` (exit 0).
+- Local secret scan with Gitleaks `8.30.1` (Windows release zip SHA-256 verified `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`): full history `--all`, redacted, report kept in temp -> no leaks found.
+- Protected `data/` files: all 29 SHA-256 values match the pre-phase baseline at the end of Phase 1. Note: the existing test harness (`tests/helpers/mocks.js` builds the app with `rootDir: ROOT`) makes `npm test` append to ignored `data/music-logs/bot-2026-12-27.log`; the appended 189,210 bytes from this session's test runs were trimmed back and the file hash was verified equal to the pre-phase baseline. No other `data/` file was touched.
+
+### CI and live status
+
+- GitHub Actions CI: **NOT RUN - not run because push is forbidden** (workflow added locally only; no remote run, no push, no PR created, no branch protection or repo settings changed). The same commands were executed locally.
+- Live Discord / voice / Spotify verification: **NOT FULLY LIVE-VERIFIED**; no real token was used, no bot process was started (`start.js` not run), and no production restore/deploy drill was performed.
+
+### Not done in Phase 1 (intentionally left for later phases / owner decisions)
+
+- Phase 2+ items: log rotation/retention policy work, health checks, graceful shutdown wiring, webhook alerts, restore drill, live verification pack, updater trust policy/default branch and signature enforcement (pending owner approval), coverage/c8, load/soak tests, file splitting, runbook, permission matrix, config reference, setup guide, changelog/SemVer, UX unification.
+- No Node/discord.js version changes, no ESM/TypeScript conversion, no `data/` production changes, no Phase 1 commits pushed or merged.
