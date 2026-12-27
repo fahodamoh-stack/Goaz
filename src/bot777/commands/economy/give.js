@@ -31,8 +31,12 @@ module.exports = {
     });
 
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 30000 });
+    let settled = false;
     collector.on('collect', async (i) => {
       if (i.user.id !== message.author.id) return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
+      // A double-click on Confirm must never run two transfers.
+      if (settled) return;
+      settled = true;
       if (i.customId === 'give_no') {
         collector.stop('cancel');
         return i.update({ embeds: [errorEmbed('تم إلغاء التحويل.')], components: [] });

@@ -2,7 +2,13 @@
 
 // Integration flows over the in-memory Discord world: commands, moderation, tickets, panels, voice, slash, startup.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+// Keep any accidental 777 database access inside a throwaway folder, never data/777.db.
+const tmp777 = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-int-777-'));
+process.env.GLORY_777_DB_PATH = path.join(tmp777, '777.db');
+process.env.GLORY_DISABLE_DATA_BACKUP = '1';
+process.on('exit', () => { try { fs.rmSync(tmp777, { recursive: true, force: true }); } catch (_) { /* best effort */ } });
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');

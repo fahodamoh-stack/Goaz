@@ -21,16 +21,18 @@ module.exports = {
     const rarity = RARITIES.find((r) => r.key === first);
     if (rarity) {
       let gained = 0; let count = 0;
+      const batch = [];
       for (const r of rows) {
         const info = ANIMAL_INFO[r.animal_id];
         if (!info || info.rarity !== rarity.key) continue;
-        if (db.takeAnimal(message.author.id, r.animal_id, r.count)) {
-          gained += (ESSENCE_BY_RARITY[rarity.key] || 1) * r.count;
-          count += r.count;
-        }
+        gained += (ESSENCE_BY_RARITY[rarity.key] || 1) * r.count;
+        count += r.count;
+        batch.push({ animalId: r.animal_id, count: r.count });
       }
       if (count === 0) return message.reply({ embeds: [errorEmbed('معندكش حيوانات من الندرة دي.')] });
-      db.addItem(message.author.id, 'essence', gained);
+      // Animals + Essence move together or not at all.
+      const res = db.sacrificeAnimals(message.author.id, batch, gained);
+      if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش حيوانات من الندرة دي.')] });
       return message.reply({ embeds: [successEmbed('تمت التضحية', `${e('essence')} ضحّيت بـ **${count}** حيوان (${rarity.name}) وخدت **${gained}** Essence.`)] });
     }
 
@@ -41,9 +43,9 @@ module.exports = {
     let count = 1;
     if (args[1]) count = args[1].toLowerCase() === 'all' ? owned.count : Math.max(1, parseInt(args[1],10)||1);
     count = Math.min(count, owned.count);
-    if (!db.takeAnimal(message.author.id, first, count)) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
     const gained = (ESSENCE_BY_RARITY[info.rarity] || 1) * count;
-    db.addItem(message.author.id, 'essence', gained);
+    const res = db.sacrificeAnimals(message.author.id, [{ animalId: first, count }], gained);
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
     return message.reply({ embeds: [successEmbed('تمت التضحية', `${e('essence')} ضحّيت بـ ${e(first)} **${first}** x${count} وخدت **${gained}** Essence.`)] });
   },
 };

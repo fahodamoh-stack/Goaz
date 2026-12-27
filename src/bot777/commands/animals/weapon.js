@@ -21,12 +21,14 @@ module.exports = {
       const id = (args[1] || '').toLowerCase();
       const w = WEAPONS[id];
       if (!w) return message.reply({ embeds: [errorEmbed('استخدم: `777weapon buy <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')] });
-      const bal = db.getBalance(message.author.id);
-      if (bal < w.cost) return message.reply({ embeds: [errorEmbed(`رصيدك مش كفاية. السعر: ${w.cost} ${e('cowoncy')}`)] });
       const has = db.db.prepare('SELECT 1 FROM weapons WHERE user_id=? AND weapon_id=?').get(message.author.id, id);
       if (has) return message.reply({ embeds: [errorEmbed('عندك السلاح ده بالفعل.')] });
-      db.addCoins(message.author.id, -w.cost);
-      db.db.prepare('INSERT OR REPLACE INTO weapons(user_id,weapon_id,durability,equipped) VALUES(?,?,100,0)').run(message.author.id, id);
+      // Ownership check, debit and insert are one transaction.
+      const res = db.buyWeapon(message.author.id, id, w.cost);
+      if (!res.ok) {
+        if (res.reason === 'owned') return message.reply({ embeds: [errorEmbed('عندك السلاح ده بالفعل.')] });
+        return message.reply({ embeds: [errorEmbed(`رصيدك مش كفاية. السعر: ${w.cost} ${e('cowoncy')}`)] });
+      }
       return message.reply({ embeds: [successEmbed('تم الشراء', `${w.emoji} اشتريت **${w.name}** بـ ${w.cost} ${e('cowoncy')}. جهّزه بـ \`777equip ${id}\``)] });
     }
     const owned = db.db.prepare('SELECT * FROM weapons WHERE user_id=?').all(message.author.id);

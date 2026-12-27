@@ -3,11 +3,21 @@
 // Rotating data-file backups. Used by the JSON store, the 777 SQLite database
 // and the /rst /rec pre-action safety snapshots. Never secrets by itself; the
 // files it copies do contain bot data and stay inside data/ (gitignored).
+//
+// Restores are verified before the live file is touched:
+// - JSON backups must parse to a plain object,
+// - SQLite backups must carry the SQLite header and pass PRAGMA integrity_check
+//   when a SQLite driver is available,
+// - unknown binary backups must exist and be non-empty.
+// The live file is kept as a `<file>.corrupt-<ts>` safety copy, and the
+// restore itself is written to a temp file, fsynced, then renamed into place.
 
 const fs = require('fs');
 const path = require('path');
 
 const DEFAULT_KEEP = 10;
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'latin1');
+const MIN_SQLITE_BYTES = 100;
 
 function backupDirFor(filePath, dir) {
   return dir || path.join(path.dirname(filePath), 'backups');
@@ -62,6 +72,10 @@ function uniquePath(dir, name) {
   return dest;
 }
 
+function fsyncBestEffort(fd) {
+  try { fs.fsyncSync(fd); } catch (_) { /* unsupported on some filesystems */ }
+}
+
 // Copies a single file into <dir>/<basename>.<[label-]timestamp>.bak and rotates.
 function createFileBackup(filePath, { label = '', keep = DEFAULT_KEEP, dir } = {}) {
   if (!filePath || !fs.existsSync(filePath)) return null;
@@ -93,19 +107,136 @@ function listBackups(filePath, { label = '', dir } = {}) {
     .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
 }
 
-function atomicCopy(src, dest) {
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const tmp = `${dest}.${process.pid}.restore.tmp`;
-  fs.copyFileSync(src, tmp);
-  fs.renameSync(tmp, dest);
+function detectBackupType(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  if (lower.endsWith('.json') || lower.includes('.json.')) return 'json';
+  if (lower.endsWith('.db') || lower.includes('.db.') || lower.endsWith('.sqlite') || lower.includes('.sqlite.') || lower.endsWith('.sqlite3') || lower.includes('.sqlite3.')) return 'sqlite';
+  return 'binary';
 }
 
-// Restores a specific backup over the live file. The current live file is kept
-// as a `.corrupt-<ts>` copy when `saveCurrent` is on (the default).
-function restoreFileBackup(filePath, backupPath, { saveCurrent = true } = {}) {
-  if (!fs.existsSync(backupPath)) throw new Error(`backup not found: ${backupPath}`);
+function verifyJsonBackupFile(backupPath) {
+  try {
+    const raw = fs.readFileSync(backupPath, 'utf8');
+    if (!raw.trim()) return { ok: false, error: 'empty backup' };
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'root is not a JSON object' };
+    }
+    return { ok: true, data: parsed };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+// Runs PRAGMA integrity_check against a read-only handle when a SQLite driver
+// is available. Returns { ok: true, skipped?: true } when no driver exists.
+function sqliteIntegrityCheck(backupPath) {
+  let open = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    open = (p) => new DatabaseSync(p, { readOnly: true });
+  } catch (_) {
+    try {
+      const Better = require('better-sqlite3');
+      open = (p) => new Better(p, { readonly: true, fileMustExist: true });
+    } catch (_) { /* no driver available */ }
+  }
+  if (!open) return { ok: true, skipped: true };
+  let db = null;
+  try {
+    db = open(backupPath);
+    const rows = db.prepare('PRAGMA integrity_check').all();
+    if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'integrity_check returned no rows' };
+    for (const row of rows) {
+      const value = row && (row.integrity_check !== undefined ? row.integrity_check : Object.values(row)[0]);
+      if (String(value).toLowerCase() !== 'ok') return { ok: false, error: `integrity_check failed: ${value}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `integrity_check failed: ${err && err.message ? err.message : err}` };
+  } finally {
+    if (db) { try { db.close(); } catch (_) { /* ignore */ } }
+  }
+}
+
+function verifySqliteBackupFile(backupPath) {
+  let fd;
+  try {
+    const stat = fs.statSync(backupPath);
+    if (!stat.isFile() || stat.size < MIN_SQLITE_BYTES) return { ok: false, error: 'file too small to be a SQLite database' };
+    const header = Buffer.alloc(16);
+    fd = fs.openSync(backupPath, 'r');
+    const read = fs.readSync(fd, header, 0, 16, 0);
+    if (read < 16 || !header.equals(SQLITE_HEADER)) return { ok: false, error: 'missing SQLite header' };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
+  }
+  return sqliteIntegrityCheck(backupPath);
+}
+
+// Verifies a backup file before it is allowed to overwrite live data.
+// `type` is 'auto' (detect from the file name), 'json', 'sqlite' or 'binary'.
+function verifyBackupFile(backupPath, { type = 'auto' } = {}) {
+  if (!backupPath || !fs.existsSync(backupPath)) return { ok: false, error: 'backup not found' };
+  let kind = type;
+  if (kind === 'auto') kind = detectBackupType(backupPath);
+  if (kind === 'json') return verifyJsonBackupFile(backupPath);
+  if (kind === 'sqlite') return verifySqliteBackupFile(backupPath);
+  try {
+    const stat = fs.statSync(backupPath);
+    if (!stat.isFile() || stat.size <= 0) return { ok: false, error: 'empty backup' };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function atomicCopy(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.${process.pid}.${Date.now()}.restore.tmp`;
+  let fd;
+  try {
+    fs.copyFileSync(src, tmp);
+    fd = fs.openSync(tmp, 'r+');
+    fsyncBestEffort(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
+    try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
+    throw err;
+  }
+  // Best-effort directory fsync so the rename is durable on POSIX hosts.
+  try {
+    const dfd = fs.openSync(path.dirname(dest), 'r');
+    fsyncBestEffort(dfd);
+    fs.closeSync(dfd);
+  } catch (_) { /* not supported (e.g. Windows) */ }
+}
+
+function saveSafetyCopy(filePath) {
+  let dest = `${filePath}.corrupt-${Date.now()}`;
+  if (fs.existsSync(dest)) dest = uniquePath(path.dirname(filePath), path.basename(dest));
+  fs.copyFileSync(filePath, dest);
+  return dest;
+}
+
+// Restores a specific backup over the live file. The backup is verified first;
+// the current live file is kept as a `.corrupt-<ts>` copy when `saveCurrent`
+// is on (the default). Throws without touching the live file if verification
+// fails.
+function restoreFileBackup(filePath, backupPath, { saveCurrent = true, type = 'auto' } = {}) {
+  if (!backupPath || !fs.existsSync(backupPath)) throw new Error(`backup not found: ${backupPath}`);
+  if (path.resolve(backupPath) === path.resolve(filePath)) throw new Error('backup path points at the live file');
+  const check = verifyBackupFile(backupPath, { type });
+  if (!check.ok) {
+    throw new Error(`backup verification failed (${path.basename(backupPath)}): ${check.error || 'invalid backup'}`);
+  }
   if (saveCurrent && fs.existsSync(filePath)) {
-    try { fs.copyFileSync(filePath, `${filePath}.corrupt-${Date.now()}`); } catch (_) { /* ignore */ }
+    try { saveSafetyCopy(filePath); } catch (_) { /* safety copy is best effort */ }
   }
   atomicCopy(backupPath, filePath);
   return filePath;
@@ -113,18 +244,21 @@ function restoreFileBackup(filePath, backupPath, { saveCurrent = true } = {}) {
 
 function latestValidJsonBackup(filePath, { label = '', dir } = {}) {
   for (const b of listBackups(filePath, { label, dir })) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(b.file, 'utf8'));
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) return b.file;
-    } catch (_) { /* try older backup */ }
+    if (verifyJsonBackupFile(b.file).ok) return b.file;
   }
   return null;
 }
 
+// Restores the newest backup that passes verification (skips corrupt/truncated
+// newer copies instead of overwriting live data with them). Returns null when
+// no valid backup exists.
 function restoreLatestBackup(filePath, opts = {}) {
-  const latest = listBackups(filePath, opts)[0];
-  if (!latest) return null;
-  return restoreFileBackup(filePath, latest.file, opts);
+  const { label = '', dir, type = 'auto' } = opts;
+  for (const b of listBackups(filePath, { label, dir })) {
+    if (!verifyBackupFile(b.file, { type }).ok) continue;
+    return restoreFileBackup(filePath, b.file, { ...opts, type });
+  }
+  return null;
 }
 
 // Consistent SQLite snapshot. Prefers VACUUM INTO (safe while WAL is active)
@@ -164,9 +298,16 @@ function backupSqlite(db, dbPath, { label = '', keep = DEFAULT_KEEP, dir, minInt
 }
 
 // Restores a SQLite file backup and removes stale WAL/SHM sidecars so the
-// restored database opens cleanly. The caller must close any open DB first.
+// restored database opens cleanly. The backup is verified first (header +
+// PRAGMA integrity_check when a driver is available). The caller must close
+// any open DB first.
 function restoreSqliteBackup(dbPath, backupPath) {
-  restoreFileBackup(dbPath, backupPath, { saveCurrent: true });
+  if (!backupPath || !fs.existsSync(backupPath)) throw new Error(`backup not found: ${backupPath}`);
+  const check = verifySqliteBackupFile(backupPath);
+  if (!check.ok) {
+    throw new Error(`sqlite backup verification failed (${path.basename(backupPath)}): ${check.error || 'invalid database'}`);
+  }
+  restoreFileBackup(dbPath, backupPath, { saveCurrent: true, type: 'sqlite' });
   for (const suffix of ['-wal', '-shm']) {
     try { fs.unlinkSync(dbPath + suffix); } catch (_) { /* may not exist */ }
   }
@@ -180,6 +321,10 @@ module.exports = {
   pruneBackups,
   createFileBackup,
   listBackups,
+  detectBackupType,
+  verifyJsonBackupFile,
+  verifySqliteBackupFile,
+  verifyBackupFile,
   restoreFileBackup,
   latestValidJsonBackup,
   restoreLatestBackup,

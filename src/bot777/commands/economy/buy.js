@@ -16,10 +16,9 @@ module.exports = {
     if (!item) return message.reply({ embeds: [errorEmbed('العنصر ده مش موجود في المتجر.')] });
     const count = Math.max(1, Math.min(100, parseInt(args[1], 10) || 1));
     const total = item.price * count;
-    const bal = db.getBalance(message.author.id);
-    if (bal < total) return message.reply({ embeds: [errorEmbed(`رصيدك مش كفاية. محتاج **${total.toLocaleString()}** ${e('cowoncy')}`)] });
-    db.addCoins(message.author.id, -total);
-    db.addItem(message.author.id, item.id, count);
+    // Debit + inventory grant happen in one transaction (no item without payment).
+    const res = db.buyItem(message.author.id, item.id, count, total);
+    if (!res.ok) return message.reply({ embeds: [errorEmbed(`رصيدك مش كفاية. محتاج **${total.toLocaleString()}** ${e('cowoncy')}`)] });
     return message.reply({ embeds: [successEmbed('تم الشراء', `${item.emoji} اشتريت **${item.name}** x${count} بـ **${total.toLocaleString()}** ${e('cowoncy')}`)] });
   },
 };

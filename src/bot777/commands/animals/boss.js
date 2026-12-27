@@ -21,8 +21,8 @@ module.exports = {
     const win = power >= bossHp;
     if (win) {
       const coins = 1000 + Math.floor(Math.random() * 1500);
-      db.addCoins(message.author.id, coins);
-      db.addItem(message.author.id, 'crate', 1);
+      // Coins + Crate drop are credited together.
+      db.grantBattleReward(message.author.id, { coins, items: ['crate'] });
       return message.reply({ embeds: [mainEmbed().setTitle(`${e('boss')} Boss Fight`).setDescription(`${e('battle')} قوة فريقك: **${power}**\n${e('boss')} HP البوس: **${bossHp}**\n\n${e('success')} كسبت!\n+${coins} ${e('cowoncy')}\n+1 ${e('crate')} Crate`)] });
     }
     return message.reply({ embeds: [mainEmbed().setTitle(`${e('boss')} Boss Fight`).setDescription(`${e('battle')} قوة فريقك: **${power}**\n${e('boss')} HP البوس: **${bossHp}**\n\n${e('error')} البوس غلبك. قوّي فريقك وجرّب تاني!`)] });

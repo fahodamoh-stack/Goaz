@@ -22,8 +22,12 @@ module.exports = {
     const user = await resolveTarget(client, target);
     if (!user) return message.reply({ embeds: [errorEmbed(lang.invalidUser)] });
 
-    const res = db.removeCoins(user.id, amount);
-    db.logCoin(message.author.id, user.id, res.taken, 'remove');
+    // Wallet change + audit-log row commit together.
+    const res = db.atomic(() => {
+      const out = db.removeCoins(user.id, amount);
+      db.logCoin(message.author.id, user.id, out.taken, 'remove');
+      return out;
+    });
 
     const embed = successEmbed('تم الخصم', `${e('coins_pile')} ${lang.coinsRemoved(res.taken, user.id, res.balance)}\n\n${e('info')} بواسطة: <@${message.author.id}>`)
       .addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now()/1000)}:F>`, inline: true });

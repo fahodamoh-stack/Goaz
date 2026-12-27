@@ -5,6 +5,8 @@ const { installEmbedStyle, configureEmbedStyle } = require('./utils/embedStyle')
 const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
+const { ComponentRateLimiter } = require('./utils/componentRateLimiter');
+const { safeFetchBuffer } = require('./utils/safeFetch');
 const { Coins } = require('./systems/coins');
 const { Levels } = require('./systems/levels');
 const { LevelUp } = require('./systems/levelUp');
@@ -19,10 +21,10 @@ const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
 const { createMusicSystem } = require('./musicbot/system');
 
-async function defaultFetchBuffer(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} while fetching ${new URL(url).hostname}`);
-  return Buffer.from(await res.arrayBuffer());
+// SSRF-safe default downloader (protocol/port/hostname/DNS/redirect checks,
+// pinned address, timeout and size cap). Tests inject a stub fetchBuffer.
+async function defaultFetchBuffer(url, options) {
+  return safeFetchBuffer(url, options);
 }
 
 // Wires every system into one container shared by commands, events and slash handlers.
@@ -52,6 +54,7 @@ function createApp({ client, config, store, rootDir = path.join(__dirname, '..')
   app.settings = new Settings(config, store);
   app.assets = new Assets(config, rootDir);
   app.cooldowns = new Cooldowns();
+  app.componentLimiter = new ComponentRateLimiter(ComponentRateLimiter.optionsFromEnv());
   app.fetchBuffer = fetchBuffer || defaultFetchBuffer;
   app.ignoreDeleted = new Set();
   app.coins = new Coins(store);

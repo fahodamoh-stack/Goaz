@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node tests/run-tests.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/artist-playlist.js && node tests/saved-playlists.js",
+    "test": "node tests/run-tests.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/artist-playlist.js && node tests/saved-playlists.js && node tests/security-hardening.js && node tests/bot777-atomicity.js",
     "check": "node scripts/check.js",
     "diagnose": "node scripts/diagnose.js",
     "samples": "node scripts/embed-samples.js",

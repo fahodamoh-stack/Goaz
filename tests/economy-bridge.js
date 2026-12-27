@@ -1,7 +1,16 @@
 ﻿'use strict';
 // Regression tests: the 777 wallet bridge and coin admin argument parsing.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+// Isolate the SQLite database: these tests must never touch data/777.db.
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-777-bridge-'));
+process.env.GLORY_777_DB_PATH = path.join(tmpDir, '777.db');
+process.env.GLORY_DISABLE_DATA_BACKUP = '1';
+process.on('exit', () => {
+  try { require('../src/bot777/database/db').closeDatabase(); } catch (_) { /* already closed */ }
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { /* best effort */ }
+});
 const { test, eq, assert, run } = require('./helpers/harness');
 const { Coins } = require('../src/systems/coins');
 const { parseTargetAmount } = require('../src/bot777/utils/coinAdmin');

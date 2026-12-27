@@ -25,8 +25,8 @@ module.exports = {
     let rewardText = '';
     if (win) {
       const coins = 50 + (rarityInfo(enemy.rarityKey).sell || 25);
-      db.addCoins(message.author.id, coins);
-      db.db.prepare('UPDATE users SET xp = xp + 10 WHERE id=?').run(message.author.id);
+      // Coins + XP are credited together.
+      db.grantBattleReward(message.author.id, { coins, xp: 10 });
       rewardText = `\n\n${e('success')} كسبت! +${coins} ${e('cowoncy')} +10 XP`;
     } else {
       rewardText = `\n\n${e('error')} خسرت المرة دي. جرّب تاني!`;

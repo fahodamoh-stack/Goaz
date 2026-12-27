@@ -66,9 +66,9 @@ async function handleMessage(message, client) {
       }
     }
 
-    // Mark cooldowns before execute
+    // Mark cooldowns before execute (TTL recorded so stale map entries can be swept)
     setGlobal(message.author.id);
-    if (cmd.cooldown) setCommand(message.author.id, cmd.name);
+    if (cmd.cooldown) setCommand(message.author.id, cmd.name, cmd.cooldown);
 
     await cmd.execute(message, parsed.args, client);
     return true;

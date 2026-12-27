@@ -18,17 +18,18 @@ module.exports = {
     if (args[0].toLowerCase() === 'all') {
       let total = 0;
       let count = 0;
+      const batch = [];
       for (const r of rows) {
         const info = ANIMAL_INFO[r.animal_id];
         if (!info) continue;
-        const price = (rarityInfo(info.rarity).sell || 10) * r.count;
-        if (db.takeAnimal(message.author.id, r.animal_id, r.count)) {
-          total += price;
-          count += r.count;
-        }
+        total += (rarityInfo(info.rarity).sell || 10) * r.count;
+        count += r.count;
+        batch.push({ animalId: r.animal_id, count: r.count });
       }
       if (count === 0) return message.reply({ embeds: [errorEmbed('معندكش حيوانات للبيع.')] });
-      db.addCoins(message.author.id, total);
+      // All-or-nothing: either every stack is taken and paid for, or nothing moves.
+      const res = db.sellAnimals(message.author.id, batch, total);
+      if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش حيوانات للبيع.')] });
       return message.reply({ embeds: [successEmbed('تم البيع', `${e('coins_pile')} بعت **${count}** حيوان بـ **${total.toLocaleString()}** كوين.`)] });
     }
 
@@ -45,9 +46,8 @@ module.exports = {
     }
     count = Math.min(count, owned.count);
     const price = (rarityInfo(info.rarity).sell || 10) * count;
-    const ok = db.takeAnimal(message.author.id, name, count);
-    if (!ok) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
-    db.addCoins(message.author.id, price);
+    const res = db.sellAnimals(message.author.id, [{ animalId: name, count }], price);
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
     return message.reply({ embeds: [successEmbed('تم البيع', `${e('coins_pile')} بعت ${e(name)} **${name}** x${count} بـ **${price.toLocaleString()}** كوين.`)] });
   },
 };

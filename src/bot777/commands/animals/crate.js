@@ -15,15 +15,14 @@ module.exports = {
     const item = db.getItem(message.author.id, 'crate');
     if (!item || item.count <= 0) return message.reply({ embeds: [errorEmbed(`معندكش Crate. ${e('crate')}`)] });
 
-    db.db.prepare('UPDATE items SET count = count - 1 WHERE user_id=? AND item=?').run(message.author.id, 'crate');
     const luck = db.getLuck(message.author.id);
     // better than lootbox
     const animals = [...huntAnimals(Math.min(100, luck + 20)), ...huntAnimals(Math.min(100, luck + 20))];
-    for (const a of animals) db.giveAnimal(message.author.id, a.id, 1);
     const essence = 2 + Math.floor(Math.random() * 4);
-    db.addItem(message.author.id, 'essence', essence);
     const coins = 300 + Math.floor(Math.random() * 700);
-    db.addCoins(message.author.id, coins);
+    // Box consumption + every reward land together (or nothing is consumed).
+    const opened = db.openContainer(message.author.id, 'crate', { animals: animals.map((a) => a.id), essence, coins });
+    if (!opened.ok) return message.reply({ embeds: [errorEmbed(`معندكش Crate. ${e('crate')}`)] });
 
     const lines = animals.map((a) => `${a.rarityEmoji} ${a.emoji} **${a.name}**`);
     const embed = mainEmbed()

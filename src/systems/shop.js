@@ -5,6 +5,7 @@ const path = require('path');
 const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder } = require('discord.js');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
+const { assertSafeHttpUrl } = require('../utils/safeFetch');
 
 class Shop {
   constructor(app) {
@@ -66,6 +67,13 @@ class Shop {
     let parsed;
     try { parsed = new URL(String(rawUrl)); } catch (_) { return null; }
     if (!/^https?:$/.test(parsed.protocol)) return null;
+    // Reject internal/private targets before storing a gif link or downloading.
+    try {
+      await assertSafeHttpUrl(parsed.href, this.app.fetchOptions || {});
+    } catch (err) {
+      warn('shop', `blocked image URL for ${roleId}: ${err.message}`);
+      return null;
+    }
     if (/\.gif$/i.test(parsed.pathname)) return { kind: 'url', url: parsed.href };
     return this.saveItemMedia({ url: parsed.href, name: path.basename(parsed.pathname), contentType: '' }, roleId);
   }

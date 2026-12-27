@@ -15,9 +15,10 @@ module.exports = {
     if (!id || !WEAPONS.includes(id)) return message.reply({ embeds: [errorEmbed('استخدم: `777dismantle <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')] });
     const owned = db.db.prepare('SELECT * FROM weapons WHERE user_id=? AND weapon_id=?').get(message.author.id, id);
     if (!owned) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده.')] });
-    db.db.prepare('DELETE FROM weapons WHERE user_id=? AND weapon_id=?').run(message.author.id, id);
     const essence = 20 + Math.floor(Math.random() * 20);
-    db.addItem(message.author.id, 'essence', essence);
+    // Weapon removal + Essence grant are one transaction.
+    const res = db.dismantleWeapon(message.author.id, id, essence);
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده.')] });
     return message.reply({ embeds: [successEmbed('تم الفك', `${e(id) || e('essence')} فكّيت **${id}** وخدت **${essence}** ${e('essence')}.`)] });
   },
 };

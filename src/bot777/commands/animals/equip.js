@@ -21,10 +21,9 @@ module.exports = {
     if (!id) return message.reply({ embeds: [errorEmbed('استخدم: `777equip <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')] });
     const w = WEAPONS[id];
     if (!w) return message.reply({ embeds: [errorEmbed('سلاح مش معروف.')] });
-    const owned = db.db.prepare('SELECT * FROM weapons WHERE user_id=? AND weapon_id=?').get(message.author.id, id);
-    if (!owned) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده. اشتريه/اصنعه الأول.')] });
-    db.db.prepare('UPDATE weapons SET equipped=0 WHERE user_id=?').run(message.author.id);
-    db.db.prepare('UPDATE weapons SET equipped=1 WHERE user_id=? AND weapon_id=?').run(message.author.id, id);
+    // Unequip-all + equip-one in one transaction (no state with zero equipped weapons).
+    const res = db.equipWeapon(message.author.id, id);
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده. اشتريه/اصنعه الأول.')] });
     return message.reply({ embeds: [successEmbed('تم التجهيز', `${w.emoji} جهّزت **${w.name}**.`)] });
   },
 };

@@ -14,22 +14,26 @@ module.exports = {
   category: 'economy',
   cooldown: 5000,
   async execute(message) {
-    const u = db.getUser(message.author.id);
     const now = Date.now();
-    const last = Number(u.last_daily || 0);
-    if (now - last < DAY) {
-      const next = Math.floor((last + DAY) / 1000);
+    // Cooldown re-check, streak update and reward credit run in one transaction,
+    // so two concurrent "777daily" messages cannot both claim.
+    const res = db.claimDailyIfReady(message.author.id, {
+      dayMs: DAY,
+      now,
+      compute: ({ streak: prevStreak, last: prevLast }) => {
+        const prev = Number(prevLast || 0);
+        const streak = (now - prev < DAY * 2) ? Number(prevStreak || 0) + 1 : 1;
+        const base = Math.floor(Math.random() * (DAILY_MAX - DAILY_MIN + 1)) + DAILY_MIN;
+        const bonus = Math.min(streak, 10) * DAILY_STREAK_BONUS;
+        return { amount: base + bonus, streak };
+      },
+    });
+    if (!res.ok) {
+      const next = res.next || Math.floor((now + DAY) / 1000);
       return message.reply({ embeds: [errorEmbed(lang.dailyAlready(next))] });
     }
 
-    let streak = Number(u.daily_streak || 0);
-    if (now - last < DAY * 2) streak += 1; else streak = 1;
-    const base = Math.floor(Math.random() * (DAILY_MAX - DAILY_MIN + 1)) + DAILY_MIN;
-    const bonus = Math.min(streak, 10) * DAILY_STREAK_BONUS;
-    const amount = base + bonus;
-
-    const updated = db.claimDaily(message.author.id, amount, streak);
-    const embed = successEmbed('المكافأة اليومية', `${e('daily')} ${lang.dailyClaimed(amount, streak, updated.cowoncy)}`);
+    const embed = successEmbed('المكافأة اليومية', `${e('daily')} ${lang.dailyClaimed(res.amount, res.streak, res.balance)}`);
     return message.reply({ embeds: [embed] });
   },
 };

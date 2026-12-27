@@ -24,7 +24,7 @@ Requirements: Node >= 22.13 (for the built-in `node:sqlite` used by the 777 data
 | --- | --- |
 | `npm start` | Starts the bot (`node index.js`) |
 | `npm run check` | `node --check` on every JavaScript file + `config.json` validation |
-| `npm test` | Unit tests, integration flows, economy bridge, artist/playlist and saved-playlist suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`) |
+| `npm test` | Unit tests, integration flows, economy bridge, artist/playlist, saved-playlist, security hardening and 777 atomicity suites (`tests/run-tests.js`, `integration-flows.js`, `economy-bridge.js`, `artist-playlist.js`, `saved-playlists.js`, `security-hardening.js`, `bot777-atomicity.js`) |
 | `npm run diagnose` | Environment report: Node, dependencies, config, assets (magic bytes), fonts, canvas/GIF smoke test |
 | `npm run samples` | Regenerates the house-style sample cards in `docs/embed-samples.html` / `.json` (nothing is sent) |
 
@@ -62,6 +62,12 @@ Never commit `.env`; copy `.env.example` and fill values there.
 - `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
 - `GLORY_VOICE_ONLY=1`, `GLORY_VOICE_CHANNEL_ID`: voice-only worker mode for extra copies.
 - `GLORY_DATA_FILE`, `GLORY_BADWORDS_FILE`, `OWNER_ID`: optional data file overrides and 777 owner/admin checks.
+- `GLORY_COMPONENT_RATE_LIMIT` (default 10), `GLORY_COMPONENT_RATE_WINDOW_MS` (default 5000),
+  `GLORY_COMPONENT_ACTION_LIMIT` (default 8), `GLORY_COMPONENT_ACTION_WINDOW_MS` (default 2000):
+  per-user and per-namespace limits for button/select/modal interactions (slash commands are unaffected).
+- `GLORY_777_DB_PATH`: overrides the 777 SQLite file path (default `data/777.db`; set a temp path before
+  running tests or staging copies).
+- `GLORY_DISABLE_DATA_BACKUP=1`: disables the hourly 777 SQLite snapshots in `data/backups/`.
 
 ## Updater & deployment security
 
@@ -73,6 +79,36 @@ repository/ref by default (no release signature verification), and it does not r
 dependency changes need a manual `npm install`/redeploy. **On this branch (`goaz/phase-3-games`), the default
 `GLORY_UPDATE_BRANCH=main` points at an older divergent tree**; set the branch explicitly or disable/pin
 updates before deploying. Updating from an untrusted repository or moving branch is unsafe.
+
+## Stability & security hardening
+
+- **Outbound URL downloads (SSRF protection):** every bot-side download (`app.fetchBuffer`: shop item images,
+  role images, relay attachments, rank cards/avatars) goes through `src/utils/safeFetch.js`. Only `http`/`https`
+  on ports 80/443 is allowed, URL credentials are rejected, localhost/`.local`/`.internal`/single-label hosts
+  are refused, every DNS answer is checked against private/loopback/link-local/CGNAT/multicast/reserved/
+  documentation ranges (IPv4 + IPv6 incl. mapped, NAT64 and 6to4 forms), the validated address is pinned into
+  the socket, redirects are re-validated hop by hop (max 3), and requests are capped at 15 s / 10 MB. Shop
+  `image_url` values are checked before a gif link is stored. Configured external hosts must therefore be
+  reachable on standard ports; there is no allowlist override yet.
+- **Component rate limiting:** buttons, select menus and modals (including music controls) share an in-memory
+  per-user sliding window (10 per 5 s) plus a per-user/per-namespace window (8 per 2 s), and duplicate
+  interaction ids are ignored. Blocked interactions get an ephemeral Arabic notice. Slash commands keep their
+  own handlers/cooldowns and bypass this limiter. Limits are tunable via the env vars above.
+- **Backup restore verification:** `src/database/backups.js` verifies JSON backups (must parse to an object)
+  and SQLite backups (16-byte header + `PRAGMA integrity_check` when a driver is available) before touching
+  live files. `restoreLatestBackup` skips corrupt newer snapshots and picks the newest valid one; restores are
+  written to a temp file, fsynced and renamed, and the previous live file is kept as `<file>.corrupt-<ts>`.
+  A rejected restore leaves the live file and its WAL/SHM sidecars untouched.
+- **777 atomicity:** all multi-step 777 actions (buy, weapon buy/equip/dismantle, hunt/autohunt, crate/lootbox,
+  sell/sacrifice, wheel, battle/boss rewards, rename, daily, admin add/remove/set + audit log, transfers, give
+  confirmation) run inside nested-safe SQLite transactions (`BEGIN IMMEDIATE` + savepoints). When the main
+  wallet bridge is active, coin moves inside a transaction are journaled and compensated in reverse order if
+  the transaction rolls back, so the SQLite state and the main wallet cannot diverge. Bridge-mode `daily`
+  rewards and `claimDaily` now credit the main wallet instead of the unused SQLite column. The 777 cooldown
+  maps are swept so they cannot grow without bound.
+- Tests: `tests/security-hardening.js` and `tests/bot777-atomicity.js` cover these guarantees without network
+  access or writes to the real `data/777.db` (the 777 suites point `GLORY_777_DB_PATH` at a temp folder).
+  Restore drills against production data are still not part of automated tests.
 
 ## Embed style
 

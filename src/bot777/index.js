@@ -24,12 +24,22 @@ function configureBridge(app) {
       },
       setCoins(userId, amount) { return app.coins.set(guildId(), userId, amount); },
       transferCoins(fromId, toId, amount) {
-        const fromBal = app.coins.balance(guildId(), fromId);
         const amt = Math.max(0, Math.floor(Number(amount) || 0));
         if (amt <= 0) return { ok: false, reason: 'invalid_amount' };
+        const fromBal = app.coins.balance(guildId(), fromId);
         if (fromBal < amt) return { ok: false, reason: 'insufficient' };
-        app.coins.remove(guildId(), fromId, amt);
-        app.coins.add(guildId(), toId, amt);
+        const taken = app.coins.remove(guildId(), fromId, amt);
+        // Refund if the removal came up short; refund again if the credit fails.
+        if (!taken || Number(taken.removed) < amt) {
+          if (taken && taken.removed > 0) { try { app.coins.add(guildId(), fromId, taken.removed); } catch (_) { /* best effort */ } }
+          return { ok: false, reason: 'insufficient' };
+        }
+        try {
+          app.coins.add(guildId(), toId, amt);
+        } catch (err) {
+          try { app.coins.add(guildId(), fromId, amt); } catch (_) { /* best effort */ }
+          throw err;
+        }
         return { ok: true, fromBalance: app.coins.balance(guildId(), fromId), toBalance: app.coins.balance(guildId(), toId) };
       },
     });
@@ -78,10 +88,11 @@ function getHandler() {
 
 async function handleMessage(message, app) {
   try {
-    configureBridge(app);
     if (!message?.content) return false;
-    // fast path: ignore anything not starting with 777
+    // fast path: ignore anything not starting with 777 (do not even open the
+    // SQLite database / start its backup timer for ordinary chat messages)
     if (!String(message.content).trim().toLowerCase().startsWith('777')) return false;
+    configureBridge(app);
     const h = getHandler();
     if (!h) return false;
     const client = message.client || app?.client || {};

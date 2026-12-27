@@ -16,10 +16,13 @@ module.exports = {
     if (bal < HUNT_COST) {
       return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)] });
     }
-    db.addCoins(message.author.id, -HUNT_COST);
     const luck = db.getLuck(message.author.id);
     const found = huntAnimals(luck);
-    for (const a of found) db.giveAnimal(message.author.id, a.id, 1);
+    // Charge and all hunted animals commit together (no charge without the animals).
+    const res = db.huntBatch(message.author.id, HUNT_COST, found.map((a) => a.id));
+    if (!res.ok) {
+      return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)] });
+    }
 
     const lines = found.map((a) => `${a.rarityEmoji} ${a.emoji} **${a.name}** (${a.rarityName})`);
     const embed = mainEmbed()

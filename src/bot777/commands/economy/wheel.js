@@ -4,14 +4,6 @@ const { errorEmbed, mainEmbed } = require('../../utils/embed');
 const db = require('../../database/db');
 const { WHEEL_COOLDOWN_MS, WHEEL_COST } = require('../../config');
 
-function getLastWheel(id) {
-  const row = db.db.prepare("SELECT count FROM items WHERE user_id=? AND item='__wheel_last'").get(id);
-  return row ? Number(row.count) : 0;
-}
-function setLastWheel(id, ts) {
-  db.db.prepare("INSERT INTO items(user_id,item,count) VALUES(?, '__wheel_last', ?) ON CONFLICT(user_id,item) DO UPDATE SET count=excluded.count").run(id, ts);
-}
-
 const PRIZES = [
   { key: 'coins',    label: '500 كوين',         weight: 28, run: (id) => { db.addCoins(id, 500); return `+500 ${e('cowoncy')}`; } },
   { key: 'coins2',   label: '1500 كوين',        weight: 12, run: (id) => { db.addCoins(id, 1500); return `+1500 ${e('cowoncy')}`; } },
@@ -38,7 +30,7 @@ module.exports = {
   async execute(message, args) {
     const id = message.author.id;
     const now = Date.now();
-    const last = getLastWheel(id);
+    const last = db.wheelLast(id);
     const free = (now - last) >= WHEEL_COOLDOWN_MS;
     const wantPaid = args[0] && ['spin', 'again', 'paid', 'لفة'].includes(args[0].toLowerCase());
 
@@ -46,16 +38,29 @@ module.exports = {
       const ts = Math.floor((last + WHEEL_COOLDOWN_MS) / 1000);
       return message.reply({ embeds: [errorEmbed(`${e('cooldown')} لفّيت العجلة النهاردة. ارجع <t:${ts}:R>\nأو اكتب \`777wheel spin\` عشان تلف بـ **${WHEEL_COST}** ${e('cowoncy')}`)] });
     }
-    if (!free && wantPaid) {
-      const bal = db.getBalance(id);
-      if (bal < WHEEL_COST) return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية. اللفة الإضافية بتكلف **${WHEEL_COST}** ${e('cowoncy')}`)] });
-      db.addCoins(id, -WHEEL_COST);
-    } else {
-      setLastWheel(id, now);
-    }
 
     const prize = pickPrize();
-    const result = prize.run(id);
+    let result = '';
+    if (!free && wantPaid) {
+      // Paid spin: the debit and the prize grant commit in the same transaction.
+      const paid = db.spendCoins(id, WHEEL_COST, () => {
+        result = prize.run(id);
+        return { ok: true };
+      });
+      if (!paid.ok) {
+        return message.reply({ embeds: [errorEmbed(`معندكش كوينز كفاية. اللفة الإضافية بتكلف **${WHEEL_COST}** ${e('cowoncy')}`)] });
+      }
+    } else {
+      // Free daily spin: cooldown marker + prize are written atomically.
+      try {
+        db.atomic(() => {
+          db.setWheelLast(id, now);
+          result = prize.run(id);
+        });
+      } catch (err) {
+        return message.reply({ embeds: [errorEmbed('حصلت مشكلة في العجلة. جرّب تاني.')] });
+      }
+    }
     const embed = mainEmbed()
       .setTitle(`${e('lottery')} عجلة الحظ`)
       .setDescription(`🎡 العجلة بتلف...\n\n**وقفت على:** ${prize.label}\n**الجائزة:** ${result}`)

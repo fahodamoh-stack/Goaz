@@ -1,23 +1,61 @@
 'use strict';
 
-const { Events } = require('discord.js');
+const { Events, MessageFlags } = require('discord.js');
 const { handleSlash, handleShopComponent, handleAdminConfirm } = require('../slash');
 const roleMenu = require('../moderation/roleMenu');
 const { handleHelpInteraction } = require('../commands/general');
 const { handleWarnPanelInteraction } = require('../commands/moderationCommands');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const { isMusicInteraction, handleMusicInteraction } = require('../musicbot/bridge');
+const { ComponentRateLimiter } = require('../utils/componentRateLimiter');
+
+function limiterFor(app) {
+  if (!app.componentLimiter) {
+    app.componentLimiter = new ComponentRateLimiter(ComponentRateLimiter.optionsFromEnv());
+  }
+  return app.componentLimiter;
+}
+
+// Ephemeral "slow down" reply for rate-limited component interactions.
+// Failures (expired/already-acknowledged interactions) are ignored.
+async function denyInteraction(interaction, verdict) {
+  try {
+    if (typeof interaction.reply !== 'function') return;
+    const seconds = Math.max(1, Math.ceil((Number(verdict && verdict.retryAfterMs) || 1000) / 1000));
+    await interaction.reply({
+      content: `⏳ تفاعلات كتير بسرعة. استنى ${seconds} ثانية وجرّب تاني.`,
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
+    });
+  } catch (_) {
+    /* interaction expired or was already answered */
+  }
+}
 
 // Interactions on deleted messages / expired tokens are ignored quietly.
 async function execute(app, interaction) {
   try {
+    const isChatInput = typeof interaction.isChatInputCommand === 'function' && interaction.isChatInputCommand();
+
+    // Buttons, select menus and modals share one per-user rate limit so spam
+    // cannot hammer role grants, DB writes, image downloads or the music queue.
+    // Slash commands keep their own handlers/cooldowns and bypass this guard.
+    if (!isChatInput) {
+      const verdict = limiterFor(app).check(interaction);
+      if (!verdict.allowed) {
+        if (verdict.duplicate) return true; // Discord retry of an interaction already processed
+        await denyInteraction(interaction, verdict);
+        return true;
+      }
+    }
+
     // Music system (slash commands + music buttons/menus) first when relevant.
     if (isMusicInteraction(interaction)) {
       const handled = await handleMusicInteraction(app, interaction);
       if (handled) return true;
     }
 
-    if (interaction.isChatInputCommand?.()) return await handleSlash(app, interaction);
+    if (isChatInput) return await handleSlash(app, interaction);
     const id = interaction.customId || '';
     if (id.startsWith('ticket:')) return await app.tickets.handleInteraction(interaction);
     if (id.startsWith('color:')) return await app.reactionRoles.handleToggle(interaction);
