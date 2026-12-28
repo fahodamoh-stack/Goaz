@@ -170,9 +170,13 @@ async function main() {
         const cleaned = Object.values(res).reduce((a, b) => a + b, 0);
         if (cleaned > 0) console.log(`[maintenance] cleanup: ${JSON.stringify(res)}`);
         const stats = maintenance.collectStorageStats({ rootDir: ROOT, dataDir, logsDir: path.join(ROOT, 'logs') });
+        const free = stats.freeMb == null ? '' : ` free=${stats.freeMb}MB`;
         console.log(
-          `[storage] data=${maintenance.formatBytes(stats.dataBytes)} logs=${maintenance.formatBytes(stats.logsBytes)} assets=${maintenance.formatBytes(stats.assetsBytes)} node_modules=${maintenance.formatBytes(stats.nodeModulesBytes)}`,
+          `[storage] data=${maintenance.formatBytes(stats.dataBytes)} (backups=${maintenance.formatBytes(stats.backupsBytes)} musicLogs=${maintenance.formatBytes(stats.musicLogsBytes)} tmp=${maintenance.formatBytes(stats.tmpBytes)}) logs=${maintenance.formatBytes(stats.logsBytes)} assets=${maintenance.formatBytes(stats.assetsBytes)} node_modules=${maintenance.formatBytes(stats.nodeModulesBytes)}${free}`,
         );
+        if (stats.freeMb != null && stats.freeMb < 100) {
+          console.warn('[storage] WARNING: low free disk space (under 100 MB); check data/tmp, logs and ~/.npm cache');
+        }
       } catch (err) {
         console.error(`[maintenance] cleanup failed: ${err && err.message ? err.message : err}`);
       }

@@ -291,10 +291,53 @@ ode tests/integration-flows.js OK (64/64)
 
 ### CI and live status
 
-- GitHub Actions CI: **NOT RUN - not run because push is forbidden** (workflow added locally only; no remote run, no push, no PR created, no branch protection or repo settings changed). The same commands were executed locally.
+- GitHub Actions CI: **GREEN** on `goaz/phase-4-production-readiness` at `66648ff` - run `52132407445`, all 5 jobs passed (Node 22.13.0 + 22.x on ubuntu-latest and windows-latest, plus full-history Gitleaks scan). Branch was pushed to `origin`; no PR, merge, branch protection or repo settings changed. (The same commands were also executed locally.)
 - Live Discord / voice / Spotify verification: **NOT FULLY LIVE-VERIFIED**; no real token was used, no bot process was started (`start.js` not run), and no production restore/deploy drill was performed.
 
 ### Not done in Phase 1 (intentionally left for later phases / owner decisions)
 
 - Phase 2+ items: log rotation/retention policy work, health checks, graceful shutdown wiring, webhook alerts, restore drill, live verification pack, updater trust policy/default branch and signature enforcement (pending owner approval), coverage/c8, load/soak tests, file splitting, runbook, permission matrix, config reference, setup guide, changelog/SemVer, UX unification.
 - No Node/discord.js version changes, no ESM/TypeScript conversion, no `data/` production changes, no Phase 1 commits pushed or merged.
+
+## Session (2026-12-28) - Hosting disk filling fix
+
+### Root causes found
+
+- Every yt-dlp run is a PyInstaller one-file binary that unpacks itself into `TMPDIR`. The bot SIGKILLs
+  yt-dlp on every skip/stop/leave and on search timeouts, leaving `_MEI*` extraction folders behind. They were
+  only swept at startup, so they piled up at runtime while the bot stayed online; maintenance `data/tmp`
+  cleanup removed files only and skipped directories.
+- Daily music log files were pruned only when one file reached the 2 MB rotation size; quiet days accumulated
+  files, and maintenance never capped `data/music-logs`.
+- Update rollback copies (`data/.update-rollback`) stayed on disk after a successful boot or rollback.
+- No automatic breakdown of what filled `data/` and no free-space warning in the periodic storage log.
+
+### Implemented
+
+- `src/musicbot/ensureYtDlp.js`: per-child `ytdlp-*` temp dirs (`makeProcessTmp`/`removeTmpDir`/`envWithTmp`),
+  age-gated `cleanTmpDir` that also recognizes `ytdlp-*` plus legacy `_MEI*`, and isolated temp dirs for
+  `--version` probes.
+- `src/musicbot/utils/process.js` + `src/musicbot/music/sources/youtube.js`: `runCommand` and `startProcess`
+  accept `tmpRoot`, give yt-dlp a private `TMPDIR`, and remove it on exit/error/timeout kill; all yt-dlp
+  search/resolve/stream/health calls pass `tmpRoot`, so skipped songs no longer leak extraction folders.
+- `src/musicbot/utils/logger.js`: prunes to 5 log files on the first write of each day (reserving a slot for
+  the active file) and protects the active file during rotation pruning.
+- `src/utils/maintenance.js`: `data/tmp` cleanup removes stale directories too; sweeps stale system-tmp
+  `ytdlp-*`/`_MEI*`; caps `data/music-logs`; keeps newest 2 `.corrupt-*` copies per file; removes stale
+  `.update-rollback` when no update boot is pending; storage stats now break down backups/musicLogs/tmp and
+  report free MB.
+- `index.js`: `[storage]` log includes breakdown + free MB and warns under 100 MB; startup/6h maintenance.
+- `start.js`: `clearPendingBoot` (successful login or rollback) removes `data/.update-rollback`.
+- `README.md`: new "Hosting disk hygiene" section with automatic limits and deploy-time cleanup (`npm cache
+clean --force`, remove uploaded archives, avoid Windows `node_modules`).
+- Tests added: yt-dlp temp-dir cleanup after normal exit/timeout/SIGKILL stream, maintenance dir/log/corrupt/
+  rollback cleanup + pending-boot preservation, daily logger prune, rollback dir removal after boot/rollback.
+
+### Verification
+
+- `npm run check` -> 212 files, 0 problems.
+- `npm run lint` -> 0 errors/warnings; `npm run format:check` pass; `npm run typecheck` pass.
+- `npm test` -> 172/172 passed (unit 72, integration 65, economy 3, artist-playlist 8, saved-playlists 6,
+  security 9, 777 atomicity 9).
+- Protected `data/` (29 files) restored byte-identically after tests from a temp snapshot and verified with
+  SHA-256 against the pre-session baseline (`data_match=True`); `badwords.json` hash unchanged.

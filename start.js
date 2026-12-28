@@ -241,6 +241,9 @@ function clearPendingBoot(root = ROOT) {
   } catch (_) {
     /* ignore */
   }
+  // The update booted successfully; the rollback copy is no longer needed and
+  // can be a full copy of the previous code tree on a small hosting disk.
+  rmrf(path.join(root, ROLLBACK_REL));
 }
 
 function readSkipUpdate(root = ROOT) {

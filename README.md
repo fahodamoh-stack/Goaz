@@ -115,6 +115,30 @@ dependency changes need a manual `npm install`/redeploy. **On this branch (`goaz
 `GLORY_UPDATE_BRANCH=main` points at an older divergent tree**; set the branch explicitly or disable/pin
 updates before deploying. Updating from an untrusted repository or moving branch is unsafe.
 
+## Hosting disk hygiene
+
+The 1 GB Pterodactyl/Orihost container fills quickly when temp files or logs accumulate. The bot now keeps
+every writable area bounded on its own:
+
+- **yt-dlp extraction temp:** each yt-dlp child gets a private `data/tmp/ytdlp-*` (or system-tmp) directory
+  and its `TMPDIR/TMP/TEMP` point there. The directory is deleted as soon as the child exits, including
+  skipped/stopped songs and timed-out searches. Stale `ytdlp-*` / `_MEI*` leftovers from crashes are swept at
+  startup and by maintenance (age-gated so live children are not touched), and `data/tmp` cleanup now removes
+  stale directories, not only files.
+- **Logs:** `data/music-logs` keeps at most 5 files (2 MB each, daily prune even when no file rotates);
+  maintenance also caps `data/music-logs` at 5 files / 10 MB / 14 days and `logs/` at 14 days / 20 MB.
+- **Backups/copies:** rotating backups keep 10 copies per data file, `<file>.corrupt-*` safety copies keep
+  the newest 2 per file, stale update staging dirs and idle rollback copies (no pending boot marker) are
+  removed, and the `data/.update-rollback` copy is deleted automatically once the updated bot logs in or
+  rolls back.
+- **Visibility:** maintenance (startup + every 6 hours) logs a `[storage]` line with `data` (breakdown:
+  `backups`, `musicLogs`, `tmp`), `logs`, `assets`, `node_modules` and free disk space, and warns below
+  100 MB free.
+- **Deploy-time cleanup (manual, outside the repo):** run `npm ci --omit=dev` and then
+  `npm cache clean --force` on the host (npm's `~/.npm` cache can be tens of MB on the same quota), delete
+  any uploaded zip/archive after extracting, never copy Windows `node_modules`, and prefer `node index.js`
+  (or `GLORY_AUTO_UPDATE=0`) so `start.js` does not stage/rollback a copy of the code tree on every boot.
+
 ## Stability & security hardening
 
 - **Outbound URL downloads (SSRF protection):** every bot-side download (`app.fetchBuffer`: shop item images,

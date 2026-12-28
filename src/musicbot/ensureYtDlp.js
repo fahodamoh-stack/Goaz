@@ -112,15 +112,55 @@ function assetFor(platform = process.platform, arch = process.arch) {
   return 'yt-dlp';
 }
 
-// Leftover PyInstaller extraction dirs (_MEIxxxx) pile up in TMPDIR when the
-// process is SIGKILLed (every stopped song), so they are swept at startup.
-function cleanTmpDir(dir) {
+const PROCESS_TMP_PREFIX = 'ytdlp-';
+
+// Each yt-dlp child gets its own TMPDIR. PyInstaller unpacks ~3x the binary
+// into it and may leave the files behind when the process is SIGKILLed
+// (every skipped/stopped song or timed-out search). Owning one directory per
+// child lets us delete exactly that directory as soon as the child closes.
+function makeProcessTmp(baseDir) {
+  try {
+    fs.mkdirSync(baseDir, { recursive: true });
+    return fs.mkdtempSync(path.join(baseDir, PROCESS_TMP_PREFIX));
+  } catch {
+    return null;
+  }
+}
+
+function removeTmpDir(dir) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* still locked: the next maintenance sweep removes it after it ages out */
+  }
+}
+
+function envWithTmp(baseEnv, tmpDir) {
+  if (!tmpDir) return baseEnv;
+  return { ...baseEnv, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir };
+}
+
+// Leftover PyInstaller extraction dirs (_MEIxxxx) and per-process temp dirs
+// (ytdlp-xxxxxx) pile up when the process dies hard, so they are swept at
+// startup and by maintenance. maxAgeMs protects a live child when the sweep
+// runs while the bot is serving songs.
+function cleanTmpDir(dir, { maxAgeMs = 0, now = Date.now() } = {}) {
   let removed = 0;
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.startsWith('_MEI')) continue;
+      if (!entry.isDirectory()) continue;
+      if (!entry.name.startsWith('_MEI') && !entry.name.startsWith(PROCESS_TMP_PREFIX)) continue;
+      const full = path.join(dir, entry.name);
+      if (maxAgeMs > 0) {
+        try {
+          if (now - fs.statSync(full).mtimeMs < maxAgeMs) continue;
+        } catch {
+          continue;
+        }
+      }
       try {
-        fs.rmSync(path.join(dir, entry.name), { recursive: true, force: true });
+        fs.rmSync(full, { recursive: true, force: true });
         removed += 1;
       } catch {
         /* in use or gone */
@@ -164,7 +204,14 @@ async function ensureYtDlp(config, logger) {
   const freedTmp = cleanTmpDir(tmpDir);
   if (freedTmp) logger?.info?.('removed stale yt-dlp extraction folders', { count: freedTmp });
   const env = { ...process.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir };
-  const probeVersion = (cmd, shell = false) => spawnSync(cmd, ['--version'], { encoding: 'utf8', shell, env });
+  const probeVersion = (cmd, shell = false) => {
+    const probeTmp = makeProcessTmp(tmpDir);
+    try {
+      return spawnSync(cmd, ['--version'], { encoding: 'utf8', shell, env: envWithTmp(env, probeTmp) });
+    } finally {
+      removeTmpDir(probeTmp);
+    }
+  };
 
   // If an explicit path exists and runs, use it.
   if (path.isAbsolute(configured) && exists(configured)) {
@@ -251,4 +298,14 @@ async function ensureYtDlp(config, logger) {
   return dest;
 }
 
-module.exports = { ensureYtDlp, assetFor, cleanTmpDir, pickTmpDir, freeMb };
+module.exports = {
+  ensureYtDlp,
+  assetFor,
+  cleanTmpDir,
+  pickTmpDir,
+  freeMb,
+  makeProcessTmp,
+  removeTmpDir,
+  envWithTmp,
+  PROCESS_TMP_PREFIX,
+};

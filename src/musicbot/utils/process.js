@@ -2,12 +2,16 @@
 
 const { spawn } = require('node:child_process');
 const { TimeoutError } = require('./errors');
+const { makeProcessTmp, removeTmpDir, envWithTmp } = require('../ensureYtDlp');
 
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
  * Run a command, capture stdout/stderr, and always finish (resolve or reject)
  * within timeoutMs. Used for short-lived yt-dlp metadata calls.
+ *
+ * `tmpRoot` gives the child a private TMPDIR (yt-dlp extracts itself there)
+ * that is removed after the child exits, including after a timeout SIGKILL.
  */
 function runCommand(command, args, options = {}) {
   const {
@@ -16,13 +20,17 @@ function runCommand(command, args, options = {}) {
     logger = null,
     label = command,
     env = process.env,
+    tmpRoot = null,
   } = options;
+  const processTmp = tmpRoot ? makeProcessTmp(tmpRoot) : null;
+  const childEnv = envWithTmp(env, processTmp);
 
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true });
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv, windowsHide: true });
     } catch (error) {
+      removeTmpDir(processTmp);
       reject(error);
       return;
     }
@@ -33,6 +41,15 @@ function runCommand(command, args, options = {}) {
     let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
+    let cleanupTimer = null;
+
+    const cleanupTmp = () => {
+      if (cleanupTimer) {
+        clearTimeout(cleanupTimer);
+        cleanupTimer = null;
+      }
+      removeTmpDir(processTmp);
+    };
 
     const finish = (fn, value) => {
       if (settled) return;
@@ -48,6 +65,9 @@ function runCommand(command, args, options = {}) {
       } catch {
         // Already gone.
       }
+      // If the close event never arrives, still try to reclaim the temp dir.
+      cleanupTimer = setTimeout(cleanupTmp, 5000);
+      if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
       finish(reject, new TimeoutError(`${label} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
@@ -63,10 +83,12 @@ function runCommand(command, args, options = {}) {
     });
 
     child.on('error', (error) => {
+      cleanupTmp();
       finish(reject, error);
     });
 
     child.on('close', (code, signal) => {
+      cleanupTmp();
       if (timedOut) return;
       const out = Buffer.concat(stdout).toString('utf8');
       const err = Buffer.concat(stderr).toString('utf8');
@@ -91,12 +113,24 @@ function runCommand(command, args, options = {}) {
  * cleaned up. Used for the yt-dlp -> ffmpeg audio pipeline.
  */
 function startProcess(command, args, options = {}) {
-  const { env = process.env, logger = null, label = command } = options;
+  const { env = process.env, logger = null, label = command, tmpRoot = null } = options;
+  const processTmp = tmpRoot ? makeProcessTmp(tmpRoot) : null;
+  const childEnv = envWithTmp(env, processTmp);
   // stdin must be a pipe: ffmpeg reads the yt-dlp stream from encoder.child.stdin.
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
+  let child;
+  try {
+    child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv, windowsHide: true });
+  } catch (error) {
+    removeTmpDir(processTmp);
+    throw error;
+  }
 
   let killed = false;
   const stderrChunks = [];
+
+  // Reclaim the child's private temp dir after it exits, even when killed.
+  child.on('close', () => removeTmpDir(processTmp));
+  child.on('error', () => removeTmpDir(processTmp));
 
   child.stderr.on('data', (chunk) => {
     if (stderrChunks.length < 200) stderrChunks.push(chunk);

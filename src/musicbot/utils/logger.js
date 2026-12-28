@@ -19,6 +19,7 @@ class Logger {
     this.name = name;
     this.useConsole = useConsole;
     this.ready = false;
+    this.prunedDay = null;
   }
 
   setLevel(level) {
@@ -44,15 +45,31 @@ class Logger {
     return path.join(this.dir, `bot-${day}.log`);
   }
 
-  prune() {
+  prune(keepFile = null) {
     try {
       const files = fs
         .readdirSync(this.dir)
         .filter((entry) => entry.startsWith('bot-') && entry.endsWith('.log'))
         .map((entry) => ({ entry, time: fs.statSync(path.join(this.dir, entry)).mtimeMs }))
-        .sort((a, b) => b.time - a.time)
-        .slice(KEEP_LOG_FILES);
-      for (const stale of files) fs.unlinkSync(path.join(this.dir, stale.entry));
+        .sort((a, b) => b.time - a.time);
+      const keepBase = keepFile ? path.basename(keepFile) : null;
+      // Reserve a slot for the active file even before its first line creates it.
+      const keepLimit = keepBase ? Math.max(0, KEEP_LOG_FILES - 1) : KEEP_LOG_FILES;
+      const keep = new Set();
+      for (const file of files) {
+        if (keep.size >= keepLimit) break;
+        if (keepBase && file.entry === keepBase) continue;
+        keep.add(file.entry);
+      }
+      if (keepBase && KEEP_LOG_FILES > 0 && files.some((file) => file.entry === keepBase)) keep.add(keepBase);
+      for (const file of files) {
+        if (keep.has(file.entry)) continue;
+        try {
+          fs.unlinkSync(path.join(this.dir, file.entry));
+        } catch {
+          /* another child logger may have pruned it first */
+        }
+      }
     } catch {
       // Pruning must never throw into the caller.
     }
@@ -97,6 +114,13 @@ class Logger {
     this.ensureDir();
     if (!this.ready) return;
     const file = this.fileFor(now);
+    // Daily files only rotate after 2 MB; on a quiet day they would keep
+    // piling up day after day without ever hitting the rotation branch.
+    const day = now.toISOString().slice(0, 10);
+    if (this.prunedDay !== day) {
+      this.prunedDay = day;
+      this.prune(file);
+    }
     this.rotate(file);
     try {
       fs.appendFileSync(file, `${line}\n`, 'utf8');

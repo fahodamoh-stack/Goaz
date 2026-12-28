@@ -147,6 +147,7 @@ class YouTubeSource extends AudioSource {
       label: `yt-dlp search ${prefix}`,
       logger: this.logger,
       env: this.childEnv,
+      tmpRoot: this.tmpDir,
     });
     const payload = JSON.parse(stdout);
     const entries = Array.isArray(payload.entries) ? payload.entries : [];
@@ -517,6 +518,7 @@ class YouTubeSource extends AudioSource {
         label: 'yt-dlp resolve',
         logger: this.logger,
         env: this.childEnv,
+        tmpRoot: this.tmpDir,
       }));
     } catch (error) {
       if (error.code === 'ETIMEDOUT') {
@@ -578,6 +580,7 @@ class YouTubeSource extends AudioSource {
       logger: this.logger,
       label: 'yt-dlp stream',
       env: this.childEnv,
+      tmpRoot: this.tmpDir,
     });
     const encoder = startProcess(this.ffmpeg, ffmpegArgs, { logger: this.logger, label: 'ffmpeg' });
 
@@ -647,6 +650,7 @@ class YouTubeSource extends AudioSource {
         timeoutMs: 8000,
         label: 'yt-dlp version',
         env: this.childEnv,
+        tmpRoot: this.tmpDir,
       });
       return { ok: true, detail: `yt-dlp ${stdout.trim()}` };
     } catch (error) {

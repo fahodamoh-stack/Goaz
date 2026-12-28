@@ -2232,6 +2232,169 @@ test('maintenance: keeps newest valid backup per data file even when very old', 
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('maintenance: cleans yt-dlp temp dirs, music logs, corrupt copies and rollback leftovers', () => {
+  const maintenance = require('../src/utils/maintenance');
+  const root = tmp();
+  const data = path.join(root, 'data');
+  const musicLogs = path.join(data, 'music-logs');
+  const tmpDir = path.join(data, 'tmp');
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  try {
+    fs.mkdirSync(musicLogs, { recursive: true });
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.mkdirSync(path.join(root, 'logs'), { recursive: true });
+    // Stale yt-dlp extraction / per-process dirs and a fresh one that must stay.
+    for (const name of ['_MEIold', 'ytdlp-old']) {
+      const d = path.join(tmpDir, name);
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'payload.bin'), 'x'.repeat(64));
+      const old = (Date.now() - 2 * DAY_MS) / 1000;
+      fs.utimesSync(d, old, old);
+    }
+    const fresh = path.join(tmpDir, 'ytdlp-fresh');
+    fs.mkdirSync(fresh, { recursive: true });
+    fs.writeFileSync(path.join(fresh, 'chunk.bin'), 'new');
+
+    // More than 5 daily music log files; the old ones must go.
+    for (let i = 1; i <= 9; i += 1) {
+      const p = path.join(musicLogs, `bot-2025-12-0${i}.log`);
+      fs.writeFileSync(p, 'x'.repeat(100));
+      const t = (Date.now() - (30 - i) * 1000) / 1000;
+      fs.utimesSync(p, t, t);
+    }
+
+    // Corrupt safety copies are capped per data file (newest 2 kept).
+    for (const [ts, offset] of [
+      [1000, 50000],
+      [2000, 40000],
+      [3000, 30000],
+    ]) {
+      const p = path.join(data, `milan-db.json.corrupt-${ts}`);
+      fs.writeFileSync(p, '{}');
+      const t = (Date.now() - offset) / 1000;
+      fs.utimesSync(p, t, t);
+    }
+
+    // Stale rollback directory with no pending boot marker.
+    const rollback = path.join(data, '.update-rollback');
+    fs.mkdirSync(path.join(rollback, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(rollback, 'manifest.json'), '{}');
+    const old = (Date.now() - 2 * DAY_MS) / 1000;
+    fs.utimesSync(rollback, old, old);
+
+    const res = maintenance.runMaintenance({ rootDir: root, dataDir: data, logsDir: path.join(root, 'logs') });
+    assert(res.dataTmpRemoved >= 2, 'stale yt-dlp dirs removed');
+    assert(!fs.existsSync(path.join(tmpDir, '_MEIold')), 'stale _MEI dir removed');
+    assert(!fs.existsSync(path.join(tmpDir, 'ytdlp-old')), 'stale ytdlp-* dir removed');
+    assert(fs.existsSync(fresh), 'fresh yt-dlp dir kept');
+    const logsLeft = fs.readdirSync(musicLogs);
+    assert(logsLeft.length <= 5, `music logs capped: ${logsLeft.length}`);
+    const corruptLeft = fs.readdirSync(data).filter((f) => f.includes('.corrupt-'));
+    eq(corruptLeft.length, 2, 'only newest two corrupt copies kept');
+    assert(!fs.existsSync(path.join(data, 'milan-db.json.corrupt-1000')), 'oldest corrupt copy removed');
+    assert(res.rollbackRemoved === 1, 'stale rollback dir removed');
+    assert(!fs.existsSync(rollback), 'rollback dir gone');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('maintenance: rollback copy is kept while an update boot is pending', () => {
+  const maintenance = require('../src/utils/maintenance');
+  const root = tmp();
+  const data = path.join(root, 'data');
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  try {
+    const rollback = path.join(data, '.update-rollback');
+    fs.mkdirSync(path.join(rollback, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(data, '.update-pending.json'), '{"at":1}');
+    const old = (Date.now() - 2 * DAY_MS) / 1000;
+    fs.utimesSync(rollback, old, old);
+    const res = maintenance.runMaintenance({ rootDir: root, dataDir: data, logsDir: path.join(root, 'logs') });
+    eq(res.rollbackRemoved, 0, 'pending rollback untouched');
+    assert(fs.existsSync(rollback), 'rollback dir kept for pending boot');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('music process temp isolation: child TMPDIR is private and removed after exit, timeout and kill', async () => {
+  const { runCommand, startProcess } = require('../src/musicbot/utils/process');
+  const root = tmp();
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const waitEmpty = async () => {
+    for (let i = 0; i < 100 && fs.readdirSync(root).length; i += 1) await sleep(25);
+  };
+  try {
+    // Normal metadata call: child sees a private dir that is gone afterwards.
+    const out = await runCommand(process.execPath, ['-e', 'console.log(process.env.TMPDIR)'], {
+      tmpRoot: root,
+      timeoutMs: 10000,
+    });
+    const used = out.stdout.trim();
+    assert(used.startsWith(root), 'TMPDIR points under tmpRoot');
+    assert(!fs.existsSync(used), 'temp dir removed after normal exit');
+    eq(fs.readdirSync(root).length, 0, 'no temp dirs left after command');
+
+    // Timed-out search: SIGKILL still cleans the temp directory.
+    let timeoutErr = null;
+    try {
+      await runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { tmpRoot: root, timeoutMs: 250 });
+    } catch (err) {
+      timeoutErr = err;
+    }
+    assert(timeoutErr && /timed out/.test(timeoutErr.message), 'hung command timed out');
+    await waitEmpty();
+    eq(fs.readdirSync(root).length, 0, 'temp dir removed after timeout kill');
+
+    // Streaming child (skipped/stopped song): kill removes its private dir too.
+    const handle = startProcess(
+      process.execPath,
+      [
+        '-e',
+        'require("node:fs").writeFileSync(require("node:path").join(process.env.TMPDIR, "chunk.bin"), "x"); process.stdout.write(process.env.TMPDIR); setInterval(() => {}, 1000)',
+      ],
+      { tmpRoot: root },
+    );
+    const closed = new Promise((resolve) => handle.onExit(() => resolve()));
+    const streamTmp = await new Promise((resolve, reject) => {
+      let buf = '';
+      handle.stdout.on('data', (chunk) => {
+        buf += chunk.toString();
+        if (buf.includes(root)) resolve(buf.trim());
+      });
+      handle.onError(reject);
+    });
+    assert(fs.existsSync(path.join(streamTmp, 'chunk.bin')), 'stream wrote inside its own temp dir');
+    handle.kill();
+    await closed;
+    await waitEmpty();
+    assert(!fs.existsSync(streamTmp), 'stream temp dir removed after kill');
+    eq(fs.readdirSync(root).length, 0, 'no temp dirs left after kill');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('music logger: daily prune caps log files even when no file reaches the rotation size', () => {
+  const dir = tmp();
+  try {
+    for (let i = 1; i <= 8; i += 1) {
+      const p = path.join(dir, `bot-2025-12-0${i}.log`);
+      fs.writeFileSync(p, 'old');
+      const t = (Date.now() - (30 - i) * 1000) / 1000;
+      fs.utimesSync(p, t, t);
+    }
+    const logger = createLogger({ dir, level: 'info', console: false });
+    logger.info('new day line');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.log'));
+    eq(files.length, 5, 'old daily files pruned to keep count');
+    assert(files.includes(`bot-${new Date().toISOString().slice(0, 10)}.log`), "today's file kept");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('process handlers: unhandledRejection logs and continues; uncaughtException exits', async () => {
   const { handleUnhandledRejection, handleUncaughtException } = require('../src/utils/processHandlers');
   const logs = [];
@@ -2836,6 +2999,7 @@ test('start.js updater hardening: commit pin, strict folder match, zip integrity
   eq(ok.written, 1, 'matching pinned archive applied');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "pinned";\n');
   start.clearPendingBoot(root);
+  assert(!fs.existsSync(path.join(root, 'data', '.update-rollback')), 'rollback copy removed after successful boot');
 
   // Mixed top-level folders make commit pinning untrustworthy.
   const mixedZip = storedZip([
@@ -3023,6 +3187,7 @@ test('start.js updater hardening: invalid JSON rejected in staging and rollback 
   assert(rb.rolledBack, 'rollback ran');
   eq(fs.readFileSync(path.join(root, 'index.js'), 'utf8'), 'module.exports = "old";\n', 'replaced file restored');
   assert(!fs.existsSync(path.join(root, 'src', 'newfile.js')), 'newly created file removed on rollback');
+  assert(!fs.existsSync(path.join(root, 'data', '.update-rollback')), 'rollback copy removed after rollback');
   fs.rmSync(root, { recursive: true, force: true });
 });
 
