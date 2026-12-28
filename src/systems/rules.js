@@ -1,12 +1,11 @@
 'use strict';
 
-const { buildEmbed, getTheme } = require('../utils/embedStyle');
+const { EmbedBuilder } = require('discord.js');
 
-const RULES_TITLE = 'rules';
+const RULES_TITLE = 'Rules';
 const RULES_INTRO = 'Please follow these rules to keep the server clean and enjoyable for everyone.';
 
-// Owner-provided rules wording, rendered as the reference card: one bold
-// heading + description per rule inside a single blockquote.
+// Owner-provided rules wording.
 const RULES = [
   {
     heading: 'No harassment or toxic behavior',
@@ -46,26 +45,13 @@ const RULES = [
   },
 ];
 
-function rulesBlockquote() {
-  const lines = [];
-  for (const rule of RULES) {
-    lines.push(`**${rule.heading}**`, rule.text);
-  }
-  return lines.map((line) => `> ${line}`).join('\n');
+function rulesDescription() {
+  const body = RULES.map((rule, i) => `**${i + 1}. ${rule.heading}**\n${rule.text}`).join('\n\n');
+  return `${RULES_INTRO}\n\n${body}`;
 }
 
 function buildRulesPayload() {
-  // Keep the body in the description (4096-char limit) so all nine rules stay
-  // in one continuous blockquote; a field would hit Discord's 1024-char limit.
-  const embed = buildEmbed(
-    'info',
-    {
-      title: RULES_TITLE,
-      intro: `${RULES_INTRO}\n\n${rulesBlockquote()}`,
-      color: 0x2b2d31,
-    },
-    { ...getTheme(), footer: '' },
-  );
+  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(RULES_TITLE).setDescription(rulesDescription());
   return {
     embeds: [embed],
     // Reposting the rules must never ping anyone.
