@@ -8,9 +8,13 @@ const { warn } = require('../utils/errors');
 const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout } = require('../moderation/dmEmbeds');
 
-const { normalizeText, tokenize, matchContent } = require('./badwordsMatch');
+const { normalizeText, tokenize, compileEntry, matchContent } = require('./badwordsMatch');
 
 const BADWORD_TIMEOUT_1M_MS = 60 * 1000;
+const HANDLED_LIMIT = 1000;
+const HANDLED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const HANDLED_MAX_ENTRIES = 5000;
+const CLAIM_LOCK_STALE_MS = 10 * 1000;
 
 // Bad-word data lives in its own file inside the bot folder (badwords.json by
 // default), not inside data/milan-db.json, so resets of the main database
@@ -21,15 +25,95 @@ function badwordsFile(app) {
   return path.join(root, 'badwords.json');
 }
 
-function writeBadWordsFile(app, list, seeded = true) {
-  const file = badwordsFile(app);
+// Older bot versions rewrite badwords.json with only {seeded, words} and drop
+// any extra fields, including `allow`. The mirrored sidecar keeps the allow
+// list recoverable, and unknown fields in the main file are preserved.
+function allowSidecarFile(app) {
+  return `${badwordsFile(app)}.allow`;
+}
+
+let tmpSequence = 0;
+function writeJsonAtomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  const doc = { seeded: seeded !== false, words: list };
-  const allow = listAllowed(app);
+  tmpSequence += 1;
+  const tmp = `${file}.${process.pid}.${tmpSequence}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* temp file already gone */
+    }
+    throw err;
+  }
+}
+
+function readJsonFile(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function fileStamp(file) {
+  try {
+    const st = fs.statSync(file);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeAllowed(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string' && typeof item !== 'number') continue;
+    const clean = String(item).trim();
+    const norm = tokenize(clean).join(' ');
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(clean);
+  }
+  return out;
+}
+
+function readSidecarAllow(app) {
+  const parsed = readJsonFile(allowSidecarFile(app));
+  if (Array.isArray(parsed)) return sanitizeAllowed(parsed);
+  return sanitizeAllowed(parsed?.allow);
+}
+
+function writeAllowSidecar(app, allow) {
+  const file = allowSidecarFile(app);
+  const next = sanitizeAllowed(allow);
+  const prev = readJsonFile(file);
+  const prevAllow = Array.isArray(prev) ? sanitizeAllowed(prev) : sanitizeAllowed(prev?.allow);
+  if (JSON.stringify(prevAllow) === JSON.stringify(next) && fs.existsSync(file)) return;
+  writeJsonAtomic(file, { allow: next });
+}
+
+function writeBadWordsFile(app, list, seeded = true, allowOverride) {
+  const file = badwordsFile(app);
+  const allow = sanitizeAllowed(allowOverride !== undefined ? allowOverride : listAllowed(app));
+  const previous = readJsonFile(file);
+  const doc = previous && typeof previous === 'object' && !Array.isArray(previous) ? { ...previous } : {};
+  doc.seeded = seeded !== false;
+  doc.words = list;
   if (allow.length) doc.allow = allow;
-  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  else delete doc.allow;
+  writeJsonAtomic(file, doc);
+  app._badwordsStamp = fileStamp(file);
+  try {
+    writeAllowSidecar(app, allow);
+  } catch (err) {
+    // The main file already carries `allow`; the sidecar is repaired on load.
+    warn('badwords', 'could not write allow-list sidecar', err);
+  }
 }
 
 function storedWords(parsed) {
@@ -53,14 +137,59 @@ function seedWords(base, includeDefaults, defaults) {
   return merged;
 }
 
-function saveBadWords(app, list) {
-  app._badwords = list;
+// Persist words + allow list. Returns false (and leaves the previous in-memory
+// state untouched) when the file cannot be written.
+function saveBadWords(app, list, allowOverride) {
+  const prevList = app._badwords;
+  const prevAllow = app._badwordsAllow;
   try {
-    writeBadWordsFile(app, list, true);
+    writeBadWordsFile(app, list, true, allowOverride);
   } catch (err) {
     warn('badwords', 'could not save badwords file', err);
+    app._badwords = prevList;
+    app._badwordsAllow = prevAllow;
+    return false;
   }
-  return list;
+  app._badwords = list;
+  if (allowOverride !== undefined) app._badwordsAllow = sanitizeAllowed(allowOverride);
+  dropNormCache(list);
+  return true;
+}
+
+// Resolve the allow list from the main file, falling back to the sidecar when
+// an older version dropped `allow` from the main file. Also repairs a missing
+// or stale sidecar so the next legacy rewrite is recoverable.
+function loadAllowedState(app, parsedDoc) {
+  if (app._badwordsAllow) return app._badwordsAllow;
+  const docAllow =
+    parsedDoc && typeof parsedDoc === 'object' && !Array.isArray(parsedDoc) && Array.isArray(parsedDoc.allow)
+      ? sanitizeAllowed(parsedDoc.allow)
+      : null;
+  const allow = docAllow !== null ? docAllow : readSidecarAllow(app);
+  app._badwordsAllow = allow;
+  try {
+    writeAllowSidecar(app, allow);
+  } catch (err) {
+    warn('badwords', 'could not repair allow-list sidecar', err);
+  }
+  return allow;
+}
+
+// Pick up edits made to badwords.json by another process before mutating.
+function refreshBadWordsFromDisk(app) {
+  const file = badwordsFile(app);
+  const stamp = fileStamp(file);
+  if (!stamp || stamp === app._badwordsStamp) return;
+  const parsed = readJsonFile(file);
+  if (!parsed) return;
+  const list = seedWords(storedWords(parsed), false);
+  app._badwords = list;
+  app._badwordsStamp = stamp;
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.allow)) {
+    app._badwordsAllow = sanitizeAllowed(parsed.allow);
+  } else {
+    app._badwordsAllow = readSidecarAllow(app);
+  }
 }
 
 function loadBadWords(app) {
@@ -72,12 +201,14 @@ function loadBadWords(app) {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
       let seeded = Array.isArray(parsed) ? true : parsed?.seeded !== false;
       let list = seedWords(storedWords(parsed), false);
+      loadAllowedState(app, Array.isArray(parsed) ? null : parsed);
       if (!seeded) {
         list = seedWords(list, true, app.config.defaultBadwords);
         seeded = true;
         writeBadWordsFile(app, list, true);
       }
       app._badwords = list;
+      app._badwordsStamp = fileStamp(file);
       return list;
     } catch (err) {
       const corrupt = `${file}.corrupt-${Date.now()}`;
@@ -95,6 +226,8 @@ function loadBadWords(app) {
   const legacy = Array.isArray(legacyRaw) ? legacyRaw : [];
   const legacySeeded = Boolean(app.store?.getPath && app.store.getPath('meta.badwordsSeeded'));
   let list = seedWords(legacy, !legacySeeded, app.config.defaultBadwords);
+  // Keep an existing allow list (sidecar or main file) through this write.
+  if (!app._badwordsAllow) app._badwordsAllow = readSidecarAllow(app);
   // One-time seed: explode any dot-joined blob already stored (a whole list pasted
   // as one entry) into individual words, then merge the configured defaults.
   try {
@@ -119,6 +252,7 @@ function loadBadWords(app) {
     }
   }
   app._badwords = list;
+  app._badwordsStamp = fileStamp(file);
   return list;
 }
 
@@ -175,12 +309,12 @@ function listBadWords(app) {
 function addBadWord(app, word) {
   const clean = String(word || '').trim();
   if (!clean) return { added: false };
+  refreshBadWordsFromDisk(app);
   const norm = normalizeText(clean);
   const list = listBadWords(app);
   if (list.some((w) => normalizeText(w) === norm)) return { added: false, duplicate: true };
-  list.push(clean);
-  dropNormCache(list);
-  saveBadWords(app, list);
+  const next = [...list, clean];
+  if (!saveBadWords(app, next)) return { added: false, failed: true };
   return { added: true, word: clean };
 }
 
@@ -194,7 +328,8 @@ function parseWordList(input) {
 }
 
 function addBadWords(app, words) {
-  const list = listBadWords(app);
+  refreshBadWordsFromDisk(app);
+  const list = [...listBadWords(app)];
   const added = [];
   const duplicates = [];
   for (const raw of words || []) {
@@ -208,9 +343,8 @@ function addBadWords(app, words) {
       added.push(clean);
     }
   }
-  if (added.length) {
-    dropNormCache(list);
-    saveBadWords(app, list);
+  if (added.length && !saveBadWords(app, list)) {
+    return { added: [], duplicates, failed: true };
   }
   return { added, duplicates };
 }
@@ -226,13 +360,13 @@ function removeBadWords(app, words) {
 function removeBadWord(app, word) {
   const norm = normalizeText(String(word || '').trim());
   if (!norm) return false;
+  refreshBadWordsFromDisk(app);
   const list = listBadWords(app);
   const idx = list.findIndex((w) => normalizeText(w) === norm);
   if (idx === -1) return false;
-  list.splice(idx, 1);
-  dropNormCache(list);
-  saveBadWords(app, list);
-  return true;
+  const next = [...list];
+  next.splice(idx, 1);
+  return saveBadWords(app, next);
 }
 
 // Lazily normalize the stored list once per array (arrays are mutated in
@@ -244,10 +378,10 @@ function normEntries(list) {
     const entries = [];
     for (const w of list) {
       const n = normalizeText(w);
-      const parts = tokenize(w);
-      if (parts.length && !byNorm.has(n)) {
+      const entry = compileEntry(w);
+      if (entry.parts.length && !byNorm.has(n)) {
         byNorm.set(n, w);
-        entries.push({ norm: n, parts, word: w });
+        entries.push(entry);
       }
     }
     Object.defineProperty(list, '__gloryNormEntries', {
@@ -267,28 +401,24 @@ function dropNormCache(list) {
   }
 }
 
-// The allow list sits next to the words in badwords.json. config.json
-// badwordsAllowlist entries are always added on top.
+// The allow list sits next to the words in badwords.json (mirrored in
+// badwords.json.allow). config.json badwordsAllowlist entries are always added.
 function listAllowed(app) {
   if (!app._badwordsAllow) {
-    let stored = [];
-    try {
-      const parsed = JSON.parse(fs.readFileSync(badwordsFile(app), 'utf8'));
-      if (Array.isArray(parsed?.allow)) stored = parsed.allow.map(String);
-    } catch (_) {
-      /* no file yet, or loadBadWords handles the corrupt file */
-    }
-    app._badwordsAllow = stored;
+    const parsed = readJsonFile(badwordsFile(app));
+    loadAllowedState(app, parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
   }
   return app._badwordsAllow;
 }
 
 function changeAllowed(app, words, add) {
+  refreshBadWordsFromDisk(app);
   const badWords = listBadWords(app);
   const list = [...listAllowed(app)];
   const changed = [];
   for (const raw of words || []) {
-    const clean = String(raw || '').trim();
+    if (typeof raw !== 'string' && typeof raw !== 'number') continue;
+    const clean = String(raw).trim();
     const norm = tokenize(clean).join(' ');
     if (!norm) continue;
     const idx = list.findIndex((w) => tokenize(w).join(' ') === norm);
@@ -297,10 +427,7 @@ function changeAllowed(app, words, add) {
     else continue;
     changed.push(clean);
   }
-  if (changed.length) {
-    app._badwordsAllow = list;
-    saveBadWords(app, badWords);
-  }
+  if (changed.length && !saveBadWords(app, badWords, list)) return [];
   return changed;
 }
 
@@ -308,26 +435,154 @@ function changeAllowed(app, words, add) {
 function findBadWord(app, content) {
   const list = listBadWords(app);
   if (!list.length || !content) return null;
-  const allow = [...listAllowed(app), ...(app.config.badwordsAllowlist || [])]
-    .map((w) => tokenize(w))
-    .filter((parts) => parts.length);
-  const contextual = new Set((app.config.badwordsContextWords || []).map((w) => tokenize(w).join(' ')));
+  const configAllow = Array.isArray(app.config.badwordsAllowlist) ? app.config.badwordsAllowlist : [];
+  const allow = [...listAllowed(app), ...configAllow].map((w) => tokenize(w)).filter((parts) => parts.length);
+  const configContext = Array.isArray(app.config.badwordsContextWords) ? app.config.badwordsContextWords : [];
+  const contextual = new Set(configContext.map((w) => tokenize(w).join(' ')).filter(Boolean));
   return matchContent(content, normEntries(list), { allow, contextual });
 }
 
 // Message ids already acted on, so a redelivered event or a later edit cannot
-// create a second warning. Bounded; kept per app instance.
-const HANDLED_LIMIT = 1000;
+// create a second warning. Claims are persisted in a small JSON file next to
+// the main database (atomic write + exclusive lock) so they survive restarts
+// and are shared between concurrent processes; the in-memory Set is a bounded
+// fast path and failure fallback.
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function claimMessage(app, id) {
-  if (!id) return true;
+function handledFile(app) {
+  if (app && app.badwordsHandledFile) return app.badwordsHandledFile;
+  const store = app && app.store;
+  if (store && store.filePath) return path.join(path.dirname(store.filePath), 'badword-handled.json');
+  const root = (app && app.rootDir) || path.join(__dirname, '..', '..');
+  return path.join(root, 'data', 'badword-handled.json');
+}
+
+async function acquireClaimLock(lockPath) {
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      try {
+        fs.writeSync(fd, `${process.pid}:${Date.now()}`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      return true;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > CLAIM_LOCK_STALE_MS) {
+          try {
+            fs.unlinkSync(lockPath);
+          } catch {
+            /* another process removed it first */
+          }
+          continue;
+        }
+      } catch (statErr) {
+        if (statErr.code === 'ENOENT') continue;
+      }
+      await delay(5 + Math.floor(Math.random() * 10));
+    }
+  }
+  return false;
+}
+
+function releaseClaimLock(lockPath) {
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    /* already released */
+  }
+}
+
+function readHandledEntries(file) {
+  const parsed = readJsonFile(file);
+  const raw =
+    parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object' ? parsed.entries : {};
+  const entries = Object.create(null);
+  for (const [key, value] of Object.entries(raw)) {
+    const ts = Number(value);
+    if (typeof key === 'string' && key && Number.isFinite(ts)) entries[key] = ts;
+  }
+  return entries;
+}
+
+function pruneHandledEntries(entries, now) {
+  for (const [key, ts] of Object.entries(entries)) {
+    if (now - ts > HANDLED_TTL_MS) delete entries[key];
+  }
+  const keys = Object.keys(entries);
+  if (keys.length <= HANDLED_MAX_ENTRIES) return;
+  keys.sort((a, b) => entries[a] - entries[b]);
+  for (const key of keys.slice(0, keys.length - HANDLED_MAX_ENTRIES)) delete entries[key];
+}
+
+function rememberHandled(app, id) {
   if (!app._badwordHandled) app._badwordHandled = new Set();
-  if (app._badwordHandled.has(id)) return false;
   app._badwordHandled.add(id);
-  if (app._badwordHandled.size > HANDLED_LIMIT) {
+  while (app._badwordHandled.size > HANDLED_LIMIT) {
     app._badwordHandled.delete(app._badwordHandled.values().next().value);
   }
+}
+
+async function claimMessage(app, id) {
+  if (!id) return true;
+  const key = String(id);
+  if (!app._badwordHandled) app._badwordHandled = new Set();
+  if (app._badwordHandled.has(key)) return false;
+  const file = handledFile(app);
+  const lockPath = `${file}.lock`;
+  let locked = false;
+  try {
+    locked = await acquireClaimLock(lockPath);
+    if (locked) {
+      const now = Date.now();
+      const entries = readHandledEntries(file);
+      const seen = Object.prototype.hasOwnProperty.call(entries, key) && now - entries[key] <= HANDLED_TTL_MS;
+      if (seen) {
+        pruneHandledEntries(entries, now);
+        rememberHandled(app, key);
+        return false;
+      }
+      entries[key] = now;
+      pruneHandledEntries(entries, now);
+      writeJsonAtomic(file, { version: 1, entries });
+    } else {
+      warn('badwords', 'claim lock timeout; falling back to in-memory dedupe for this message');
+    }
+  } catch (err) {
+    // Never drop a bad message just because the dedupe file is unwritable.
+    warn('badwords', 'could not persist badword claim; using in-memory dedupe', err);
+  } finally {
+    if (locked) releaseClaimLock(lockPath);
+  }
+  rememberHandled(app, key);
   return true;
+}
+
+// Release a claim when the delete failed, so a later retry can act on the
+// message again. Removes both the persistent entry and the in-memory marker.
+async function releaseClaim(app, id) {
+  if (!id) return;
+  const key = String(id);
+  app._badwordHandled?.delete(key);
+  const file = handledFile(app);
+  const lockPath = `${file}.lock`;
+  let locked = false;
+  try {
+    locked = await acquireClaimLock(lockPath);
+    if (!locked) return;
+    const entries = readHandledEntries(file);
+    if (!Object.prototype.hasOwnProperty.call(entries, key)) return;
+    delete entries[key];
+    writeJsonAtomic(file, { version: 1, entries });
+  } catch (err) {
+    warn('badwords', 'could not release badword claim', err);
+  } finally {
+    if (locked) releaseClaimLock(lockPath);
+  }
 }
 
 // Edited messages go through the same filter as new ones.
@@ -385,21 +640,23 @@ async function handleBadWordMessage(app, message) {
   if (!message.guild || !message.content) return false;
   // Master switch: /off badwords pauses the whole filter (words stay stored).
   if (app.settings && app.settings.badwordsEnabled === false) return false;
-  const exempt = (app.config.badwordsExemptChannels || []).map(String);
+  const exemptRaw = Array.isArray(app.config.badwordsExemptChannels) ? app.config.badwordsExemptChannels : [];
+  const exempt = exemptRaw.map(String);
   if (exempt.includes(String(message.channelId || message.channel?.id))) return false;
   // Per-user exemptions (config.json badwordsExemptUsers): the filter never
   // touches their messages — no delete, no warn, no log.
-  const exemptUsers = (app.config.badwordsExemptUsers || []).map(String);
+  const exemptUsersRaw = Array.isArray(app.config.badwordsExemptUsers) ? app.config.badwordsExemptUsers : [];
+  const exemptUsers = exemptUsersRaw.map(String);
   if (exemptUsers.includes(String(message.author?.id))) return false;
   const hit = findBadWord(app, message.content);
   if (!hit) return false;
-  if (!claimMessage(app, message.id)) return true; // already handled
+  if (!(await claimMessage(app, message.id))) return true; // already handled
   const repliedToId = await repliedAuthorId(message);
   try {
     await message.delete();
   } catch (err) {
     warn('badwords', `could not delete filtered message ${message.id}`, err);
-    app._badwordHandled?.delete(message.id); // no warning was issued, allow a retry
+    await releaseClaim(app, message.id); // no warning was issued, allow a retry
     return true;
   }
   const caution = await resolveEmojiText(app.client, app.config.emojis?.caution, message.guild);
@@ -477,4 +734,7 @@ module.exports = {
   listAllowed,
   changeAllowed,
   normalizeText,
+  claimMessage,
+  releaseClaim,
+  handledFile,
 };

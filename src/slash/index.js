@@ -803,6 +803,7 @@ const handlers = {
     }
     if (sub === 'add') {
       const r = addBadWords(app, words);
+      if (r.failed) return reply(i, 'Could not save badwords file. Nothing changed.');
       if (!r.added.length) return reply(i, 'Those words are already filtered.');
       const dup = r.duplicates.length ? ` · Already filtered: ${r.duplicates.join(', ')}` : '';
       return reply(i, `Added ${r.added.length} word(s): ${r.added.join(', ')}${dup}`.slice(0, 1900));
