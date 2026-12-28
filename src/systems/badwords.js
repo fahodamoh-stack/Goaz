@@ -242,6 +242,45 @@ function removeBadWord(app, word) {
   return true;
 }
 
+// Message tokens are whole runs of letters/digits. Matching against tokens
+// instead of raw substrings prevents false positives such as "دين" inside
+// "ديناصور" or "زب" inside "زبدة"/"زبون".
+const WORD_RE = /[\p{L}\p{N}]+/gu;
+
+// Common Arabic clitics that may be glued to the start of a word ("وكسمك",
+// "الدين", "بالدين"). Only these exact prefixes are allowed; any extra suffix
+// ("كساولي" vs "كس") is a different word and never matches.
+const ARABIC_PREFIXES = new Set([
+  '',
+  'و',
+  'ف',
+  'ب',
+  'ك',
+  'ل',
+  'ال',
+  'وال',
+  'فال',
+  'بال',
+  'كال',
+  'لل',
+  'ولل',
+  'ول',
+  'فل',
+  'بل',
+  'كل',
+]);
+
+function tokenizeText(text) {
+  return normalizeText(text).match(WORD_RE) || [];
+}
+
+function tokenMatchesWord(token, word) {
+  if (!token || !word) return false;
+  if (token === word) return true;
+  if (!token.endsWith(word)) return false;
+  return ARABIC_PREFIXES.has(token.slice(0, token.length - word.length));
+}
+
 // Lazily normalize the stored list once per array (arrays are mutated in
 // place by add/remove, so key the cache on the array object).
 function normEntries(list) {
@@ -251,9 +290,10 @@ function normEntries(list) {
     const entries = [];
     for (const w of list) {
       const n = normalizeText(w);
-      if (n && !byNorm.has(n)) {
+      const parts = tokenizeText(n);
+      if (parts.length && !byNorm.has(n)) {
         byNorm.set(n, w);
-        entries.push({ norm: n, word: w });
+        entries.push({ norm: n, parts, word: w });
       }
     }
     Object.defineProperty(list, '__gloryNormEntries', {
@@ -273,15 +313,28 @@ function dropNormCache(list) {
   }
 }
 
-// Returns the stored word that matched, or null. Matching is by containment:
-// a hit anywhere in the message counts — standalone, inside a sentence, or
-// glued inside a bigger word (e.g. "يا ابن الtest" still hits "test").
+// Returns the stored word/phrase that matched, or null. Matching is
+// word-bounded: stored single words (or phrases) must cover whole tokens,
+// allowing only common Arabic proclitics on the left. Normal words that merely
+// contain a shorter bad word as a substring are left alone.
 function findBadWord(app, content) {
   const list = listBadWords(app);
   if (!list.length || !content) return null;
-  const text = normalizeText(content);
+  const tokens = tokenizeText(content);
+  if (!tokens.length) return null;
   for (const entry of normEntries(list)) {
-    if (text.includes(entry.norm)) return entry.word;
+    const parts = entry.parts || [];
+    if (!parts.length || parts.length > tokens.length) continue;
+    for (let start = 0; start <= tokens.length - parts.length; start += 1) {
+      let matched = true;
+      for (let i = 0; i < parts.length; i += 1) {
+        if (!tokenMatchesWord(tokens[start + i], parts[i])) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return entry.word;
+    }
   }
   return null;
 }

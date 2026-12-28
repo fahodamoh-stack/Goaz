@@ -2136,6 +2136,35 @@ test('badwords: stored in its own badwords.json file, not in the database, with 
   w2.cleanup();
 });
 
+test('badwords: word-bounded matching avoids substring false positives and keeps prefixes/phrases', () => {
+  const bw = require('../src/systems/badwords');
+  const w = createWorld();
+  try {
+    bw.addBadWords(w.app, ['كس', 'دين', 'زب', 'نيك', 'خول']);
+    // Normal words that merely contain a short bad word as a substring.
+    for (const normal of ['كساولي', 'ديناصور', 'زبدة', 'زبون', 'نيكل', 'خوليو', 'دخول', 'مدين']) {
+      eq(bw.findBadWord(w.app, normal), null, `no false positive for ${normal}`);
+    }
+    // Standalone words and common attached Arabic clitics/articles still match.
+    eq(bw.findBadWord(w.app, 'كس'), 'كس');
+    eq(bw.findBadWord(w.app, 'وكس'), 'كس');
+    eq(bw.findBadWord(w.app, 'الدين'), 'دين');
+    eq(bw.findBadWord(w.app, 'بالدين'), 'دين');
+    eq(bw.findBadWord(w.app, 'يا زب'), 'زب');
+    // Multi-word stored entries match across whitespace and punctuation.
+    eq(bw.findBadWord(w.app, 'يا كسمك'), 'كسمك');
+    eq(bw.findBadWord(w.app, 'كسمك،'), 'كسمك');
+    eq(bw.findBadWord(w.app, 'كس أمك'), 'كس أمك');
+    // Latin words are matched as whole tokens too.
+    bw.addBadWord(w.app, 'badword');
+    eq(bw.findBadWord(w.app, 'badwordxyz'), null);
+    eq(bw.findBadWord(w.app, 'الbadword'), 'badword');
+    eq(bw.findBadWord(w.app, 'badword!'), 'badword');
+  } finally {
+    w.cleanup();
+  }
+});
+
 test('badwords: third warning note is truthful and does not claim a wipe/role removal', async () => {
   const bw = require('../src/systems/badwords');
   const w = createWorld();

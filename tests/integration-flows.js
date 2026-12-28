@@ -1006,41 +1006,50 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   w.cleanup();
 });
 
-test('rules command: Alpha-style embeds with our rules, repost replaces the old message', async () => {
+test('rules command: reference-style rules card, repost replaces the old message', async () => {
   const w = await newWorld();
   await cmd(w, w.admin, '.rules');
   const first = w.lastSent(w.chat.id);
   const sent = first.payload;
-  // Components V2 message: bordered containers, section headers, penalty link-buttons on the right.
-  assert(sent.flags & 32768, 'IsComponentsV2 flag set');
-  assert(!sent.embeds && !sent.files, 'no classic embeds or banner image');
-  const flat = { texts: [], labels: [] };
-  const walk = (nodes) => {
-    for (const node of nodes || []) {
-      const j = typeof node.toJSON === 'function' ? node.toJSON() : node;
-      if (j.content) flat.texts.push(j.content);
-      if (j.label) flat.labels.push(j.label);
-      if (j.components) walk(j.components);
-      if (j.accessory) walk([j.accessory]);
-    }
-  };
-  walk(sent.components);
-  const allText = flat.texts.join('\n');
-  assert(flat.texts.some((t) => t.includes('@everyone')));
-  assert(allText.includes('قوانين سيرفر Glory'));
-  assert(!allText.includes('🌸'), 'no cherry blossom anywhere');
-  assert(allText.includes('السلوك والاحترام'), 'conduct section header');
-  assert(allText.includes('الاحترام المتبادل') && allText.includes('Be respectful to everyone'));
-  assert(allText.includes('العقوبة: `تحذير`'), 'warning penalty pill');
-  assert(allText.includes('العقوبة: `بان`'), 'ban penalty pill');
-  assert(allText.includes('العقوبة: `تحذير + مسح الرسالة`'), 'spam penalty includes message deletion');
-  assert(allText.includes('اقرأ القوانين كاملةً'), 'own intro line in the header');
-  assert(!flat.labels.length, 'no copied link-button penalties — pills are inline text');
-  assert(allText.includes('الدردشة والنشر'), 'chat section header');
-  assert(allText.includes('التعامل مع الإدارة'), 'staff section header');
-  assert(allText.includes('• Follow staff instructions.'), 'staff bullets');
-  assert(allText.includes('عدم قراءتك للقوانين'));
-  assert(allText.includes('does not exempt'));
+  // Classic single embed card: title "rules", short intro, one continuous blockquote.
+  assert(!(sent.flags & 32768), 'not Components V2');
+  assert(!sent.files, 'no banner image');
+  eq(Array.isArray(sent.embeds) && sent.embeds.length, 1, 'one classic embed');
+  const data = sent.embeds[0].data;
+  eq(data.title, 'rules', 'lowercase title like the reference');
+  eq(
+    data.description.startsWith('Please follow these rules to keep the server clean and enjoyable for everyone.'),
+    true,
+    'intro line',
+  );
+  eq(data.color, 0x2b2d31, 'quiet dark embed colour');
+  assert(!data.footer && !data.timestamp, 'no footer or timestamp');
+  const quote = data.description.slice(data.description.indexOf('\n\n') + 2).split('\n');
+  assert(quote.length === 18, `9 headings + 9 descriptions: ${quote.length}`);
+  assert(
+    quote.every((line) => line.startsWith('> ')),
+    'all rules live in one blockquote',
+  );
+  for (const heading of [
+    'No harassment or toxic behavior',
+    'No advertising',
+    'No spam or flooding',
+    'No bypassing moderation',
+    'Keep content appropriate',
+    'Respect staff decisions',
+    'Do not abuse bot features',
+    'Avoid unnecessary drama',
+    'Use common sense',
+  ]) {
+    assert(quote.includes(`> **${heading}**`), `rule heading: ${heading}`);
+  }
+  assert(
+    data.description.includes(
+      '> **Use common sense**\n> Not every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
+    ),
+    'last rule text matches the reference',
+  );
+  assert(!data.description.includes('@everyone'), 'no mass ping text');
   eq(w.store.getPath('messages.rules'), first.message.id);
 
   await cmd(w, w.admin, '.rules');
@@ -1095,9 +1104,9 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   await w.sleep(60);
   assert(!warning.message.deleted, 'bad word warning embed is not auto-deleted after the quick-reply delay');
 
-  // Containment matching: the word glued inside a bigger word still gets deleted.
+  // Common Arabic article/clitic glued to the left still hits the stored word.
   const glued = await cmd(w, w.user2, 'يا ابن الbadword');
-  assert(glued.deleted, 'word inside a bigger word is deleted');
+  assert(glued.deleted, 'prefixed bad word is still deleted');
   let logs = w.sentTo(w.config.channels.badwordLogs);
   assert(logs.length >= 2, 'deletions are logged to the badword log channel');
   let logEmbed = logs.at(-1).payload.embeds[0].data;
@@ -1164,6 +1173,28 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   );
   const otherMsg = await cmd(w, w.user, 'badword من مستخدم تاني');
   assert(otherMsg.deleted, 'other users are still filtered');
+  w.cleanup();
+});
+
+test('badwords: normal words containing a short bad word are not flagged, warned or timed out', async () => {
+  const w = await newWorld();
+  const slash = async (member, options) => {
+    const i = w.interaction('chat', { commandName: 'badwords', member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  await slash(w.admin, { sub: 'add', word: 'كس' });
+  const before = w.sentTo(w.chat.id).length;
+  // "كساولي" starts with "كس" but is a longer word; must not trigger a delete/warn/timeout.
+  const normal = await cmd(w, w.user2, 'كساولي');
+  assert(!normal.deleted, 'longer word is not deleted');
+  eq(w.sentTo(w.chat.id).length, before, 'no warning posted for a normal word');
+  assert(!w.user2.calls.some((c) => c[0] === 'timeout'), 'no timeout for a normal word');
+  // Real standalone word (including a common attached و prefix) is still filtered.
+  const real = await cmd(w, w.user2, 'يا كس');
+  assert(real.deleted, 'standalone word is deleted');
+  const prefixed = await cmd(w, w.user, 'وكس');
+  assert(prefixed.deleted, 'prefixed standalone word is deleted');
   w.cleanup();
 });
 
