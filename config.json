@@ -71,6 +71,8 @@
   },
   "tempVoicePanelHidden": true,
   "pictureRoleId": "1563058044856696932",
+  "badwordsAllowlist": [],
+  "badwordsContextWords": ["لبوة"],
   "defaultBadwords": [
     "كسمك",
     "زبي",

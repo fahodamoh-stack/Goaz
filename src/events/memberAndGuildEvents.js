@@ -1,5 +1,7 @@
 'use strict';
 
+const { handleBadWordEdit } = require('../systems/badwords');
+
 const { Events } = require('discord.js');
 const { sendWelcome, applyAutorole } = require('../welcome/welcome');
 const { recordJoinDetails } = require('../systems/invites');
@@ -117,7 +119,16 @@ const entries = [
   [Events.MessageReactionRemove, reactionRemove],
   [Events.MessageDelete, logHandlers.messageDelete],
   [Events.MessageBulkDelete, logHandlers.messageBulkDelete],
-  [Events.MessageUpdate, logHandlers.messageUpdate],
+  [
+    Events.MessageUpdate,
+    async (app, oldMessage, newMessage) => {
+      // Run side by side: a slow or failing log must not hold up the filter.
+      await Promise.all([
+        logHandlers.messageUpdate(app, oldMessage, newMessage),
+        handleBadWordEdit(app, oldMessage, newMessage),
+      ]);
+    },
+  ],
   [Events.GuildMemberRemove, logHandlers.guildMemberRemove],
   [Events.GuildMemberRemove, onMemberRemove],
   [Events.GuildMemberUpdate, logHandlers.guildMemberUpdate],

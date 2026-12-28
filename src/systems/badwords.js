@@ -8,6 +8,8 @@ const { warn } = require('../utils/errors');
 const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout } = require('../moderation/dmEmbeds');
 
+const { normalizeText, tokenize, matchContent } = require('./badwordsMatch');
+
 const BADWORD_TIMEOUT_1M_MS = 60 * 1000;
 
 // Bad-word data lives in its own file inside the bot folder (badwords.json by
@@ -23,7 +25,10 @@ function writeBadWordsFile(app, list, seeded = true) {
   const file = badwordsFile(app);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ seeded: seeded !== false, words: list }, null, 2), 'utf8');
+  const doc = { seeded: seeded !== false, words: list };
+  const allow = listAllowed(app);
+  if (allow.length) doc.allow = allow;
+  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8');
   fs.renameSync(tmp, file);
 }
 
@@ -163,18 +168,6 @@ async function escalateBadWordWarn(app, { guild, member, total, channel }) {
   return { action: 'warn1' };
 }
 
-// Normalization shared by stored words and message text so spelling variants
-// (hamza forms, teh marbuta, tatweel, diacritics, case) still match.
-function normalizeText(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[ً-ٰٟ]/g, '')
-    .replace(/ـ/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي');
-}
-
 function listBadWords(app) {
   return loadBadWords(app);
 }
@@ -242,45 +235,6 @@ function removeBadWord(app, word) {
   return true;
 }
 
-// Message tokens are whole runs of letters/digits. Matching against tokens
-// instead of raw substrings prevents false positives such as "دين" inside
-// "ديناصور" or "زب" inside "زبدة"/"زبون".
-const WORD_RE = /[\p{L}\p{N}]+/gu;
-
-// Common Arabic clitics that may be glued to the start of a word ("وكسمك",
-// "الدين", "بالدين"). Only these exact prefixes are allowed; any extra suffix
-// ("كساولي" vs "كس") is a different word and never matches.
-const ARABIC_PREFIXES = new Set([
-  '',
-  'و',
-  'ف',
-  'ب',
-  'ك',
-  'ل',
-  'ال',
-  'وال',
-  'فال',
-  'بال',
-  'كال',
-  'لل',
-  'ولل',
-  'ول',
-  'فل',
-  'بل',
-  'كل',
-]);
-
-function tokenizeText(text) {
-  return normalizeText(text).match(WORD_RE) || [];
-}
-
-function tokenMatchesWord(token, word) {
-  if (!token || !word) return false;
-  if (token === word) return true;
-  if (!token.endsWith(word)) return false;
-  return ARABIC_PREFIXES.has(token.slice(0, token.length - word.length));
-}
-
 // Lazily normalize the stored list once per array (arrays are mutated in
 // place by add/remove, so key the cache on the array object).
 function normEntries(list) {
@@ -290,7 +244,7 @@ function normEntries(list) {
     const entries = [];
     for (const w of list) {
       const n = normalizeText(w);
-      const parts = tokenizeText(n);
+      const parts = tokenize(w);
       if (parts.length && !byNorm.has(n)) {
         byNorm.set(n, w);
         entries.push({ norm: n, parts, word: w });
@@ -313,30 +267,76 @@ function dropNormCache(list) {
   }
 }
 
-// Returns the stored word/phrase that matched, or null. Matching is
-// word-bounded: stored single words (or phrases) must cover whole tokens,
-// allowing only common Arabic proclitics on the left. Normal words that merely
-// contain a shorter bad word as a substring are left alone.
+// The allow list sits next to the words in badwords.json. config.json
+// badwordsAllowlist entries are always added on top.
+function listAllowed(app) {
+  if (!app._badwordsAllow) {
+    let stored = [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(badwordsFile(app), 'utf8'));
+      if (Array.isArray(parsed?.allow)) stored = parsed.allow.map(String);
+    } catch (_) {
+      /* no file yet, or loadBadWords handles the corrupt file */
+    }
+    app._badwordsAllow = stored;
+  }
+  return app._badwordsAllow;
+}
+
+function changeAllowed(app, words, add) {
+  const badWords = listBadWords(app);
+  const list = [...listAllowed(app)];
+  const changed = [];
+  for (const raw of words || []) {
+    const clean = String(raw || '').trim();
+    const norm = tokenize(clean).join(' ');
+    if (!norm) continue;
+    const idx = list.findIndex((w) => tokenize(w).join(' ') === norm);
+    if (add && idx === -1) list.push(clean);
+    else if (!add && idx !== -1) list.splice(idx, 1);
+    else continue;
+    changed.push(clean);
+  }
+  if (changed.length) {
+    app._badwordsAllow = list;
+    saveBadWords(app, badWords);
+  }
+  return changed;
+}
+
+// Returns the stored word/phrase that matched, or null. See badwordsMatch.js.
 function findBadWord(app, content) {
   const list = listBadWords(app);
   if (!list.length || !content) return null;
-  const tokens = tokenizeText(content);
-  if (!tokens.length) return null;
-  for (const entry of normEntries(list)) {
-    const parts = entry.parts || [];
-    if (!parts.length || parts.length > tokens.length) continue;
-    for (let start = 0; start <= tokens.length - parts.length; start += 1) {
-      let matched = true;
-      for (let i = 0; i < parts.length; i += 1) {
-        if (!tokenMatchesWord(tokens[start + i], parts[i])) {
-          matched = false;
-          break;
-        }
-      }
-      if (matched) return entry.word;
-    }
+  const allow = [...listAllowed(app), ...(app.config.badwordsAllowlist || [])]
+    .map((w) => tokenize(w))
+    .filter((parts) => parts.length);
+  const contextual = new Set((app.config.badwordsContextWords || []).map((w) => tokenize(w).join(' ')));
+  return matchContent(content, normEntries(list), { allow, contextual });
+}
+
+// Message ids already acted on, so a redelivered event or a later edit cannot
+// create a second warning. Bounded; kept per app instance.
+const HANDLED_LIMIT = 1000;
+
+function claimMessage(app, id) {
+  if (!id) return true;
+  if (!app._badwordHandled) app._badwordHandled = new Set();
+  if (app._badwordHandled.has(id)) return false;
+  app._badwordHandled.add(id);
+  if (app._badwordHandled.size > HANDLED_LIMIT) {
+    app._badwordHandled.delete(app._badwordHandled.values().next().value);
   }
-  return null;
+  return true;
+}
+
+// Edited messages go through the same filter as new ones.
+async function handleBadWordEdit(app, oldMessage, newMessage) {
+  if (!newMessage?.author || newMessage.author.bot || newMessage.webhookId || newMessage.system) return false;
+  if (oldMessage?.content === newMessage.content) return false; // embed/pin updates
+  // Uncached original and no edit timestamp: not a user edit.
+  if (oldMessage?.partial && !newMessage.editedTimestamp) return false;
+  return handleBadWordMessage(app, newMessage);
 }
 
 async function repliedAuthorId(message) {
@@ -393,11 +393,13 @@ async function handleBadWordMessage(app, message) {
   if (exemptUsers.includes(String(message.author?.id))) return false;
   const hit = findBadWord(app, message.content);
   if (!hit) return false;
+  if (!claimMessage(app, message.id)) return true; // already handled
   const repliedToId = await repliedAuthorId(message);
   try {
     await message.delete();
   } catch (err) {
     warn('badwords', `could not delete filtered message ${message.id}`, err);
+    app._badwordHandled?.delete(message.id); // no warning was issued, allow a retry
     return true;
   }
   const caution = await resolveEmojiText(app.client, app.config.emojis?.caution, message.guild);
@@ -471,5 +473,8 @@ module.exports = {
   parseWordList,
   findBadWord,
   handleBadWordMessage,
+  handleBadWordEdit,
+  listAllowed,
+  changeAllowed,
   normalizeText,
 };

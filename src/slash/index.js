@@ -24,7 +24,14 @@ const roleImages = require('../systems/roleImages');
 const { ensureLogChannels, LOG_CHANNELS, staffRoleId } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const autoEmoji = require('../systems/autoEmoji');
-const { listBadWords, addBadWords, removeBadWords, parseWordList } = require('../systems/badwords');
+const {
+  listBadWords,
+  addBadWords,
+  removeBadWords,
+  parseWordList,
+  listAllowed,
+  changeAllowed,
+} = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 
 const EPH = MessageFlags.Ephemeral;
@@ -161,7 +168,19 @@ function definitions() {
           o.setName('word').setDescription('Word/phrase, or many separated by commas or dots').setRequired(true),
         ),
     )
-    .addSubcommand((s) => s.setName('list').setDescription('List the filtered bad words'));
+    .addSubcommand((s) => s.setName('list').setDescription('List the filtered bad words'))
+    .addSubcommand((s) =>
+      s
+        .setName('allow')
+        .setDescription('Never filter this exact word or phrase')
+        .addStringOption((o) => o.setName('word').setDescription('Word or phrase').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('unallow')
+        .setDescription('Remove a word or phrase from the allow list')
+        .addStringOption((o) => o.setName('word').setDescription('Word or phrase').setRequired(true)),
+    );
 
   const warnToggle = new SlashCommandBuilder()
     .setName('warn')
@@ -770,11 +789,18 @@ const handlers = {
     const sub = i.options.getSubcommand(true);
     if (sub === 'list') {
       const words = listBadWords(app);
-      return reply(i, words.length ? words.join(', ').slice(0, 1900) : 'No bad words set.');
+      const allowed = listAllowed(app);
+      const extra = allowed.length ? `\nAllowed: ${allowed.join(', ')}` : '';
+      return reply(i, `${words.length ? words.join(', ') : 'No bad words set.'}${extra}`.slice(0, 1900));
     }
     const word = i.options.getString('word', true);
     const words = parseWordList(word);
     if (!words.length) return reply(i, 'Give me at least one word.');
+    if (sub === 'allow' || sub === 'unallow') {
+      const changed = changeAllowed(app, words, sub === 'allow');
+      if (!changed.length) return reply(i, 'Nothing changed.');
+      return reply(i, `${sub === 'allow' ? 'Allowed' : 'No longer allowed'}: ${changed.join(', ')}`.slice(0, 1900));
+    }
     if (sub === 'add') {
       const r = addBadWords(app, words);
       if (!r.added.length) return reply(i, 'Those words are already filtered.');

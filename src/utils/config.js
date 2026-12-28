@@ -236,6 +236,9 @@ function validateConfig(config) {
   for (const key of ['badwordsExemptChannels', 'badwordsExemptUsers', 'imageAllowedChannels']) {
     needArray(key, config[key]);
   }
+  for (const key of ['badwordsAllowlist', 'badwordsContextWords']) {
+    if (config[key] !== undefined) needArray(key, config[key]);
+  }
 
   // Permissions.
   if (isObject(config.permissions)) {
