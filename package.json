@@ -28,7 +28,7 @@
     "discord.js": "^14.28.1",
     "dotenv": "^16.6.1",
     "gif-encoder-2": "^1.0.3",
-    "libsodium-wrappers": "^0.8.4",
+    "libsodium-wrappers": "^0.9.0",
     "opusscript": "^0.0.8"
   },
   "devDependencies": {
