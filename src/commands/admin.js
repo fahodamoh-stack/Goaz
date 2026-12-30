@@ -326,7 +326,8 @@ const rst = {
         .setTitle('Confirm reset')
         .setDescription(
           "This wipes every member's coins and level progress, and removes level roles.\nA data backup is saved before the reset.\n\nRun `.rst confirm` (or use `/rst`) to proceed.",
-        );
+        )
+        .setFooter({ text: 'Glory' });
       return adminReply(message, { embeds: [e], allowedMentions: { parse: [] } });
     }
     const r = await app.levels.resetGuild(message.guild);
@@ -569,7 +570,8 @@ const welcome = {
         .setTitle('Welcome settings')
         .setDescription(
           `Enabled: **${app.settings.welcomeEnabled}**\nChat: <#${app.settings.welcomeChannel('firstWelcome')}>\nGIF: <#${app.settings.welcomeChannel('gifWelcome')}>`,
-        );
+        )
+        .setFooter({ text: 'Glory' });
       return adminReply(message, { embeds: [e] });
     }
     if (sub === 'on' || sub === 'off') app.store.setPath('settings.welcomeEnabled', sub === 'on');
@@ -625,7 +627,8 @@ const logs = {
       const e = new EmbedBuilder()
         .setColor(0x2b2d31)
         .setTitle('Log channels')
-        .setDescription(LOG_KEYS.map((k) => `**${k}**: <#${app.settings.logChannel(k)}>`).join('\n'));
+        .setDescription(LOG_KEYS.map((k) => `**${k}**: <#${app.settings.logChannel(k)}>`).join('\n'))
+        .setFooter({ text: 'Glory' });
       return adminReply(message, { embeds: [e] });
     }
     const key = LOG_KEYS.find((k) => k.toLowerCase() === args[0].toLowerCase());

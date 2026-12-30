@@ -8,6 +8,7 @@ const { describeError, warn } = require('../utils/errors');
 
 const TARGET_HELP = 'Mention a member, reply to their message, or give an ID / name.';
 const PROTECTED_OWNER_ID = '1093503191951347783';
+const PROTECTED_OWNER_REPLY = 'دا اسد السجون يبنفاجره <@1093503191951347783>';
 
 function isProtectedOwner(id) {
   return String(id || '') === PROTECTED_OWNER_ID;
@@ -20,7 +21,7 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
     return null;
   }
   if (isProtectedOwner(t.id)) {
-    await quick(message, 'دا صاحب البوت يا حبيبي');
+    await quick(message, PROTECTED_OWNER_REPLY);
     return null;
   }
   if (requireMember && !t.member) {
@@ -33,7 +34,7 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
 // Hierarchy guard. Returns true when allowed; otherwise replies with the reason.
 async function guardHierarchy({ message }, target) {
   if (target && isProtectedOwner(target.id || target.user?.id)) {
-    await quick(message, 'دا صاحب البوت يا حبيبي');
+    await quick(message, PROTECTED_OWNER_REPLY);
     return false;
   }
   if (!target.member) return true;

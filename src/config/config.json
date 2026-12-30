@@ -9,7 +9,7 @@
   "autoResume": true,
   "defaultLoopMode": "off",
   "prefix": "",
-  "embedColor": "#5865F2",
+  "embedColor": "#2b2d31",
   "cooldownMs": 2000,
   "searchTimeoutMs": 20000,
   "streamTimeoutMs": 30000,
@@ -17,6 +17,6 @@
     "title": "Music Panel",
     "showThumbnail": true,
     "showProgressBar": true,
-    "footer": "Music Bot"
+    "footer": "Glory"
   }
 }

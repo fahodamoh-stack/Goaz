@@ -4,8 +4,8 @@ module.exports = {
   PREFIX: '777',
   COIN_ADMIN_ROLE_ID: '1561045275643215992',
   GLOBAL_COOLDOWN_MS: 20000,
-  // Embed colors
-  COLOR_MAIN: 0x7c3aed,
+  // Embed colors (shared neutral design system)
+  COLOR_MAIN: 0x2b2d31,
   COLOR_SUCCESS: 0x57f287,
   COLOR_ERROR: 0xed4245,
   // Economy

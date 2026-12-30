@@ -74,7 +74,7 @@ class ReactionRoles {
     });
   }
 
-  // Legacy plain-text rendering �?" still used to keep old saved panels alive.
+  // Legacy plain-text rendering — still used to keep old saved panels alive.
   async panelContent(guild) {
     const lines = [];
     for (const { roleId, emojiId } of this.entries()) {

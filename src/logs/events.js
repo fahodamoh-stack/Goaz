@@ -110,7 +110,7 @@ async function logAssetDiff(app, guild, emojiKey, label, d, route) {
       logEmbed(
         await title(app, guild, emojiKey, label),
         [...fields, { name: 'Time', value: `<t:${unix()}:F>` }],
-        0x5865f2,
+        0x2b2d31,
         guild,
       ),
     ],
@@ -267,7 +267,7 @@ const handlers = {
             { name: 'Code', value: code ? `discord.gg/${code}` : 'Unknown' },
             { name: 'Time', value: `<t:${unix()}:F>` },
           ],
-          0x2ecc71,
+          0x57f287,
           guild,
         ),
       ],
@@ -289,7 +289,7 @@ const handlers = {
         { name: 'Member Count', value: String(member.guild?.memberCount ?? 'Unknown'), inline: true },
         { name: 'Time', value: `<t:${unix()}:F>` },
       ],
-      0x2ecc71,
+      0x57f287,
     );
     try {
       const url = member.user?.displayAvatarURL?.({ size: 128, forceStatic: false });
@@ -391,7 +391,7 @@ const handlers = {
                 ...fields,
                 { name: 'Time', value: `<t:${unix()}:F>` },
               ],
-              timeoutChanged ? 0xfee75c : 0x5865f2,
+              timeoutChanged ? 0xfee75c : 0x2b2d31,
               guild,
             ),
           ],
@@ -501,7 +501,7 @@ const handlers = {
         logEmbed(
           await title(app, newRole.guild, 'server', 'Role Updated'),
           [{ name: 'Role', value: `<@&${newRole.id}>` }, ...changes, { name: 'Time', value: `<t:${unix()}:F>` }],
-          0x5865f2,
+          0x2b2d31,
           newRole.guild,
         ),
       ],
@@ -558,7 +558,7 @@ const handlers = {
         logEmbed(
           await title(app, newCh.guild, 'channel', 'Channel Updated'),
           [{ name: 'Channel', value: `<#${newCh.id}>` }, ...changes, { name: 'Time', value: `<t:${unix()}:F>` }],
-          0x5865f2,
+          0x2b2d31,
           newCh.guild,
         ),
       ],
@@ -600,7 +600,7 @@ const handlers = {
         logEmbed(
           await title(app, newGuild, 'server', 'Server Updated'),
           [...changes, { name: 'Time', value: `<t:${unix()}:F>` }],
-          0x5865f2,
+          0x2b2d31,
           newGuild,
         ),
       ],
@@ -652,7 +652,7 @@ const handlers = {
               ...flags.map(([name, , after]) => ({ name, value: after ? 'On' : 'Off', inline: true })),
               { name: 'Time', value: `<t:${unix()}:F>` },
             ],
-            0x5865f2,
+            0x2b2d31,
             guild,
           ),
         ],

@@ -34,21 +34,31 @@ const VARIANTS = Object.freeze([
   'paginated',
 ]);
 
+// Canonical neutral + restrained semantic color palette shared across the
+// main bot, music system, and 777 economy subsystem. Discord's Embed API always
+// renders a left accent bar; #2b2d31 is the closest neutral dark tone.
+const COLORS = Object.freeze({
+  neutral: 0x2b2d31,
+  success: 0x57f287,
+  error: 0xed4245,
+  warning: 0xfee75c,
+});
+
 // Single place for the house identity. config.json -> "embedStyle" overrides
 // any of these through configureEmbedStyle(config) at startup.
 const DEFAULT_THEME = Object.freeze({
   branding: 'Glory',
   footer: '{branding}',
   colors: Object.freeze({
-    info: 0x2b2d31,
-    success: 0x57f287,
-    error: 0xed4245,
-    warning: 0xfee75c,
-    moderation: 0xed4245,
-    log: 0x2b2d31,
-    ticket: 0x2b2d31,
-    profile: 0x2b2d31,
-    paginated: 0x2b2d31,
+    info: COLORS.neutral,
+    success: COLORS.success,
+    error: COLORS.error,
+    warning: COLORS.warning,
+    moderation: COLORS.error,
+    log: COLORS.neutral,
+    ticket: COLORS.neutral,
+    profile: COLORS.neutral,
+    paginated: COLORS.neutral,
   }),
   emojis: Object.freeze({
     info: '',
@@ -467,6 +477,48 @@ function installEmbedStyle() {
   };
 }
 
+/** Truncate text safely without exceeding a Discord character limit. */
+function truncateText(text, max) {
+  const value = String(text ?? '');
+  if (!Number.isFinite(max) || max <= 0) return '';
+  if (value.length <= max) return value;
+  return max === 1 ? '…' : `${value.slice(0, max - 1)}…`;
+}
+
+/** Build a lightweight standard embed using the active neutral theme. */
+function createStandardEmbed({ title = null, description = null, variant = 'info', footer = null, timestamp = false } = {}) {
+  const th = getTheme();
+  const key = VARIANTS.includes(variant) ? variant : 'info';
+  const color = th.colors[key] ?? COLORS.neutral;
+  const embed = new EmbedBuilder().setColor(color);
+  if (title !== null && title !== undefined && String(title).trim()) {
+    embed.setTitle(truncateText(String(title).trim(), LIMITS.title));
+  }
+  if (description !== null && description !== undefined && String(description).trim()) {
+    embed.setDescription(truncateText(String(description).trim(), LIMITS.description));
+  }
+  const footerText = footer === false ? '' : resolveFooterText(th, footer);
+  if (footerText) embed.setFooter({ text: truncateText(footerText, LIMITS.footer) });
+  if (timestamp) embed.setTimestamp(timestamp === true ? new Date() : new Date(timestamp));
+  return embed;
+}
+
+function infoEmbed(description, title = null, options = {}) {
+  return createStandardEmbed({ ...options, title, description, variant: 'info' });
+}
+
+function successEmbed(description, title = 'Completed', options = {}) {
+  return createStandardEmbed({ ...options, title, description, variant: 'success' });
+}
+
+function errorEmbed(description, title = 'Error', options = {}) {
+  return createStandardEmbed({ ...options, title, description, variant: 'error' });
+}
+
+function warningEmbed(description, title = 'Warning', options = {}) {
+  return createStandardEmbed({ ...options, title, description, variant: 'warning' });
+}
+
 installEmbedStyle();
 
 module.exports = {
@@ -476,6 +528,7 @@ module.exports = {
   applyHouseStyleToData,
   installEmbedStyle,
   // theme + variants + limit-aware builder
+  COLORS,
   LIMITS,
   VARIANTS,
   DEFAULT_THEME,
@@ -485,6 +538,12 @@ module.exports = {
   setTheme,
   resetTheme,
   parseColor,
+  truncateText,
+  createStandardEmbed,
+  infoEmbed,
+  successEmbed,
+  errorEmbed,
+  warningEmbed,
   buildEmbed,
   buildEmbeds,
   buildPayload,

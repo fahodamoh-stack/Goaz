@@ -2,43 +2,48 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { config } = require('../config');
+const { COLORS, LIMITS, truncateText } = require('../../utils/embedStyle');
 
-function colorFromHex(hex, fallback = 0x5865f2) {
+function colorFromHex(hex, fallback = COLORS.neutral) {
   if (typeof hex !== 'string') return fallback;
   const normalized = hex.startsWith('#') ? hex.slice(1) : hex;
   if (!/^[0-9a-fA-F]{6}$/.test(normalized)) return fallback;
   return Number.parseInt(normalized, 16);
 }
 
-const BRAND_COLOR = colorFromHex(config.embedColor);
-const SUCCESS_COLOR = 0x57f287;
-const ERROR_COLOR = 0xed4245;
-const WARN_COLOR = 0xfee75c;
+const BRAND_COLOR = colorFromHex(config.embedColor, COLORS.neutral);
+const SUCCESS_COLOR = COLORS.success;
+const ERROR_COLOR = COLORS.error;
+const WARN_COLOR = COLORS.warning;
 
 function baseEmbed(color = BRAND_COLOR) {
-  return new EmbedBuilder().setColor(color).setTimestamp();
+  return new EmbedBuilder().setColor(color).setFooter({ text: config.panel?.footer || 'Glory' }).setTimestamp();
 }
 
-const SUCCESS_EMOJI = '<a:success:1580923175489896448>';
+function withText(embed, description, title = null) {
+  if (title !== null && title !== undefined && String(title).trim()) {
+    embed.setTitle(truncateText(String(title).trim(), LIMITS.title));
+  }
+  if (description !== null && description !== undefined && String(description).trim()) {
+    embed.setDescription(truncateText(String(description).trim(), LIMITS.description));
+  }
+  return embed;
+}
 
-function successEmbed(description, title = 'Done') {
-  const t = String(title || 'Done');
-  const withEmoji = t.includes('1580923175489896448') ? t : `${SUCCESS_EMOJI} ${t}`;
-  return baseEmbed(SUCCESS_COLOR).setTitle(withEmoji).setDescription(description);
+function successEmbed(description, title = 'Completed') {
+  return withText(baseEmbed(SUCCESS_COLOR), description, title);
 }
 
 function errorEmbed(description, title = 'Error') {
-  return baseEmbed(ERROR_COLOR).setTitle(title).setDescription(description);
+  return withText(baseEmbed(ERROR_COLOR), description, title);
 }
 
-function warnEmbed(description, title = 'Heads up') {
-  return baseEmbed(WARN_COLOR).setTitle(title).setDescription(description);
+function warnEmbed(description, title = 'Warning') {
+  return withText(baseEmbed(WARN_COLOR), description, title);
 }
 
 function infoEmbed(description, title) {
-  const embed = baseEmbed(BRAND_COLOR).setDescription(description);
-  if (title) embed.setTitle(title);
-  return embed;
+  return withText(baseEmbed(BRAND_COLOR), description, title);
 }
 
 module.exports = {

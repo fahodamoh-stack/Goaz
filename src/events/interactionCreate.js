@@ -23,7 +23,7 @@ async function denyInteraction(interaction, verdict) {
     if (typeof interaction.reply !== 'function') return;
     const seconds = Math.max(1, Math.ceil((Number(verdict && verdict.retryAfterMs) || 1000) / 1000));
     await interaction.reply({
-      content: `⏳ تفاعلات كتير بسرعة. استنى ${seconds} ثانية وجرّب تاني.`,
+      content: `Too many interactions. Please wait ${seconds}s and try again.`,
       flags: MessageFlags.Ephemeral,
       allowedMentions: { parse: [] },
     });

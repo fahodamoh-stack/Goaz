@@ -54,7 +54,7 @@ Status: **uncommitted Phase 2 changes** (no commit/push/merge/deploy)
 ## Validation evidence
 
 - `node tests/badwords.js` => 19/19 pass.
-- `node tests/badwords-phase2.js` => 13/13 pass (corpus accuracy 100% on 56-case independent set).
+- `node tests/badwords-phase2.js` => 13/13 pass (56-case independent corpus: 0 FP / 0 FN; sample result only, not a general accuracy guarantee).
 - `npm.cmd test` => pass (73+19+66+3+8+6+9+9).
 - `npm.cmd run check/lint/typecheck/format:check` => pass.
 - `npm.cmd audit --omit=dev` => 0 vulnerabilities.

@@ -8,9 +8,39 @@ function isProtected(id) {
   return String(id || '') === PROTECTED_OWNER_ID;
 }
 
+function snapshotKey(guildId) {
+  return `protectedOwnerRoles.${String(guildId || 'noguild')}.${PROTECTED_OWNER_ID}`;
+}
+
+function snapshotProtectedRoles(app, member) {
+  try {
+    if (!member || !isProtected(member.id) || !member.guild) return [];
+    const roles = [...(member.roles?.cache?.values?.() || [])]
+      .filter((r) => r && r.id && r.id !== member.guild.id && !r.managed)
+      .map((r) => String(r.id));
+    app.store.setPath(snapshotKey(member.guild.id), { roles, savedAt: Date.now() });
+    try {
+      if (typeof app.store.flush === 'function') app.store.flush();
+    } catch {
+      /* best effort */
+    }
+    return roles;
+  } catch (err) {
+    warn('ownerProtection', 'snapshot roles failed', err);
+    return [];
+  }
+}
+
+function getSavedProtectedRoles(app, guildId) {
+  const rec = app.store.getPath(snapshotKey(guildId), null);
+  const roles = Array.isArray(rec?.roles) ? rec.roles.map(String).filter(Boolean) : [];
+  return [...new Set(roles)];
+}
+
 async function untimeoutIfProtected(app, oldMember, newMember) {
   try {
     if (!newMember || !isProtected(newMember.id)) return;
+    snapshotProtectedRoles(app, newMember);
     const until = newMember.communicationDisabledUntilTimestamp || 0;
     if (until > Date.now()) {
       await newMember.timeout(null, 'Protected owner: timeout removed automatically');
@@ -18,6 +48,72 @@ async function untimeoutIfProtected(app, oldMember, newMember) {
     }
   } catch (err) {
     warn('ownerProtection', 'untimeout failed', err);
+  }
+}
+
+async function restoreRemovedRoles(app, oldMember, newMember) {
+  try {
+    if (!newMember || !isProtected(newMember.id) || !newMember.guild) return;
+    const guild = newMember.guild;
+    const oldRoles = new Set([...(oldMember?.roles?.cache?.keys?.() || [])].map(String));
+    const newRoles = new Set([...(newMember?.roles?.cache?.keys?.() || [])].map(String));
+    const removed = [...oldRoles].filter((id) => id && id !== guild.id && !newRoles.has(id));
+    if (!removed.length) {
+      snapshotProtectedRoles(app, newMember);
+      return;
+    }
+
+    // Keep snapshot up to date with latest known good set (old roles were the fuller set).
+    app.store.setPath(snapshotKey(guild.id), { roles: [...oldRoles].filter((id) => id !== guild.id), savedAt: Date.now() });
+    try {
+      if (typeof app.store.flush === 'function') app.store.flush();
+    } catch {
+      /* best effort */
+    }
+
+    const me = guild.members?.me || null;
+    for (const roleId of removed) {
+      const role = guild.roles?.cache?.get(roleId) || (await guild.roles?.fetch(roleId).catch(() => null));
+      if (!role || role.managed) continue;
+      if (me && role.position >= (me.roles?.highest?.position ?? 0)) continue;
+      if (newMember.roles?.cache?.has(roleId)) continue;
+      try {
+        await newMember.roles.add(roleId, 'Protected owner: role restored automatically');
+        console.log(`[ownerProtection] restored role ${roleId} to protected owner ${newMember.id}`);
+      } catch (err) {
+        warn('ownerProtection', `restore role ${roleId} failed`, err);
+      }
+    }
+  } catch (err) {
+    warn('ownerProtection', 'restoreRemovedRoles failed', err);
+  }
+}
+
+async function restoreProtectedRolesOnJoin(app, member) {
+  try {
+    if (!member || !isProtected(member.id) || !member.guild) return { restored: 0 };
+    const guild = member.guild;
+    const wanted = getSavedProtectedRoles(app, guild.id);
+    if (!wanted.length) return { restored: 0 };
+    const me = guild.members?.me || (await guild.members?.fetchMe?.().catch(() => null));
+    let restored = 0;
+    for (const roleId of wanted) {
+      if (member.roles?.cache?.has(roleId)) continue;
+      const role = guild.roles?.cache?.get(roleId) || (await guild.roles?.fetch(roleId).catch(() => null));
+      if (!role || role.managed) continue;
+      if (me && role.position >= (me.roles?.highest?.position ?? 0)) continue;
+      try {
+        await member.roles.add(roleId, 'Protected owner: roles restored on rejoin');
+        restored += 1;
+      } catch (err) {
+        warn('ownerProtection', `rejoin restore role ${roleId} failed`, err);
+      }
+    }
+    snapshotProtectedRoles(app, member);
+    return { restored };
+  } catch (err) {
+    warn('ownerProtection', 'restoreProtectedRolesOnJoin failed', err);
+    return { restored: 0, error: err.message };
   }
 }
 
@@ -38,6 +134,9 @@ async function inviteIfKicked(app, member) {
     if (!member || !isProtected(member.id)) return;
     const guild = member.guild;
     if (!guild) return;
+
+    // Save roles before they are lost on leave/kick.
+    snapshotProtectedRoles(app, member);
 
     // Confirm it was a kick (not voluntary leave) via audit logs.
     let wasKick = false;
@@ -91,4 +190,14 @@ async function inviteIfKicked(app, member) {
   }
 }
 
-module.exports = { PROTECTED_OWNER_ID, isProtected, untimeoutIfProtected, unbanIfProtected, inviteIfKicked };
+module.exports = {
+  PROTECTED_OWNER_ID,
+  isProtected,
+  untimeoutIfProtected,
+  unbanIfProtected,
+  inviteIfKicked,
+  restoreRemovedRoles,
+  restoreProtectedRolesOnJoin,
+  snapshotProtectedRoles,
+  getSavedProtectedRoles,
+};

@@ -42,7 +42,7 @@ async function buildPage(client, type, page) {
     .setColor(COLOR_MAIN)
     .setTitle(`${e('checklist')} توب ${meta.label}`)
     .setDescription(lines.length ? lines.join('\n') : 'مفيش بيانات لسه.')
-    .setFooter({ text: `صفحة ${page + 1}` })
+    .setFooter({ text: `Glory • صفحة ${page + 1}` })
     .setTimestamp();
   return embed;
 }
@@ -60,10 +60,15 @@ module.exports = {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('top_prev')
+          .setLabel('السابق')
           .setEmoji(btn('page_prev'))
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(page <= 0),
-        new ButtonBuilder().setCustomId('top_next').setEmoji(btn('page_next')).setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('top_next')
+          .setLabel('التالي')
+          .setEmoji(btn('page_next'))
+          .setStyle(ButtonStyle.Secondary),
       );
     const msg = await message.reply({ embeds: [embed], components: [row()] });
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });

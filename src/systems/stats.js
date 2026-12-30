@@ -2,7 +2,6 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { warn } = require('../utils/errors');
-const { resolveEmojiText } = require('../utils/emoji');
 
 // Daily activity counters stored per guild per day:
 // dailyStats.<guildId>.<YYYY-MM-DD> = { joins, leaves, messages, active: { userId: count } }
@@ -54,19 +53,17 @@ async function sendDailyStats(app, guild, dateStr = todayKey()) {
   const top = Object.entries(active)
     .sort((a, b) => Number(b[1]) - Number(a[1]))
     .slice(0, 5);
-  const sparkle = await resolveEmojiText(app.client, app.config.emojis?.sparkleHearts, guild);
-
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
-    .setTitle(`${sparkle ? `${sparkle} ` : ''}📊 إحصائيات اليوم`)
+    .setTitle('إحصائيات اليوم')
     .addFields(
-      { name: '📥 دخلوا النهارده', value: String(rec.joins || 0), inline: true },
-      { name: '📤 طلعوا النهارده', value: String(rec.leaves || 0), inline: true },
-      { name: '💬 رسايل النهارده', value: String(rec.messages || 0), inline: true },
-      { name: '👥 أعضاء نشطين', value: String(Object.keys(active).length), inline: true },
+      { name: 'دخلوا النهارده', value: String(rec.joins || 0), inline: true },
+      { name: 'طلعوا النهارده', value: String(rec.leaves || 0), inline: true },
+      { name: 'رسايل النهارده', value: String(rec.messages || 0), inline: true },
+      { name: 'أعضاء نشطين', value: String(Object.keys(active).length), inline: true },
       {
-        name: '🏆 أنشط الأعضاء',
-        value: top.length ? top.map(([userId, count]) => `✦ <@${userId}> — ${count}`).join('\n') : '—',
+        name: 'أنشط الأعضاء',
+        value: top.length ? top.map(([userId, count]) => `<@${userId}> — ${count}`).join('\n') : '—',
         inline: false,
       },
     )

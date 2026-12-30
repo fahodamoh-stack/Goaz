@@ -164,11 +164,44 @@ class TempVoice {
     return timer;
   }
 
+  // Deletes the waiting room linked to a record (best effort).
+  async removeWaitingRoom(rec, reason = 'Temp voice room deleted') {
+    if (!rec?.waitingRoomId) return;
+    const guild = this.app.client.guilds.cache.get(rec.guildId) || null;
+    if (!guild) return;
+    const waiting = await this.fetchChannel(guild, rec.waitingRoomId).catch(() => null);
+    if (waiting && typeof waiting.delete === 'function') await waiting.delete(reason).catch(() => {});
+  }
+
+  // ChannelDelete hook: if a temp room was deleted manually (by an admin or
+  // the owner from Discord's UI), drop its record and waiting room so the
+  // owner is not stuck with a dead room forever.
+  async onChannelDelete(channel) {
+    const channelId = channel?.id;
+    if (!channelId) return false;
+    const rec = this.getRecord(channelId);
+    if (!rec) return false;
+    this.clearTimer(channelId);
+    await this.removeWaitingRoom(rec, 'Temp voice room deleted');
+    this.deleteRecord(channelId);
+    return true;
+  }
+
   // Re-arms TIME expiries after a restart (and deletes already-expired rooms).
   async restoreTimers() {
     let restored = 0;
     for (const rec of Object.values(this.table().all())) {
       if (!rec?.channelId) continue;
+      const guild = this.app.client.guilds.cache.get(rec.guildId) || null;
+      // Drop records whose room vanished while the bot was offline.
+      if (guild) {
+        const existing = await this.fetchChannel(guild, rec.channelId).catch(() => null);
+        if (!existing) {
+          await this.removeWaitingRoom(rec, 'Temp voice room no longer exists');
+          this.deleteRecord(rec.channelId);
+          continue;
+        }
+      }
       if (rec.expiresAt) {
         if (Number(rec.expiresAt) <= Date.now()) {
           await this.deleteChannel(rec.guildId, rec.channelId, 'Temporary voice channel expired (TIME)');
@@ -231,12 +264,12 @@ class TempVoice {
   //     buttons in rows of five stacked under each other.
   async buildPanel(channelId = null, { lobby = false } = {}) {
     const files = [];
-    const container = new ContainerBuilder().setAccentColor(0xf0b232);
+    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         lobby
-          ? '# TempVoice\n**Get your own room in 3 steps**\n**1.** Join any voice channel\n**2.** Press **CREATE VOICE** below\n**3.** Your room is made in this category and its control panel is posted in its chat'
-          : `# TempVoice Controls\nYour room: <#${channelId}>\nOnly the owner (or trusted members) can use these buttons.`,
+          ? '# TempVoice\n**Get your own room in 3 steps**\n**1.** Join any voice channel\n**2.** Press **Create Voice** below\n**3.** Your room is created in this category with its control panel in chat'
+          : `# TempVoice Controls\nYour room: <#${channelId}>\nOnly the owner (or trusted members) can use these controls.`,
       ),
     );
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
@@ -244,12 +277,12 @@ class TempVoice {
       const createBtn = new ButtonBuilder()
         .setCustomId('tvcreate')
         .setLabel('CREATE VOICE')
-        .setStyle(ButtonStyle.Success);
+        .setStyle(ButtonStyle.Primary);
       const voiceEmoji = this.app.config.emojis?.voice;
       if (voiceEmoji) createBtn.setEmoji({ id: voiceEmoji });
       container.addActionRowComponents(new ActionRowBuilder().addComponents(createBtn));
       container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
-      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Copyright © فهد اسد السججون'));
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Glory'));
       return { flags: MessageFlags.IsComponentsV2, components: [container], files };
     }
     for (let i = 0; i < ACTIONS.length; i += 5) {
@@ -266,7 +299,7 @@ class TempVoice {
       container.addActionRowComponents(row);
     }
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Copyright © فهد اسد السججون'));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Glory'));
     return { flags: MessageFlags.IsComponentsV2, components: [container], files };
   }
 
@@ -414,7 +447,7 @@ class TempVoice {
       music && music.config
         ? music.config
         : {
-            embedColor: '#5865F2',
+            embedColor: '#2b2d31',
             defaultVolume: 70,
             maxVolume: 200,
             defaultLoopMode: 'off',
@@ -422,8 +455,8 @@ class TempVoice {
               title: 'Music Panel',
               showThumbnail: true,
               showProgressBar: true,
-              footer: 'Music Bot',
-              credit: 'Made by فهد اسد السجون',
+              footer: 'Glory',
+              credit: '',
             },
           };
     // If a guild player exists, post/update through PanelManager so it stays live.
@@ -468,12 +501,17 @@ class TempVoice {
     if (!guild || !userId) return ephem(interaction, 'This panel is no longer available.');
     const member = interaction.member || null;
     for (const rec of Object.values(this.table().all())) {
-      if (rec && rec.guildId === guild.id && rec.ownerId === userId) {
+      if (!rec || rec.guildId !== guild.id || rec.ownerId !== userId) continue;
+      const existing = await this.fetchChannel(guild, rec.channelId).catch(() => null);
+      if (existing) {
         return ephem(
           interaction,
           `You already have a room: <#${rec.channelId}>. Its buttons are posted in that channel's chat — press **DELETE** there if you want a fresh one.`,
         );
       }
+      // Stale record whose channel is gone: clean it up and let the owner make a new room.
+      await this.removeWaitingRoom(rec, 'Temp voice room no longer exists');
+      this.deleteRecord(rec.channelId);
     }
     if (!member?.voice?.channelId) {
       return ephem(interaction, 'Step 1 first: join any voice channel, then press **CREATE VOICE** again.');
@@ -502,8 +540,9 @@ class TempVoice {
     return this.app.config.tempVoicePanelHidden === true;
   }
 
-  // Puts the panel room first in its category and hides/shows it for
-  // regular members according to panelHidden() (staff + bot always see it).
+  // Puts the panel room first in its category: visible and read-only for
+  // regular members, writable by staff + bot. `hidden` (config or an explicit
+  // `.tvpanel hide`) is the only mode that hides the room from regular members.
   async applyPanelRoomStyle(channel) {
     if (!channel) return;
     try {
@@ -520,10 +559,12 @@ class TempVoice {
     const adminRole = this.app.config.roles?.admin;
     const roleExists = (id) => Boolean(id && guild.roles?.cache?.has?.(id));
     const edits = [
-      [guild.id, { ViewChannel: hidden ? false : null }],
-      ...(roleExists(staffRole) && staffRole !== guild.id ? [[staffRole, { ViewChannel: hidden ? true : null }]] : []),
+      [guild.id, { ViewChannel: !hidden, SendMessages: false }],
+      ...(roleExists(staffRole) && staffRole !== guild.id
+        ? [[staffRole, { ViewChannel: true, SendMessages: true }]]
+        : []),
       ...(roleExists(adminRole) && adminRole !== guild.id && adminRole !== staffRole
-        ? [[adminRole, { ViewChannel: hidden ? true : null }]]
+        ? [[adminRole, { ViewChannel: true, SendMessages: true }]]
         : []),
       ...(this.app.client.user?.id ? [[this.app.client.user.id, { ViewChannel: true, SendMessages: true }]] : []),
     ];
@@ -1044,6 +1085,9 @@ class TempVoice {
           if (!target) return ephem(interaction, 'I could not find that member. Give a user ID or @mention.');
           if (action === 'trusted') {
             rec.trusted = [...new Set([...(rec.trusted || []), target.id])];
+            // Trust overrides an earlier block; otherwise the join handler would
+            // still disconnect them because blocked is checked first.
+            rec.blocked = (rec.blocked || []).filter((id) => id !== target.id);
             this.saveRecord(rec);
             await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true });
             return ephem(interaction, `<@${target.id}> is now **trusted** in this channel.`);

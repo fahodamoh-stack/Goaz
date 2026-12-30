@@ -89,12 +89,14 @@ const ARABIC_SUFFIXES = [
   'كي',
   'ك',
   'ي',
+  'م',
 ];
-const ARABIC_STORED_SUFFIXES = [...ARABIC_SUFFIXES, 'ه'];
 
 // English inflections (bitches -> bitch, fucking -> fuck). A 3-letter stem
 // guard keeps "class"/"assassin" from collapsing into "ass".
-const LATIN_SUFFIXES = ['ers', 'ing', 'est', 'ed', 'es', 'er', 's'];
+// Agentive/comparative suffixes (er/ers/est) are intentionally omitted: they
+// create false positives like "cocker"->"cock" and "heller"->"hell".
+const LATIN_SUFFIXES = ['ing', 'ed', 'es', 's'];
 
 // Curated Arabizi spellings. Only the explicitly listed Latin/digit spellings
 // are matched, and only while the corresponding Arabic word is still stored;
@@ -229,21 +231,28 @@ function isStretched(token, word) {
 
 const sameWord = (token, word) => token === word || isStretched(token, word);
 
+function arabicFinalEquivalent(a, b) {
+  if (a.length !== b.length || a.length < 2) return false;
+  const head = a.slice(0, -1);
+  if (head !== b.slice(0, -1)) return false;
+  const ea = a.slice(-1);
+  const eb = b.slice(-1);
+  const pair = (ea === 'ي' && eb === 'ى') || (ea === 'ى' && eb === 'ي');
+  if (!pair) return false;
+  // Real ambiguity: "كسي" (insult) vs "كسى" (covered). Keep distinct.
+  if (head === 'كس') return false;
+  return true;
+}
+
+function sameArabicWord(token, word) {
+  return sameWord(token, word) || arabicFinalEquivalent(token, word);
+}
+
 function storedArabicForms(word) {
-  const out = new Set([word]);
-  const queue = [[word, 0]];
-  while (queue.length) {
-    const [cur, depth] = queue.shift();
-    if (depth >= 2) continue;
-    for (const suffix of ARABIC_STORED_SUFFIXES) {
-      if (!cur.endsWith(suffix)) continue;
-      const stem = cur.slice(0, -suffix.length);
-      if (stem.length < 3 || out.has(stem)) continue;
-      out.add(stem);
-      queue.push([stem, depth + 1]);
-    }
-  }
-  return out;
+  // Stored words are matched as written (after normalization). Suffix stripping
+  // is applied on message tokens, not on stored words, otherwise a stored word
+  // like "دينك" would collapse to "دين" and match unrelated text.
+  return new Set([word]);
 }
 
 function latinForms(word) {
@@ -273,6 +282,8 @@ function tokenForms(token) {
         for (const suffix of ARABIC_SUFFIXES) {
           if (!cur.endsWith(suffix)) continue;
           const stem = cur.slice(0, -suffix.length);
+          // Single-char possessive "م" is only safe after ك/ه (e.g. كسمكم -> كسمك).
+          if (suffix === 'م' && !/[كه]$/.test(stem)) continue;
           const minStem = suffix.length === 1 ? 4 : 3;
           if (stem.length < minStem || local.has(stem)) continue;
           local.add(stem);
@@ -307,7 +318,7 @@ function tokenMatchesPart(token, part) {
   if (part.kind === 'arabic') {
     if (!token.arabic) return false;
     for (const form of tokenForms(token)) {
-      for (const stored of part.forms) if (sameWord(form, stored)) return true;
+      for (const stored of part.forms) if (sameArabicWord(form, stored)) return true;
     }
     return false;
   }
@@ -344,13 +355,31 @@ function tokenizeAlias(alias) {
     .flatMap((chunk) => chunk.match(WORD_RE) || []);
 }
 
+function isSafeArabiziAlias(parts) {
+  if (!parts.length) return false;
+  // Drop very short pure-Latin aliases (zeb/tez/nek/tiz/omk...) because they
+  // collide with names and ordinary words. Keep digit-based Arabizi (5awal,
+  // 2ahba, 6eez) and longer phrases/words.
+  return parts.every((p) => {
+    if (!LATIN_RE.test(p)) return /[0-9]/.test(p) ? p.length >= 4 : p.length >= 2;
+    if (/[0-9]/.test(p)) return p.length >= 4;
+    return p.length >= 4;
+  });
+}
+
 const normalizeKey = (text) => normalizeText(text).trim().split(/\s+/).filter(Boolean).join(' ');
 
 const ARABIZI_WORD_MAP = new Map(
-  Object.entries(ARABIZI_WORDS).map(([word, aliases]) => [normalizeText(word), aliases.map(tokenizeAlias)]),
+  Object.entries(ARABIZI_WORDS).map(([word, aliases]) => [
+    normalizeText(word),
+    aliases.map(tokenizeAlias).filter(isSafeArabiziAlias),
+  ]),
 );
 const ARABIZI_PHRASE_MAP = new Map(
-  Object.entries(ARABIZI_PHRASES).map(([phrase, aliases]) => [normalizeKey(phrase), aliases.map(tokenizeAlias)]),
+  Object.entries(ARABIZI_PHRASES).map(([phrase, aliases]) => [
+    normalizeKey(phrase),
+    aliases.map(tokenizeAlias).filter(isSafeArabiziAlias),
+  ]),
 );
 const ARABIC_ALIAS_WORD_MAP = new Map(
   Object.entries(ARABIC_ALIASES).map(([word, aliases]) => [normalizeText(word), aliases.map((a) => tokenize(a))]),

@@ -1,10 +1,34 @@
 'use strict';
 
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { requirePlayer } = require('../utils/guards');
 const { infoEmbed } = require('../utils/embeds');
 const { formatDuration, truncate } = require('../utils/format');
 
 const PAGE_SIZE = 10;
+
+function isPageRow(row) {
+  const data = typeof row.toJSON === 'function' ? row.toJSON() : row;
+  return (
+    Array.isArray(data.components) &&
+    data.components.some((component) => String(component.custom_id || component.customId || '').startsWith('queue:page:'))
+  );
+}
+
+function pageRow(currentPage, pages) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`queue:page:${currentPage - 1}`)
+      .setLabel('Previous')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(currentPage <= 1),
+    new ButtonBuilder()
+      .setCustomId(`queue:page:${currentPage + 1}`)
+      .setLabel('Next')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(currentPage >= pages),
+  );
+}
 
 /** Pagination buttons on the /queue message. */
 module.exports = {
@@ -36,9 +60,16 @@ module.exports = {
     });
 
     const embed = infoEmbed(lines.join('\n'), 'Queue').setFooter({
-      text: `Page ${currentPage}/${pages} • ${upcoming.length} upcoming`,
+      text: `Glory • Page ${currentPage}/${pages} • ${upcoming.length} upcoming`,
     });
 
-    await interaction.update({ embeds: [embed], components: interaction.message.components });
+    const existing = (interaction.message && interaction.message.components) || [];
+    const components = [];
+    if (pages > 1) components.push(pageRow(currentPage, pages));
+    for (const row of existing) {
+      if (!isPageRow(row)) components.push(row);
+    }
+
+    await interaction.update({ embeds: [embed], components });
   },
 };

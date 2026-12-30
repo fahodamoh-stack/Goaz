@@ -16,8 +16,8 @@ module.exports = {
       (args[0] && /^\d{15,20}$/.test(args[0]) ? await client.users.fetch(args[0]).catch(() => null) : null);
     const amount = Number(args.find((a) => /^\d+$/.test(a) && (!target || a !== target.id)));
     if (!target) return message.reply({ embeds: [errorEmbed(lang.invalidUser)] });
-    if (target.id === message.author.id) return message.reply({ embeds: [errorEmbed('❌ متقدرش تحول لنفسك.')] });
-    if (target.bot) return message.reply({ embeds: [errorEmbed('❌ متقدرش تحول لبوت.')] });
+    if (target.id === message.author.id) return message.reply({ embeds: [errorEmbed('متقدرش تحول لنفسك.')] });
+    if (target.bot) return message.reply({ embeds: [errorEmbed('متقدرش تحول لبوت.')] });
     if (!Number.isInteger(amount) || amount <= 0) return message.reply({ embeds: [errorEmbed(lang.invalidAmount)] });
 
     const bal = db.getBalance(message.author.id);

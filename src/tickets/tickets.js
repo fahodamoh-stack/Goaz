@@ -180,7 +180,8 @@ class Tickets {
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle('Tickets')
-      .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.');
+      .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
+      .setFooter({ text: 'Glory' });
     const payload = { embeds: [embed], components: this.panelComponents(), allowedMentions: { parse: [] } };
     const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
     if (img) {
@@ -273,6 +274,16 @@ class Tickets {
     return displayRoleFor(this.app, type);
   }
 
+  // A configured role id can outlive the role itself (deleted role, or an id
+  // that belongs to another server): mentioning it renders as "@unknown-role"
+  // in Discord, so only roles that still exist in the guild are mentioned.
+  // An uncached guild cannot be verified, so the mention is kept as-is.
+  roleExists(guild, roleId) {
+    if (!roleId) return false;
+    if (guild?.roles?.cache && !guild.roles.cache.has(roleId)) return false;
+    return true;
+  }
+
   buttons(record) {
     const mk = (id, label, style, disabled = false) =>
       new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
@@ -297,6 +308,9 @@ class Tickets {
   async ticketMessage(record) {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const typeAr = record.type === 'support' ? 'مساعده' : record.type === 'partner' ? 'شراكة' : 'شراء بوت';
+    const guild = this.app.client.guilds.cache.get(record.guildId) || null;
+    const teamRole = this.supportTeamRoleId(record.type);
+    const teamMention = this.roleExists(guild, teamRole) ? `<@&${teamRole}>` : '—';
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle(`Ticket #${num}`)
@@ -306,7 +320,7 @@ class Tickets {
         { name: 'Type', value: typeAr },
         { name: 'Status', value: 'Open' },
         { name: 'Created', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
-        { name: 'Support Team', value: `<@&${this.supportTeamRoleId(record.type)}>` },
+        { name: 'Support Team', value: teamMention },
         { name: 'Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
         { name: 'Priority', value: String(record.priority || 'normal') },
       )
@@ -315,14 +329,14 @@ class Tickets {
     if (record.details && record.type === 'partner') {
       const d = record.details;
       embed.addFields(
-        { name: '?? ??? ????????', value: String(d.members || '?').slice(0, 1024), inline: true },
-        { name: '?? ???? ???????', value: String(d.serverLink || '?').slice(0, 1024), inline: false },
-        { name: '?? ??????? ???????', value: String(d.active || '?').slice(0, 1024), inline: true },
+        { name: 'عدد الأعضاء', value: String(d.members || '—').slice(0, 1024), inline: true },
+        { name: 'رابط السيرفر', value: String(d.serverLink || '—').slice(0, 1024), inline: false },
+        { name: 'التفاعل اليومي', value: String(d.active || '—').slice(0, 1024), inline: true },
       );
     }
     if (record.escalated) embed.addFields({ name: 'Escalated', value: 'Yes' });
     try {
-      const requester = this.app.client.guilds.cache.get(record.guildId)?.members?.cache?.get(record.userId);
+      const requester = guild?.members?.cache?.get(record.userId);
       const url =
         requester?.user?.displayAvatarURL?.({ size: 128, forceStatic: false }) ||
         requester?.displayAvatarURL?.({ size: 128, forceStatic: false });
@@ -664,14 +678,14 @@ class Tickets {
     try {
       const pingRole = this.supportTeamRoleId(type);
       const partnerMentionRole = type === 'partner' ? partnerMentionRoleId(this.app) : null;
-      const roleMentions = [pingRole, partnerMentionRole].filter(Boolean);
+      const roleIds = [pingRole, partnerMentionRole].filter((id, i, all) => id && all.indexOf(id) === i);
+      const visibleRoleIds = roleIds.filter((id) => this.roleExists(guild, id));
       const contentParts = [`<@${user.id}>`];
-      if (pingRole) contentParts.push(`<@&${pingRole}>`);
-      if (partnerMentionRole && partnerMentionRole !== pingRole) contentParts.push(`<@&${partnerMentionRole}>`);
+      for (const id of visibleRoleIds) contentParts.push(`<@&${id}>`);
       const welcome = await channel.send({
         content: contentParts.join(' '),
         ...(await this.ticketMessage(record)),
-        allowedMentions: { users: [user.id], roles: [...new Set(roleMentions)] },
+        allowedMentions: { users: [user.id], roles: visibleRoleIds },
       });
       if (welcome?.id) {
         record.messageId = welcome.id;
@@ -700,7 +714,7 @@ class Tickets {
         { name: 'عدد التذكرة', value: `#${num}` },
         { name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
       )
-      .setFooter({ text: 'Glory · Partner tickets' });
+      .setFooter({ text: 'Glory • Partner tickets' });
     const dmed = await sendDm(this.app, ownerId, embed);
     if (!dmed) await sendLog(this.app, 'ticketLogs', { embeds: [embed], allowedMentions: { parse: [] } });
     return dmed;
@@ -969,8 +983,9 @@ ${htmlRows}
       .setColor(0x2b2d31)
       .setTitle('Close Ticket?')
       .setDescription(
-        'Are you sure you want to close this ticket?\n\nA transcript will be generated and the channel will be deleted after a short delay.\n\nThis action cannot be undone',
-      );
+        'Are you sure you want to close this ticket?\n\nA transcript will be generated and the channel will be deleted after a short delay.\n\nThis action cannot be undone.',
+      )
+      .setFooter({ text: 'Glory' });
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('ticket:closeconfirm').setLabel('Close Ticket').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId('ticket:closecancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
@@ -1385,6 +1400,12 @@ ${htmlRows}
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     if (record.escalated) return interaction.reply({ content: 'This ticket is already escalated.', flags: 64 });
     const roleId = this.app.settings.role('escalation');
+    if (!this.roleExists(interaction.guild, roleId)) {
+      return interaction.reply({
+        content: 'The escalation role is not configured in this server.',
+        flags: 64,
+      });
+    }
     try {
       await interaction.channel.permissionOverwrites.edit(roleId, {
         ViewChannel: true,
@@ -1451,16 +1472,16 @@ ${htmlRows}
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('members')
-          .setLabel('??? ??????')
+          .setLabel('عدد الأعضاء')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('????: 500')
+          .setPlaceholder('مثال: 500')
           .setRequired(true)
           .setMaxLength(20),
       ),
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('server_link')
-          .setLabel('??? ???? ???????')
+          .setLabel('رابط السيرفر')
           .setStyle(TextInputStyle.Short)
           .setPlaceholder('https://discord.gg/...')
           .setRequired(true)
@@ -1469,9 +1490,9 @@ ${htmlRows}
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('active')
-          .setLabel('??????? ???????')
+          .setLabel('التفاعل اليومي')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('??? / ?? / ??????')
+          .setPlaceholder('مثال: عالي / متوسط / قليل')
           .setRequired(true)
           .setMaxLength(100),
       ),

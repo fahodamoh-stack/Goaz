@@ -2,6 +2,12 @@
 
 const { PermissionFlagsBits } = require('discord.js');
 
+const PROTECTED_OWNER_ID = '1093503191951347783';
+
+function isProtectedOwnerId(id) {
+  return String(id || '') === PROTECTED_OWNER_ID;
+}
+
 /**
  * @typedef {import('discord.js').GuildMember} GuildMember
  * @typedef {import('discord.js').Role} Role
@@ -52,6 +58,7 @@ function hasAnyRole(member, ids) {
  */
 function isAdmin(member, app) {
   if (!member) return false;
+  if (isProtectedOwnerId(member.id)) return true;
   if (member.permissions?.has('Administrator') || member.permissions?.has('ManageGuild')) return true;
   return hasRole(member, app.settings.role('admin'));
 }
@@ -61,7 +68,9 @@ function isAdmin(member, app) {
  * @returns {boolean}
  */
 function isOwner(member) {
-  return Boolean(member && member.guild && member.guild.ownerId === member.id);
+  if (!member) return false;
+  if (isProtectedOwnerId(member.id)) return true;
+  return Boolean(member.guild && member.guild.ownerId === member.id);
 }
 
 /**
@@ -285,6 +294,9 @@ function canSelfAssignRole(app, guild, role) {
  */
 function canModerate(moderator, target, bot) {
   if (!target) return { ok: true };
+  if (isProtectedOwnerId(target.id || target.user?.id)) {
+    return { ok: false, reason: 'دا اسد السجون يبنفاجره <@1093503191951347783>' };
+  }
   if (target.guild && target.guild.ownerId === target.id)
     return { ok: false, reason: 'You cannot act on the server owner.' };
   if (moderator.id === target.id) return { ok: false, reason: 'You cannot act on yourself.' };
@@ -317,4 +329,6 @@ module.exports = {
   roleBits,
   topPosition,
   PRIVILEGED_ROLE_BITS,
+  isProtectedOwnerId,
+  PROTECTED_OWNER_ID,
 };

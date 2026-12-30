@@ -69,7 +69,7 @@
       "1560996729141071993": "s1.jpg"
     }
   },
-  "tempVoicePanelHidden": true,
+  "tempVoicePanelHidden": false,
   "pictureRoleId": "1563058044856696932",
   "badwordsAllowlist": [],
   "badwordsContextWords": ["لبوة"],

@@ -2,7 +2,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { resolveEmoji } = require('./emoji');
-const { applyHouseStyle } = require('./embedStyle');
+const { applyHouseStyle, COLORS, LIMITS, truncateText } = require('./embedStyle');
 const { warn } = require('./errors');
 
 // Mutable so tests can shorten the delays. Defaults follow the product rules.
@@ -59,27 +59,20 @@ async function success(app, message) {
   }
 }
 
-// The big "Mission completed successfully!" card used for every successful
-// command result: the outcome text in the middle, the invoker's avatar on the
-// right and a congratulation footer underneath.
-function resultEmbed(message, text, command, successEmoji) {
+// Neutral command completion card: concise title, clean outcome text, and
+// consistent metadata footer without celebratory noise or decorative clutter.
+function resultEmbed(message, text, command) {
   const user = message.author || {};
-  const heading = command ? `### ${command}\n` : '';
-  // Default to the configured success emoji (animated) when not provided.
-  const mark = `${successEmoji || '<a:success:1580923175489896448>'} `;
-  const embed = new EmbedBuilder()
-    .setColor(0xf0b232)
-    .setTitle(`${mark}Mission completed successfully!`)
-    .setDescription((heading + String(text ?? '')).slice(0, 4096))
-    .setFooter({ text: `Congrats ${user.username || 'there'}!${command ? ` • ${command}` : ''}` })
+  const title = command ? truncateText(String(command), LIMITS.title) : 'Completed';
+  const description = truncateText(String(text ?? '').trim() || 'Done.', LIMITS.description);
+  const footerParts = ['Glory'];
+  if (user.username) footerParts.push(user.username);
+  return new EmbedBuilder()
+    .setColor(COLORS.neutral)
+    .setTitle(title)
+    .setDescription(description)
+    .setFooter({ text: truncateText(footerParts.join(' • '), LIMITS.footer) })
     .setTimestamp();
-  try {
-    const url = typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL({ size: 256 }) : null;
-    if (url) embed.setThumbnail(url);
-  } catch (_) {
-    /* no avatar, the card still sends */
-  }
-  return embed;
 }
 
 module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed };

@@ -24,18 +24,25 @@ function formatSeconds(seconds) {
 
 function truncate(text, max = 60) {
   const value = String(text ?? '');
+  if (!Number.isFinite(max) || max <= 0) return '';
   if (value.length <= max) return value;
-  return `${value.slice(0, Math.max(0, max - 1))}…`;
+  return max === 1 ? '…' : `${value.slice(0, max - 1)}…`;
 }
 
 function progressBar(currentMs, totalMs, size = 14) {
   if (!Number.isFinite(totalMs) || totalMs <= 0) {
-    return `${'▬'.repeat(size)} 🔘`;
+    return `${'━'.repeat(size)} ●`;
   }
-  const ratio = Math.min(1, Math.max(0, currentMs / totalMs));
+  const ratio = Math.min(1, Math.max(0, (Number(currentMs) || 0) / totalMs));
   const position = Math.min(size - 1, Math.round(ratio * (size - 1)));
-  const bar = Array.from({ length: size }, (_, index) => (index === position ? '🔘' : '▬')).join('');
-  return bar;
+  return Array.from({ length: size }, (_, index) => (index === position ? '●' : '━')).join('');
+}
+
+function statusLabel(status) {
+  const s = String(status || 'idle').toLowerCase();
+  if (s === 'playing') return 'Playing';
+  if (s === 'paused') return 'Paused';
+  return 'Idle';
 }
 
 function loopLabel(mode) {
@@ -47,4 +54,13 @@ function humanizeMs(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-module.exports = { formatDuration, formatSeconds, truncate, progressBar, loopLabel, humanizeMs, LOOP_LABELS };
+module.exports = {
+  formatDuration,
+  formatSeconds,
+  truncate,
+  progressBar,
+  statusLabel,
+  loopLabel,
+  humanizeMs,
+  LOOP_LABELS,
+};

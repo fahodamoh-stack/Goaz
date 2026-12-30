@@ -12,8 +12,8 @@ const {
   MediaGalleryItemBuilder,
   MessageFlags,
 } = require('discord.js');
-const { formatDuration, progressBar, truncate, loopLabel } = require('../utils/format');
-const { colorFromHex } = require('../utils/embeds');
+const { formatDuration, progressBar, truncate, loopLabel, statusLabel } = require('../utils/format');
+const { colorFromHex, BRAND_COLOR } = require('../utils/embeds');
 const { describeError } = require('../utils/errors');
 const { sourceEmoji } = require('../utils/sourceEmoji');
 const em = require('../emojis');
@@ -22,13 +22,9 @@ const PANEL_DEBOUNCE_MS = 700;
 const MAX_SELECT_OPTIONS = 25;
 
 const STATUS_LABELS = {
-  // Getter: resolved when the panel is built, after startup verification knows
-  // whether the emoji is animated (a wrong <:name:id> shows as plain text).
-  get playing() {
-    return `${em.e('musicStatus')} Playing`;
-  },
-  paused: '?? Paused',
-  idle: '?? Idle',
+  playing: 'Playing',
+  paused: 'Paused',
+  idle: 'Idle',
 };
 
 function button(id, label, style = ButtonStyle.Secondary, options = {}) {
@@ -96,7 +92,7 @@ function buildPanel(gp, config) {
     imageUrl = `attachment://${img.name}`;
   }
 
-  const container = new ContainerBuilder().setAccentColor(colorFromHex(config.embedColor));
+  const container = new ContainerBuilder().setAccentColor(colorFromHex(config.embedColor, BRAND_COLOR));
 
   // Header / title
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${config.panel?.title || 'Music Panel'}`));
@@ -104,7 +100,7 @@ function buildPanel(gp, config) {
 
   // Track info
   if (loading === 'play') {
-    const title = track ? truncate(track.title, 100) : 'Loading...';
+    const title = track ? truncate(track.title, 100) : 'Loading…';
     const req = track
       ? track.requesterId
         ? `<@${track.requesterId}>`
@@ -112,31 +108,30 @@ function buildPanel(gp, config) {
       : null;
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**${title}**\n⏳ جاري تحميل الأغنية... استنى شوية.${req ? `\n\n**Requested by:** ${req}` : ''}`,
+        `**${title}**\nLoading track…${req ? `\n\n**Requested by:** ${req}` : ''}`,
       ),
     );
   } else if (loading === 'skip') {
-    const title = track ? truncate(track.title, 100) : 'Skipping...';
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${title}**\n⏭️ جاري تغيير/تخطي الأغنية...`),
-    );
+    const title = track ? truncate(track.title, 100) : 'Skipping…';
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${title}**\nSkipping track…`));
   } else if (track && snapshot.status !== 'idle') {
     const bar = config.panel?.showProgressBar ? `${progressBar(elapsed, total)}\n` : '';
     const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 40);
+    const totalLabel = track.isLive ? 'LIVE' : formatDuration(total);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**${sourceEmoji(track)}${em.e('musicNotes')} ${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${track.isLive ? 'LIVE' : formatDuration(total)}\`\n\n**Requested by:** ${requester}`,
+        `**${sourceEmoji(track)}${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${totalLabel}\`\n\n**Requested by:** ${requester}`,
       ),
     );
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**Artist:** ${truncate(track.artist || 'Unknown', 40)}\n**Status:** ${STATUS_LABELS[snapshot.status] || 'Idle'}\n**Queue:** ${snapshot.queueSize} track${snapshot.queueSize === 1 ? '' : 's'} • **Volume:** ${snapshot.volume}% • **Loop:** ${loopLabel(snapshot.loopMode)}${fryOn ? ' • **Fry:** ON' : ''}`,
+        `**Artist:** ${truncate(track.artist || 'Unknown', 40)}\n**Status:** ${STATUS_LABELS[snapshot.status] || statusLabel(snapshot.status)}\n**Queue:** ${snapshot.queueSize} track${snapshot.queueSize === 1 ? '' : 's'} • **Volume:** ${snapshot.volume}% • **Loop:** ${loopLabel(snapshot.loopMode)}${fryOn ? ' • **Fry:** ON' : ''}`,
       ),
     );
   } else {
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**No music playing**\nNothing is playing right now.\nUse \`/play\` or \`.play\` to start music.\n\n**Status:** ${STATUS_LABELS.idle}\n**Queue:** ${snapshot.queueSize || 0} track${(snapshot.queueSize || 0) === 1 ? '' : 's'} • **Volume:** ${snapshot.volume ?? config.defaultVolume ?? 70}%`,
+        `**No track playing**\nUse \`/play\` to start playback.\n\n**Status:** ${STATUS_LABELS.idle}\n**Queue:** ${snapshot.queueSize || 0} track${(snapshot.queueSize || 0) === 1 ? '' : 's'} • **Volume:** ${snapshot.volume ?? config.defaultVolume ?? 70}%`,
       ),
     );
   }
@@ -158,11 +153,10 @@ function buildPanel(gp, config) {
   const rowOne = new ActionRowBuilder().addComponents(
     button('panel:previous', 'Previous', ButtonStyle.Secondary, {
       disabled: !hasPrevious || busy,
-      emoji: emojiFor('musicPlay'),
     }),
-    button('panel:pause', isPaused ? 'Resume' : 'Pause', isPaused ? ButtonStyle.Success : ButtonStyle.Primary, {
+    button('panel:pause', isPaused ? 'Resume' : 'Pause', ButtonStyle.Primary, {
       disabled: noTrack || busy,
-      emoji: emojiFor(isPaused ? 'musicResume' : 'musicPause') || (isPaused ? '▶️' : '⏸️'),
+      emoji: emojiFor(isPaused ? 'musicResume' : 'musicPause'),
     }),
     button('panel:skip', 'Skip', ButtonStyle.Secondary, { disabled: noTrack || busy, emoji: emojiFor('musicSkip') }),
     button('panel:stop', 'Stop', ButtonStyle.Danger, { disabled: noTrack || busy, emoji: emojiFor('musicStop') }),
@@ -180,14 +174,14 @@ function buildPanel(gp, config) {
     }),
     button(
       'panel:looptrack',
-      'Loop Track',
-      snapshot.loopMode === 'track' ? ButtonStyle.Success : ButtonStyle.Secondary,
+      snapshot.loopMode === 'track' ? 'Loop Track: On' : 'Loop Track',
+      snapshot.loopMode === 'track' ? ButtonStyle.Primary : ButtonStyle.Secondary,
       { emoji: emojiFor('musicLoop') },
     ),
     button(
       'panel:loopqueue',
-      'Loop Queue',
-      snapshot.loopMode === 'queue' ? ButtonStyle.Success : ButtonStyle.Secondary,
+      snapshot.loopMode === 'queue' ? 'Loop Queue: On' : 'Loop Queue',
+      snapshot.loopMode === 'queue' ? ButtonStyle.Primary : ButtonStyle.Secondary,
       { emoji: emojiFor('musicPlaylist') },
     ),
     button('panel:shuffle', 'Shuffle', ButtonStyle.Secondary, {
@@ -198,15 +192,14 @@ function buildPanel(gp, config) {
 
   const rowThree = new ActionRowBuilder().addComponents(
     button('panel:nowplaying', 'Now Playing', ButtonStyle.Secondary, { emoji: emojiFor('nowPlaying') }),
-    button('panel:remove', 'Remove Track', ButtonStyle.Secondary, {
+    button('panel:remove', 'Remove', ButtonStyle.Secondary, {
       disabled: (snapshot.queueSize || 0) === 0 || busy,
-      emoji: emojiFor('musicFilters'),
     }),
-    button('panel:clear', 'Clear Queue', ButtonStyle.Danger, {
+    button('panel:clear', 'Clear', ButtonStyle.Danger, {
       disabled: (snapshot.queueSize || 0) === 0 || busy,
       emoji: emojiFor('logDelete'),
     }),
-    button('panel:leave', 'Leave Voice', ButtonStyle.Danger, {
+    button('panel:leave', 'Leave', ButtonStyle.Danger, {
       disabled: !snapshot.connectedChannelId && !busy,
       emoji: emojiFor('logLeave'),
     }),
@@ -218,15 +211,17 @@ function buildPanel(gp, config) {
 
   const rowFour = new ActionRowBuilder().addComponents(
     button('panel:like', 'Like', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('heartFilled') }),
-    button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('musicLoop') }),
-    button('panel:fry', 'Fry', fryOn ? ButtonStyle.Danger : ButtonStyle.Secondary, { disabled: busy }),
+    button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy }),
+    button('panel:fry', fryOn ? 'Fry: On' : 'Fry', fryOn ? ButtonStyle.Danger : ButtonStyle.Secondary, {
+      disabled: busy,
+    }),
   );
   container.addActionRowComponents(rowFour);
 
   if (snapshot.queueSize > 0 && !busy) {
     const options = snapshot.queue.slice(0, MAX_SELECT_OPTIONS).map((item, index) => ({
-      label: truncate(item.title, 90),
-      description: `${formatDuration(item.durationMs)}${item.artist ? ` • ${truncate(item.artist, 40)}` : ''}`,
+      label: truncate(item.title, 90) || `Track ${index + 1}`,
+      description: `${item.isLive ? 'LIVE' : formatDuration(item.durationMs)}${item.artist ? ` • ${truncate(item.artist, 40)}` : ''}`,
       value: String(index),
     }));
     const select = new StringSelectMenuBuilder()
@@ -237,7 +232,7 @@ function buildPanel(gp, config) {
   }
 
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### Made by فهد اسد السجون`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${config.panel?.footer || 'Glory'}`));
 
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
   if (files.length) payload.files = files;

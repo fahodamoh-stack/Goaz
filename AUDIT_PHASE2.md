@@ -14,9 +14,11 @@ Scope: Phase 2 follow-up only (no rebuild, no unrelated refactors). No commit/pu
 ## 1) Git history / "what was lost" investigation
 
 ### What the merge was
+
 - `5bd8632` is a merge commit: parent 1 = `586edd3` (main line), parent 2 = `0f33d79` (older local history line). The merge used `-s ours` (per checkpoint/commit intent), so the resulting tree came from `586edd3` while preserving both histories.
 
 ### Comparison (evidence)
+
 - `0f33d79..e87676e` (current main vs old line tip): 229 files changed, 31736 insertions, 2193 deletions.
 - Deletions in `0f33d79 -> 3369d1c` were only: `src/commands/moderationCommands.js`, `src/slash/index.js`, `src/systems/badwords.js` (before later Phase 1 re-additions/fixes on main).
 - Files present in `0f33d79` tree but absent from `586edd3` tree: only Phase 1/2 audit artifacts added later on main (`AUDIT_AFTER.md`, `AUDIT_BEFORE.md`, `CHANGELOG_IMPROVEMENTS.md`, `src/systems/badwordsMatch.js`, tests) — i.e. not lost product code.
@@ -30,11 +32,13 @@ Scope: Phase 2 follow-up only (no rebuild, no unrelated refactors). No commit/pu
   - Voice-only mode exists (`GLORY_VOICE_ONLY` handling in `index.js`/events/app).
 
 ### Verdict
+
 - **No confirmed missing product feature/file from the 0f33d79 line was found.** Differences are mostly intentional evolution/refactor after that line (music removal/native changes, moderation redesign, welcome redesign, logs refactor, package updates, Phase 1 fixes). Any claim that "everything was lost" is not supported by file/feature evidence; the real risk was historical divergence, which is already reconciled by the merge commit.
 
 ## 2) BadWords Phase 2 (confirmed issues fixed)
 
 ### Confirmed issues before this phase
+
 - `كسى الثلج الجبل` was a false positive because normalization folded `ى` -> `ي` (`badwordsMatch.normalizeText`), making `كسى` look like `كسي`. Confirmed by probe.
 - Arabic suffix/plural forms were missed (`كسمكم`, `خولات`, broken plural `شراميط`). Confirmed by probe/corpus.
 - English obfuscation missed `fuuck` (single-letter stretch to double) and `a$$`/`@ss` in short tokens because leet conversion required 2 Latin letters. Confirmed by probe.
@@ -44,6 +48,7 @@ Scope: Phase 2 follow-up only (no rebuild, no unrelated refactors). No commit/pu
 - Invalid config entries for allow/context arrays could throw in matching. Confirmed by code review.
 
 ### Fixes implemented (minimal)
+
 - `src/systems/badwordsMatch.js`
   - Kept conservative Arabic normalization but **stopped folding `ى` to `ي`** (fixes `كسى` FP) while still folding tatweel/diacritics/presentation forms and Persian kaf/yeh.
   - Added safe Arabic suffix stripping for token forms (plural/possessive/common suffixes) and stored-form handling; added explicit Arabic broken-plural alias map for common insults (`شراميط`, `خولات/خوال`, `قحاب`, etc.) only when base word is stored.
@@ -63,13 +68,16 @@ Scope: Phase 2 follow-up only (no rebuild, no unrelated refactors). No commit/pu
 ## 3) BadWords measurement (repeatable)
 
 ### Independent corpus (Phase 2)
+
 - Corpus: 56 labeled cases (32 should-match, 24 should-not-match), defined in `tests/badwords-phase2.js` (independent from `tests/fixtures/badwords-corpus.js`).
 - Result: **TP=32, TN=24, FP=0, FN=0, Accuracy=100.00%** (for this corpus).
 
 ### Existing corpus
+
 - `tests/badwords.js`: **19/19 pass** (includes known FP case `كسى الثلج الجبل` as expected-safe).
 
 ### Micro-benchmark (same machine, same message set, 5 loops x 4000 messages = 20000 checks)
+
 - Before (`HEAD:e87676e` matcher): 529.32 ms, 6160 hits.
 - After (Phase 2 matcher): 1597.86 ms, 11000 hits.
 - Notes: not apples-to-apples quality; "after" detects additional true positives (Arabic plurals/Arabizi/obfuscation). Cost remains ~0.08 ms/message in this benchmark; acceptable for Discord message filtering.

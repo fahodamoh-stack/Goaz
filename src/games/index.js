@@ -157,6 +157,26 @@ const BANK = {
       { q: 'The book was ___ by the author in 1999.', a: 'written', choices: ['written', 'wrote', 'write', 'writing'] },
     ],
   },
+  trivia: {
+    easy: [
+      { q: 'Which planet is known as the Red Planet?', a: 'Mars', choices: ['Mars', 'Venus', 'Jupiter', 'Mercury'] },
+      { q: 'How many continents are there on Earth?', a: '7', choices: ['5', '6', '7', '8'] },
+      { q: 'What gas do plants absorb from the air?', a: 'Carbon dioxide', choices: ['Carbon dioxide', 'Oxygen', 'Nitrogen', 'Helium'] },
+      { q: 'Which ocean is the largest?', a: 'Pacific', choices: ['Pacific', 'Atlantic', 'Indian', 'Arctic'] },
+    ],
+    medium: [
+      { q: 'Which element has the chemical symbol Fe?', a: 'Iron', choices: ['Iron', 'Gold', 'Silver', 'Copper'] },
+      { q: 'In which year did the first iPhone launch?', a: '2007', choices: ['2005', '2007', '2009', '2010'] },
+      { q: 'What is the largest mammal on Earth?', a: 'Blue whale', choices: ['Blue whale', 'Elephant', 'Giraffe', 'Orca'] },
+      { q: 'Which language runs natively in web browsers?', a: 'JavaScript', choices: ['JavaScript', 'Python', 'C#', 'Go'] },
+    ],
+    hard: [
+      { q: 'What is the time complexity of binary search?', a: 'O(log n)', choices: ['O(log n)', 'O(n)', 'O(1)', 'O(n log n)'] },
+      { q: 'Which desert is the largest hot desert in the world?', a: 'Sahara', choices: ['Sahara', 'Gobi', 'Kalahari', 'Arabian'] },
+      { q: 'Who wrote the novel "1984"?', a: 'George Orwell', choices: ['George Orwell', 'Aldous Huxley', 'Ray Bradbury', 'Mark Twain'] },
+      { q: 'Which protocol secures standard HTTPS traffic?', a: 'TLS', choices: ['TLS', 'FTP', 'SMTP', 'ICMP'] },
+    ],
+  },
   sequence: {
     easy: [
       () => {
@@ -308,7 +328,7 @@ class GameEngine {
   }
 }
 
-const SINGLE = new Set(['math', 'scramble', 'reverse', 'tf', 'capital', 'emoji', 'missing', 'sequence']);
+const SINGLE = new Set(['math', 'scramble', 'reverse', 'tf', 'capital', 'emoji', 'missing', 'sequence', 'trivia', 'guess']);
 
 const GAMES = {
   ttt: {
@@ -365,6 +385,20 @@ const GAMES = {
     maxPlayers: 1,
     rewards: { win: 25, draw: 0, lose: 0 },
   },
+  trivia: {
+    code: 'trivia',
+    name: 'Trivia',
+    minPlayers: 1,
+    maxPlayers: 1,
+    rewards: { win: 25, draw: 0, lose: 0 },
+  },
+  guess: {
+    code: 'guess',
+    name: 'Guess the Number',
+    minPlayers: 1,
+    maxPlayers: 1,
+    rewards: { win: 30, draw: 0, lose: 0 },
+  },
 };
 
 function rewardFor(gameCode, difficulty) {
@@ -397,8 +431,45 @@ function makeMathQuestion(difficulty) {
   };
 }
 
+function makeGuessChoices(target, low, high) {
+  const set = new Set([target]);
+  const span = Math.max(1, high - low);
+  let guard = 0;
+  while (set.size < Math.min(4, span + 1) && guard < 40) {
+    guard += 1;
+    const candidate = low + Math.floor(Math.random() * (span + 1));
+    set.add(candidate);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+function makeGuessState(difficulty = 'easy') {
+  const d = ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'easy';
+  const max = d === 'hard' ? 100 : d === 'medium' ? 50 : 20;
+  const maxAttempts = d === 'hard' ? 5 : 4;
+  const target = 1 + Math.floor(Math.random() * max);
+  return {
+    kind: 'guess',
+    difficulty: d,
+    low: 1,
+    high: max,
+    target,
+    answer: target,
+    attemptsLeft: maxAttempts,
+    maxAttempts,
+    hint: `Pick a number between **1** and **${max}**.`,
+    prompt: `I picked a number between **1** and **${max}**.`,
+    choices: makeGuessChoices(target, 1, max),
+  };
+}
+
 function makeSingleState(code, difficulty = 'easy') {
   const d = ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'easy';
+  if (code === 'guess') return makeGuessState(d);
+  if (code === 'trivia') {
+    const item = pick(BANK.trivia[d]);
+    return { kind: 'choice', difficulty: d, prompt: item.q, answer: item.a, choices: shuffle(item.choices) };
+  }
   if (code === 'math') return makeMathQuestion(d);
   if (code === 'scramble') {
     const item = pick(BANK.scramble[d]);
@@ -493,16 +564,16 @@ function lobbyRender(session) {
   const game = GAMES[session.game];
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
-    .setTitle(`🎮 ${game.name}`)
+    .setTitle(game.name)
     .setDescription(
-      `Host: ${userLabel(session.ownerId)}\nPlayers: ${session.players.map(userLabel).join(', ') || '—'}\nNeed: ${game.minPlayers}-${game.maxPlayers}`,
+      `Host: ${userLabel(session.ownerId)}\nPlayers: ${session.players.map(userLabel).join(', ') || '—'}\nRequired: ${game.minPlayers}-${game.maxPlayers}`,
     )
-    .setFooter({ text: `Session ${session.sessionId}` });
+    .setFooter({ text: `Glory • Session ${session.sessionId}` });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(mkId(session.game, session.sessionId, 'join'))
       .setLabel('Join')
-      .setStyle(ButtonStyle.Success),
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(mkId(session.game, session.sessionId, 'start'))
       .setLabel('Start')
@@ -537,9 +608,12 @@ function tttRender(session) {
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
     .setTitle(
-      session.status === 'active' ? `Tic Tac Toe — turn: ${turnUser ? userLabel(turnUser) : '...'}` : 'Tic Tac Toe',
+      session.status === 'active' ? `Tic Tac Toe — Turn: ${turnUser ? userLabel(turnUser) : '…'}` : 'Tic Tac Toe',
     )
-    .setDescription(`X: ${userLabel(players[0])}\nO: ${userLabel(players[1] || '0')}`);
+    .setDescription(
+      `X: ${players[0] ? userLabel(players[0]) : 'Waiting…'}\nO: ${players[1] ? userLabel(players[1]) : 'Waiting…'}`,
+    )
+    .setFooter({ text: 'Glory' });
   return { embeds: [embed], components: rows };
 }
 function rpsWinner(a, b) {
@@ -555,13 +629,14 @@ function rpsRender(session) {
     .setColor(0x2b2d31)
     .setTitle('Rock Paper Scissors')
     .setDescription(
-      `Round ${round}/${bestOf}\n${userLabel(p1)}: **${score[p1] || 0}**\n${userLabel(p2)}: **${score[p2] || 0}**\n\nPicks: ${picks[p1] ? '✅' : '⏳'} / ${picks[p2] ? '✅' : '⏳'}`,
-    );
+      `Round ${round}/${bestOf}\n${userLabel(p1)}: **${score[p1] || 0}**\n${userLabel(p2)}: **${score[p2] || 0}**\n\nPicks: ${picks[p1] ? 'Ready' : 'Pending'} / ${picks[p2] ? 'Ready' : 'Pending'}`,
+    )
+    .setFooter({ text: 'Glory' });
   const row = new ActionRowBuilder().addComponents(
     ['rock', 'paper', 'scissors'].map((v) =>
       new ButtonBuilder()
         .setCustomId(mkId('rps', session.sessionId, 'pick', v))
-        .setLabel(v)
+        .setLabel(v.charAt(0).toUpperCase() + v.slice(1))
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(session.status !== 'active'),
     ),
@@ -570,20 +645,25 @@ function rpsRender(session) {
 }
 function singleRender(session) {
   const s = session.state;
+  const extraLine =
+    s.kind === 'guess'
+      ? `\nRange: **${s.low}–${s.high}** • Attempts left: **${s.attemptsLeft}/${s.maxAttempts}**\n${s.hint}`
+      : `\n\nDifficulty: **${s.difficulty}**\nTime limit: 20s`;
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
     .setTitle(GAMES[session.game].name)
-    .setDescription(`${s.prompt}\n\nDifficulty: **${s.difficulty}**\nTime: 20s`);
+    .setDescription(`${s.prompt}${extraLine}`)
+    .setFooter({ text: 'Glory' });
   if (s.kind === 'tf') {
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(mkId(session.game, session.sessionId, 'ans', 'true'))
         .setLabel('True')
-        .setStyle(ButtonStyle.Success),
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(mkId(session.game, session.sessionId, 'ans', 'false'))
         .setLabel('False')
-        .setStyle(ButtonStyle.Danger),
+        .setStyle(ButtonStyle.Secondary),
     );
     return { embeds: [embed], components: [row] };
   }
@@ -593,7 +673,7 @@ function singleRender(session) {
       new ButtonBuilder()
         .setCustomId(mkId(session.game, session.sessionId, 'ans', String(i)))
         .setLabel(String(v).slice(0, 80))
-        .setStyle(ButtonStyle.Primary)
+        .setStyle(ButtonStyle.Secondary)
         .setDisabled(session.status !== 'active'),
     ),
   );
@@ -634,6 +714,8 @@ module.exports = class Games {
                   { name: 'Emoji Quiz (solo)', value: 'emoji' },
                   { name: 'Missing Word (solo)', value: 'missing' },
                   { name: 'Number Sequence (solo)', value: 'sequence' },
+                  { name: 'Trivia (solo)', value: 'trivia' },
+                  { name: 'Guess the Number (solo)', value: 'guess' },
                 ),
             )
             .addStringOption((o) =>
@@ -677,11 +759,16 @@ module.exports = class Games {
           .setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('g:menu:0:play:sequence').setLabel('Sequence').setStyle(ButtonStyle.Secondary),
       );
+      const row3 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('g:menu:0:play:trivia').setLabel('Trivia').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('g:menu:0:play:guess').setLabel('Guess Number').setStyle(ButtonStyle.Secondary),
+      );
       const embed = new EmbedBuilder()
         .setColor(0x2b2d31)
-        .setTitle('🎮 Games')
-        .setDescription('Pick a game. (Phase 3/4 starter set)');
-      return interaction.reply({ embeds: [embed], components: [row1, row2], flags: EPH });
+        .setTitle('Games')
+        .setDescription('Select a game to start.')
+        .setFooter({ text: 'Glory' });
+      return interaction.reply({ embeds: [embed], components: [row1, row2, row3], flags: EPH });
     }
     if (sub === 'profile') {
       const user = interaction.options.getUser('user') || interaction.user;
@@ -691,7 +778,8 @@ module.exports = class Games {
         .setTitle(`Game Profile — ${user.username}`)
         .setDescription(
           `Games: **${stats.gamesPlayed || 0}**\nWins: **${stats.wins || 0}**\nLosses: **${stats.losses || 0}**\nDraws: **${stats.draws || 0}**\nCoins earned: **${stats.coinsEarned || 0}**`,
-        );
+        )
+        .setFooter({ text: 'Glory' });
       return interaction.reply({ embeds: [embed], flags: EPH });
     }
     if (sub === 'leaderboard') {
@@ -700,11 +788,17 @@ module.exports = class Games {
         .map(([userId, s]) => ({ userId, wins: Number(s?.wins) || 0, coins: Number(s?.coinsEarned) || 0 }))
         .sort((a, b) => b.wins - a.wins || b.coins - a.coins)
         .slice(0, 10);
-      const lines = top.length
-        ? top.map((x, i) => `**${i + 1}.** <@${x.userId}> — ${x.wins} wins (${x.coins} coins)`)
+      const description = top.length
+        ? top.map((x, i) => `**${i + 1}.** <@${x.userId}> — ${x.wins} wins (${x.coins} coins)`).join('\n')
         : 'No games played yet.';
       return interaction.reply({
-        embeds: [new EmbedBuilder().setColor(0x2b2d31).setTitle('Games Leaderboard').setDescription(lines.join('\n'))],
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x2b2d31)
+            .setTitle('Games Leaderboard')
+            .setDescription(description)
+            .setFooter({ text: 'Glory' }),
+        ],
         flags: EPH,
       });
     }
@@ -741,7 +835,8 @@ module.exports = class Games {
       const msg = await interaction.fetchReply().catch(() => null);
       session.messageId = msg?.id || null;
       this.engine.put(session);
-      this.engine.schedule(session, 20000, async () => this.timeoutSingle(session.guildId, session.sessionId));
+      const timeoutMs = game.code === 'guess' ? 60000 : 20000;
+      this.engine.schedule(session, timeoutMs, async () => this.timeoutSingle(session.guildId, session.sessionId));
       return;
     }
     session.state = game.makeState(session.players);
@@ -940,6 +1035,46 @@ module.exports = class Games {
   async handleSingle(interaction, session, extra) {
     if (interaction.user.id !== session.players[0])
       return interaction.reply({ content: 'Only the player can answer.', flags: EPH });
+    if (session.state.kind === 'guess') {
+      const idx = Number(extra[0]);
+      const guess = Number(session.state.choices[idx]);
+      if (!Number.isFinite(guess)) return interaction.reply({ content: 'Invalid choice.', flags: EPH });
+      if (guess === session.state.target) {
+        session.status = 'ended';
+        this.engine.markPlayed(session, session.players[0], 'win');
+        const r = await this.engine.rewardOnce(
+          session,
+          session.players[0],
+          rewardFor(session.game, session.state.difficulty),
+          'guess-win',
+        );
+        this.engine.delete(session);
+        return interaction.update(
+          endPayload(session, `Correct. The number was **${session.state.target}**.${r.granted ? ` (+${r.granted} coins)` : ''}`),
+        );
+      }
+      session.state.attemptsLeft -= 1;
+      if (session.state.attemptsLeft <= 0) {
+        session.status = 'ended';
+        this.engine.markPlayed(session, session.players[0], 'loss');
+        this.engine.delete(session);
+        return interaction.update(
+          endPayload(session, `Out of attempts. The number was **${session.state.target}**.`),
+        );
+      }
+      if (guess < session.state.target) {
+        session.state.low = Math.max(session.state.low, guess + 1);
+        session.state.hint = `Too low (**${guess}**). Try higher.`;
+      } else {
+        session.state.high = Math.min(session.state.high, guess - 1);
+        session.state.hint = `Too high (**${guess}**). Try lower.`;
+      }
+      session.state.choices = makeGuessChoices(session.state.target, session.state.low, session.state.high);
+      session.updatedAt = now();
+      this.engine.put(session);
+      this.engine.schedule(session, 60000, async () => this.timeoutSingle(session.guildId, session.sessionId));
+      return interaction.update({ ...singleRender(session), allowedMentions: { parse: [] } });
+    }
     let correct;
     if (session.state.kind === 'tf') {
       correct = (String(extra[0]) === 'true') === Boolean(session.state.answer);
@@ -958,9 +1093,9 @@ module.exports = class Games {
         rewardFor(session.game, session.state.difficulty),
         `${session.game}-win`,
       );
-      text = `✅ Correct! Answer: **${session.state.answer}**${r.granted ? ` (+${r.granted} coins)` : ''}`;
+      text = `Correct. Answer: **${session.state.answer}**${r.granted ? ` (+${r.granted} coins)` : ''}`;
     } else {
-      text = `❌ Wrong. Correct answer: **${session.state.answer}**.`;
+      text = `Incorrect. Correct answer: **${session.state.answer}**.`;
     }
     this.engine.delete(session);
     return interaction.update(endPayload(session, text));

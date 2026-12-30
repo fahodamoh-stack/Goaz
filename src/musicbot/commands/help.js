@@ -7,28 +7,32 @@ const { baseEmbed } = require('../utils/embeds');
 const SECTIONS = [
   {
     name: 'Playback',
-    value: '`/play` `/pause` `/resume` `/skip` `/previous` `/stop`',
+    value: '`/play` `/pause` `/resume` `/skip` `/previous` `/stop` `/artist`',
   },
   {
     name: 'Queue',
-    value: '`/queue` `/remove` `/clear` `/shuffle` `/jump` `/move` `/loop`',
+    value: '`/queue` `/remove` `/clear` `/shuffle` `/jump` `/move` `/loop` `/repeat`',
   },
   {
-    name: 'Sound & voice',
-    value: '`/volume` `/nowplaying` `/panel` `/leave`',
+    name: 'Playlists',
+    value: '`/playlist create` `/list` `/view` `/add` `/remove` `/clear` `/rename` `/delete` `/play` `/share`',
+  },
+  {
+    name: 'Controls & Info',
+    value: '`/volume` `/nowplaying` `/panel` `/leave` `/help`',
   },
 ];
 
 module.exports = {
-  data: new SlashCommandBuilder().setName('help').setDescription('List every command'),
+  data: new SlashCommandBuilder().setName('help').setDescription('List every music command'),
   cooldownMs: 0,
   async execute({ interaction, services }) {
     const embed = baseEmbed()
-      .setTitle('Music Bot commands')
-      .setDescription('Everything works from slash commands, and the panel buttons do the same job without typing.');
+      .setTitle('Music Commands')
+      .setDescription('Use slash commands below or control playback directly from `/panel`.');
     for (const section of SECTIONS) embed.addFields({ name: section.name, value: section.value });
     embed.setFooter({
-      text: `Sources: ${services.engine.sources.join(', ')} • Max volume ${services.config.maxVolume}%`,
+      text: `Glory • Sources: ${services.engine.sources.join(', ')} • Max volume ${services.config.maxVolume}%`,
     });
     await respond(interaction, { embeds: [embed] }, { ephemeral: true });
   },

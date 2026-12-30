@@ -3,7 +3,6 @@
 const { EmbedBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
-const { resolveEmojiText } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
 const { countFor, realCountFor } = require('../systems/invites');
 
@@ -34,11 +33,11 @@ function helpPages(app, registry) {
 }
 
 async function helpPayload(app, registry) {
-  const sparkle = await resolveEmojiText(app.client, app.config.emojis?.sparkleHearts, app.client.guilds.cache.first());
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
-    .setTitle(sparkle ? `${sparkle} Commands` : 'Commands')
-    .setDescription(helpDescription(app, registry));
+    .setTitle('Commands')
+    .setDescription(helpDescription(app, registry))
+    .setFooter({ text: 'Glory' });
   return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 
@@ -68,7 +67,8 @@ const help = {
       const embed = new EmbedBuilder()
         .setColor(0x2b2d31)
         .setTitle(`${prefix}${c.name}`)
-        .setDescription(c.description || '');
+        .setDescription(c.description || '')
+        .setFooter({ text: 'Glory' });
       embed.addFields({ name: 'Usage', value: `\`${prefix}${c.usage || c.name}\``, inline: false });
       if (c.category) embed.addFields({ name: 'Category', value: String(c.category), inline: true });
       if (c.aliases?.length) embed.addFields({ name: 'Aliases', value: c.aliases.join(', '), inline: true });
@@ -172,16 +172,16 @@ const boost = {
     const claimed = await claimBooster(app, message.guild, message.member);
     if (!claimed.ok) return quick(message, claimed.reason);
     const { roleId, already } = claimed;
-    const fire = await resolveEmojiText(app.client, app.config.emojis?.fireFlames, message.guild);
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
+      .setTitle('Booster')
       .setDescription(
         [
           already ? `انت معاك رول البوستر أصلاً <@&${roleId}>` : `اتفضل <@&${roleId}>`,
           'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
         ].join('\n'),
-      );
+      )
+      .setFooter({ text: 'Glory' });
     const sent = await message.channel.send({
       content: `<@${message.author.id}>`,
       embeds: [embed],
@@ -220,10 +220,10 @@ const top = {
     // One field per ranked member (rank in the name, mention/level/xp in the
     // value) so mixed Arabic/Latin lines never scramble in the embed layout.
     const section = (title, list, getPoints) => {
-      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title);
+      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title).setFooter({ text: 'Glory' });
       if (!list.length) return embed.setDescription('—');
       const fieldFor = (e, idx) => ({
-        name: `${e.userId === message.author.id ? '🔷' : '◆'} #${idx + 1}`,
+        name: `#${idx + 1}${e.userId === message.author.id ? ' (You)' : ''}`,
         value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
         inline: false,
       });
@@ -235,8 +235,8 @@ const top = {
 
     const sent = await message.channel.send({
       embeds: [
-        section('💬 أفضل نقاط الكتابة', byText, (e) => e.xp),
-        section('🎙️ أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
+        section('أفضل نقاط الكتابة', byText, (e) => e.xp),
+        section('أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
       ],
       allowedMentions: { parse: [] },
     });

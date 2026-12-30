@@ -36,7 +36,7 @@ module.exports = {
           inline: false,
         },
       )
-      .setFooter({ text: 'Phase 1 — gambling/party games قريباً' });
+      .setFooter({ text: 'Glory • 777' });
     return message.reply({ embeds: [embed] });
   },
 };

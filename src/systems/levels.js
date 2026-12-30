@@ -290,6 +290,27 @@ class Levels {
   voiceMinutes(rec) {
     return Math.floor((rec.voiceMs || 0) / 60000);
   }
+
+  // Read-only XP and milestone rewards summary (used by /coins rewards).
+  rewardsSummary(guildId, userId) {
+    const rec = this.user(guildId, userId);
+    const prog = this.math.progress(Number(rec.messages) || 0);
+    const guildObj = this.app.client?.guilds?.cache?.get?.(guildId);
+    const nextLevel = prog.isMax ? this.math.maxLevel : prog.level + 1;
+    const nextRewardCoins = prog.isMax ? 0 : this.math.rewardCoins(nextLevel);
+    return {
+      level: prog.level,
+      isMax: prog.isMax,
+      xp: Number(rec.xp) || 0,
+      messages: Number(rec.messages) || 0,
+      voiceMinutes: this.voiceMinutes(rec),
+      nextLevel,
+      nextRewardCoins,
+      pct: prog.pct,
+      rewardsClaimed: Array.isArray(rec.rewardsGiven) ? rec.rewardsGiven.length : 0,
+      multiplier: this.xpMultiplier(guildObj, userId),
+    };
+  }
 }
 
 module.exports = { Levels, newRecord };

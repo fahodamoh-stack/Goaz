@@ -4,7 +4,7 @@ const { requireSameVoiceChannel, requireUserVoice } = require('../utils/guards')
 const { respond } = require('../utils/respond');
 const { infoEmbed, successEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
-const { truncate, formatDuration } = require('../utils/format');
+const { truncate, formatDuration, statusLabel } = require('../utils/format');
 
 /** Every button on the music panel. */
 module.exports = {
@@ -117,7 +117,7 @@ module.exports = {
         const on = await player.toggleFry();
         await respond(
           interaction,
-          { embeds: [successEmbed(on ? 'Fry: **ON** 🔥 (max volume + amplified echo)' : 'Fry: **OFF**.')] },
+          { embeds: [successEmbed(on ? 'Fry: **On** (max volume + amplified echo).' : 'Fry: **Off**.')] },
           { ephemeral: true },
         );
         return;
@@ -145,12 +145,14 @@ module.exports = {
           await respond(interaction, { embeds: [infoEmbed('Nothing is playing.')] }, { ephemeral: true });
           return;
         }
+        const dur = snapshot.current.isLive ? 'LIVE' : formatDuration(snapshot.current.durationMs);
         await respond(
           interaction,
           {
             embeds: [
               infoEmbed(
-                `**${truncate(snapshot.current.title, 80)}**\n${truncate(snapshot.current.artist || 'Unknown', 50)} • \`${formatDuration(snapshot.current.durationMs)}\` • requested by ${snapshot.current.requesterName || 'unknown'}`,
+                `**${truncate(snapshot.current.title, 80)}**\n${truncate(snapshot.current.artist || 'Unknown', 50)} • \`${dur}\` • ${statusLabel(snapshot.status)} • Requested by ${truncate(snapshot.current.requesterName || 'Unknown', 40)}`,
+                'Now Playing',
               ),
             ],
           },

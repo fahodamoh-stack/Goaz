@@ -54,8 +54,9 @@ module.exports = {
       });
     }
 
+    const totalMs = snapshot.queue.reduce((sum, t) => sum + (Number.isFinite(t.durationMs) ? t.durationMs : 0), 0);
     const embed = infoEmbed(lines.join('\n'), 'Queue').setFooter({
-      text: `Page ${currentPage}/${pages} • ${upcoming.length} upcoming • ${formatDuration(snapshot.queue.reduce((sum, t) => sum + t.durationMs, 0))} total`,
+      text: `Glory • Page ${currentPage}/${pages} • ${upcoming.length} upcoming • ${formatDuration(totalMs)} total`,
     });
 
     const components = [];
@@ -65,12 +66,12 @@ module.exports = {
         new ActionRowBuilder().addComponents(
           new ButtonBuilder()
             .setCustomId(`queue:page:${currentPage - 1}`)
-            .setLabel('Previous page')
+            .setLabel('Previous')
             .setStyle(ButtonStyle.Secondary)
             .setDisabled(currentPage <= 1),
           new ButtonBuilder()
             .setCustomId(`queue:page:${currentPage + 1}`)
-            .setLabel('Next page')
+            .setLabel('Next')
             .setStyle(ButtonStyle.Secondary)
             .setDisabled(currentPage >= pages),
         ),

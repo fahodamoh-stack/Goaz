@@ -2,12 +2,11 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { warn } = require('../utils/errors');
-const { resolveEmojiText } = require('../utils/emoji');
 const { resultEmbed, success } = require('../utils/reply');
 const { parseMessage } = require('../commands');
 
-// Gold accent — the AFK replies carry the same look as the bot's other cards.
-const COLOR = 0xf0b232;
+// Neutral dark accent matching the bot's shared design system.
+const COLOR = 0x2b2d31;
 
 const keyOf = (guildId, userId) => `afk.${guildId}.${userId}`;
 
@@ -62,7 +61,11 @@ function formatAfkDuration(ms) {
 }
 
 function afkEmbed(title, description) {
-  return new EmbedBuilder().setColor(COLOR).setTitle(title).setDescription(description);
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle(String(title || '').slice(0, 256))
+    .setDescription(String(description || '').slice(0, 4096))
+    .setFooter({ text: 'Glory' });
 }
 
 async function safeSend(message, embed) {
@@ -143,9 +146,8 @@ function welcomeBackDescription(rec, now = Date.now()) {
   return description;
 }
 
-async function welcomeBackEmbed(app, { rec, guild, client, avatarUrl }) {
-  const bunny = await resolveEmojiText(client, app.config.emojis?.bunnyHappy, guild);
-  const embed = afkEmbed(bunny ? `${bunny} Welcome back!` : 'Welcome back!', welcomeBackDescription(rec));
+async function welcomeBackEmbed(_app, { rec, avatarUrl }) {
+  const embed = afkEmbed('Welcome back', welcomeBackDescription(rec));
   if (avatarUrl) {
     try {
       embed.setThumbnail(avatarUrl);
@@ -246,17 +248,15 @@ async function notifyAfkMentions(app, message) {
   }
   if (!entries.length) return;
 
-  const ghost = await resolveEmojiText(message.client || app.client, app.config.emojis?.ghostBunny, message.guild);
-  const head = ghost ? `${ghost} ` : '';
   const forHowLong = (rec) => formatAfkDuration(Date.now() - (Number(rec.since) || Date.now()));
   let title;
   let description;
   if (entries.length === 1) {
     const e = entries[0];
-    title = `${head}${e.name} is AFK`;
+    title = `${e.name} is AFK`;
     description = `${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`;
   } else {
-    title = `${head}${entries.length} members are AFK`;
+    title = `${entries.length} members are AFK`;
     description = entries
       .map(
         (e) =>

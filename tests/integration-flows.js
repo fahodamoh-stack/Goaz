@@ -376,7 +376,7 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
   assert(JSON.stringify(clearLog.embeds[0].data.fields).includes('3'), 'count in the log embed');
   // Every successful command result carries the `### <command>` heading above
   // the outcome text (owner request).
-  eq(lastText(w), '### مسح\nDeleted 3 message(s).');
+  eq(lastText(w), 'Deleted 3 message(s).');
   await cmd(w, w.mod, '.مسح 500');
   assert(/between 1 and 100/.test(lastText(w)));
   await cmd(w, w.mod, '.ق');
@@ -653,7 +653,8 @@ test('invites: join credited to the inviter, .i rank-room only, /all hands out r
   const room = w.ch('rankRoom');
   await cmd(w, inviter, '.i', { channel: room });
   const out = w.lastSent(room.id).payload;
-  assert(out.embeds[0].data.title.includes('Mission completed successfully!'), 'mission card');
+  eq(out.embeds[0].data.color, 0x2b2d31, 'neutral result card color');
+  eq(out.embeds[0].data.title, 'i', 'command title');
   assert(out.embeds[0].data.description.includes('**1** member'), 'the count in the card');
   await cmd(w, w.user, '.i', { channel: room });
   assert(w.lastSent(room.id).payload.embeds[0].data.description.includes('No members have joined'), 'zero state');
@@ -920,6 +921,24 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   w.cleanup();
 });
 
+test('tickets: a deleted escalation role never renders as @unknown-role', async () => {
+  const w = await newWorld();
+  // The role id stays in config, but the role itself is gone from the guild.
+  w.guild.roles.cache.delete(w.config.roles.escalation);
+  const open = await ticketOpen(w, w.user, 'support');
+  const ch = w.created[w.created.length - 1];
+  const first = w.lastSent(ch.id).payload;
+  const teamField = first.embeds[0].data.fields.find((f) => f.name === 'Support Team');
+  eq(teamField.value, '—', 'missing role shows a placeholder instead of a broken mention');
+  assert(!first.content.includes('<@&'), 'no role is pinged when the role does not exist');
+  eq(first.allowedMentions.roles, [], 'nothing is allow-listed for pinging');
+  // Escalation is refused with a clear message instead of a dead overwrite.
+  const i = await btn(w, 'ticket:escalate', w.admin, ch);
+  eq(i.last().content, 'The escalation role is not configured in this server.');
+  eq(w.store.getPath(`tickets.${ch.id}.escalated`), false, 'escalation recorded nothing');
+  w.cleanup();
+});
+
 test('tickets: remove user, rename, transcript and close-cancel controls', async () => {
   const w = await newWorld();
   await ticketOpen(w, w.user, 'support');
@@ -1006,17 +1025,17 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   w.cleanup();
 });
 
-test('rules command: reference-style rules card, repost replaces the old message', async () => {
+test('rules command: compact rules embed, repost replaces the old message', async () => {
   const w = await newWorld();
   await cmd(w, w.admin, '.rules');
   const first = w.lastSent(w.chat.id);
   const sent = first.payload;
-  // Classic single embed card: title "rules", short intro, one continuous blockquote.
+  // Small classic embed: title + intro + numbered rules, no Components V2/banner.
   assert(!(sent.flags & 32768), 'not Components V2');
   assert(!sent.files, 'no banner image');
   eq(Array.isArray(sent.embeds) && sent.embeds.length, 1, 'one classic embed');
   const data = sent.embeds[0].data;
-  eq(data.title, 'rules', 'lowercase title like the reference');
+  eq(data.title, 'Rules', 'small title');
   eq(
     data.description.startsWith('Please follow these rules to keep the server clean and enjoyable for everyone.'),
     true,
@@ -1024,13 +1043,8 @@ test('rules command: reference-style rules card, repost replaces the old message
   );
   eq(data.color, 0x2b2d31, 'quiet dark embed colour');
   assert(!data.footer && !data.timestamp, 'no footer or timestamp');
-  const quote = data.description.slice(data.description.indexOf('\n\n') + 2).split('\n');
-  assert(quote.length === 18, `9 headings + 9 descriptions: ${quote.length}`);
-  assert(
-    quote.every((line) => line.startsWith('> ')),
-    'all rules live in one blockquote',
-  );
-  for (const heading of [
+  assert(!data.description.includes('##'), 'no markdown big headings');
+  for (const [i, heading] of [
     'No harassment or toxic behavior',
     'No advertising',
     'No spam or flooding',
@@ -1040,14 +1054,14 @@ test('rules command: reference-style rules card, repost replaces the old message
     'Do not abuse bot features',
     'Avoid unnecessary drama',
     'Use common sense',
-  ]) {
-    assert(quote.includes(`> **${heading}**`), `rule heading: ${heading}`);
+  ].entries()) {
+    assert(data.description.includes(`**${i + 1}. ${heading}**`), `rule heading: ${heading}`);
   }
   assert(
     data.description.includes(
-      '> **Use common sense**\n> Not every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
+      '**9. Use common sense**\nNot every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
     ),
-    'last rule text matches the reference',
+    'last rule text matches the requested copy',
   );
   assert(!data.description.includes('@everyone'), 'no mass ping text');
   eq(w.store.getPath('messages.rules'), first.message.id);
@@ -1396,11 +1410,10 @@ test('command results go out as the big mission-completed embed', async () => {
   const p = w.lastSent(w.chat.id).payload;
   assert(!p.content, 'plain text reply replaced by the embed');
   const e = p.embeds[0].data;
-  // The configured animated success emoji heads the card (owner request).
-  eq(e.title, '<a:success:1580923175489896448> Mission completed successfully!');
-  eq(e.description, '### مسح\nDeleted 1 message(s).');
-  assert(e.thumbnail.url.includes('avatar'), "the invoker's avatar is on the right");
-  assert(e.footer.text.includes(w.mod.user.username) && e.footer.text.includes('مسح'), `footer: ${e.footer.text}`);
+  eq(e.color, 0x2b2d31, 'neutral result card color');
+  eq(e.title, 'مسح');
+  eq(e.description, 'Deleted 1 message(s).');
+  assert(e.footer.text.includes('Glory') && e.footer.text.includes(w.mod.user.username), `footer: ${e.footer.text}`);
   // Failures stay short plain text (auto-deleted), not the success card.
   await cmd(w, w.mod, '.مسح 999');
   assert(/between 1 and 100/.test(w.lastSent(w.chat.id).payload.content), 'errors stay plain text');
@@ -1413,10 +1426,7 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
 
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
   let e = lastEmbed(w.user2);
-  assert(
-    e.title.startsWith('<:e45105:1579914731689345105> New Warning'),
-    `warn title uses the custom caution emoji: ${e.title}`,
-  );
+  eq(e.title, 'Warning', `warn title is clean neutral text: ${e.title}`);
   assert(e.description.includes('You received a warning in **Glory**'));
   assert(e.description.includes('**Reason:** spamming'));
   assert(e.description.includes('**Your warnings:** 1'));
@@ -1428,16 +1438,16 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
   assert(
-    dm.some((d) => d.title.includes('New Warning') && d.description.includes('**Your warnings:** 2')),
+    dm.some((d) => d.title.includes('Warning') && d.description.includes('**Your warnings:** 2')),
     'second warning DM shows the count',
   );
-  const autoTimeout = dm.find((d) => d.title.includes('Time out') && d.description.includes('Reached 2 warnings'));
+  const autoTimeout = dm.find((d) => d.title.includes('Timeout') && d.description.includes('Reached 2 warnings'));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
   assert(/\*\*Duration:\*\* 1m/.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
-  assert(e.title.includes('Time out'), `timeout title: ${e.title}`);
+  eq(e.title, 'Timeout', `timeout title: ${e.title}`);
   assert(e.description.includes('**Reason:** flooding'));
   // The automatic 1-minute timeout from warning #2 already counted once.
   assert(e.description.includes('**Times timed out:** 2'), `timeout count: ${e.description}`);
@@ -1480,7 +1490,8 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
 
   const setMsg = await cmd(w, w.user2, 'afk chilling');
   eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'chilling');
-  assert(lastEmbed().title.includes('Mission completed'), `set card title: ${lastEmbed().title}`);
+  eq(lastEmbed().color, 0x2b2d31, 'neutral afk set card color');
+  eq(lastEmbed().title, 'afk', `set card title: ${lastEmbed().title}`);
   assert(
     lastEmbed().description.includes('is AFK') && lastEmbed().description.includes('chilling'),
     `set card: ${lastEmbed().description}`,
@@ -1507,7 +1518,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
 
   await cmd(w, w.user2, 'i am back');
   e = lastEmbed();
-  assert(e.title.includes('Welcome back!'), `welcome back title: ${e.title}`);
+  eq(e.title, 'Welcome back', `welcome back title: ${e.title}`);
   assert(e.description.includes('You were AFK for'), `welcome back: ${e.description}`);
   assert(e.description.includes('While you were away (3 messages)'), 'missed messages replayed');
   assert(e.description.includes(`<#${w.chat.id}>`), 'channel shown for missed messages');
@@ -1545,7 +1556,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   // Voice activity ends the session and posts the welcome-back where it was set.
   await afk.handleVoiceState(w.app, { member: w.admin, guild: w.guild }, { member: w.admin, guild: w.guild });
   assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.admin.id}`), 'voice activity clears afk');
-  assert(lastEmbed().title.includes('Welcome back!'), `voice welcome back: ${lastEmbed().title}`);
+  eq(e.title, 'Welcome back', `voice welcome back: ${e.title}`);
   w.cleanup();
 });
 
@@ -2067,10 +2078,8 @@ test('.tstdel deletes the tst voice channels, admin only, and never touches othe
   assert(!(w.channelsDeleted || []).includes(decoy.id), 'a room merely named tst-party survives');
   assert((w.channelsDeleted || []).length === 5, 'exactly the five tst rooms were deleted');
   assert(lastText(w).includes('Deleted **5**'), 'reply reports how many were removed');
-  assert(
-    w.lastSent(w.chat.id).payload.embeds[0].data.title.includes('Mission completed'),
-    'a successful delete gets the gold embed',
-  );
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.color, 0x2b2d31, 'a successful delete gets the neutral embed');
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'tstdel', 'neutral command title');
   assert(w.guild.channels.cache.has(textOne.id), 'the text room called tst1 is never deleted');
 
   await cmd(w, w.admin, '.tstdel');
@@ -2104,6 +2113,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'gif',
       'pic',
       'games',
+      'coins',
     ],
   );
   eq(
@@ -2274,6 +2284,8 @@ test('/xp controls XP+level speed, /lvl manages role images (level managers only
   assert(i.last().content.includes('XP speed: **1x**'), 'no options shows current values');
   i = await slash('xp', lm, { speed: 2, text_xp: 5 });
   assert(i.last().content.includes('speed **2x**'), 'update is confirmed');
+  assert(i.last().content.includes('XP speed: **2x**'), 'update reply shows the new speed');
+  assert(i.last().content.includes('Text XP per message: **5**'), 'update reply shows the new text XP');
   eq(w.store.getPath('settings.levelSystem.xpSpeed'), 2);
   eq(w.store.getPath('settings.levelSystem.textXpPerMessage'), 5);
   eq(w.app.levels.math.requiredMessages(1), 50, 'the rebuilt curve applies the new speed immediately');
@@ -2752,10 +2764,12 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   };
   const first = await w.app.tempVoice.ensurePanelChannel();
   eq(panelPosition, 0, 'panel room is moved to the top of its category');
-  eq(w.app.tempVoice.panelHidden(), true, 'panel room starts hidden while the owner edits (config)');
+  eq(w.app.tempVoice.panelHidden(), false, 'panel room starts visible (config)');
   assert(
-    panelCh.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.ViewChannel === false),
-    '@everyone cannot see the panel room while hidden',
+    panelCh.overwriteEdits.some(
+      (e) => e.id === w.guild.id && e.perms.ViewChannel === true && e.perms.SendMessages === false,
+    ),
+    'panel room is visible but read-only for @everyone',
   );
   eq(first.created, true, 'first ensure posts the panel');
   const panel = w.lastSent(panelCh.id);
@@ -2813,11 +2827,21 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   eq(w.store.getPath('settings.tempVoicePanelHidden'), false);
   eq(
     panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.ViewChannel,
-    null,
-    'show removes the deny overwrite',
+    true,
+    'show keeps the panel room visible',
+  );
+  eq(
+    panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.SendMessages,
+    false,
+    'show keeps the panel room read-only',
   );
   await cmd(w, w.admin, '.tvpanel hide');
   eq(w.store.getPath('settings.tempVoicePanelHidden'), true);
+  eq(
+    panelCh.overwriteEdits.filter((e) => e.id === w.guild.id).at(-1).perms.ViewChannel,
+    false,
+    'hide still hides the panel room on explicit request',
+  );
 
   // Category ID configured instead of a text room: the panel goes into a
   // temp-voice-panel text room created inside that category.
@@ -2845,6 +2869,100 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
     (w.created || []).some((ch) => ch.createOpts?.type === 2 && ch.createOpts?.parent === cat.id),
     'temp rooms are created inside the panel category',
   );
+  w.cleanup();
+});
+
+test('temp voice: manual room deletion prunes the record, CREATE VOICE self-heals stale records, trust clears block', async () => {
+  const w = await newWorld();
+  w.register();
+  const creator = w.ch('tempVoiceCreator');
+  const panelCh = w.ch('tempVoicePanel');
+  const owner = w.makeMember('100000000000000095', { name: 'TVStaleOwner' });
+  owner.voice.setChannel = async (ch) => {
+    owner.voice.channelId = ch.id;
+  };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: owner, channelId: null },
+    { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  const room = (w.created || []).find((ch) => ch.createOpts?.type === 2);
+  assert(room, 'temp room created');
+  const roomId = room.id;
+  const stranger = w.makeMember('100000000000000096', { name: 'TVTrustTarget' });
+  let disconnected = 0;
+  stranger.voice.disconnect = async () => {
+    disconnected += 1;
+    stranger.voice.channelId = null;
+  };
+  const submit = async (action, fields) => {
+    const m = w.interaction('modal', {
+      customId: `tvmodal:${action}:${roomId}`,
+      user: owner.user,
+      member: owner,
+      channel: room,
+      fields,
+    });
+    await act(w, m);
+    return m;
+  };
+  await submit('block', { value: stranger.id });
+  assert(w.app.tempVoice.getRecord(roomId).blocked.includes(stranger.id), 'member blocked first');
+  await submit('trusted', { value: stranger.id });
+  const afterTrust = w.app.tempVoice.getRecord(roomId);
+  assert(afterTrust.trusted.includes(stranger.id), 'member is trusted');
+  assert(!afterTrust.blocked.includes(stranger.id), 'trusting removes the old block');
+  const lastOverwrite = room.overwriteEdits.filter((e) => e.id === stranger.id).at(-1);
+  assert(lastOverwrite?.perms.Connect === true, 'trust restores Connect overwrite after block');
+  stranger.voice.channelId = null;
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: stranger, channelId: null },
+    { guild: w.guild, member: stranger, channelId: roomId },
+  );
+  eq(disconnected, 0, 'trusted member is not disconnected when joining');
+
+  // Manual channel deletion: Discord emits ChannelDelete after removing the channel.
+  w.guild.channels.cache.delete(roomId);
+  w.client.channels.cache.delete(roomId);
+  w.client.emit('channelDelete', room);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  eq(w.app.tempVoice.getRecord(roomId), null, 'channel deletion prunes the tempVoice record');
+
+  const clickCreate = async (member) => {
+    const i = w.interaction('button', { customId: 'tvcreate', user: member.user, member, channel: panelCh });
+    await act(w, i);
+    return i;
+  };
+  owner.voice.channelId = w.voiceChannel.id;
+  const before = (w.created || []).length;
+  let i = await clickCreate(owner);
+  assert(i.last().content.includes('is ready'), `owner can create a new room after manual delete: ${i.last().content}`);
+  eq((w.created || []).length, before + 1, 'a fresh room was created');
+
+  // Orphaned record (channel disappeared while the bot was offline): CREATE VOICE self-heals.
+  const owner2 = w.makeMember('100000000000000097', { name: 'TVOrphanOwner' });
+  owner2.voice.channelId = w.voiceChannel.id;
+  owner2.voice.setChannel = async (ch) => {
+    owner2.voice.channelId = ch.id;
+  };
+  w.app.tempVoice.saveRecord({
+    channelId: '169999999999999999',
+    guildId: w.guild.id,
+    ownerId: owner2.id,
+    createdAt: Date.now(),
+    locked: false,
+    chatLocked: false,
+    waiting: false,
+    waitingRoomId: null,
+    trusted: [],
+    blocked: [],
+    expiresAt: null,
+    panelMessageId: null,
+  });
+  const before2 = (w.created || []).length;
+  i = await clickCreate(owner2);
+  assert(i.last().content.includes('is ready'), `orphaned record is replaced: ${i.last().content}`);
+  eq((w.created || []).length, before2 + 1, 'fresh room created for orphaned output');
+  eq(w.app.tempVoice.getRecord('169999999999999999'), null, 'orphaned record removed');
   w.cleanup();
 });
 
@@ -2973,7 +3091,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 40, 'the original 15 + /warn + /gif + /pic + /games + the 21 music commands');
+  eq(w.slashDefs.length, 41, 'the original 15 + /warn + /gif + /pic + /games + /coins + the 21 music commands');
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');

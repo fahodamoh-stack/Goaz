@@ -617,7 +617,8 @@ async function logBadWord(app, message, hit, repliedToId) {
     if (!channel || typeof channel.send !== 'function') return;
     const embed = new EmbedBuilder()
       .setColor(0xed4245)
-      .setTitle('🚫 Bad Word Deleted')
+      .setTitle('Bad Word Deleted')
+      .setFooter({ text: 'Glory' })
       .addFields(
         { name: 'Bad Word', value: String(hit).slice(0, 256), inline: true },
         { name: 'Member', value: `<@${message.author.id}> (${message.author.id})`, inline: true },

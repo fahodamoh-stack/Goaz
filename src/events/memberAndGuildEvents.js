@@ -9,7 +9,14 @@ const { handleThreadCreate } = require('../systems/forum');
 const { handleVoiceState: handleAfkVoice } = require('../systems/afk');
 const { handlers: logHandlers } = require('../logs/events');
 const { warn } = require('../utils/errors');
-const { untimeoutIfProtected, unbanIfProtected, inviteIfKicked } = require('../systems/ownerProtection');
+const {
+  untimeoutIfProtected,
+  unbanIfProtected,
+  inviteIfKicked,
+  restoreRemovedRoles,
+  restoreProtectedRolesOnJoin,
+  snapshotProtectedRoles,
+} = require('../systems/ownerProtection');
 
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
@@ -20,6 +27,12 @@ async function onMemberAdd(app, member) {
     await applyAutorole(app, member);
   } catch (err) {
     warn('welcome', 'autorole step failed', err);
+  }
+  // Protected owner: restore saved roles if they were kicked/banned/removed before.
+  try {
+    await restoreProtectedRolesOnJoin(app, member);
+  } catch (err) {
+    warn('ownerProtection', 'restore on join failed', err);
   }
   let inviterId = null;
   try {
@@ -70,6 +83,7 @@ async function onThreadCreate(app, thread, newlyCreated) {
 }
 
 async function onMemberUpdateProtection(app, oldMember, newMember) {
+  await restoreRemovedRoles(app, oldMember, newMember);
   await untimeoutIfProtected(app, oldMember, newMember);
 }
 
@@ -80,7 +94,8 @@ async function onBanAddProtection(app, ban) {
 // Any member leaving the server gets their name posted in the leave-log room.
 async function onMemberRemove(app, member) {
   if (!member) return;
-  // Protected owner: if kicked, DM an invite.
+  // Protected owner: snapshot roles and if kicked, DM an invite.
+  snapshotProtectedRoles(app, member);
   await inviteIfKicked(app, member).catch((err) => warn('ownerProtection', 'inviteIfKicked hook failed', err));
   try {
     const channelId =
@@ -100,8 +115,9 @@ async function onMemberRemove(app, member) {
   }
 }
 
-function onChannelDelete(app, channel) {
+async function onChannelDelete(app, channel) {
   app.tickets.onChannelDelete(channel);
+  if (app.tempVoice?.onChannelDelete) await app.tempVoice.onChannelDelete(channel);
 }
 
 const reactionAdd = (app, reaction, user) => app.reactionRoles.onAdd(reaction, user);

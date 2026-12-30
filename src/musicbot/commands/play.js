@@ -114,11 +114,11 @@ module.exports = {
 
     const lines = results.map(
       (track, index) =>
-        `**${index + 1}.** ${truncate(track.title, 70)}\n> ${truncate(track.artist || 'Unknown artist', 40)} • \`${formatDuration(track.durationMs)}\``,
+        `**${index + 1}.** ${truncate(track.title, 70)}\n${truncate(track.artist || 'Unknown', 40)} • \`${track.isLive ? 'LIVE' : formatDuration(track.durationMs)}\``,
     );
 
-    const embed = infoEmbed(lines.join('\n'), `Results for “${truncate(query, 60)}”`).setFooter({
-      text: 'Pick a track from the menu below',
+    const embed = infoEmbed(lines.join('\n\n'), `Search Results: ${truncate(query, 60)}`).setFooter({
+      text: 'Glory • Select a track below',
     });
 
     const menu = new StringSelectMenuBuilder()

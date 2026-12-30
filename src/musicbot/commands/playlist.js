@@ -180,7 +180,7 @@ module.exports = {
         lines.push(entry.line);
       }
       const embed = infoEmbed(lines.join('\n').slice(0, 4000), 'Saved playlists').setFooter({
-        text: `Page ${page}/${pages}`,
+        text: `Glory • Page ${page}/${pages}`,
       });
       await respond(interaction, { embeds: [embed] }, { ephemeral: true });
       return;
@@ -194,7 +194,7 @@ module.exports = {
           `**${start + i + 1}.** ${truncate(t.title, 70)} \`${formatDuration(Math.round((t.duration || 0) * 1000))}\`${t.artist ? ` • ${truncate(t.artist, 30)}` : ''}`,
       );
       const description = lines.length ? lines.join('\n') : 'This playlist is empty. Add songs with `/playlist add`.';
-      const footer = [`Page ${page}/${pages}`, `ID: ${playlist.id}`];
+      const footer = ['Glory', `Page ${page}/${pages}`, `ID: ${playlist.id}`];
       if (playlist.shared) footer.push('shared');
       if (playlist.ownerId !== userId) footer.push(`owner: ${playlist.ownerId}`);
       await respond(

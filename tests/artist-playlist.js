@@ -207,4 +207,64 @@ test('a failed add can be retried; a successful one is rate limited', async () =
   eq(await code(() => p.enqueue([track('other')], { sourceUrl: 'u' })), 'DUPLICATE_PLAYLIST');
 });
 
+test('/queue page buttons rebuild for the new page instead of reusing stale controls', async () => {
+  const queueButton = require('../src/musicbot/buttons/queue');
+  const tracks = Array.from({ length: 25 }, (_, n) => ({
+    title: `Track ${n + 1}`,
+    durationMs: 60000,
+    artist: 'Artist',
+  }));
+  const services = {
+    players: {
+      get: () => ({ snapshot: () => ({ current: null, queue: tracks }) }),
+    },
+  };
+  const staleRow = {
+    type: 1,
+    components: [
+      { type: 2, style: 2, label: 'Previous page', custom_id: 'queue:page:0', disabled: true },
+      { type: 2, style: 2, label: 'Next page', custom_id: 'queue:page:2', disabled: false },
+    ],
+  };
+  const jumpRow = {
+    type: 1,
+    components: [{ type: 3, custom_id: 'queue:jump:u1', placeholder: 'Jump to a track', options: [] }],
+  };
+  const click = async (page) => {
+    let payload = null;
+    const interaction = {
+      guildId: 'g',
+      customId: `queue:page:${page}`,
+      user: { id: 'u1' },
+      message: { components: [staleRow, jumpRow] },
+      update: async (p) => {
+        payload = p;
+      },
+    };
+    await queueButton.handle({ interaction, services });
+    const pageRow = payload.components[0].toJSON ? payload.components[0].toJSON() : payload.components[0];
+    return {
+      payload,
+      buttons: pageRow.components,
+      rest: payload.components.slice(1),
+      footer: payload.embeds[0].toJSON().footer.text,
+    };
+  };
+
+  const second = await click(2);
+  eq(second.footer, 'Glory • Page 2/3 • 25 upcoming');
+  eq(second.buttons[0].custom_id, 'queue:page:1', 'previous on page 2 goes to page 1');
+  eq(second.buttons[0].disabled, false, 'previous enabled on page 2');
+  eq(second.buttons[1].custom_id, 'queue:page:3', 'next on page 2 goes to page 3');
+  eq(second.buttons[1].disabled, false, 'next enabled on page 2');
+  eq(second.rest.length, 1, 'jump menu row is kept');
+  eq(second.rest[0].components[0].custom_id, 'queue:jump:u1');
+
+  const third = await click(3);
+  eq(third.footer, 'Glory • Page 3/3 • 25 upcoming');
+  eq(third.buttons[0].custom_id, 'queue:page:2', 'previous on page 3 goes to page 2');
+  eq(third.buttons[0].disabled, false, 'previous enabled on page 3');
+  eq(third.buttons[1].disabled, true, 'next disabled on the last page');
+});
+
 run('artist-playlist tests');

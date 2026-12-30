@@ -123,7 +123,7 @@ function uniqueEntries(entries) {
 }
 
 async function buildPanelPayload(app, guild, { entries, prefix, title }) {
-  const header = new ContainerBuilder().setAccentColor(0xf0b232);
+  const header = new ContainerBuilder().setAccentColor(0x2b2d31);
   header.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
   const list = uniqueEntries(entries);
   const counts = await roleCounts(
@@ -147,7 +147,7 @@ async function buildPanelPayload(app, guild, { entries, prefix, title }) {
 // Inline layout: every role on a single line with all the count pills side by
 // side right underneath (one Action Row — up to 5 buttons — per group of 5).
 async function buildInlinePayload(app, guild, { entries, prefix, title }) {
-  const container = new ContainerBuilder().setAccentColor(0xf0b232);
+  const container = new ContainerBuilder().setAccentColor(0x2b2d31);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`));
   const list = uniqueEntries(entries);
   if (list.length) {

@@ -10,7 +10,6 @@ const {
   EmbedBuilder,
   StringSelectMenuBuilder,
 } = require('discord.js');
-const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const { assertSafeHttpUrl } = require('../utils/safeFetch');
 const { canSelfAssignRole } = require('../utils/permissions');
@@ -219,19 +218,18 @@ class Shop {
     const total = items.length;
     const current = (((Number(page) || 0) % total) + total) % total;
     const item = items[current];
-    const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.shopRoles, guild);
     const balance = member?.id ? this.app.coins.balance(guild.id, member.id) : 0;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle(`${emoji} Shop`.trim())
+      .setTitle('Shop')
       .setDescription(
         [
           `<@&${item.roleId}>`,
           `Price: **${item.price}** coins`,
           `Your balance: **${balance}**`,
-          `Page ${current + 1}/${total}`,
         ].join('\n'),
-      );
+      )
+      .setFooter({ text: `Glory • Page ${current + 1}/${total}` });
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };
 
     if (item.media?.kind === 'url' && item.media.url) {

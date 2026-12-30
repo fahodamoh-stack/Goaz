@@ -22,7 +22,7 @@ const DEFAULTS = {
   autoResume: true,
   defaultLoopMode: 'off',
   prefix: '',
-  embedColor: '#5865F2',
+  embedColor: '#2b2d31',
   cooldownMs: 2000,
   searchTimeoutMs: 20000,
   streamTimeoutMs: 30000,
@@ -30,8 +30,8 @@ const DEFAULTS = {
     title: 'Music Panel',
     showThumbnail: true,
     showProgressBar: true,
-    footer: 'Music Bot',
-    credit: 'Made by Ø§Ø³Ø¯ Ø§Ù„Ø³Ø¬ÙˆÙ†',
+    footer: 'Glory',
+    credit: '',
   },
 };
 

@@ -17,7 +17,7 @@ const {
   isStaffManager,
   canSelfAssignRole,
 } = require('../utils/permissions');
-const { parseEmojiInput, resolveEmoji, resolveEmojiText, isRawId } = require('../utils/emoji');
+const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
 const { makeMath } = require('../systems/levelMath');
 const roleImages = require('../systems/roleImages');
@@ -33,6 +33,7 @@ const {
   changeAllowed,
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
+const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
 
 const EPH = MessageFlags.Ephemeral;
 const DENIED = "You don't have permission!";
@@ -325,12 +326,14 @@ function definitions() {
               { name: 'Emoji Quiz (solo)', value: 'emoji' },
               { name: 'Missing Word (solo)', value: 'missing' },
               { name: 'Number Sequence (solo)', value: 'sequence' },
+              { name: 'Trivia (solo)', value: 'trivia' },
+              { name: 'Guess the Number (solo)', value: 'guess' },
             ),
         )
         .addStringOption((o) =>
           o
             .setName('difficulty')
-            .setDescription('Math difficulty')
+            .setDescription('Difficulty')
             .addChoices(
               { name: 'Easy', value: 'easy' },
               { name: 'Medium', value: 'medium' },
@@ -345,6 +348,34 @@ function definitions() {
         .addUserOption((o) => o.setName('user').setDescription('User')),
     )
     .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top game winners'));
+
+  const coins = new SlashCommandBuilder()
+    .setName('coins')
+    .setDescription('Economy: balance, daily, work, transfer, shop, inventory, rewards and leaderboard')
+    .addSubcommand((s) =>
+      s
+        .setName('balance')
+        .setDescription('Check your coin balance or another member balance')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(false)),
+    )
+    .addSubcommand((s) => s.setName('daily').setDescription('Claim your daily coin reward'))
+    .addSubcommand((s) => s.setName('work').setDescription('Complete a shift to earn coins'))
+    .addSubcommand((s) =>
+      s
+        .setName('transfer')
+        .setDescription('Transfer coins to another member')
+        .addUserOption((o) => o.setName('user').setDescription('Recipient').setRequired(true))
+        .addIntegerOption((o) => o.setName('amount').setDescription('Amount to send').setMinValue(1).setRequired(true)),
+    )
+    .addSubcommand((s) => s.setName('shop').setDescription('Open the role shop'))
+    .addSubcommand((s) =>
+      s
+        .setName('inventory')
+        .setDescription('View purchased shop roles')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(false)),
+    )
+    .addSubcommand((s) => s.setName('rewards').setDescription('View your daily, work, and XP reward status'))
+    .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top coin holders in this server'));
 
   return [
     vc,
@@ -366,6 +397,7 @@ function definitions() {
     gif,
     pic,
     games,
+    coins,
   ].map((b) => b.toJSON());
 }
 
@@ -417,7 +449,190 @@ function restoreSummary(r) {
   ].join('\n');
 }
 
+const formatWait = (ms) => {
+  const totalSec = Math.max(1, Math.ceil((Number(ms) || 0) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+};
+
 const handlers = {
+  async coins(app, i) {
+    const guildId = i.guildId || i.guild?.id;
+    if (!guildId) return i.reply({ embeds: [errorEmbed('This command can only be used in a server.')], flags: EPH });
+    const sub = i.options.getSubcommand(true);
+
+    if (sub === 'balance') {
+      const target = i.options.getUser('user') || i.user;
+      const profile = app.coins.profile(guildId, target.id);
+      const embed = infoEmbed(
+        `**${target.username}** has **${profile.balance.toLocaleString()}** coins.`,
+        'Balance',
+      ).addFields(
+        { name: 'Daily Streak', value: `${profile.dailyStreak} day(s)`, inline: true },
+        { name: 'Shifts Completed', value: String(profile.workCount), inline: true },
+        { name: 'Shop Items', value: String(profile.itemsCount), inline: true },
+      );
+      return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'daily') {
+      const res = app.coins.claimDaily(guildId, i.user.id);
+      if (!res.ok) {
+        return i.reply({
+          embeds: [
+            warningEmbed(
+              `Daily reward already claimed. Try again in **${formatWait(res.retryAfterMs)}**.`,
+              'Daily Cooldown',
+            ),
+          ],
+          flags: EPH,
+          allowedMentions: { parse: [] },
+        });
+      }
+      const bonusNote = res.bonus > 0 ? ` (includes +${res.bonus} streak bonus)` : '';
+      return i.reply({
+        embeds: [
+          successEmbed(
+            `Claimed **${res.amount.toLocaleString()}** coins${bonusNote}.\nStreak: **${res.streak}** day(s) • Balance: **${res.balance.toLocaleString()}**`,
+            'Daily Reward',
+          ),
+        ],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === 'work') {
+      const res = app.coins.work(guildId, i.user.id);
+      if (!res.ok) {
+        return i.reply({
+          embeds: [
+            warningEmbed(
+              `You can work again in **${formatWait(res.retryAfterMs)}**.`,
+              'Work Cooldown',
+            ),
+          ],
+          flags: EPH,
+          allowedMentions: { parse: [] },
+        });
+      }
+      return i.reply({
+        embeds: [
+          successEmbed(
+            `Completed **${res.job}** and earned **${res.amount.toLocaleString()}** coins.\nTotal shifts: **${res.workCount}** • Balance: **${res.balance.toLocaleString()}**`,
+            'Work Completed',
+          ),
+        ],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === 'transfer') {
+      const target = i.options.getUser('user', true);
+      const amount = i.options.getInteger('amount', true);
+      if (target.bot) {
+        return i.reply({ embeds: [errorEmbed('You cannot transfer coins to a bot.')], flags: EPH });
+      }
+      if (target.id === i.user.id) {
+        return i.reply({ embeds: [errorEmbed('You cannot transfer coins to yourself.')], flags: EPH });
+      }
+      const res = app.coins.transfer(guildId, i.user.id, target.id, amount);
+      if (!res.ok) {
+        return i.reply({ embeds: [errorEmbed(res.reason)], flags: EPH, allowedMentions: { parse: [] } });
+      }
+      return i.reply({
+        embeds: [
+          successEmbed(
+            `Sent **${res.amount.toLocaleString()}** coins to <@${target.id}>.\nYour new balance: **${res.fromBalance.toLocaleString()}**`,
+            'Transfer Completed',
+          ),
+        ],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === 'shop') {
+      const member = i.member || (await i.guild.members.fetch(i.user.id).catch(() => null));
+      return i.reply({
+        ...(await app.shop.pagePayload(i.guild, member, app.shop.featuredIndex(i.guild))),
+        flags: EPH,
+      });
+    }
+
+    if (sub === 'inventory') {
+      const target = i.options.getUser('user') || i.user;
+      const items = app.coins.inventory(guildId, target.id);
+      const description = items.length
+        ? items.map((roleId, idx) => `**${idx + 1}.** <@&${roleId}>`).join('\n')
+        : 'No shop roles purchased yet.';
+      return i.reply({
+        embeds: [infoEmbed(description, `Inventory — ${target.username}`)],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === 'rewards') {
+      const eco = app.coins.profile(guildId, i.user.id);
+      const xpInfo = app.levels?.rewardsSummary ? app.levels.rewardsSummary(guildId, i.user.id) : null;
+      const embed = infoEmbed('Your current economy and activity rewards.', 'Rewards').addFields(
+        {
+          name: 'Daily',
+          value: eco.dailyReadyInMs > 0 ? `Next in ${formatWait(eco.dailyReadyInMs)} • Streak: ${eco.dailyStreak}` : `Ready • Streak: ${eco.dailyStreak}`,
+          inline: true,
+        },
+        {
+          name: 'Work',
+          value: eco.workReadyInMs > 0 ? `Next in ${formatWait(eco.workReadyInMs)} • Shifts: ${eco.workCount}` : `Ready • Shifts: ${eco.workCount}`,
+          inline: true,
+        },
+      );
+      if (xpInfo) {
+        embed.addFields(
+          {
+            name: 'XP Progress',
+            value: xpInfo.isMax
+              ? `Level **${xpInfo.level}** (MAX) • ${xpInfo.xp.toLocaleString()} XP • ${xpInfo.multiplier}x boost`
+              : `Level **${xpInfo.level}** (${xpInfo.pct}%) • ${xpInfo.xp.toLocaleString()} XP • ${xpInfo.multiplier}x boost`,
+            inline: false,
+          },
+          {
+            name: 'Activity',
+            value: `${xpInfo.messages.toLocaleString()} messages • ${xpInfo.voiceMinutes.toLocaleString()} voice min • ${xpInfo.rewardsClaimed} milestone(s) claimed`,
+            inline: false,
+          },
+        );
+        if (!xpInfo.isMax && xpInfo.nextRewardCoins > 0) {
+          embed.addFields({
+            name: 'Next Level Reward',
+            value: `Level **${xpInfo.nextLevel}** grants **${xpInfo.nextRewardCoins.toLocaleString()}** coins`,
+            inline: false,
+          });
+        }
+      }
+      return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+    }
+
+    if (sub === 'leaderboard') {
+      const top = app.coins.leaderboard(guildId, 10);
+      const description = top.length
+        ? top.map((entry, idx) => `**${idx + 1}.** <@${entry.userId}> — **${entry.balance.toLocaleString()}** coins`).join('\n')
+        : 'No coin balances recorded yet.';
+      return i.reply({
+        embeds: [infoEmbed(description, 'Coins Leaderboard')],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    return i.reply({ embeds: [errorEmbed('Unknown coins subcommand.')], flags: EPH });
+  },
   async games(app, i) {
     if (!app.games) return reply(i, 'Games are not available.');
     return app.games.handleSlash(i);
@@ -488,14 +703,16 @@ const handlers = {
     const voiceXp = intOpt('voice_xp');
     const cooldown = intOpt('cooldown');
 
-    const current = app.settings.levelSystem;
-    const show = () =>
-      [
+    const show = () => {
+      // Read fresh values every time so the update reply reflects the write below.
+      const current = app.settings.levelSystem;
+      return [
         `XP speed: **${Number(current.xpSpeed) || 1}x** (level curve multiplier)`,
         `Text XP per message: **${current.textXpPerMessage}** · cooldown **${current.textCooldownSeconds}s**`,
         `Voice XP per minute: **${current.voiceXpPerMinute}**`,
         'Change with `/xp speed:2 text_xp:5 voice_xp:1 cooldown:2`.',
       ].join('\n');
+    };
 
     if (speed === null && textXp === null && voiceXp === null && cooldown === null) return reply(i, show());
     if (speed !== null && (!Number.isFinite(speed) || speed <= 0)) return reply(i, 'Speed must be a number above 0.');
@@ -539,9 +756,10 @@ const handlers = {
         ([userId, file]) => `<@${userId}> — \`${file}\``,
       );
       const embed = new EmbedBuilder()
-        .setColor(0xf0b232)
+        .setColor(0x2b2d31)
         .setTitle('Role images — صور الرتب')
-        .setDescription([...lines, ...special].join('\n').slice(0, 4000) || 'Nothing configured.');
+        .setDescription([...lines, ...special].join('\n').slice(0, 4000) || 'Nothing configured.')
+        .setFooter({ text: 'Glory' });
       return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
     }
     const role = i.options.getRole('role', true);
@@ -634,7 +852,8 @@ const handlers = {
           'Channels are recreated or edited; extra channels are kept.',
           'A pre-restore backup is saved before anything changes.',
         ].join('\n'),
-      );
+      )
+      .setFooter({ text: 'Glory' });
     return i.reply({
       embeds: [embed],
       components: [confirmRow('rec-restore', i.user.id)],
@@ -657,7 +876,8 @@ const handlers = {
           "This wipes every member's coins and level progress and removes level roles.",
           'A data backup is saved before the reset. This cannot be undone from Discord.',
         ].join('\n'),
-      );
+      )
+      .setFooter({ text: 'Glory' });
     return i.reply({
       embeds: [embed],
       components: [confirmRow('rst', i.user.id)],
@@ -720,16 +940,16 @@ const handlers = {
   async bost(app, i) {
     const claimed = await claimBooster(app, i.guild, i.member);
     if (!claimed.ok) return reply(i, claimed.reason);
-    const fire = await resolveEmojiText(app.client, app.config.emojis?.fireFlames, i.guild);
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle(fire ? `${fire} Booster` : '🚀 Booster')
+      .setTitle('Booster')
       .setDescription(
         [
           claimed.already ? `انت معاك رول البوستر أصلاً <@&${claimed.roleId}>` : `اتفضل <@&${claimed.roleId}>`,
           'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
         ].join('\n'),
-      );
+      )
+      .setFooter({ text: 'Glory' });
     return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
   },
 
@@ -839,19 +1059,19 @@ const handlers = {
   // /warn on|off ? enable/disable warn system (and badword auto-warns).
   async gif(app, i) {
     if (String(i.channelId) !== '1583509729496404240') {
-      return i.reply({ content: '?????? ????? ?? ?? ????? ??????.', flags: MessageFlags.Ephemeral });
+      return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
-    const embed = new EmbedBuilder().setColor(0xf0b232).setImage(url).setTitle('GIF');
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setImage(url).setTitle('GIF').setFooter({ text: 'Glory' });
     return i.reply({ embeds: [embed] });
   },
 
   async pic(app, i) {
     if (String(i.channelId) !== '1583509751495532784') {
-      return i.reply({ content: '?????? ????? ?? ?? ????? ??????.', flags: MessageFlags.Ephemeral });
+      return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
-    const embed = new EmbedBuilder().setColor(0xf0b232).setImage(url).setTitle('Picture');
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setImage(url).setTitle('Picture').setFooter({ text: 'Glory' });
     return i.reply({ embeds: [embed] });
   },
 
@@ -859,14 +1079,14 @@ const handlers = {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
     if (sub === 'on') {
-      if (app.settings.warnsEnabled !== false) return reply(i, '???? ????????? ???? ??????.');
+      if (app.settings.warnsEnabled !== false) return reply(i, 'نظام التحذيرات شغال بالفعل.');
       app.store.setPath('settings.warnsEnabled', true);
-      return reply(i, '?? ????? ???? ?????????. ??????? ?????? ???? ???? ???? ??? ?????? ???? ????.');
+      return reply(i, 'تم تشغيل نظام التحذيرات. التحذيرات الجديدة هتتسجل من دلوقتي.');
     }
     if (sub === 'off') {
-      if (app.settings.warnsEnabled === false) return reply(i, '???? ????????? ????? ??????.');
+      if (app.settings.warnsEnabled === false) return reply(i, 'نظام التحذيرات مقفول بالفعل.');
       app.store.setPath('settings.warnsEnabled', false);
-      return reply(i, '?? ????? ???? ?????????.');
+      return reply(i, 'تم إيقاف نظام التحذيرات.');
     }
     return reply(i, 'Use /warn on or /warn off.');
   },

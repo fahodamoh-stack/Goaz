@@ -85,7 +85,7 @@ class LevelUp {
       null;
 
     const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
-    const container = new ContainerBuilder().setAccentColor(0xf0b232);
+    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
     const files = [];
 
     // Part 1 — welcome: the greeting with the member's avatar on the right.

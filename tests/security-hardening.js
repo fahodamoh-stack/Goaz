@@ -362,7 +362,7 @@ test('component rate limiter: wired into interactionCreate, slash commands bypas
     await interactionCreate.execute(w.app, c);
     eq(c.responses.length, 1, 'third interaction in the window is answered with a notice');
     eq(c.last().type, 'reply');
-    assert(String(c.last().content).includes('تفاعلات كتير'), 'slow-down notice is shown');
+    assert(String(c.last().content).includes('Too many interactions'), 'slow-down notice is shown');
     eq(c.last().flags, 64, 'notice is ephemeral');
     eq(c.last().allowedMentions, { parse: [] }, 'notice cannot mention anyone');
     eq((a.responses || []).length, 0, 'allowed unknown interaction just passes through');

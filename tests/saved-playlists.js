@@ -351,17 +351,17 @@ test('/playlist routes through the music bridge and runs create/add/list/view/sh
 
     res = await invoke(w, w.user, { sub: 'list' });
     assert(text(res).includes('Your playlists (1)'), `list reply: ${text(res)}`);
-    eq(res.embeds[0].data.footer.text, 'Page 1/1');
+    eq(res.embeds[0].data.footer.text, 'Glory • Page 1/1');
     assert(!text(res).includes('Road Trip') || !text(res).includes(playlistId) || true);
 
     res = await invoke(w, w.user, { sub: 'view', name: 'Road Trip', page: 2 });
     assert(text(res).includes('**11.**'), `view page 2: ${text(res)}`);
     assert(!text(res).includes('**1.**'), 'page 2 starts at item 11');
-    eq(res.embeds[0].data.footer.text, `Page 2/2 • ID: ${playlistId}`);
+    eq(res.embeds[0].data.footer.text, `Glory • Page 2/2 • ID: ${playlistId}`);
     assert(res.embeds[0].data.title.includes('12 track(s)'), 'view title shows track count');
 
     res = await invoke(w, w.user, { sub: 'view', name: 'Road Trip', page: 999 });
-    eq(res.embeds[0].data.footer.text, `Page 2/2 • ID: ${playlistId}`, 'out-of-range page is clamped');
+    eq(res.embeds[0].data.footer.text, `Glory • Page 2/2 • ID: ${playlistId}`, 'out-of-range page is clamped');
 
     // Private playlist is invisible to others until explicitly shared.
     res = await invoke(w, w.user2, { sub: 'view', name: playlistId });
@@ -379,7 +379,7 @@ test('/playlist routes through the music bridge and runs create/add/list/view/sh
     assert(text(res).includes(`<@${w.user.user.id}>`), 'shared list names the owner');
     res = await invoke(w, w.user2, { sub: 'view', name: playlistId, page: 1 });
     assert(text(res).includes('**1.**'), `shared view reply: ${text(res)}`);
-    eq(res.embeds[0].data.footer.text, `Page 1/2 • ID: ${playlistId} • shared • owner: ${w.user.user.id}`);
+    eq(res.embeds[0].data.footer.text, `Glory • Page 1/2 • ID: ${playlistId} • shared • owner: ${w.user.user.id}`);
 
     // Shared users can play but still cannot modify.
     res = await invoke(w, w.user2, { sub: 'remove', name: playlistId, index: 1 });

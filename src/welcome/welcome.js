@@ -209,7 +209,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
       `## Welcome ${mention} to GLORY!`,
       `### pls read the <#${rulesId}>`,
       `### talk with ppl here <#${chatId}>`,
-      `members A� ${member.guild?.memberCount || '�?"'}`,
+      `Welcome ${mention}`,
     ];
     if (inviterId) lines.push(`invite by <@${inviterId}>`);
 
@@ -218,7 +218,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
       (typeof member.user?.displayAvatarURL === 'function' && member.user.displayAvatarURL({ size: 256 })) ||
       null;
 
-    const container = new ContainerBuilder().setAccentColor(0xf0b232);
+    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
     const text = new TextDisplayBuilder().setContent(lines.join('\n'));
     if (avatarUrl) {
       // Section thumbnail = the member's avatar, top-right of the greeting block.
@@ -250,7 +250,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
       try {
         if (String(room.id) === chatRoomId) {
           const chatPanel = new ContainerBuilder()
-            .setAccentColor(0xf0b232)
+            .setAccentColor(0x2b2d31)
             .addTextDisplayComponents(new TextDisplayBuilder().setContent(chatText))
             .addActionRowComponents(welcomeButtons);
           await room.send({ flags: MessageFlags.IsComponentsV2, components: [chatPanel], allowedMentions: allowed });
