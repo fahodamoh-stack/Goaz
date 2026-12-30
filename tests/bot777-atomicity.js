@@ -853,8 +853,11 @@ test('777 index bridge: configureBridge registers a wallet bridge whose transfer
   const bridge = db.getCoinBridge();
   assert(bridge && typeof bridge.transferCoins === 'function', 'bridge registered on 777 db');
   eq(db.dbPath, path.join(tmpDir, '777.db'), 'db module stays isolated in the temp folder');
-  // Migration marker is written once even on an empty temp DB.
-  assert(store.getPath('meta.migrated777CoinsToMain'), 'migration marker stored');
+  // R1: migration is dry-run by default and must NOT write the old
+  // migrated777CoinsToMain marker (and must not auto-import when absent).
+  assert(!store.getPath('meta.migrated777CoinsToMain'), 'old migration marker must not be written by R1 dry-run');
+  const dryRun = store.getPath('meta.currencyMergedV2DryRun');
+  assert(dryRun && dryRun.mode === 'dry-run', 'R1 dry-run report stored');
 
   coins.set('g2', 'from', 300);
   coins.set('g2', 'to', 0);

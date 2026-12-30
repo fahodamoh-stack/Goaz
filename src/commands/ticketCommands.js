@@ -253,7 +253,8 @@ const tstats = {
   async run({ app, message }) {
     const member = message.member;
     const staff =
-      isTicketStaff(member, app) || stats.TICKET_TYPES.some((t) => hasRole(member, app.tickets.staffRoleFor(t)));
+      isTicketStaff(member, app) ||
+      stats.TICKET_TYPES.some((t) => (app.tickets.staffRolesFor(t) || []).some((id) => hasRole(member, id)));
     if (!staff) return quick(message, "You don't have permission!");
     const s = stats.read(app, message.guild.id);
     const counts = stats.TICKET_TYPES.map((t) => {

@@ -17,7 +17,10 @@ const ERROR_COLOR = COLORS.error;
 const WARN_COLOR = COLORS.warning;
 
 function baseEmbed(color = BRAND_COLOR) {
-  return new EmbedBuilder().setColor(color).setFooter({ text: config.panel?.footer || 'Glory' }).setTimestamp();
+  return new EmbedBuilder()
+    .setColor(color)
+    .setFooter({ text: config.panel?.footer || 'Glory' })
+    .setTimestamp();
 }
 
 function withText(embed, description, title = null) {

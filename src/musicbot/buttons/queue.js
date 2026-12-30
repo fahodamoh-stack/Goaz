@@ -11,7 +11,9 @@ function isPageRow(row) {
   const data = typeof row.toJSON === 'function' ? row.toJSON() : row;
   return (
     Array.isArray(data.components) &&
-    data.components.some((component) => String(component.custom_id || component.customId || '').startsWith('queue:page:'))
+    data.components.some((component) =>
+      String(component.custom_id || component.customId || '').startsWith('queue:page:'),
+    )
   );
 }
 

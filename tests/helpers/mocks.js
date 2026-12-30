@@ -152,9 +152,14 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
   // Ticket roles come from config.ticketOptions / buyBotId; the real guild has
   // them, so the mock guild does too (ticket messages verify role existence).
   if (config.buyBotId) addRole(config.buyBotId, 'BuyBot', 62);
-  if (config.ticketOptions?.partner?.roleId) addRole(config.ticketOptions.partner.roleId, 'Partner', 44);
-  if (config.ticketOptions?.partner?.mentionRoleId)
-    addRole(config.ticketOptions.partner.mentionRoleId, 'PartnerMention', 43);
+  for (const opt of Object.values(config.ticketOptions || {})) {
+    if (!opt || typeof opt !== 'object') continue;
+    if (opt.roleId) addRole(opt.roleId, `TicketRole-${opt.roleId.slice(-4)}`, 44);
+    if (opt.mentionRoleId) addRole(opt.mentionRoleId, `TicketMention-${opt.mentionRoleId.slice(-4)}`, 43);
+    if (Array.isArray(opt.roleIds)) {
+      for (const [idx, id] of opt.roleIds.entries()) addRole(id, `TicketRole-${String(id).slice(-4)}-${idx}`, 45 + idx);
+    }
+  }
   addRole('700000000000000001', 'Managed', 5, { managed: true });
   addRole('700000000000000002', 'TooHigh', 200);
   addRole('700000000000000003', 'Mod', 70);

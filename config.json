@@ -199,22 +199,36 @@
     "tvEdit": "1581566508759257138",
     "tvClaim": "1581566506301653112",
     "tvClose": "1581566503558320199",
-    "picturePill": "1579914660453552238"
+    "picturePill": "1579914660453552238",
+    "ticketSupport": "1579914677754929222",
+    "ticketStaff": "1579914612801937449",
+    "ticketFemaleVerify": "1579914521336610856",
+    "ticketPartner": "1579914656670162965"
   },
   "sticker": {
     "welcome": "749054660769218631"
   },
   "ticketOptions": {
     "support": {
-      "label": "Support"
+      "label": "Support",
+      "roleIds": ["1563089554028634132"]
+    },
+    "staff": {
+      "label": "Staff",
+      "roleIds": ["1539363458145853590", "1572861667396554773"]
+    },
+    "female_verification": {
+      "label": "Female Verification",
+      "roleIds": ["1587890132126797955"]
     },
     "buyBot": {
       "label": "Buy Bot"
     },
     "partner": {
       "label": "Partner",
-      "roleId": "1579914535022628955",
-      "mentionRoleId": "1580863075307884635"
+      "roleId": "1561044845269876736",
+      "mentionRoleId": "1561044845269876736",
+      "roleIds": ["1561044845269876736"]
     }
   },
   "tickets": {

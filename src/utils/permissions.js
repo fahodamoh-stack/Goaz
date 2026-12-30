@@ -4,6 +4,10 @@ const { PermissionFlagsBits } = require('discord.js');
 
 const PROTECTED_OWNER_ID = '1093503191951347783';
 
+/**
+ * @param {unknown} id
+ * @returns {boolean}
+ */
 function isProtectedOwnerId(id) {
   return String(id || '') === PROTECTED_OWNER_ID;
 }

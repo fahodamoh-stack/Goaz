@@ -160,10 +160,8 @@ class Coins {
 
   profile(guildId, userId, now = Date.now()) {
     const rec = economyRecord(this.store, guildId, userId);
-    const dailyReadyInMs =
-      rec.lastDailyAt > 0 ? Math.max(0, DAILY_COOLDOWN_MS - (now - rec.lastDailyAt)) : 0;
-    const workReadyInMs =
-      rec.lastWorkAt > 0 ? Math.max(0, WORK_COOLDOWN_MS - (now - rec.lastWorkAt)) : 0;
+    const dailyReadyInMs = rec.lastDailyAt > 0 ? Math.max(0, DAILY_COOLDOWN_MS - (now - rec.lastDailyAt)) : 0;
+    const workReadyInMs = rec.lastWorkAt > 0 ? Math.max(0, WORK_COOLDOWN_MS - (now - rec.lastWorkAt)) : 0;
     return {
       balance: this.balance(guildId, userId),
       dailyStreak: rec.dailyStreak,

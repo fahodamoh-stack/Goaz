@@ -65,6 +65,9 @@ function* walkIds(config) {
     if (v.emoji) yield [`ticketOptions.${k}.emoji`, v.emoji];
     if (hasValue(v.roleId)) yield [`ticketOptions.${k}.roleId`, v.roleId];
     if (hasValue(v.mentionRoleId)) yield [`ticketOptions.${k}.mentionRoleId`, v.mentionRoleId];
+    if (Array.isArray(v.roleIds)) {
+      for (const [i, id] of v.roleIds.entries()) yield [`ticketOptions.${k}.roleIds[${i}]`, id];
+    }
   }
   for (const [r, e] of Object.entries(isObject(config.reactionRoles) ? config.reactionRoles : {})) {
     yield [`reactionRoles.role.${r}`, r];
@@ -265,6 +268,18 @@ function validateConfig(config) {
         problems.push(`ticketOptions.${key}.label must be a string`);
       if (option.emoji !== undefined && typeof option.emoji !== 'string')
         problems.push(`ticketOptions.${key}.emoji must be a string`);
+      if (option.roleId !== undefined && !isSnowflakeLike(option.roleId))
+        problems.push(`ticketOptions.${key}.roleId must be a snowflake`);
+      if (option.mentionRoleId !== undefined && !isSnowflakeLike(option.mentionRoleId))
+        problems.push(`ticketOptions.${key}.mentionRoleId must be a snowflake`);
+      if (option.roleIds !== undefined) {
+        if (!Array.isArray(option.roleIds)) problems.push(`ticketOptions.${key}.roleIds must be an array`);
+        else {
+          for (const [i, id] of option.roleIds.entries()) {
+            if (!isSnowflakeLike(id)) problems.push(`ticketOptions.${key}.roleIds[${i}] must be a snowflake`);
+          }
+        }
+      }
     }
   }
   if (isObject(config.tickets)) {

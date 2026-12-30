@@ -229,11 +229,12 @@ if (backupsEnabled) {
 const stmts = {
   getUser: db.prepare('SELECT * FROM users WHERE id = ?'),
   insertUser: db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)'),
+  // Legacy cowoncy columns are kept for migration/compat reads only (R1: the
+  // JSON coins wallet is the single source of truth when bridged).
   setCowoncy: db.prepare('UPDATE users SET cowoncy = ? WHERE id = ?'),
   addCowoncy: db.prepare('UPDATE users SET cowoncy = cowoncy + ? WHERE id = ?'),
   addXp: db.prepare('UPDATE users SET xp = xp + ? WHERE id = ?'),
   setLuck: db.prepare('UPDATE users SET luck = ? WHERE id = ?'),
-  setDaily: db.prepare('UPDATE users SET last_daily = ?, daily_streak = ?, cowoncy = cowoncy + ? WHERE id = ?'),
   updateDaily: db.prepare('UPDATE users SET last_daily = ?, daily_streak = ? WHERE id = ?'),
   getAnimal: db.prepare('SELECT * FROM animals WHERE user_id = ? AND animal_id = ?'),
   getAnimals: db.prepare('SELECT * FROM animals WHERE user_id = ? AND count > 0 ORDER BY count DESC'),
@@ -744,7 +745,10 @@ function claimDailyIfReady(id, { dayMs = 24 * 60 * 60 * 1000, now = Date.now(), 
 // ---------------------------------------------------------------------------
 
 function getUser(id) {
-  return ensureUser(id);
+  const u = ensureUser(id);
+  // R1: cowoncy reads come from the JSON bridge when active.
+  if (coinBridge) return { ...u, cowoncy: readBalance(id) };
+  return u;
 }
 
 function logCoin(adminId, targetId, amount, type) {
@@ -791,7 +795,15 @@ function getItem(userId, item) {
 }
 
 function top(type, limit = 10, offset = 0) {
-  if (type === 'cowoncy') return stmts.topCowoncy.all(limit, offset);
+  if (type === 'cowoncy') {
+    // R1: when bridged, read from the JSON coins leaderboard (single source of truth).
+    if (coinBridge && typeof coinBridge.leaderboard === 'function') {
+      return coinBridge
+        .leaderboard(limit, offset)
+        .map((r) => ({ id: String(r.userId), value: Number(r.balance) || 0 }));
+    }
+    return stmts.topCowoncy.all(limit, offset);
+  }
   if (type === 'luck') return stmts.topLuck.all(limit, offset);
   if (type === 'level') return stmts.topLevel.all(limit, offset);
   if (type === 'zoo') return stmts.topZoo.all(limit, offset);

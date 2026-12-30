@@ -68,9 +68,7 @@ async function sendModerationDm(app, { guild, member, user, kind, reason, total,
       `You received a warning in **${server}**.\n**Reason:** ${why}\n**Your warnings:** ${count}`,
     );
   } else if (kind === 'kick') {
-    embed = styledEmbed(guild, 'Kick').setDescription(
-      `You received a kick in **${server}**.\n**Reason:** ${why}`,
-    );
+    embed = styledEmbed(guild, 'Kick').setDescription(`You received a kick in **${server}**.\n**Reason:** ${why}`);
   } else if (kind === 'timeout') {
     const count = timeoutCount(app, guild.id, userId);
     embed = styledEmbed(guild, 'Timeout').setDescription(

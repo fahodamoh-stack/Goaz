@@ -803,12 +803,13 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
     'requester field',
   );
   assert(
-    welcomeEmbed.fields.some((f) => f.name === 'Support Team' && f.value === '<@&1565446860359868508>'),
-    'support team field mentions the escalation role',
+    welcomeEmbed.fields.some((f) => f.name === 'Support Team' && f.value === '<@&1563089554028634132>'),
+    'support team field mentions the configured support role (R7)',
   );
   assert(welcomeEmbed.fields.some((f) => f.name === 'Claimed By' && f.value === 'Unclaimed'));
   eq(welcomeEmbed.footer.text, 'Use the buttons below to manage this ticket');
-  assert(first.content.includes('<@&1565446860359868508>'), 'escalation role pinged on open');
+  assert(first.content.includes('<@&1563089554028634132>'), 'support role pinged on open (R7)');
+  assert(!first.content.includes('<@&1565446860359868508>'), 'escalation role is not pinged on open (R7)');
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
 
   const again = await ticketOpen(w, w.user, 'buy_bot');
@@ -878,7 +879,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
 
 test('tickets: Partner type opens with the partner role, شراكة label and an owner notification', async () => {
   const w = await newWorld();
-  const roleId = '1579914535022628955';
+  const roleId = '1561044845269876736';
   eq(w.config.ticketOptions.partner.roleId, roleId, 'partner role comes from config');
   const ownerMember = w.makeMember(w.guild.ownerId, { name: 'ServerOwner' });
   const sel = await ticketOpen(w, w.user2, 'partner');
@@ -888,7 +889,12 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
     user: w.user2.user,
     member: w.user2,
     channel: w.ch('ticketPanel'),
-    fields: { members: '500', server_link: 'https://discord.gg/glory', active: 'daily' },
+    fields: {
+      server_name: 'Glory Server',
+      server_link: 'https://discord.gg/glory',
+      members: '500',
+      active: 'daily',
+    },
   });
   await act(w, modal);
   const ch = w.created.at(-1);
@@ -898,7 +904,8 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
     ch.createOpts.permissionOverwrites.some((o) => o.id === roleId),
     'partner role can see the ticket',
   );
-  const first = w.lastSent(ch.id).payload;
+  const messages = w.sentTo(ch.id).map((s) => s.payload);
+  const first = messages[0];
   const emb = first.embeds[0].data;
   assert(
     emb.fields.some((f) => f.name.includes('Type') && f.value === 'شراكة'),
@@ -908,7 +915,27 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
     emb.fields.some((f) => f.value.includes(`<@&${roleId}>`)),
     'support team field mentions the partner role',
   );
+  // R6: welcome embed keeps only the active question; name/link/members are separate.
+  assert(emb.fields.some((f) => f.name === 'السيرفر نشط؟' && f.value === 'daily'));
+  assert(!emb.fields.some((f) => f.name === 'اسم السيرفر'));
+  assert(!emb.fields.some((f) => f.name === 'رابط السيرفر'));
+  assert(!emb.fields.some((f) => f.name === 'عدد الأعضاء'));
   assert(first.content.includes(`<@&${roleId}>`), 'partner role pinged on open');
+
+  // R6: (1) link-only message with no mentions, (2) embed with exactly two fields.
+  const linkMsg = messages.find((p) => p.content === 'https://discord.gg/glory');
+  assert(linkMsg, 'link message posted');
+  eq(linkMsg.allowedMentions, { parse: [] }, 'link message must not ping anyone');
+  const infoMsg = messages.find((p) => p.embeds?.[0]?.data?.fields?.some((f) => f.name === 'اسم السيرفر'));
+  assert(infoMsg, 'server info embed posted');
+  eq(
+    infoMsg.embeds[0].data.fields.map((f) => [f.name, f.value]),
+    [
+      ['اسم السيرفر', 'Glory Server'],
+      ['عدد الأعضاء', '500'],
+    ],
+  );
+
   const dm = w.sentTo(`dm:${ownerMember.id}`);
   eq(dm.length, 1, 'the owner got exactly one DM');
   assert(
@@ -921,11 +948,14 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   w.cleanup();
 });
 
-test('tickets: a deleted escalation role never renders as @unknown-role', async () => {
+test('tickets: a deleted configured role never renders as @unknown-role', async () => {
   const w = await newWorld();
-  // The role id stays in config, but the role itself is gone from the guild.
-  w.guild.roles.cache.delete(w.config.roles.escalation);
-  const open = await ticketOpen(w, w.user, 'support');
+  // The role ids stay in config, but the roles themselves are gone from the guild.
+  // Support display/ping now uses the configured support role (R7), not escalation.
+  w.guild.roles.cache.delete(w.config.roles.support);
+  for (const id of w.config.ticketOptions.support.roleIds || []) w.guild.roles.cache.delete(id);
+  w.guild.roles.cache.delete(w.config.roles.escalation); // escalation button also missing
+  await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   const first = w.lastSent(ch.id).payload;
   const teamField = first.embeds[0].data.fields.find((f) => f.name === 'Support Team');
@@ -2114,6 +2144,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'pic',
       'games',
       'coins',
+      'staff',
     ],
   );
   eq(
@@ -3091,7 +3122,11 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(await ready.execute(w.app), false, 'duplicate ready ignored');
   eq(w.client.presence.activities[0].name, 'Glory | .help');
   eq(w.client.presence.activities[0].type, 3);
-  eq(w.slashDefs.length, 41, 'the original 15 + /warn + /gif + /pic + /games + /coins + the 21 music commands');
+  eq(
+    w.slashDefs.length,
+    42,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + the 21 music commands',
+  );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
   eq(w.sent.length, 2, 'startup posts the TempVoice lobby panel (once) + the daily partner opening');
@@ -3651,4 +3686,74 @@ test('tickets: inactive reminder fires before auto-delete', async () => {
   w.cleanup();
 });
 
+test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-expiry partner', async () => {
+  const w = await newWorld();
+  let panel = await w.app.tickets.panelPayload();
+  let opts = panel.components[0].components[0].toJSON().options;
+  eq(
+    opts.map((o) => o.value),
+    ['support', 'female_verification', 'partner'],
+  );
+  const slash = async (name, member, options) => {
+    const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
+    await act(w, i);
+    return i;
+  };
+  let r = await slash('staff', w.user, { sub: 'on' });
+  eq(r.last().content, "You don't have permission!");
+  const ownerLike = w.makeMember(w.guild.ownerId, { name: 'Owner' });
+  r = await slash('staff', ownerLike, { sub: 'on' });
+  assert(/OPEN/.test(r.last().content));
+  eq(w.app.settings.staffApplicationsOpen, true);
+  panel = await w.app.tickets.panelPayload();
+  opts = panel.components[0].components[0].toJSON().options;
+  eq(
+    opts.map((o) => o.value),
+    ['support', 'staff', 'female_verification', 'partner'],
+  );
+  eq(
+    opts.map((o) => o.description),
+    ['اي مشكله افتح تيكت', 'تقديم الاداره', 'توثيق بنات', 'بارتنر او شراكه'],
+  );
+  await slash('staff', ownerLike, { sub: 'off' });
+  eq(w.app.settings.staffApplicationsOpen, false);
+  const stale = await ticketOpen(w, w.user, 'staff');
+  assert(/closed/i.test(String(stale.last().content || '')));
+  eq((w.created || []).filter((c) => String(c.createOpts?.name || '').startsWith('staff-')).length, 0);
+  const before = (w.created || []).length;
+  const sel = await ticketOpen(w, w.user, 'partner');
+  eq(sel.last().type, 'modal');
+  const bad = w.interaction('modal', {
+    customId: 'ticket:partnermodal',
+    user: w.user.user,
+    member: w.user,
+    channel: w.ch('ticketPanel'),
+    fields: { server_name: 'X', server_link: 'http://discord.gg/evil', members: '10', active: 'yes' },
+  });
+  await act(w, bad);
+  assert(String(bad.last().content || '').includes('رابط السيرفر غير صالح'));
+  eq((w.created || []).length, before, 'no channel created for invalid link');
+  const bad2 = w.interaction('modal', {
+    customId: 'ticket:partnermodal',
+    user: w.user.user,
+    member: w.user,
+    channel: w.ch('ticketPanel'),
+    fields: { server_name: 'X', server_link: 'https://discord.gg/ok', members: '-5', active: 'yes' },
+  });
+  await act(w, bad2);
+  assert(String(bad2.last().content || '').includes('رقم صحيح'));
+  eq((w.created || []).length, before);
+  const okm = w.interaction('modal', {
+    customId: 'ticket:partnermodal',
+    user: w.user.user,
+    member: w.user,
+    channel: w.ch('ticketPanel'),
+    fields: { server_name: 'Glory', server_link: 'https://discord.gg/ok', members: '10', active: 'yes' },
+  });
+  await act(w, okm);
+  const pch = (w.created || []).at(-1);
+  assert(String(pch.createOpts.name).startsWith('partner-'));
+  eq(w.app.tickets.expireTimers.has(pch.id), false, 'partner has no auto-expiry timer');
+  w.cleanup();
+});
 run('integration tests');

@@ -161,19 +161,43 @@ const BANK = {
     easy: [
       { q: 'Which planet is known as the Red Planet?', a: 'Mars', choices: ['Mars', 'Venus', 'Jupiter', 'Mercury'] },
       { q: 'How many continents are there on Earth?', a: '7', choices: ['5', '6', '7', '8'] },
-      { q: 'What gas do plants absorb from the air?', a: 'Carbon dioxide', choices: ['Carbon dioxide', 'Oxygen', 'Nitrogen', 'Helium'] },
+      {
+        q: 'What gas do plants absorb from the air?',
+        a: 'Carbon dioxide',
+        choices: ['Carbon dioxide', 'Oxygen', 'Nitrogen', 'Helium'],
+      },
       { q: 'Which ocean is the largest?', a: 'Pacific', choices: ['Pacific', 'Atlantic', 'Indian', 'Arctic'] },
     ],
     medium: [
       { q: 'Which element has the chemical symbol Fe?', a: 'Iron', choices: ['Iron', 'Gold', 'Silver', 'Copper'] },
       { q: 'In which year did the first iPhone launch?', a: '2007', choices: ['2005', '2007', '2009', '2010'] },
-      { q: 'What is the largest mammal on Earth?', a: 'Blue whale', choices: ['Blue whale', 'Elephant', 'Giraffe', 'Orca'] },
-      { q: 'Which language runs natively in web browsers?', a: 'JavaScript', choices: ['JavaScript', 'Python', 'C#', 'Go'] },
+      {
+        q: 'What is the largest mammal on Earth?',
+        a: 'Blue whale',
+        choices: ['Blue whale', 'Elephant', 'Giraffe', 'Orca'],
+      },
+      {
+        q: 'Which language runs natively in web browsers?',
+        a: 'JavaScript',
+        choices: ['JavaScript', 'Python', 'C#', 'Go'],
+      },
     ],
     hard: [
-      { q: 'What is the time complexity of binary search?', a: 'O(log n)', choices: ['O(log n)', 'O(n)', 'O(1)', 'O(n log n)'] },
-      { q: 'Which desert is the largest hot desert in the world?', a: 'Sahara', choices: ['Sahara', 'Gobi', 'Kalahari', 'Arabian'] },
-      { q: 'Who wrote the novel "1984"?', a: 'George Orwell', choices: ['George Orwell', 'Aldous Huxley', 'Ray Bradbury', 'Mark Twain'] },
+      {
+        q: 'What is the time complexity of binary search?',
+        a: 'O(log n)',
+        choices: ['O(log n)', 'O(n)', 'O(1)', 'O(n log n)'],
+      },
+      {
+        q: 'Which desert is the largest hot desert in the world?',
+        a: 'Sahara',
+        choices: ['Sahara', 'Gobi', 'Kalahari', 'Arabian'],
+      },
+      {
+        q: 'Who wrote the novel "1984"?',
+        a: 'George Orwell',
+        choices: ['George Orwell', 'Aldous Huxley', 'Ray Bradbury', 'Mark Twain'],
+      },
       { q: 'Which protocol secures standard HTTPS traffic?', a: 'TLS', choices: ['TLS', 'FTP', 'SMTP', 'ICMP'] },
     ],
   },
@@ -328,7 +352,18 @@ class GameEngine {
   }
 }
 
-const SINGLE = new Set(['math', 'scramble', 'reverse', 'tf', 'capital', 'emoji', 'missing', 'sequence', 'trivia', 'guess']);
+const SINGLE = new Set([
+  'math',
+  'scramble',
+  'reverse',
+  'tf',
+  'capital',
+  'emoji',
+  'missing',
+  'sequence',
+  'trivia',
+  'guess',
+]);
 
 const GAMES = {
   ttt: {
@@ -1050,7 +1085,10 @@ module.exports = class Games {
         );
         this.engine.delete(session);
         return interaction.update(
-          endPayload(session, `Correct. The number was **${session.state.target}**.${r.granted ? ` (+${r.granted} coins)` : ''}`),
+          endPayload(
+            session,
+            `Correct. The number was **${session.state.target}**.${r.granted ? ` (+${r.granted} coins)` : ''}`,
+          ),
         );
       }
       session.state.attemptsLeft -= 1;
@@ -1058,9 +1096,7 @@ module.exports = class Games {
         session.status = 'ended';
         this.engine.markPlayed(session, session.players[0], 'loss');
         this.engine.delete(session);
-        return interaction.update(
-          endPayload(session, `Out of attempts. The number was **${session.state.target}**.`),
-        );
+        return interaction.update(endPayload(session, `Out of attempts. The number was **${session.state.target}**.`));
       }
       if (guess < session.state.target) {
         session.state.low = Math.max(session.state.low, guess + 1);

@@ -13,6 +13,7 @@ const { ensureLogChannels } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const { warn } = require('../utils/errors');
 const bot777Emojis = require('../bot777/utils/emojis');
+const bot777 = require('../bot777');
 const musicEmojis = require('../musicbot/emojis');
 
 // Discovers the single guild: config.guildId when set, otherwise the first guild.
@@ -32,6 +33,15 @@ async function execute(app) {
   app.readyDone = true;
   const { client, config } = app;
   const guild = discoverGuild(app);
+  // R1: enable the 777 coin bridge once the real guild id is known (never guild 0).
+  // The lazy call inside handleMessage remains as a fallback.
+  if (app._guildId && app._guildId !== '0') {
+    try {
+      bot777.configureBridge(app);
+    } catch (err) {
+      warn('ready', '777 coin bridge configure failed', err);
+    }
+  }
 
   try {
     client.user.setPresence({ activities: [{ name: config.activity, type: ActivityType.Watching }], status: 'online' });

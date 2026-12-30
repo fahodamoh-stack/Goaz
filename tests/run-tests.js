@@ -1150,41 +1150,52 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: select menu ticket:select with Support + Partner options and no emojis', async () => {
+test('tickets panel: 4 sections (staff hidden when off), order + descriptions + emoji, no raw-id emoji', async () => {
   const w = createWorld();
-  // Ticket UI carries no emojis at all, even after application emojis are loaded.
-  let menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
+  await w.loadEmojis();
+
+  // Staff applications are closed by default, so the Staff option is hidden.
+  let payload = await w.app.tickets.panelPayload();
+  let menu = payload.components[0].components[0].toJSON();
   eq(menu.custom_id, 'ticket:select');
   eq(
-    menu.options.map((o) => [o.label, o.value, o.emoji || null]),
+    menu.options.map((o) => [o.label, o.value, o.description, o.emoji?.id || null]),
     [
-      ['Support', 'support', null],
-      ['Partner', 'partner', null],
+      ['Support', 'support', 'اي مشكله افتح تيكت', '1579914677754929222'],
+      ['Female Verification', 'female_verification', 'توثيق بنات', '1579914521336610856'],
+      ['Partner', 'partner', 'بارتنر او شراكه', '1579914656670162965'],
     ],
+    'staff hidden when applications are closed',
   );
-  // The panel offers Support + Partner (Buy Bot was dropped when the owner
-  // asked to keep Support only, then to add Partner next to it).
-  await w.loadEmojis();
-  menu = w.app.tickets.panelPayload().components[0].components[0].toJSON();
+
+  // Turn staff applications on -> Staff appears in the configured order.
+  w.app.store.setPath('settings.staffApplicationsOpen', true);
+  payload = await w.app.tickets.panelPayload();
+  menu = payload.components[0].components[0].toJSON();
   eq(
-    menu.options.map((o) => [o.label, o.value, o.emoji || null]),
+    menu.options.map((o) => [o.label, o.value, o.description, o.emoji?.id || null]),
     [
-      ['Support', 'support', null],
-      ['Partner', 'partner', null],
+      ['Support', 'support', 'اي مشكله افتح تيكت', '1579914677754929222'],
+      ['Staff', 'staff', 'تقديم الاداره', '1579914612801937449'],
+      ['Female Verification', 'female_verification', 'توثيق بنات', '1579914521336610856'],
+      ['Partner', 'partner', 'بارتنر او شراكه', '1579914656670162965'],
     ],
+    'full panel order when staff is open',
   );
-  const data = w.app.tickets.panelPayload().embeds[0].data;
-  eq(data.title, 'Tickets');
-  const serializedPanel = JSON.stringify(data);
-  const hasEmojiChar =
-    /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u.test(serializedPanel) ||
-    serializedPanel.includes('\uFE0F');
-  assert(!hasEmojiChar, 'panel embed has no emoji');
-  assert(!String(w.app.tickets.warningText(w.guild)).includes('\u26A0'), 'ticket modal notice has no warning symbol');
-  eq(
-    w.app.tickets.warningText(w.guild),
-    `This form will be submitted to **${w.guild.name}**. Do not share passwords or other sensitive information.`,
-  );
+
+  // The panel attaches tic.png once.
+  eq(payload.files?.length, 1);
+  eq(payload.files[0].name, 'tic.png');
+  eq(payload.embeds[0].data.image?.url, 'attachment://tic.png');
+
+  // Unknown / unresolvable emoji id is omitted (no raw numeric id rendered).
+  w.app.config.emojis.ticketSupport = '999999999999999999';
+  payload = await w.app.tickets.panelPayload();
+  menu = payload.components[0].components[0].toJSON();
+  const supportOpt = menu.options.find((o) => o.value === 'support');
+  eq(supportOpt.emoji, undefined, 'unknown emoji id must be omitted, not rendered raw');
+  assert(!JSON.stringify(supportOpt).includes('999999999999999999'));
+
   w.cleanup();
 });
 
@@ -1853,20 +1864,32 @@ test('ticket model: schema v3 migration is idempotent and state machine is stric
     config: {
       buyBotId: 'role-buy',
       ticketOptions: {
-        support: { label: 'Support' },
+        support: { label: 'Support', roleIds: ['role-support'] },
+        staff: { label: 'Staff', roleIds: ['role-admin', 'role-staff'] },
+        female_verification: { label: 'Female Verification', roleIds: ['role-fv'] },
         buyBot: { label: 'Buy Bot' },
-        partner: { label: 'Partner', roleId: 'role-partner', mentionRoleId: 'role-mention' },
+        partner: { label: 'Partner', roleId: 'role-partner', mentionRoleId: 'role-partner', roleIds: ['role-partner'] },
       },
     },
   };
   eq(types.hasType('support'), true);
+  eq(types.hasType('staff'), true);
+  eq(types.hasType('female_verification'), true);
   eq(types.hasType('nope'), false);
   eq(types.typeLabel(app, 'buy_bot'), 'Buy Bot');
   eq(types.channelPrefix('buy_bot'), 'buy-bot');
+  eq(types.channelPrefix('staff'), 'staff');
+  eq(types.channelPrefix('female_verification'), 'verify');
   eq(types.staffRoleFor(app, 'partner'), 'role-partner');
-  eq(types.displayRoleFor(app, 'support'), '1565446860359868508', 'support keeps its escalation fallback');
-  eq(types.partnerMentionRoleId(app), 'role-mention');
-  eq(types.panelTypeKeys(), ['support', 'partner']);
+  eq(types.staffRolesFor(app, 'support'), ['role-support']);
+  eq(types.staffRolesFor(app, 'staff'), ['role-admin', 'role-staff']);
+  eq(types.staffRolesFor(app, 'female_verification'), ['role-fv']);
+  eq(types.staffRolesFor(app, 'partner'), ['role-partner']);
+  eq(types.displayRoleFor(app, 'support'), 'role-support');
+  eq(types.partnerMentionRoleId(app), 'role-partner');
+  eq(types.panelTypeKeys(), ['support', 'staff', 'female_verification', 'partner']);
+  const appNoRoles = { config: { ticketOptions: {} }, settings: { role: () => null } };
+  eq(types.displayRoleFor(appNoRoles, 'support'), '1565446860359868508', 'support keeps escalation fallback');
 });
 
 test('ticket stats: aggregates by type/staff/rating and normalizes missing fields', () => {
@@ -1906,7 +1929,7 @@ test('ticket stats: aggregates by type/staff/rating and normalizes missing field
   eq(Object.keys(bad.byStaff), ['s2']);
   eq(bad.ratings.byStars[5], 2);
   eq(bad.ratings.byStars[1], 0);
-  eq(Object.keys(bad.byType).sort(), ['buy_bot', 'partner', 'support']);
+  eq(Object.keys(bad.byType).sort(), ['buy_bot', 'female_verification', 'partner', 'staff', 'support']);
 });
 
 test('embed style: every EmbedBuilder serializes its fields as one quoted house-style block', () => {

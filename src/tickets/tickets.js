@@ -20,6 +20,7 @@ const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
+const { resolveEmoji, isRawId } = require('../utils/emoji');
 const {
   TICKET_SCHEMA_VERSION,
   TICKET_PRIORITIES,
@@ -35,8 +36,8 @@ const {
   typeLabel: typeLabelOf,
   channelPrefix,
   staffRoleFor: staffRoleOf,
+  staffRolesFor: staffRolesOf,
   displayRoleFor,
-  partnerMentionRoleId,
   hasExtendedControls,
   panelTypeKeys,
   getType,
@@ -54,13 +55,16 @@ function slug(text) {
   );
 }
 
+// Panel fingerprint used to decide whether the saved message needs an edit.
+// The option description is part of the identity: a changed description must
+// re-render the panel even when labels/values/emojis stay the same.
 function signature(rows) {
   return JSON.stringify(
     (rows || [])
       .flatMap((r) => (r.toJSON ? r.toJSON() : r).components || [])
       .map((c) => ({
         id: c.custom_id,
-        options: (c.options || []).map((o) => [o.label, o.value, o.emoji?.id || null]),
+        options: (c.options || []).map((o) => [o.label, o.value, o.description || null, o.emoji?.id || null]),
       })),
   );
 }
@@ -160,29 +164,42 @@ class Tickets {
   }
 
   // ---------- panel ----------
-  // Ticket UI carries no emojis (owner request): select options are plain
-  // labels/values and never touch config emoji ids, so an invalid id can no
-  // longer break the panel with 50035 COMPONENT_INVALID_EMOJI either.
-  panelComponents() {
-    const option = (type) => ({ label: this.typeLabel(type), value: type });
+  // Select options carry the owner-chosen application emojis from
+  // config.emojis.<emojiKey>, resolved at render time. An id that cannot be
+  // resolved (deleted emoji, wrong server) is omitted instead of being sent
+  // raw, so an invalid id can no longer break the panel with
+  // 50035 COMPONENT_INVALID_EMOJI. The Staff option only exists while
+  // settings.staffApplicationsOpen is on (R4); stale clients that still hold
+  // the old panel are refused in open().
+  async panelComponents() {
+    const guild = this.app.client.guilds.cache.get(this.app.guildId) || null;
+    const options = [];
+    for (const type of panelTypeKeys()) {
+      const def = getType(type);
+      if (!def) continue;
+      if (type === 'staff' && !this.app.settings.staffApplicationsOpen) continue;
+      const option = { label: this.typeLabel(type), value: type, description: def.description };
+      const emojiId = def.emojiKey ? this.app.config.emojis?.[def.emojiKey] : null;
+      if (emojiId) {
+        const emoji = await resolveEmoji(this.app.client, emojiId, guild);
+        if (emoji && !isRawId(emoji)) option.emoji = emoji;
+      }
+      options.push(option);
+    }
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
       .setPlaceholder('Select a ticket type')
-      .addOptions(
-        ...panelTypeKeys()
-          .filter((t) => getType(t))
-          .map(option),
-      );
+      .addOptions(...options);
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
-  panelPayload() {
+  async panelPayload() {
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle('Tickets')
       .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
       .setFooter({ text: 'Glory' });
-    const payload = { embeds: [embed], components: this.panelComponents(), allowedMentions: { parse: [] } };
+    const payload = { embeds: [embed], components: await this.panelComponents(), allowedMentions: { parse: [] } };
     const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
     if (img) {
       embed.setImage('attachment://tic.png');
@@ -205,7 +222,7 @@ class Tickets {
         /* previous panel already gone */
       }
     }
-    const sent = await channel.send(this.panelPayload());
+    const sent = await channel.send(await this.panelPayload());
     store.setPath('messages.ticketPanel', sent.id);
     store.setPath('messages.ticketPanelChannel', channel.id);
     return sent;
@@ -222,7 +239,7 @@ class Tickets {
     }
     try {
       const channel = client.channels.cache.get(oldCh) || (await client.channels.fetch(oldCh));
-      const sent = await channel.send(this.panelPayload());
+      const sent = await channel.send(await this.panelPayload());
       try {
         const old = await channel.messages.fetch(oldId).catch(() => null);
         if (old) await old.delete();
@@ -251,7 +268,7 @@ class Tickets {
     try {
       const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
       const message = await channel.messages.fetch(messageId);
-      const wanted = this.panelComponents();
+      const wanted = await this.panelComponents();
       if (signature(message.components) !== signature(wanted)) {
         await message.edit({ components: wanted });
         console.log('[tickets] ticket panel components updated');
@@ -267,6 +284,12 @@ class Tickets {
   // ---------- ticket message ----------
   staffRoleFor(type) {
     return staffRoleOf(this.app, type);
+  }
+
+  // Every visibility/ping role for a ticket type (config roleIds + fallback),
+  // e.g. support -> [Support], staff -> [admin role, staff role].
+  staffRolesFor(type) {
+    return staffRolesOf(this.app, type);
   }
 
   // The role shown (and pinged) as Support Team inside support tickets.
@@ -307,10 +330,12 @@ class Tickets {
 
   async ticketMessage(record) {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
-    const typeAr = record.type === 'support' ? 'مساعده' : record.type === 'partner' ? 'شراكة' : 'شراء بوت';
+    // Per-type Arabic label from TYPES; unknown/legacy types keep the old default.
+    const typeAr = getType(record.type)?.ticketMessage || 'شراء بوت';
     const guild = this.app.client.guilds.cache.get(record.guildId) || null;
-    const teamRole = this.supportTeamRoleId(record.type);
-    const teamMention = this.roleExists(guild, teamRole) ? `<@&${teamRole}>` : '—';
+    // Only roles that still exist are rendered; a missing role shows '—'.
+    const teamRoles = this.staffRolesFor(record.type).filter((id) => this.roleExists(guild, id));
+    const teamMention = teamRoles.length ? teamRoles.map((id) => `<@&${id}>`).join(' ') : '—';
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle(`Ticket #${num}`)
@@ -327,12 +352,10 @@ class Tickets {
       .setFooter({ text: 'Use the buttons below to manage this ticket' });
     if (record.locked) embed.addFields({ name: 'Locked', value: 'Yes' });
     if (record.details && record.type === 'partner') {
+      // Server name / link / member count are posted as their own messages
+      // after the welcome (R6); only the activity answer stays in the embed.
       const d = record.details;
-      embed.addFields(
-        { name: 'عدد الأعضاء', value: String(d.members || '—').slice(0, 1024), inline: true },
-        { name: 'رابط السيرفر', value: String(d.serverLink || '—').slice(0, 1024), inline: false },
-        { name: 'التفاعل اليومي', value: String(d.active || '—').slice(0, 1024), inline: true },
-      );
+      embed.addFields({ name: 'السيرفر نشط؟', value: String(d.active || '—').slice(0, 1024) });
     }
     if (record.escalated) embed.addFields({ name: 'Escalated', value: 'Yes' });
     try {
@@ -413,7 +436,9 @@ class Tickets {
   async sendReminder(channelId) {
     this.reminderTimers.delete(channelId);
     const record = this.get(channelId);
-    if (!record || record.status !== 'open') return false;
+    // Partner tickets are never auto-deleted, so they never get a reminder
+    // either (including ones that were already open at a restart).
+    if (!record || record.status !== 'open' || record.type === 'partner') return false;
     const now = Date.now();
     const last = this.lastActivityOf(record);
     if (record.reminderSentAt && Number(record.reminderSentAt) >= last) return false;
@@ -440,10 +465,14 @@ class Tickets {
   }
 
   // Auto-close counts from the last user/staff message, not from creation.
+  // Partner tickets are exempt: they stay open until someone closes them by
+  // hand (R6), so no expiry/reminder timer is ever armed for them — including
+  // tickets that were open before a restart (restoreExpiryTimers).
   scheduleExpiry(record) {
     if (!record) return null;
     this.clearExpiry(record.channelId);
     if (record.status !== 'open') return null;
+    if (record.type === 'partner') return null;
     const now = Date.now();
     const last = this.lastActivityOf(record);
     const delay = last + this.expireDelayMs() - now;
@@ -540,7 +569,7 @@ class Tickets {
     const staff = Boolean(
       member &&
       (isTicketStaff(member, this.app) ||
-        hasRole(member, this.staffRoleFor(record.type)) ||
+        this.staffRolesFor(record.type).some((id) => hasRole(member, id)) ||
         this.app.client.guilds.cache.get(record.guildId)?.ownerId === message.author?.id),
     );
     const authorId = message.author?.id;
@@ -606,6 +635,12 @@ class Tickets {
   // `details` only carries the partner modal answers (members / server link / active).
   async open(interaction, type, details = null) {
     if (!hasType(type)) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
+    // Staff applications are a toggle (/staff on|off). The panel hides the
+    // option while off, but a stale client may still submit it — refuse here
+    // so no channel is ever created for a closed application window.
+    if (type === 'staff' && !this.app.settings.staffApplicationsOpen) {
+      return interaction.reply({ content: 'Staff applications are closed right now.', flags: 64 });
+    }
     const guild = interaction.guild;
     const user = interaction.user;
     const blocked = guild?.id ? this.blacklistEntry(guild.id, user.id) : null;
@@ -635,7 +670,14 @@ class Tickets {
     const guild = interaction.guild;
     const user = interaction.user;
     await interaction.deferReply({ flags: 64 });
-    const staffRole = this.staffRoleFor(type);
+    // Every configured role for this section can see the channel (R7); a role
+    // id that no longer exists in the guild is skipped with a warning instead
+    // of failing the whole channel create.
+    const staffRoles = this.staffRolesFor(type).filter((id) => {
+      const exists = this.roleExists(guild, id);
+      if (!exists) warn('tickets', `role ${id} (${type}) does not exist in this server; skipped`);
+      return exists;
+    });
     // `type` is explicit: without it discord.js guesses from its caches and
     // throws "Supplied parameter is not a cached User or Role" when the
     // member who opened the ticket is not in the member cache.
@@ -644,7 +686,7 @@ class Tickets {
       { id: user.id, allow: TICKET_PERMS, type: OverwriteType.Member },
       { id: this.app.client.user.id, allow: [...TICKET_PERMS, 'ManageChannels'], type: OverwriteType.Member },
     ];
-    if (staffRole) overwrites.push({ id: staffRole, allow: TICKET_PERMS, type: OverwriteType.Role });
+    for (const id of staffRoles) overwrites.push({ id, allow: TICKET_PERMS, type: OverwriteType.Role });
     let channel;
     try {
       channel = await guild.channels.create({
@@ -676,10 +718,9 @@ class Tickets {
     ticketStats.recordOpen(this.app, record);
     this.scheduleExpiry(record);
     try {
-      const pingRole = this.supportTeamRoleId(type);
-      const partnerMentionRole = type === 'partner' ? partnerMentionRoleId(this.app) : null;
-      const roleIds = [pingRole, partnerMentionRole].filter((id, i, all) => id && all.indexOf(id) === i);
-      const visibleRoleIds = roleIds.filter((id) => this.roleExists(guild, id));
+      // Ping the ticket owner + every configured section role that actually
+      // exists in the guild (R7). Missing roles were already warned above.
+      const visibleRoleIds = staffRoles.filter((id) => this.roleExists(guild, id));
       const contentParts = [`<@${user.id}>`];
       for (const id of visibleRoleIds) contentParts.push(`<@&${id}>`);
       const welcome = await channel.send({
@@ -690,6 +731,23 @@ class Tickets {
       if (welcome?.id) {
         record.messageId = welcome.id;
         this.records.set(channel.id, record);
+      }
+
+      // R6 (partner only): after the welcome, post (1) a message containing
+      // ONLY the server link with no pings/mentions, then (2) an embed with
+      // exactly two fields: اسم السيرفر and عدد الأعضاء.
+      if (type === 'partner' && details) {
+        const link = String(details.serverLink || '').trim();
+        if (link) {
+          await channel.send({ content: link, allowedMentions: { parse: [] } });
+        }
+        const infoEmbed = new EmbedBuilder()
+          .setColor(0x2b2d31)
+          .addFields(
+            { name: 'اسم السيرفر', value: String(details.serverName || '—').slice(0, 1024) },
+            { name: 'عدد الأعضاء', value: String(details.members || '—').slice(0, 1024) },
+          );
+        await channel.send({ embeds: [infoEmbed], allowedMentions: { parse: [] } });
       }
     } catch (err) {
       warn('tickets', 'ticket welcome message failed', err);
@@ -959,7 +1017,7 @@ ${htmlRows}
   }
 
   isStaffFor(record, member) {
-    return isTicketStaff(member, this.app) || hasRole(member, this.staffRoleFor(record.type));
+    return isTicketStaff(member, this.app) || this.staffRolesFor(record.type).some((id) => hasRole(member, id));
   }
 
   isParticipant(record, userId) {
@@ -1471,12 +1529,12 @@ ${htmlRows}
     modal.addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
-          .setCustomId('members')
-          .setLabel('عدد الأعضاء')
+          .setCustomId('server_name')
+          .setLabel('اسم السيرفر')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('مثال: 500')
+          .setPlaceholder('مثال: Glory')
           .setRequired(true)
-          .setMaxLength(20),
+          .setMaxLength(100),
       ),
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
@@ -1489,10 +1547,19 @@ ${htmlRows}
       ),
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
-          .setCustomId('active')
-          .setLabel('التفاعل اليومي')
+          .setCustomId('members')
+          .setLabel('عدد الأعضاء')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('مثال: عالي / متوسط / قليل')
+          .setPlaceholder('مثال: 500')
+          .setRequired(true)
+          .setMaxLength(20),
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('active')
+          .setLabel('السيرفر نشط؟')
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder('مثال: نعم / متوسط / قليل')
           .setRequired(true)
           .setMaxLength(100),
       ),
@@ -1501,10 +1568,26 @@ ${htmlRows}
   }
 
   async submitPartnerModal(interaction) {
-    const members = String(interaction.fields.getTextInputValue('members') || '').trim();
+    const serverName = String(interaction.fields.getTextInputValue('server_name') || '').trim();
     const serverLink = String(interaction.fields.getTextInputValue('server_link') || '').trim();
+    const membersRaw = String(interaction.fields.getTextInputValue('members') || '').trim();
     const active = String(interaction.fields.getTextInputValue('active') || '').trim();
-    return this.open(interaction, 'partner', { members, serverLink, active });
+
+    // Validate before open(): a bad link/member count must NOT create a channel.
+    const linkOk = /^https:\/\/discord\.gg\/[A-Za-z0-9-]+\/?$/.test(serverLink);
+    if (!linkOk) {
+      return interaction.reply({
+        content: 'رابط السيرفر غير صالح. لازم يكون رابط دعوة Discord مثل: https://discord.gg/example',
+        flags: 64,
+      });
+    }
+    const membersNum = Number(membersRaw);
+    const membersOk = Number.isInteger(membersNum) && membersNum > 0 && /^\d+$/.test(membersRaw);
+    if (!membersOk) {
+      return interaction.reply({ content: 'عدد الأعضاء لازم يكون رقم صحيح أكبر من 0.', flags: 64 });
+    }
+
+    return this.open(interaction, 'partner', { serverName, serverLink, members: String(membersNum), active });
   }
 
   async handleInteraction(interaction) {

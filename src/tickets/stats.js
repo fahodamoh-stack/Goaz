@@ -4,7 +4,8 @@
 // instead of being derived from ticket records because deleted tickets are
 // removed from `tickets` once their channel is gone.
 
-const TICKET_TYPES = ['support', 'buy_bot', 'partner'];
+// Panel/ticket types in panel order (Buy Bot stays for legacy tickets).
+const TICKET_TYPES = ['support', 'staff', 'female_verification', 'buy_bot', 'partner'];
 
 function num(v) {
   const n = Number(v);

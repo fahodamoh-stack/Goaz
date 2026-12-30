@@ -223,11 +223,7 @@ class Shop {
       .setColor(0x2b2d31)
       .setTitle('Shop')
       .setDescription(
-        [
-          `<@&${item.roleId}>`,
-          `Price: **${item.price}** coins`,
-          `Your balance: **${balance}**`,
-        ].join('\n'),
+        [`<@&${item.roleId}>`, `Price: **${item.price}** coins`, `Your balance: **${balance}**`].join('\n'),
       )
       .setFooter({ text: `Glory • Page ${current + 1}/${total}` });
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };

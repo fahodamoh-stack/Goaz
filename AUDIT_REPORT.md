@@ -14,16 +14,16 @@ The Goaz bot is a Discord moderation/utility bot with economy, music, ticket, re
 
 ### Test Results (HEAD 56ac693)
 
-| Test Suite | Result |
-|------------|--------|
-| Unit tests (`npm test` first chain) | 73/73 passed |
-| BadWords (`tests/badwords.js`) | 19/19 passed |
-| Integration (`tests/integration-flows.js`) | 67/67 passed |
-| Economy Bridge (`tests/economy-bridge.js`) | 3/3 passed |
-| Saved Playlists (`tests/saved-playlists.js`) | 6/6 passed |
-| Artist/Playlist (`tests/artist-playlist.js`) | 9/9 passed |
-| Security Hardening (`tests/security-hardening.js`) | 9/9 passed |
-| 777 Atomicity (`tests/bot777-atomicity.js`) | 9/9 passed |
+| Test Suite                                         | Result       |
+| -------------------------------------------------- | ------------ |
+| Unit tests (`npm test` first chain)                | 73/73 passed |
+| BadWords (`tests/badwords.js`)                     | 19/19 passed |
+| Integration (`tests/integration-flows.js`)         | 67/67 passed |
+| Economy Bridge (`tests/economy-bridge.js`)         | 3/3 passed   |
+| Saved Playlists (`tests/saved-playlists.js`)       | 6/6 passed   |
+| Artist/Playlist (`tests/artist-playlist.js`)       | 9/9 passed   |
+| Security Hardening (`tests/security-hardening.js`) | 9/9 passed   |
+| 777 Atomicity (`tests/bot777-atomicity.js`)        | 9/9 passed   |
 
 **Overall**: All 218 tests across 8 test suites pass with exit code 0.
 
@@ -39,57 +39,58 @@ The Goaz bot is a Discord moderation/utility bot with economy, music, ticket, re
 
 ### Bug #1: `/xp` Stale Update Reply
 
-| Field | Details |
-|-------|---------|
-| **ID** | Bug #1 |
-| **Issue** | `/xp` command showed stale reply after speed update; `app.settings.levelSystem` was read once at startup and never refreshed |
-| **Severity** | HIGH |
-| **Category** | Functional / Slash Commands |
-| **Affected File** | `src/slash/index.js` |
-| **Root Cause** | `levelSystem` variable captured at module load time; did not reflect runtime config changes |
-| **Fix** | Changed `show()` to read `app.settings.levelSystem` fresh each call; also refreshed `app.levels.math` at line 525 after speed update |
-| **Verification** | Integration tests (67/67) pass; `/xp` control test confirms fresh settings read |
+| Field             | Details                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **ID**            | Bug #1                                                                                                                               |
+| **Issue**         | `/xp` command showed stale reply after speed update; `app.settings.levelSystem` was read once at startup and never refreshed         |
+| **Severity**      | HIGH                                                                                                                                 |
+| **Category**      | Functional / Slash Commands                                                                                                          |
+| **Affected File** | `src/slash/index.js`                                                                                                                 |
+| **Root Cause**    | `levelSystem` variable captured at module load time; did not reflect runtime config changes                                          |
+| **Fix**           | Changed `show()` to read `app.settings.levelSystem` fresh each call; also refreshed `app.levels.math` at line 525 after speed update |
+| **Verification**  | Integration tests (67/67) pass; `/xp` control test confirms fresh settings read                                                      |
 
 ### Bug #2: TempVoice Stale Record After Manual Channel Deletion / Orphan
 
-| Field | Details |
-|-------|---------|
-| **ID** | Bug #2 |
-| **Issue** | TempVoice records persisted after manual channel deletion, leaving orphaned timers that prevented channel self-heal |
-| **Severity** | HIGH |
-| **Category** | Voice / TempVoice / State Management |
-| **Affected File** | `src/events/memberAndGuildEvents.js`, `src/systems/tempVoice.js` |
-| **Root Cause** | No listener for `channelDelete` event; `restoreTimers()` did not prune records for channels that no longer exist |
-| **Fix** | - Added `TempVoice.onChannelDelete(channel)` event handler in `memberAndGuildEvents.js`
-  - Added `removeWaitingRoom()` helper in `tempVoice.js`
-  - Added missing-channel pruning in `restoreTimers()` to skip stale records |
-| **Verification** | Integration tests (67/67) pass; temp voice lobby panel test validates self-heal behavior |
+| Field             | Details                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **ID**            | Bug #2                                                                                                              |
+| **Issue**         | TempVoice records persisted after manual channel deletion, leaving orphaned timers that prevented channel self-heal |
+| **Severity**      | HIGH                                                                                                                |
+| **Category**      | Voice / TempVoice / State Management                                                                                |
+| **Affected File** | `src/events/memberAndGuildEvents.js`, `src/systems/tempVoice.js`                                                    |
+| **Root Cause**    | No listener for `channelDelete` event; `restoreTimers()` did not prune records for channels that no longer exist    |
+| **Fix**           | - Added `TempVoice.onChannelDelete(channel)` event handler in `memberAndGuildEvents.js`                             |
+
+- Added `removeWaitingRoom()` helper in `tempVoice.js`
+- Added missing-channel pruning in `restoreTimers()` to skip stale records |
+  | **Verification** | Integration tests (67/67) pass; temp voice lobby panel test validates self-heal behavior |
 
 ### Bug #3: TempVoice Trust-After-Block Conflict
 
-| Field | Details |
-|-------|---------|
-| **ID** | Bug #3 |
-| **Issue** | When a trusted member was blocked, the `trusted` modal action removed the target from `rec.blocked` instead of respecting the trust relationship |
-| **Severity** | MEDIUM |
-| **Category** | TempVoice / Moderation / State Conflict |
-| **Affected File** | `src/systems/tempVoice.js` |
-| **Root Cause** | Modal interaction for "trusted" action wiped the `blocked` list, breaking the trust-after-block invariant |
-| **Fix** | Updated trusted modal action to remove target from `rec.blocked` only when adding trust; overwrite set to Connect true; integration regression test added in `tests/integration-flows.js` |
-| **Verification** | Integration tests expanded from 66 to 67 tests; regression test confirms trust-block consistency |
+| Field             | Details                                                                                                                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ID**            | Bug #3                                                                                                                                                                                    |
+| **Issue**         | When a trusted member was blocked, the `trusted` modal action removed the target from `rec.blocked` instead of respecting the trust relationship                                          |
+| **Severity**      | MEDIUM                                                                                                                                                                                    |
+| **Category**      | TempVoice / Moderation / State Conflict                                                                                                                                                   |
+| **Affected File** | `src/systems/tempVoice.js`                                                                                                                                                                |
+| **Root Cause**    | Modal interaction for "trusted" action wiped the `blocked` list, breaking the trust-after-block invariant                                                                                 |
+| **Fix**           | Updated trusted modal action to remove target from `rec.blocked` only when adding trust; overwrite set to Connect true; integration regression test added in `tests/integration-flows.js` |
+| **Verification**  | Integration tests expanded from 66 to 67 tests; regression test confirms trust-block consistency                                                                                          |
 
 ### Bug #4: `/queue` Pagination Button Stale Controls
 
-| Field | Details |
-|-------|---------|
-| **ID** | Bug #4 |
-| **Issue** | Prev/Next page buttons on /queue message reused stale control customIDs from previous pages; clicking "Previous" on page 2 went to page 1 (customId `queue:page:0`) instead of staying on page 2 |
-| **Severity** | HIGH |
-| **Category** | Music / Pagination / Component Interactions |
-| **Affected File** | `src/musicbot/buttons/queue.js` |
-| **Root Cause** | Button `customId` values (`queue:page:0`, `queue:page:1`, etc.) were not rebuilt per page; old rows from previous message state persisted |
-| **Fix** | Added `isPageRow(row)` helper to detect and filter out old page rows; added `pageRow(currentPage, pages)` helper to rebuild Prev/Next buttons from current page state; `handle()` now preserves non-page component rows while replacing page rows |
-| **Verification** | New test in `tests/artist-playlist.js` ("/queue page buttons rebuild for the new page instead of reusing stale controls"): pre-fix failure `previous on page 2 goes to page 1: expected "queue:page:1", got "queue:page:0"`; post-fix `artist-playlist tests: 9/9 passed` (exit 0) |
+| Field             | Details                                                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ID**            | Bug #4                                                                                                                                                                                                                                                                             |
+| **Issue**         | Prev/Next page buttons on /queue message reused stale control customIDs from previous pages; clicking "Previous" on page 2 went to page 1 (customId `queue:page:0`) instead of staying on page 2                                                                                   |
+| **Severity**      | HIGH                                                                                                                                                                                                                                                                               |
+| **Category**      | Music / Pagination / Component Interactions                                                                                                                                                                                                                                        |
+| **Affected File** | `src/musicbot/buttons/queue.js`                                                                                                                                                                                                                                                    |
+| **Root Cause**    | Button `customId` values (`queue:page:0`, `queue:page:1`, etc.) were not rebuilt per page; old rows from previous message state persisted                                                                                                                                          |
+| **Fix**           | Added `isPageRow(row)` helper to detect and filter out old page rows; added `pageRow(currentPage, pages)` helper to rebuild Prev/Next buttons from current page state; `handle()` now preserves non-page component rows while replacing page rows                                  |
+| **Verification**  | New test in `tests/artist-playlist.js` ("/queue page buttons rebuild for the new page instead of reusing stale controls"): pre-fix failure `previous on page 2 goes to page 1: expected "queue:page:1", got "queue:page:0"`; post-fix `artist-playlist tests: 9/9 passed` (exit 0) |
 
 ---
 
@@ -187,4 +188,4 @@ All accessible and fixable issues have been addressed. The four confirmed bugs (
 
 ---
 
-*End of Audit Report*
+_End of Audit Report_

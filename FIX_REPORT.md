@@ -24,7 +24,7 @@ Overall project health: **All tests passing (218/218 across 8 suites).** All con
 
 ### Bug #2: TempVoice Stale Record After Manual Channel Deletion / Orphan
 
-- **Files modified**: 
+- **Files modified**:
   - `src/events/memberAndGuildEvents.js` — added `TempVoice.onChannelDelete(channel)` event handler
   - `src/systems/tempVoice.js` — added `removeWaitingRoom()` helper, added missing-channel pruning in `restoreTimers()`
 - **Root cause fixed**: No `channelDelete` event listener existed; `restoreTimers()` did not check whether recorded channels still exist before relying on them.
@@ -38,7 +38,7 @@ Overall project health: **All tests passing (218/218 across 8 suites).** All con
 ### Bug #4: `/queue` Pagination Button Stale Controls
 
 - **File modified**: `src/musicbot/buttons/queue.js`
-- **Change**: 
+- **Change**:
   - Added `isPageRow(row)` helper that detects ActionRows containing `queue:page:` custom IDs
   - Added `pageRow(currentPage, pages)` helper that rebuilds Prev/Next buttons from the current page state
   - Modified `handle()` to filter out old page rows via `isPageRow()` while preserving non-page component rows
@@ -49,29 +49,29 @@ Overall project health: **All tests passing (218/218 across 8 suites).** All con
 
 ## Files Modified
 
-| File | Reason for Modification |
-|------|------------------------|
-| `src/slash/index.js` | Bug #1 fix: read `app.settings.levelSystem` fresh each call; refresh `app.levels.math` after speed update |
-| `src/events/memberAndGuildEvents.js` | Bug #2 fix: added `TempVoice.onChannelDelete(channel)` event handler |
-| `src/systems/tempVoice.js` | Bug #2 + #3 fix: added `removeWaitingRoom()` helper, stale-record pruning, trust-after-block fix |
-| `src/musicbot/buttons/queue.js` | Bug #4 fix: added `isPageRow()` and `pageRow()` helpers; rebuild page controls from current page |
-| `tests/integration-flows.js` | Bug #3 regression test: added trust-after-block consistency test (suite expanded 66→67 tests) |
-| `tests/artist-playlist.js` | Bug #4 regression test: added "/queue page buttons rebuild for the new page instead of reusing stale controls" test |
+| File                                 | Reason for Modification                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `src/slash/index.js`                 | Bug #1 fix: read `app.settings.levelSystem` fresh each call; refresh `app.levels.math` after speed update           |
+| `src/events/memberAndGuildEvents.js` | Bug #2 fix: added `TempVoice.onChannelDelete(channel)` event handler                                                |
+| `src/systems/tempVoice.js`           | Bug #2 + #3 fix: added `removeWaitingRoom()` helper, stale-record pruning, trust-after-block fix                    |
+| `src/musicbot/buttons/queue.js`      | Bug #4 fix: added `isPageRow()` and `pageRow()` helpers; rebuild page controls from current page                    |
+| `tests/integration-flows.js`         | Bug #3 regression test: added trust-after-block consistency test (suite expanded 66→67 tests)                       |
+| `tests/artist-playlist.js`           | Bug #4 regression test: added "/queue page buttons rebuild for the new page instead of reusing stale controls" test |
 
 ---
 
 ## Tests: Actual Results
 
-| Test Suite | Count | Result |
-|------------|-------|--------|
-| `node tests/run-tests.js` (unit) | 73/73 | ✅ All passed |
-| `node tests/badwords.js` | 19/19 | ✅ All passed |
-| `node tests/integration-flows.js` | 67/67 | ✅ All passed |
-| `node tests/artist-playlist.js` | 9/9 | ✅ All passed (includes Bug #4 regression test) |
-| `node tests/economy-bridge.js` | 3/3 | ✅ All passed |
-| `node tests/saved-playlists.js` | 6/6 | ✅ All passed |
-| `node tests/security-hardening.js` | 9/9 | ✅ All passed |
-| `node tests/bot777-atomicity.js` | 9/9 | ✅ All passed |
+| Test Suite                         | Count | Result                                          |
+| ---------------------------------- | ----- | ----------------------------------------------- |
+| `node tests/run-tests.js` (unit)   | 73/73 | ✅ All passed                                   |
+| `node tests/badwords.js`           | 19/19 | ✅ All passed                                   |
+| `node tests/integration-flows.js`  | 67/67 | ✅ All passed                                   |
+| `node tests/artist-playlist.js`    | 9/9   | ✅ All passed (includes Bug #4 regression test) |
+| `node tests/economy-bridge.js`     | 3/3   | ✅ All passed                                   |
+| `node tests/saved-playlists.js`    | 6/6   | ✅ All passed                                   |
+| `node tests/security-hardening.js` | 9/9   | ✅ All passed                                   |
+| `node tests/bot777-atomicity.js`   | 9/9   | ✅ All passed                                   |
 
 **Total**: 218/218 tests passed across 8 test suites. Exit code: 0.
 
@@ -94,10 +94,10 @@ All fixes preserve existing functionality. No breaking changes introduced. Backw
 
 Data and badwords files restored from backup at `C:\Users\Admin\AppData\Local\Temp\goaz-audit-backup`:
 
-| File | Expected SHA-256 | Actual SHA-256 | Match |
-|------|-----------------|----------------|-------|
-| `data/milan-db.json` | `0813eb7d16d56df0565bebda845ec8f4036504a62f1b847e3cd7eafff629d5de` | `0813eb7d16d56df0565bebda845ec8f4036504a62f1b847e3cd7eafff629d5de` | ✅ |
-| `badwords.json` | `cb27bc0361513b91cb17b822551d52b61264c328fc891f09b5b1b463644e9a9e` | `cb27bc0361513b91cb17b822551d52b61264c328fc891f09b5b1b463644e9a9e` | ✅ |
+| File                 | Expected SHA-256                                                   | Actual SHA-256                                                     | Match |
+| -------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ | ----- |
+| `data/milan-db.json` | `0813eb7d16d56df0565bebda845ec8f4036504a62f1b847e3cd7eafff629d5de` | `0813eb7d16d56df0565bebda845ec8f4036504a62f1b847e3cd7eafff629d5de` | ✅    |
+| `badwords.json`      | `cb27bc0361513b91cb17b822551d52b61264c328fc891f09b5b1b463644e9a9e` | `cb27bc0361513b91cb17b822551d52b61264c328fc891f09b5b1b463644e9a9e` | ✅    |
 
 ---
 

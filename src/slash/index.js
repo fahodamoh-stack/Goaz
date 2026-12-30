@@ -74,6 +74,12 @@ function definitions() {
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
     );
 
+  const staff = new SlashCommandBuilder()
+    .setName('staff')
+    .setDescription('Open or close staff applications (ticket panel)')
+    .addSubcommand((s) => s.setName('on').setDescription('Open staff applications'))
+    .addSubcommand((s) => s.setName('off').setDescription('Close staff applications'));
+
   const level = new SlashCommandBuilder()
     .setName('level')
     .setDescription('Manage levels')
@@ -398,6 +404,7 @@ function definitions() {
     pic,
     games,
     coins,
+    staff,
   ].map((b) => b.toJSON());
 }
 
@@ -510,12 +517,7 @@ const handlers = {
       const res = app.coins.work(guildId, i.user.id);
       if (!res.ok) {
         return i.reply({
-          embeds: [
-            warningEmbed(
-              `You can work again in **${formatWait(res.retryAfterMs)}**.`,
-              'Work Cooldown',
-            ),
-          ],
+          embeds: [warningEmbed(`You can work again in **${formatWait(res.retryAfterMs)}**.`, 'Work Cooldown')],
           flags: EPH,
           allowedMentions: { parse: [] },
         });
@@ -584,12 +586,18 @@ const handlers = {
       const embed = infoEmbed('Your current economy and activity rewards.', 'Rewards').addFields(
         {
           name: 'Daily',
-          value: eco.dailyReadyInMs > 0 ? `Next in ${formatWait(eco.dailyReadyInMs)} • Streak: ${eco.dailyStreak}` : `Ready • Streak: ${eco.dailyStreak}`,
+          value:
+            eco.dailyReadyInMs > 0
+              ? `Next in ${formatWait(eco.dailyReadyInMs)} • Streak: ${eco.dailyStreak}`
+              : `Ready • Streak: ${eco.dailyStreak}`,
           inline: true,
         },
         {
           name: 'Work',
-          value: eco.workReadyInMs > 0 ? `Next in ${formatWait(eco.workReadyInMs)} • Shifts: ${eco.workCount}` : `Ready • Shifts: ${eco.workCount}`,
+          value:
+            eco.workReadyInMs > 0
+              ? `Next in ${formatWait(eco.workReadyInMs)} • Shifts: ${eco.workCount}`
+              : `Ready • Shifts: ${eco.workCount}`,
           inline: true,
         },
       );
@@ -622,7 +630,9 @@ const handlers = {
     if (sub === 'leaderboard') {
       const top = app.coins.leaderboard(guildId, 10);
       const description = top.length
-        ? top.map((entry, idx) => `**${idx + 1}.** <@${entry.userId}> — **${entry.balance.toLocaleString()}** coins`).join('\n')
+        ? top
+            .map((entry, idx) => `**${idx + 1}.** <@${entry.userId}> — **${entry.balance.toLocaleString()}** coins`)
+            .join('\n')
         : 'No coin balances recorded yet.';
       return i.reply({
         embeds: [infoEmbed(description, 'Coins Leaderboard')],
@@ -667,6 +677,23 @@ const handlers = {
     }
     const balance = app.coins.add(i.guild.id, user.id, amount);
     return reply(i, `Added ${amount} coins to <@${user.id}>. Balance: ${balance}`);
+  },
+
+  async staff(app, i) {
+    if (!isStaffManager(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    const open = sub === 'on';
+    app.store.setPath('settings.staffApplicationsOpen', open);
+    // Refresh the saved panel immediately so the Staff option appears/disappears
+    // without waiting for the hourly refresh.
+    if (app.tickets && typeof app.tickets.refreshPanel === 'function') {
+      try {
+        await app.tickets.refreshPanel();
+      } catch (err) {
+        console.warn(`[slash] staff panel refresh failed: ${err && err.message ? err.message : err}`);
+      }
+    }
+    return reply(i, open ? 'Staff applications are now OPEN.' : 'Staff applications are now CLOSED.');
   },
 
   async level(app, i) {

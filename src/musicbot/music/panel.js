@@ -107,9 +107,7 @@ function buildPanel(gp, config) {
         : truncate(track.requesterName || 'Unknown', 40)
       : null;
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `**${title}**\nLoading track…${req ? `\n\n**Requested by:** ${req}` : ''}`,
-      ),
+      new TextDisplayBuilder().setContent(`**${title}**\nLoading track…${req ? `\n\n**Requested by:** ${req}` : ''}`),
     );
   } else if (loading === 'skip') {
     const title = track ? truncate(track.title, 100) : 'Skipping…';

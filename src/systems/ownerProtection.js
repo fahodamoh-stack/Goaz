@@ -64,7 +64,10 @@ async function restoreRemovedRoles(app, oldMember, newMember) {
     }
 
     // Keep snapshot up to date with latest known good set (old roles were the fuller set).
-    app.store.setPath(snapshotKey(guild.id), { roles: [...oldRoles].filter((id) => id !== guild.id), savedAt: Date.now() });
+    app.store.setPath(snapshotKey(guild.id), {
+      roles: [...oldRoles].filter((id) => id !== guild.id),
+      savedAt: Date.now(),
+    });
     try {
       if (typeof app.store.flush === 'function') app.store.flush();
     } catch {

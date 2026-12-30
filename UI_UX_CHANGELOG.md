@@ -7,10 +7,12 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 ## Modified Files
 
 ### Shared Design System & Core Replies
+
 - `src/utils/embedStyle.js`: Exported canonical `COLORS` palette (`neutral: 0x2b2d31`, `success: 0x57f287`, `error: 0xed4245`, `warning: 0xfee75c`), `truncateText()`, `createStandardEmbed()`, `infoEmbed()`, `successEmbed()`, `errorEmbed()`, and `warningEmbed()` while preserving all existing exports (`buildEmbed`, `buildEmbeds`, `applyHouseStyle`, etc.).
 - `src/utils/reply.js`: Refactored `resultEmbed()` from loud gold (`0xf0b232`), animated emoji, `"Mission completed successfully!"`, `"Congrats <user>!"`, redundant `### <command>` heading, and avatar thumbnail into a clean neutral confirmation card (`#2b2d31`, command title, outcome text, `Glory • <username>` footer, timestamp).
 
 ### Music System
+
 - `src/musicbot/config/index.js`: Updated default `embedColor` from `#5865F2` to `#2b2d31`, `panel.footer` to `'Glory'`, and cleared personal `panel.credit`.
 - `src/config/config.json`: Updated runtime music config `embedColor` from `#5865F2` to `#2b2d31` and `panel.footer` to `'Glory'`.
 - `src/musicbot/utils/embeds.js`: Reused canonical `COLORS`, `LIMITS`, and `truncateText` from `src/utils/embedStyle.js`; standardized footer to `Glory`; removed animated `<a:success:...>` prefix from every success title; renamed default titles (`Done` → `Completed`, `Heads up` → `Warning`).
@@ -25,6 +27,7 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 - `src/musicbot/commands/playlist.js`: Standardized `list` and `view` footers with `Glory • ...`.
 
 ### Main Bot Commands, Moderation, Logs & Slash Commands
+
 - `src/commands/general.js`: Removed decorative emojis from help, boost, and leaderboard titles/ranks; added consistent `Glory` footer on help, command detail, boost, and leaderboard embeds.
 - `src/commands/admin.js`: Added consistent `Glory` footer to `.rst`, `.welcome`, and `.logs` embeds.
 - `src/slash/index.js`: Changed `/lvl list`, `/gif`, and `/pic` embeds from `#f0b232` to `#2b2d31`; removed decorative boost title emoji; removed stray `✅` from `/warn on|off` replies; added `Glory` footer to `/rec` and `/rst` confirmations; removed unused `resolveEmojiText` import.
@@ -34,6 +37,7 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 - `src/events/interactionCreate.js`: Standardized rate-limit ephemeral message to concise English copy without decorative emoji.
 
 ### Panels, Systems, Tickets & Games
+
 - `src/systems/afk.js`: Changed accent color from gold (`0xf0b232`) to neutral (`0x2b2d31`); removed decorative bunny/ghost emojis; added `Glory` footer; standardized `Welcome back` title and safe length truncation.
 - `src/systems/stats.js`: Removed emoji clutter from daily stats title and every field name (`📊`, `📥`, `📤`, `💬`, `👥`, `🏆`, `✦`).
 - `src/systems/shop.js`: Removed redundant title emoji from paginated shop browser and moved page indicator into `Glory • Page X/Y` footer.
@@ -45,6 +49,7 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 - `src/games/index.js`: **Fixed crash bug** on empty leaderboard (`lines.join is not a function`); removed `(Phase 3/4 starter set)` dev text and `🎮` title emojis; replaced `userLabel('0')` placeholder with `Waiting…`; replaced RPS emoji pick states with `Ready` / `Pending`; restrained lobby/quiz button styles; added `Glory` footers.
 
 ### 777 Subsystem
+
 - `src/bot777/config.js`: Changed `COLOR_MAIN` from purple (`0x7c3aed`) to neutral (`0x2b2d31`).
 - `src/bot777/utils/embed.js`: Added `Glory` footer, safe truncation, and duplicate error emoji stripping.
 - `src/bot777/commands/economy/top.js`: Added accessible text labels (`السابق`, `التالي`) alongside pagination emojis and standardized footer (`Glory • صفحة N`).
@@ -52,6 +57,7 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 - `src/bot777/commands/utility/help.js`: Replaced stale `'Phase 1 — gambling/party games قريباً'` footer with `'Glory • 777'`.
 
 ### Tests Updated to Match New Design System
+
 - `tests/integration-flows.js`: Updated assertions for neutral `resultEmbed`, clean moderation DM titles (`Warning`, `Timeout`), AFK `Welcome back` title, and `.tstdel` neutral card.
 - `tests/artist-playlist.js`: Updated queue pagination footer assertions (`Glory • Page X/Y • 25 upcoming`).
 - `tests/saved-playlists.js`: Updated playlist pagination footer assertions (`Glory • Page X/Y...`).
@@ -61,18 +67,18 @@ All changes standardize the Goaz (Glory) Discord bot on a single minimal, neutra
 
 ## Verification Results (Actually Executed)
 
-| Check | Result |
-| --- | --- |
-| `tests/run-tests.js` | **PASSED** (0 failures) |
-| `tests/badwords.js` | **PASSED** (0 failures) |
-| `tests/integration-flows.js` | **PASSED** (`67/67`) |
-| `tests/economy-bridge.js` | **PASSED** (`3/3`) |
-| `tests/artist-playlist.js` | **PASSED** (`9/9`) |
-| `tests/saved-playlists.js` | **PASSED** (`6/6`) |
-| `tests/security-hardening.js` | **PASSED** (`9/9`) |
-| `tests/bot777-atomicity.js` | **PASSED** (`9/9`) |
-| `npm.cmd run lint` (`eslint . --max-warnings=0`) | **PASSED** (0 errors, 0 warnings) |
-| `npm.cmd run typecheck` (`tsc --noEmit -p tsconfig.json`) | **PASSED** (0 errors) |
+| Check                                                                                                              | Result                                 |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| `tests/run-tests.js`                                                                                               | **PASSED** (0 failures)                |
+| `tests/badwords.js`                                                                                                | **PASSED** (0 failures)                |
+| `tests/integration-flows.js`                                                                                       | **PASSED** (`67/67`)                   |
+| `tests/economy-bridge.js`                                                                                          | **PASSED** (`3/3`)                     |
+| `tests/artist-playlist.js`                                                                                         | **PASSED** (`9/9`)                     |
+| `tests/saved-playlists.js`                                                                                         | **PASSED** (`6/6`)                     |
+| `tests/security-hardening.js`                                                                                      | **PASSED** (`9/9`)                     |
+| `tests/bot777-atomicity.js`                                                                                        | **PASSED** (`9/9`)                     |
+| `npm.cmd run lint` (`eslint . --max-warnings=0`)                                                                   | **PASSED** (0 errors, 0 warnings)      |
+| `npm.cmd run typecheck` (`tsc --noEmit -p tsconfig.json`)                                                          | **PASSED** (0 errors)                  |
 | Custom UI edge-case smoke checks (colors, truncation, 5 music panel states, progress bar, empty games leaderboard) | **PASSED** (`ALL_SMOKE_CHECKS_PASSED`) |
 
 ---

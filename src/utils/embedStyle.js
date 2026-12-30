@@ -486,7 +486,13 @@ function truncateText(text, max) {
 }
 
 /** Build a lightweight standard embed using the active neutral theme. */
-function createStandardEmbed({ title = null, description = null, variant = 'info', footer = null, timestamp = false } = {}) {
+function createStandardEmbed({
+  title = null,
+  description = null,
+  variant = 'info',
+  footer = null,
+  timestamp = false,
+} = {}) {
   const th = getTheme();
   const key = VARIANTS.includes(variant) ? variant : 'info';
   const color = th.colors[key] ?? COLORS.neutral;

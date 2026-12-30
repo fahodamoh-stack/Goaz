@@ -19,7 +19,9 @@ function successEmbed(title, desc) {
   return em;
 }
 function errorEmbed(desc) {
-  const text = String(desc ?? '').replace(/^[❌\s]+/, '').trim();
+  const text = String(desc ?? '')
+    .replace(/^[❌\s]+/, '')
+    .trim();
   const mark = e('error');
   const body = mark && !text.startsWith(mark) ? `${mark} ${text}` : text;
   return baseEmbed(COLOR_ERROR).setDescription(truncateText(body, LIMITS.description));

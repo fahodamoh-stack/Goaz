@@ -85,6 +85,14 @@ class Settings {
     return this.config.warns?.enabled !== false;
   }
 
+  // Staff applications toggle (/staff on|off). Default is closed so the Staff
+  // ticket option is hidden until an admin opens it.
+  get staffApplicationsOpen() {
+    const v = this.store.getPath('settings.staffApplicationsOpen');
+    if (typeof v === 'boolean') return v;
+    return false;
+  }
+
   get roleManagers() {
     return this.store.getPath('settings.roleManagers', []);
   }
