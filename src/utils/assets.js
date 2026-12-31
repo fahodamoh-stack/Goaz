@@ -155,6 +155,7 @@ class Assets {
       ...(this.config.assets?.bars || []),
       this.config.assets?.levelUpBackground,
       this.config.assets?.shopBanner,
+      this.config.assets?.rulesBanner,
       this.config.assets?.ticketPanel,
       this.config.assets?.welcomeBackground,
     ].filter(Boolean);

@@ -605,7 +605,7 @@ const rules = {
           /* previous rules message already gone */
         }
       }
-      const sent = await message.channel.send(buildRulesPayload(app, message.guild));
+      const sent = await message.channel.send(await buildRulesPayload(app));
       app.store.setPath('messages.rules', sent.id);
       app.store.setPath('messages.rulesChannel', message.channel.id);
     } catch (err) {

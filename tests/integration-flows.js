@@ -1055,25 +1055,25 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   w.cleanup();
 });
 
-test('rules command: compact rules embed, repost replaces the old message', async () => {
+test('rules command: one card with the banner on top, repost replaces the old message', async () => {
   const w = await newWorld();
   await cmd(w, w.admin, '.rules');
   const first = w.lastSent(w.chat.id);
   const sent = first.payload;
-  // Small classic embed: title + intro + numbered rules, no Components V2/banner.
-  assert(!(sent.flags & 32768), 'not Components V2');
-  assert(!sent.files, 'no banner image');
-  eq(Array.isArray(sent.embeds) && sent.embeds.length, 1, 'one classic embed');
-  const data = sent.embeds[0].data;
-  eq(data.title, 'Rules', 'small title');
+  eq(sent.flags, 1 << 15, 'one Components V2 card');
+  eq(sent.embeds, undefined, 'no classic embed alongside it');
+  const card = sent.components[0].toJSON();
+  eq(card.components[0].type, 12, 'the banner is the first thing in the card');
+  eq(card.components[0].items[0].media.url, 'attachment://rules.gif', 'the gif is attached from the repo');
   eq(
-    data.description.startsWith('Please follow these rules to keep the server clean and enjoyable for everyone.'),
-    true,
-    'intro line',
+    sent.files.map((f) => f.name),
+    ['rules.gif'],
+    'the banner ships with the card',
   );
-  eq(data.color, 0x2b2d31, 'quiet dark embed colour');
-  assert(!data.footer && !data.timestamp, 'no footer or timestamp');
-  assert(!data.description.includes('##'), 'no markdown big headings');
+  const texts = card.components.filter((c) => c.type === 10).map((c) => c.content);
+  eq(texts[0], '**rules**', 'lowercase bold title');
+  eq(texts[1].startsWith('Please follow these rules'), true, 'intro line');
+  const body = texts.find((t) => t.includes('No harassment'));
   for (const [i, heading] of [
     'No harassment or toxic behavior',
     'No advertising',
@@ -1085,15 +1085,15 @@ test('rules command: compact rules embed, repost replaces the old message', asyn
     'Avoid unnecessary drama',
     'Use common sense',
   ].entries()) {
-    assert(data.description.includes(`**${i + 1}. ${heading}**`), `rule heading: ${heading}`);
+    assert(body.includes(`**${i + 1}. ${heading}**`), `rule heading: ${heading}`);
   }
   assert(
-    data.description.includes(
-      '**9. Use common sense**\nNot every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
+    body.includes(
+      '**9. Use common sense**\n> Not every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
     ),
     'last rule text matches the requested copy',
   );
-  assert(!data.description.includes('@everyone'), 'no mass ping text');
+  assert(!body.includes('@everyone'), 'no mass ping text');
   eq(w.store.getPath('messages.rules'), first.message.id);
 
   await cmd(w, w.admin, '.rules');

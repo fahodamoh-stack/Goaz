@@ -470,6 +470,7 @@
     "bars": ["bar.1.png", "bar.2.png", "bar.3.png", "bar.4.png"],
     "levelUpBackground": "lv1.png",
     "shopBanner": "shp.gif",
+    "rulesBanner": "rules.gif",
     "ticketPanel": "tic.png",
     "welcomeBackground": "wlc.png"
   },
