@@ -66,6 +66,8 @@ async function execute(app, interaction) {
     if (id.startsWith('confirm:')) return await handleAdminConfirm(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
+    if (id.startsWith('logstats:'))
+      return await require('../commands/logCommands').handleStatsComponent(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
     if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:'))

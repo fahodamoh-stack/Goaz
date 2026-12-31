@@ -45,9 +45,15 @@ Nothing else sends a log card.
 - `.logcat <category> on|off` — switch a whole category.
 - `.logevent <event> on|off|reset` — one event, `reset` returns to the default.
 - `.logstatus` — live count plus the legacy rooms.
-- `.modstats [days]` — per moderator: how many actions, of which kind, how many
-  without a reason and the share; plus the newest actions that carry no reason.
-  The window is 7 to 365 days (default 30).
+- `.modstats [days] [filter]` — the moderation-stats card: a row of filters
+  across the top (All, Warns, Bans, Kicks, Timeouts, Unbans, Timeouts removed,
+  Warns removed) plus a Needs a reason filter that carries its own count, and
+  the stats body below. Pressing a filter re-renders the same card for that
+  action type over the same window; the pressed filter is the primary button
+  and the rest stay secondary. The window is 7 to 365 days (default 30), and
+  the no-reason share follows the selected action type. The text command takes
+  the same filters as a second argument (`.modstats 30 bans`, `.modstats 90
+needs-a-reason`).
 - `.logexport <category> <from YYYY-MM-DD> <to YYYY-MM-DD>` — writes
   `data/exports/logs-<category>-<from>_<to>-<id>.csv` and replies with the file
   attached, so the owner can download it. An empty date means "no bound".

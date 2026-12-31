@@ -2,10 +2,12 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { quick, adminReply, success } = require('../utils/reply');
+const { isAdmin } = require('../utils/permissions');
 const { LOG_KEYS } = require('../utils/settings');
 const catalog = require('../logs/catalog');
 const toggles = require('../logs/toggles');
-const { moderationStats, clampDays, percent } = require('../logs/stats');
+const { clampDays } = require('../logs/stats');
+const { buildStatsCard, parseStatsId, filterFor } = require('../logs/statsView');
 const { writeCsvExport, parseDate } = require('../logs/export');
 
 // Logging switches: one room per category, one key per event.
@@ -122,45 +124,39 @@ const logstatus = {
   },
 };
 
-// .modstats [days] — who acted, how much, and who acted without a reason.
+// .modstats [days] [filter] — the filter card: who acted, how much, and who
+// acted without a reason. The buttons re-render the same card in place.
 const modstats = {
   name: 'modstats',
   category: cat,
   description: 'Moderation stats per moderator over a 7-365 day window, with the no-reason share.',
-  usage: 'modstats [days]',
+  usage: 'modstats [days] [all|warns|bans|kicks|timeouts|unbans|timeouts-removed|warns-removed|needs-a-reason]',
   access: 'admin',
   cooldown: 'setup',
   async run({ app, message, args }) {
     const days = clampDays(args[0] || 30);
-    const stats = moderationStats(app, { days });
-    const lines = [
-      `**الفترة** ${stats.days} يوم · **الأكشنات** ${stats.total} · **بدون سبب** ${stats.noReason.count} (${percent(
-        stats.noReason.share,
-      )})`,
-    ];
-    if (!stats.total) lines.push('', 'مفيش أكشنات مسجلة في الفترة دي.');
-    for (const mod of stats.moderators.slice(0, 15)) {
-      const kinds = Object.entries(mod.actions)
-        .map(([kind, count]) => `${kind} ${count}`)
-        .join(' · ');
-      lines.push(
-        `<@${mod.id}> · **${mod.count}** · بدون سبب ${mod.noReason} (${percent(mod.noReasonShare)}) · ${kinds}`,
-      );
-    }
-    if (stats.withoutReason.length) {
-      lines.push('', '**آخر أكشنات بدون سبب**');
-      for (const row of stats.withoutReason.slice(0, 10)) {
-        lines.push(
-          `<@${row.moderatorId}> · ${row.action} · ${row.targetId ? `<@${row.targetId}>` : '—'} · <t:${Math.floor(
-            row.at / 1000,
-          )}:R>`,
-        );
-      }
-    }
-    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('إحصائيات الإدارة').setDescription(lines.join('\n'));
-    return adminReply(message, { embeds: [embed] });
+    const filter = filterFor(String(args[1] || 'all').toLowerCase()).key;
+    const card = buildStatsCard(app, { days, filter });
+    return adminReply(message, { embeds: card.embeds, components: card.components });
   },
 };
+
+// A filter press: same card, same window, the pressed action type.
+async function handleStatsComponent(app, interaction) {
+  const parsed = parseStatsId(interaction.customId);
+  if (!parsed) return false;
+  const member = interaction.member;
+  const allowed = member && (isAdmin(member, app) || member.id === interaction.guild?.ownerId);
+  if (!allowed) {
+    await interaction.reply({ content: "You don't have permission!", ephemeral: true });
+    return true;
+  }
+  const card = buildStatsCard(app, { days: parsed.days, filter: parsed.filter });
+  const payload = { embeds: card.embeds, components: card.components };
+  if (typeof interaction.update === 'function') await interaction.update(payload);
+  else await interaction.editReply(payload);
+  return true;
+}
 
 // .logexport <category> <from> <to> — CSV of one category over a date range.
 const logexport = {
@@ -198,3 +194,4 @@ const logexport = {
 };
 
 module.exports = [logcat, logevent, logstatus, modstats, logexport];
+module.exports.handleStatsComponent = handleStatsComponent;

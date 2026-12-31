@@ -21,10 +21,12 @@ function clampDays(days) {
   return Math.min(MAX_DAYS, Math.max(MIN_DAYS, n));
 }
 
-function moderationStats(app, { days = 30, now = Date.now(), limit = 50 } = {}) {
+function moderationStats(app, { days = 30, now = Date.now(), limit = 50, event = null, needsReason = false } = {}) {
   const window = clampDays(days);
   const since = now - window * DAY_MS;
-  const rows = journal.query(app, { category: 'mod', from: since, to: now });
+  let rows = journal.query(app, { category: 'mod', from: since, to: now, event: event || null });
+  // The "Needs a reason" filter narrows to the actions that carry none.
+  if (needsReason) rows = rows.filter((row) => !row.reason);
 
   const byModerator = new Map();
   let noReasonCount = 0;

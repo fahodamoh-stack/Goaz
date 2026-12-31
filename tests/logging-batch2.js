@@ -229,13 +229,16 @@ test('commands: .modstats reports the window, the counts and the no-reason share
   await act(w, { command: 'ban', reason: 'spam' });
   await act(w, { command: 'kick', target: w.user2.user, reason: null });
   const payload = await send('.modstats 7');
-  const body = payload.embeds?.[0]?.data?.description || '';
+  const data = payload.embeds?.[0]?.data || {};
+  const body = data.description || (data.fields || []).map((f) => f.value).join('\n');
   assert(body.includes('7'), 'the window is shown');
   assert(body.includes('2'), 'the action count is shown');
   assert(/بدون سبب/.test(body), 'the no-reason share is shown');
   assert(body.includes(w.mod.id), 'the moderator is named');
   const year = await send('.modstats 365');
-  assert((year.embeds?.[0]?.data?.description || '').includes('365'), 'a 365-day window is accepted');
+  const yearData = year.embeds?.[0]?.data || {};
+  const yearBody = yearData.description || (yearData.fields || []).map((f) => f.value).join('\n');
+  assert(yearBody.includes('365'), 'a 365-day window is accepted');
   w.cleanup();
 });
 
@@ -260,6 +263,153 @@ test('commands: .logexport attaches the CSV file and refuses a bad range', async
   assert(/بعد تاريخ النهاية/.test(bad.content || ''), 'a reversed range is refused');
   const unknown = await send('.logexport nope 2020-01-01 2020-02-01');
   assert(/فئة غير معروفة/.test(unknown.content || ''), 'an unknown category is refused');
+  w.cleanup();
+});
+
+// ----- the filter card the owner asked for --------------------------------
+
+const view = require('../src/logs/statsView');
+
+const seedStats = (w, now) => {
+  const rows = [
+    { at: now - 3 * 86400000, event: 'ban', actorId: '100000000000000003', targetId: '1', reason: 'spam' },
+    { at: now - 2 * 86400000, event: 'ban', actorId: '100000000000000003', targetId: '2', reason: null },
+    { at: now - 2 * 86400000, event: 'warn', actorId: '100000000000000002', targetId: '3', reason: 'rule' },
+    { at: now - 86400000, event: 'warn', actorId: '100000000000000002', targetId: '4', reason: null },
+    { at: now - 86400000, event: 'kick', actorId: '100000000000000002', targetId: '5', reason: null },
+    { at: now - 86400000, event: 'timeout', actorId: '100000000000000003', targetId: '6', reason: 'cool down' },
+    { at: now - 86400000, event: 'unban', actorId: '100000000000000003', targetId: '7', reason: 'appeal' },
+    { at: now - 86400000, event: 'timeoutRemoved', actorId: '100000000000000003', targetId: '6', reason: null },
+    { at: now - 86400000, event: 'warnRemoved', actorId: '100000000000000002', targetId: '3', reason: null },
+    { at: now - 400 * 86400000, event: 'ban', actorId: '100000000000000002', targetId: '8', reason: 'old' },
+  ];
+  for (const row of rows) journal.record(w.app, { category: 'mod', ...row });
+};
+
+const buttonsOf = (card) => card.components.flatMap((row) => row.toJSON().components);
+const buttonFor = (card, key, days) => buttonsOf(card).find((b) => b.custom_id === `logstats:${key}:${days}`);
+
+test('stats card: every filter renders its own action type over the same window', () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const expected = {
+    all: 9,
+    warn: 2,
+    ban: 2,
+    kick: 1,
+    timeout: 1,
+    unban: 1,
+    timeoutRemoved: 1,
+    warnRemoved: 1,
+    needsReason: 5,
+  };
+  for (const [key, total] of Object.entries(expected)) {
+    const card = view.buildStatsCard(w.app, { days: 7, filter: key, now });
+    eq(card.filter, key);
+    eq(card.days, 7, `${key} keeps the window`);
+    eq(card.stats.total, total, `${key} counts only its own actions`);
+    const title = card.embeds[0].data.title;
+    assert(title.includes(view.filterFor(key).labelAr), `${key} names itself in the title`);
+  }
+  w.cleanup();
+});
+
+test('stats card: the pressed filter is the active button, the rest are not', () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  for (const def of view.FILTERS) {
+    const card = view.buildStatsCard(w.app, { days: 30, filter: def.key, now });
+    const buttons = buttonsOf(card);
+    eq(buttons.length, view.FILTERS.length, 'one button per filter');
+    const active = buttonFor(card, def.key, 30);
+    eq(active.style, 1, `${def.key} is drawn as the primary button`);
+    for (const other of view.FILTERS.filter((f) => f.key !== def.key)) {
+      eq(buttonFor(card, other.key, 30).style, 2, `${other.key} stays secondary while ${def.key} is active`);
+    }
+  }
+  w.cleanup();
+});
+
+test('stats card: the Needs a reason filter carries its own count and lists who acted without one', () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const card = view.buildStatsCard(w.app, { days: 7, filter: 'all', now });
+  const needs = buttonFor(card, 'needsReason', 7);
+  eq(needs.label, 'Needs a reason 5', 'the count is on the filter itself');
+  eq(view.needsReasonCount(w.app, { days: 7, now }), 5);
+
+  const reasonCard = view.buildStatsCard(w.app, { days: 7, filter: 'needsReason', now });
+  eq(reasonCard.stats.total, 5);
+  const body = reasonCard.embeds[0].data.fields[0].value;
+  assert(body.includes('محتاج سبب'), 'the body names the filter');
+  assert(body.includes('100000000000000002') && body.includes('100000000000000003'), 'every moderator who did it');
+  w.cleanup();
+});
+
+test('stats card: the no-reason share follows the selected action type', () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const bans = view.buildStatsCard(w.app, { days: 7, filter: 'ban', now });
+  eq(bans.stats.noReason.count, 1, 'one of the two bans has no reason');
+  eq(stats.percent(bans.stats.noReason.share), '50%');
+  const warns = view.buildStatsCard(w.app, { days: 7, filter: 'warn', now });
+  eq(stats.percent(warns.stats.noReason.share), '50%');
+  w.cleanup();
+});
+
+test('stats card: pressing a filter re-renders the same card and keeps the window', async () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const interactionCreate = require('../src/events/interactionCreate');
+  const press = async (customId, member = w.admin) => {
+    const i = w.interaction('button', { customId, member, user: member.user, channel: w.chat });
+    await interactionCreate.execute(w.app, i);
+    return i.last();
+  };
+  const kicks = await press('logstats:kick:365');
+  eq(kicks.type, 'update', 'the card is edited in place, not reposted');
+  assert(kicks.embeds[0].data.title.includes(view.filterFor('kick').labelAr), 'the pressed filter is rendered');
+  const pressedButtons = kicks.components.flatMap((row) => row.toJSON().components);
+  eq(pressedButtons.find((b) => b.custom_id === 'logstats:kick:365').style, 1, 'the pressed button is active');
+  eq(pressedButtons.find((b) => b.custom_id === 'logstats:ban:365').style, 2, 'the others are not');
+  const body = kicks.embeds[0].data.fields[0].value;
+  assert(body.includes('365'), 'the 365-day window survives the press');
+  w.cleanup();
+});
+
+test('stats card: a non-admin cannot drive the filters', async () => {
+  const w = fresh();
+  const interactionCreate = require('../src/events/interactionCreate');
+  const i = w.interaction('button', {
+    customId: 'logstats:ban:30',
+    member: w.user,
+    user: w.user.user,
+    channel: w.chat,
+  });
+  await interactionCreate.execute(w.app, i);
+  const last = i.last();
+  assert(/permission/i.test(last.content || ''), 'refused with a clear message');
+  w.cleanup();
+});
+
+test('stats card: the .modstats text command still renders the card with its filters', async () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const messageCreate = require('../src/events/messageCreate');
+  w.app.cooldowns.clear();
+  const m = w.say(w.admin, w.chat, '.modstats 30 bans');
+  await messageCreate.execute(w.app, m);
+  const payload = w.lastSent(w.chat.id).payload;
+  assert(payload.embeds[0].data.title.includes(view.filterFor('ban').labelAr), 'the filter argument is honoured');
+  const buttons = payload.components.flatMap((row) => row.toJSON().components);
+  eq(buttons.length, view.FILTERS.length, 'the text command carries the same filters');
+  eq(buttons.find((b) => b.custom_id === 'logstats:ban:30').style, 1, 'the requested filter is active');
   w.cleanup();
 });
 
