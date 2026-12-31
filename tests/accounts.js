@@ -7,7 +7,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { test, assert, eq, run } = require('./helpers/harness');
-const { Accounts, PLANS, ONE_TIME, BRAND_MARK, sectionFeature, formatLicenceKey } = require('../web/accounts/service');
+const {
+  Accounts,
+  PLANS,
+  ONE_TIME,
+  BRAND_MARK,
+  sectionFeature,
+  formatLicenceKey,
+  hashLicenceKey,
+} = require('../web/accounts/service');
 const { createRoutes } = require('../web/accounts/routes');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -21,12 +29,15 @@ function makeWorld(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-accounts-'));
   const botStorePath = path.join(dir, 'milan-db.json');
   const proKey = formatLicenceKey('4K7M9QX23TB8');
+  const proHash = hashLicenceKey(proKey);
   fs.writeFileSync(
     botStorePath,
     JSON.stringify({
       licenseKeys: {
-        [proKey]: {
-          key: proKey,
+        [proHash]: {
+          id: proHash.slice(0, 10),
+          hash: proHash,
+          prefix: proKey.slice(0, 6),
           plan: 'pro',
           termDays: 30,
           graceDays: 3,
@@ -123,7 +134,8 @@ test('activating a Pro key: plan, expiry, brand mark gone, activation queued for
 
     const paid = accounts.accountByDiscordId(CUSTOMER_ID);
     eq(paid.plan, 'pro');
-    eq(paid.licence_key, proKey);
+    assert(paid.licence_key !== proKey, 'the key text is not stored on the account');
+    assert(paid.licence_key.startsWith(proKey.slice(0, 6)), 'the account keeps the key id');
     eq(accounts.planFor(paid).expiresAt, START + 30 * DAY);
     eq(accounts.brandMark(paid), null, 'Pro removes the bot mark');
     eq(accounts.canEdit(paid, 'music'), true);
@@ -131,7 +143,7 @@ test('activating a Pro key: plan, expiry, brand mark gone, activation queued for
 
     const pending = accounts.pendingActivations();
     eq(pending.length, 1);
-    eq(pending[0].licence_key, proKey);
+    assert(!String(pending[0].licence_key).includes(proKey), 'the queue holds the key id, not the key');
     eq(pending[0].guild_id, null, 'the bot links the guild when it applies the activation');
 
     eq(accounts.markActivation(pending[0].id, 'applied'), true);
@@ -144,7 +156,7 @@ test('activating a Pro key: plan, expiry, brand mark gone, activation queued for
 test('bad keys are refused and leave the account on Free', () => {
   const world = makeWorld();
   try {
-    const { accounts, botStorePath } = world;
+    const { accounts, botStorePath, proKey } = world;
     const account = accounts.upsertAccount(CUSTOMER_ID, 'customer');
     eq(account.plan, 'free');
 
@@ -159,12 +171,11 @@ test('bad keys are refused and leave the account on Free', () => {
     const unknown = formatLicenceKey('0123456789AB');
     eq(accounts.activateLicence(CUSTOMER_ID, unknown).reason, 'unknown-key');
 
-    // A revoked key is refused even though it exists.
+    // A revoked key is refused even though the record exists.
     const data = JSON.parse(fs.readFileSync(botStorePath, 'utf8'));
-    const anyKey = Object.keys(data.licenseKeys)[0];
-    data.licenseKeys[anyKey].revoked = true;
+    data.licenseKeys[hashLicenceKey(proKey)].revoked = true;
     fs.writeFileSync(botStorePath, JSON.stringify(data));
-    eq(accounts.activateLicence(CUSTOMER_ID, anyKey).reason, 'revoked');
+    eq(accounts.activateLicence(CUSTOMER_ID, proKey).reason, 'revoked');
 
     eq(accounts.accountByDiscordId(CUSTOMER_ID).plan, 'free');
     eq(accounts.pendingActivations().length, 0);

@@ -160,6 +160,33 @@ function accountHtml(account, plan, sections) {
 }
 
 /**
+ * The page a claim link opens: the key is already in the box, one press left.
+ * @param {any} account
+ * @param {string} key
+ * @param {any} plan
+ * @returns {string}
+ */
+function claimHtml(account, key, plan) {
+  const masked = key
+    ? `${key.slice(0, 6)}${'•'.repeat(Math.max(0, Math.min(40, key.length - 10)))}${key.slice(-4)}`
+    : '';
+  return page(
+    'Claim your Goaz licence',
+    `<div class="acct-head"><h1>Claim your licence</h1></div>
+    <p class="acct-lede">Signed in as ${escapeHtml(account.username || account.discord_id)}. One press and the key is on your account.</p>
+    <section class="acct-card">
+      <h2>Key <span class="acct-price">${escapeHtml(masked)}</span></h2>
+      <form class="acct-form" method="post" action="/api/account/licence">
+        <input name="key" value="${escapeHtml(key)}" autocomplete="off" spellcheck="false">
+        <button type="submit">Activate on my account</button>
+      </form>
+      <p class="acct-meta">You are on the ${escapeHtml(plan.label)} plan now. One key per server; Pro covers up to three.</p>
+    </section>
+    <p class="acct-meta"><a href="/account">Your account</a> · <a href="/pricing">Plans</a></p>`,
+  );
+}
+
+/**
  * @returns {string}
  */
 function joinHtml() {
@@ -269,6 +296,21 @@ function createRoutes(options = {}) {
       );
     }
 
+    if (pathname === '/claim') {
+      const key = String(url.searchParams.get('key') || '').trim();
+      if (!session) {
+        // Keep the key for a few minutes so signing in does not lose it.
+        res.writeHead(302, {
+          Location: '/join',
+          'Set-Cookie': cookie('goaz_claim', key.slice(0, 200), { maxAge: 900000 }),
+        });
+        res.end();
+        return true;
+      }
+      const account = accounts.upsertAccount(session.id, session.name || '');
+      return (send(res, 200, claimHtml(account, key, accounts.planFor(account))), true);
+    }
+
     if (pathname === '/join') {
       if (url.searchParams.get('go') !== '1') return (send(res, 200, joinHtml()), true);
       if (!clientId || !clientSecret) {
@@ -347,7 +389,12 @@ function createRoutes(options = {}) {
         return true;
       }
       const account = accounts.upsertAccount(session.id, session.name || '');
-      return (send(res, 200, accountHtml(account, accounts.planFor(account), sectionsFor(ctx, account))), true);
+      const claimed = String((ctx.parseCookies(req) || {}).goaz_claim || '');
+      const html = claimed
+        ? claimHtml(account, claimed, accounts.planFor(account))
+        : accountHtml(account, accounts.planFor(account), sectionsFor(ctx, account));
+      if (claimed) res.setHeader('Set-Cookie', cookie('goaz_claim', '', { maxAge: 1 }));
+      return (send(res, 200, html), true);
     }
 
     if (pathname === '/api/account') {
@@ -377,14 +424,16 @@ function createRoutes(options = {}) {
       if (!session) return (send(res, 401, { ok: false, error: 'Sign in first.' }), true);
       const origin = String(req.headers.origin || '');
       if (origin !== ctx.BASE_URL) return (send(res, 403, { ok: false, error: 'Bad origin.' }), true);
-      if (!String(req.headers['content-type'] || '').includes('application/json')) {
-        return (send(res, 415, { ok: false, error: 'Send JSON.' }), true);
-      }
+      const contentType = String(req.headers['content-type'] || '');
+      const isJson = contentType.includes('application/json');
+      const isForm = contentType.includes('application/x-www-form-urlencoded');
+      if (!isJson && !isForm) return (send(res, 415, { ok: false, error: 'Send JSON or a form.' }), true);
       const wait = ctx.limited(`licence:${session.id}`, 10, 60_000);
       if (wait) return (send(res, 429, { ok: false, error: `Slow down. Wait ${wait}s.` }), true);
       let body;
       try {
-        body = JSON.parse((await ctx.readBody(req)) || '{}');
+        const raw = (await ctx.readBody(req)) || '';
+        body = isJson ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
       } catch (_err) {
         return (send(res, 400, { ok: false, error: 'Bad request body.' }), true);
       }
@@ -406,6 +455,7 @@ module.exports = {
   pricingHtml,
   accountHtml,
   joinHtml,
+  claimHtml,
   escapeHtml,
   page,
   PLANS,

@@ -112,6 +112,25 @@ function parseLicenceKey(raw) {
 }
 
 /**
+ * The stored form of a key. The bot hashes with src/licensing/keys.js when that
+ * module is part of the build; without it the same SHA-256 (or HMAC when a
+ * pepper is set) is computed here, so the site looks a key up either way.
+ * @param {string} key a normalised key
+ * @param {string} [pepper]
+ * @returns {string}
+ */
+function hashLicenceKey(key, pepper = '') {
+  try {
+    return require('../../src/licensing/keys').hashKey(key, pepper);
+  } catch (_err) {
+    const secret = String(pepper || '');
+    return secret
+      ? crypto.createHmac('sha256', secret).update(String(key)).digest('hex')
+      : crypto.createHash('sha256').update(String(key)).digest('hex');
+  }
+}
+
+/**
  * @param {string} body twelve characters
  * @returns {string}
  */
@@ -155,6 +174,20 @@ class Accounts {
 
   now() {
     return this.clock();
+  }
+
+  /** @returns {string} */
+  pepper() {
+    if (this.configFile) {
+      try {
+        const config = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+        const value = config.licensing && config.licensing.pepper;
+        if (value) return String(value);
+      } catch (_err) {
+        // an unreadable config only means no pepper
+      }
+    }
+    return String(process.env.GLORY_LICENSE_PEPPER || '');
   }
 
   close() {
@@ -301,10 +334,12 @@ class Accounts {
     } catch (_err) {
       return { ok: false, reason: 'no-bot-database' };
     }
-    const record = data && data.licenseKeys ? data.licenseKeys[parsed.key] : null;
+    // The bot stores hashes, so the lookup is by hash and never by key text.
+    const hash = hashLicenceKey(parsed.key, this.pepper());
+    const record = data && data.licenseKeys ? data.licenseKeys[hash] : null;
     if (!record) return { ok: false, reason: 'unknown-key' };
     if (record.revoked) return { ok: false, reason: 'revoked' };
-    return { ok: true, record: { ...record, key: parsed.key } };
+    return { ok: true, record: { ...record, key: parsed.key, hash } };
   }
 
   /**
@@ -330,15 +365,16 @@ class Accounts {
     const expiresAt = now + termDays * DAY_MS;
     this.db
       .prepare("UPDATE accounts SET plan = 'pro', licence_key = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?")
-      .run(record.key, expiresAt, now, account.id);
+      // Only the key's public id is kept; the key text is never stored.
+      .run(`${record.prefix || ''}…${record.id || ''}`, expiresAt, now, account.id);
     this.db
       .prepare(
         `INSERT INTO licence_activations (account_id, discord_id, guild_id, licence_key, status, requested_at)
          VALUES (?, ?, ?, ?, 'pending', ?)`,
       )
-      .run(account.id, account.discord_id, account.guild_id, record.key, now);
-    this.log(account.id, 'licence.activate', record.key);
-    return { ok: true, key: record.key, plan: 'pro', expiresAt };
+      .run(account.id, account.discord_id, account.guild_id, `${record.prefix || ''}…${record.id || ''}`, now);
+    this.log(account.id, 'licence.activate', record.prefix || '');
+    return { ok: true, keyId: record.id || null, plan: 'pro', expiresAt };
   }
 
   /**
@@ -396,6 +432,7 @@ module.exports = {
   Accounts,
   parseLicenceKey,
   formatLicenceKey,
+  hashLicenceKey,
   normalizeLicenceKey,
   PLANS,
   ONE_TIME,
