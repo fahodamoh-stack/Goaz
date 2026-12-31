@@ -1,15 +1,6 @@
 'use strict';
 
-const {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ChannelType,
-  EmbedBuilder,
-  MessageFlags,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
-} = require('discord.js');
+const { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const {
   hasRole,
   isAdmin,
@@ -25,6 +16,7 @@ const { makeMath } = require('../systems/levelMath');
 const roleImages = require('../systems/roleImages');
 const { ensureLogChannels, LOG_CHANNELS, staffRoleId } = require('../logs/logChannels');
 const backup = require('../systems/backup');
+const recoveryUi = require('../systems/recoveryUi');
 const autoEmoji = require('../systems/autoEmoji');
 const {
   listBadWords,
@@ -297,13 +289,65 @@ function definitions() {
         .addChannelTypes(ChannelType.GuildCategory),
     );
 
-  // /rec — roles & channels backup recovery. Admin roles are never touched.
+  // /rec — the short legacy alias of /rc (same engine, latest good snapshot).
   const rec = new SlashCommandBuilder()
     .setName('rec')
-    .setDescription('Save or restore the roles/channels backup')
+    .setDescription('Save or restore the latest roles/channels snapshot (short form of /rc)')
     .addSubcommand((s) => s.setName('save').setDescription('Save a fresh roles + channels snapshot now'))
     .addSubcommand((s) =>
       s.setName('restore').setDescription('Restore roles (except admin roles) and channels from the latest snapshot'),
+    );
+
+  // /rc — the full recovery surface: rolling snapshot history, a preview of the
+  // diff, and a selective restore (everything, roles, channels, members, or one
+  // item). Same engine as /rec and `.rc`, one snapshot store.
+  const snapshotOption = (o) =>
+    o
+      .setName('snapshot')
+      .setDescription('Snapshot: number (1 = newest), 2h, 30m, "pre", or an id. Empty = last good')
+      .setRequired(false);
+  const scopeOption = (o) =>
+    o
+      .setName('scope')
+      .setDescription('What to restore')
+      .setRequired(false)
+      .addChoices(
+        { name: 'Everything', value: 'all' },
+        { name: 'Roles only', value: 'roles' },
+        { name: 'Channels only', value: 'channels' },
+        { name: 'Members only', value: 'members' },
+      );
+  const itemOption = (o) =>
+    o.setName('item').setDescription('Restore only one role, channel or member by ID').setRequired(false);
+
+  const rc = new SlashCommandBuilder()
+    .setName('rc')
+    .setDescription('Recovery: snapshot history, preview and restore of roles, channels and members')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((s) => s.setName('save').setDescription('Take a snapshot now'))
+    .addSubcommand((s) => s.setName('list').setDescription('List the stored snapshots, newest first'))
+    .addSubcommand((s) => s.setName('status').setDescription('Show the automatic snapshot status'))
+    .addSubcommand((s) =>
+      s
+        .setName('preview')
+        .setDescription('Preview what a restore would change (nothing is touched)')
+        .addStringOption(snapshotOption)
+        .addStringOption(scopeOption)
+        .addStringOption(itemOption),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('restore')
+        .setDescription('Restore from a snapshot (preview + confirmation first)')
+        .addStringOption(snapshotOption)
+        .addStringOption(scopeOption)
+        .addStringOption(itemOption)
+        .addBooleanOption((o) =>
+          o
+            .setName('exact')
+            .setDescription('Also delete roles added after the snapshot (channels are never deleted)')
+            .setRequired(false),
+        ),
     );
 
   const rst = new SlashCommandBuilder().setName('rst').setDescription('Reset all coins and levels for every member');
@@ -409,6 +453,7 @@ function definitions() {
     lvl,
     logs,
     rec,
+    rc,
     rst,
     gif,
     pic,
@@ -447,24 +492,27 @@ async function registerSlash(app, guild) {
 
 const reply = (interaction, content) => interaction.reply({ content, flags: EPH, allowedMentions: { parse: [] } });
 
-// Destructive admin actions (/rst, /rec restore) require an explicit button
-// press from the same member. Custom id: confirm:<action>:<yes|no>:<requesterId>.
-function confirmRow(action, userId) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`confirm:${action}:yes:${userId}`).setLabel('Confirm').setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId(`confirm:${action}:no:${userId}`)
-      .setLabel('Cancel')
-      .setStyle(ButtonStyle.Secondary),
-  );
+// Destructive admin actions (/rst, /rc restore, /rec restore) require an
+// explicit button press from the same member. Custom id:
+// confirm:<action>:<yes|no>:<requesterId>[:<token>] — the token carries the
+// snapshot and options chosen in the preview.
+const confirmRow = recoveryUi.confirmRow;
+
+// Recovery is admin-only: the server owner, Administrator/ManageGuild, or the
+// configured admin role. Restoring is a structural, hard-to-undo action.
+function canRecover(member, app) {
+  return isOwner(member) || isAdmin(member, app);
 }
 
-function restoreSummary(r) {
-  return [
-    'Snapshot restored:',
-    `Roles: recreated ${r.roles.recreated}, updated ${r.roles.updated}, deleted ${r.roles.deleted}, admin roles skipped ${r.roles.skippedAdmin}${r.roles.failed ? `, failed ${r.roles.failed}` : ''}.`,
-    `Channels: recreated ${r.channels.recreated}, updated ${r.channels.updated}${r.channels.overwrites ? `, permissions synced ${r.channels.overwrites}` : ''}${r.channels.failed ? `, failed ${r.channels.failed}` : ''}.`,
-  ].join('\n');
+// One confirmation line for /rc save and /rec save.
+function saveSnapshotReply(app, i) {
+  const snap = backup.takeSnapshot(app, i.guild, { source: 'manual' });
+  const entry = backup.listHistory(app, i.guild.id)[0];
+  const members = Array.isArray(snap.members) ? snap.members.length : 0;
+  return reply(
+    i,
+    `Snapshot saved: ${snap.roles.length} role(s), ${snap.channels.length} channel(s), ${members} member record(s)${entry ? ` · \`${entry.id}\`` : ''}.`,
+  );
 }
 
 const formatWait = (ms) => {
@@ -898,39 +946,78 @@ const handlers = {
     return i.editReply({ content: text.slice(0, 1900), allowedMentions: { parse: [] } });
   },
 
-  // /rec save|restore — roles & channels recovery. Log-manager role
-  // (1561045275643215992) or the server owner only; admin roles are excluded
+  // /rec save|restore — the short form of /rc. Same snapshot store and same
+  // engine; restore targets the last good snapshot. Admin roles are excluded
   // from restore (never edited, recreated or deleted).
   async rec(app, i) {
-    const allowed = i.member?.id === i.guild.ownerId || hasRole(i.member, staffRoleId(app));
-    if (!allowed) return reply(i, DENIED);
+    if (!canRecover(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
-    if (sub === 'save') {
-      const snap = backup.takeSnapshot(app, i.guild);
-      return reply(i, `Snapshot saved: ${snap.roles.length} role(s), ${snap.channels.length} channel(s).`);
-    }
-    const snap = backup.getSnapshot(app, i.guild.id);
-    if (!snap)
+    if (sub === 'save') return saveSnapshotReply(app, i);
+    const found = backup.latestTarget(app, i.guild.id);
+    if (!found)
       return reply(
         i,
-        'No snapshot yet — run `/rec save` first (snapshots also save automatically on startup and on role/channel changes).',
+        'No snapshot yet — run `/rec save` first (snapshots also save automatically every 30 minutes and on role/channel changes).',
       );
-    const embed = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle('Confirm Restore?')
-      .setDescription(
-        [
-          'Restore roles and channels from the latest snapshot?',
-          '',
-          'Roles that exist now but are not in the snapshot will be deleted (admin and managed roles are never touched).',
-          'Channels are recreated or edited; extra channels are kept.',
-          'A pre-restore backup is saved before anything changes.',
-        ].join('\n'),
-      )
-      .setFooter({ text: 'Glory' });
+    const plan = backup.previewPlan(app, i.guild, found.snap, { scope: 'all' });
+    const token = backup.createPending({
+      guildId: i.guild.id,
+      entry: found.entry,
+      scope: plan.scope,
+      exact: false,
+      targetId: null,
+      actorId: i.user.id,
+      via: 'slash /rec',
+    });
     return i.reply({
-      embeds: [embed],
-      components: [confirmRow('rec-restore', i.user.id)],
+      embeds: [recoveryUi.previewEmbed(plan, { title: 'Confirm Restore?' })],
+      components: [recoveryUi.confirmRow('rec-restore', i.user.id, token)],
+      flags: EPH,
+      allowedMentions: { parse: [] },
+    });
+  },
+
+  // /rc — snapshot history, preview and selective restore. Admin only.
+  async rc(app, i) {
+    if (!canRecover(i.member, app)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    if (sub === 'save') return saveSnapshotReply(app, i);
+    if (sub === 'list')
+      return i.reply({
+        embeds: [recoveryUi.historyEmbed(app, i.guild.id)],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    if (sub === 'status')
+      return i.reply({ embeds: [recoveryUi.statusEmbed(app, i.guild.id)], flags: EPH, allowedMentions: { parse: [] } });
+    const ref = (i.options.getString('snapshot') || '').trim();
+    const found = backup.resolveSnapshot(app, i.guild.id, ref);
+    if (!found)
+      return reply(
+        i,
+        ref
+          ? `No snapshot matches "${ref}". Run \`/rc list\` to see the stored ones.`
+          : 'No snapshot yet — run `/rc save` first.',
+      );
+    const scope = i.options.getString('scope') || 'all';
+    const item = (i.options.getString('item') || '').trim();
+    const exact = Boolean(i.options.getBoolean('exact'));
+    const plan = backup.previewPlan(app, i.guild, found.snap, { scope, targetId: item, exact });
+    if (item && !plan.targetFound) return reply(i, `\`${item}\` is not a role, channel or member in that snapshot.`);
+    if (sub === 'preview')
+      return i.reply({ embeds: [recoveryUi.previewEmbed(plan)], flags: EPH, allowedMentions: { parse: [] } });
+    const token = backup.createPending({
+      guildId: i.guild.id,
+      entry: found.entry,
+      scope: plan.scope,
+      exact,
+      targetId: item || null,
+      actorId: i.user.id,
+      via: 'slash /rc',
+    });
+    return i.reply({
+      embeds: [recoveryUi.previewEmbed(plan, { title: 'Confirm restore' })],
+      components: [recoveryUi.confirmRow('rc-restore', i.user.id, token)],
       flags: EPH,
       allowedMentions: { parse: [] },
     });
@@ -1312,13 +1399,14 @@ async function handleShopComponent(app, interaction) {
 async function handleAdminConfirm(app, interaction) {
   const id = interaction.customId || '';
   if (!id.startsWith('confirm:')) return false;
-  const [, action, decision, requesterId] = id.split(':');
-  if (!['rst', 'rec-restore', 'currency-merge'].includes(action)) return false;
+  const [, action, decision, requesterId, token] = id.split(':');
+  if (!['rst', 'rec-restore', 'rc-restore', 'currency-merge'].includes(action)) return false;
   if (interaction.user?.id !== requesterId) {
     await reply(interaction, 'Only the member who ran the command can confirm this.');
     return true;
   }
   if (decision === 'no') {
+    if (token) backup.consumePending(token);
     await interaction.update({ content: 'Cancelled.', embeds: [], components: [] });
     return true;
   }
@@ -1402,33 +1490,78 @@ async function handleAdminConfirm(app, interaction) {
     return true;
   }
 
-  // rec-restore
-  const allowed = interaction.member?.id === interaction.guild.ownerId || hasRole(interaction.member, staffRoleId(app));
-  if (!allowed) {
+  // rc-restore / rec-restore — same engine, the token carries what the preview
+  // showed (snapshot, scope, item, exact). Without a token (a button from an
+  // older message) it restores the last good snapshot in full.
+  if (!canRecover(interaction.member, app)) {
+    if (token) backup.consumePending(token);
     await interaction.update({ content: DENIED, embeds: [], components: [] });
     return true;
   }
-  const snap = backup.getSnapshot(app, interaction.guild.id);
+  let planned = null;
+  if (token) {
+    planned = backup.consumePending(token);
+    if (!planned) {
+      await interaction.update({
+        content: 'This restore expired. Run the command again to see a fresh preview.',
+        embeds: [],
+        components: [],
+      });
+      return true;
+    }
+    if (String(planned.guildId) !== String(interaction.guild.id)) {
+      await interaction.update({ content: 'That restore belongs to another server.', embeds: [], components: [] });
+      return true;
+    }
+  }
+  const options = planned
+    ? { scope: planned.scope, exact: Boolean(planned.exact), targetId: planned.targetId || null }
+    : { scope: 'all', exact: false, targetId: null };
+  const snap = planned?.entry
+    ? backup.loadEntrySnapshot(app, interaction.guild.id, planned.entry)
+    : backup.latestTarget(app, interaction.guild.id)?.snap || backup.getSnapshot(app, interaction.guild.id);
   if (!snap) {
-    await interaction.update({ content: 'No snapshot yet - run `/rec save` first.', embeds: [], components: [] });
+    await interaction.update({
+      content: 'That snapshot file is gone. Run `/rc list` to pick another one.',
+      embeds: [],
+      components: [],
+    });
     return true;
   }
   await interaction.deferUpdate();
+  const startedAt = Date.now();
   try {
     // Pre-action safety copies: the JSON database file plus the current
     // guild structure, before restore deletes/edits anything.
     const backupFile = app.store.backupNow ? app.store.backupNow('pre-rec') : null;
     backup.savePreRestore(app, interaction.guild);
-    const r = await backup.restore(app, interaction.guild, snap);
+    const r = await backup.restore(app, interaction.guild, snap, options);
+    if (r?.error === 'not_in_snapshot') {
+      await interaction.editReply({
+        content: `\`${r.targetId}\` is not in that snapshot any more.`,
+        components: [],
+        embeds: [],
+        allowedMentions: { parse: [] },
+      });
+      return true;
+    }
+    await recoveryUi.logRestore(app, interaction.guild, {
+      actorId: interaction.user.id,
+      actorTag: interaction.user.tag || interaction.user.username,
+      result: r,
+      via: planned?.via || (action === 'rc-restore' ? 'slash /rc' : 'slash /rec'),
+      durationMs: Date.now() - startedAt,
+      snapshot: snap,
+    });
     const extra = backupFile ? `\nPre-restore backup saved: \`${require('path').basename(backupFile)}\`.` : '';
     await interaction.editReply({
-      content: `${restoreSummary(r)}${extra}`,
+      content: `${recoveryUi.summarizeRestore(r)}${extra}`,
       components: [],
       embeds: [],
       allowedMentions: { parse: [] },
     });
   } catch (err) {
-    warn('slash', '/rec restore confirmation failed', err);
+    warn('slash', '/rc restore confirmation failed', err);
     await interaction
       .editReply({
         content: 'Restore failed. Check the logs.',

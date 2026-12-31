@@ -453,11 +453,18 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
   eq(r.roles.skippedAdmin, 1, 'admin role skipped');
   eq(r.roles.updated, 1, 'changed normal role edited back');
   eq(r.roles.recreated, 1, 'deleted role recreated');
-  eq(r.roles.deleted, 1, 'role missing from snapshot deleted');
+  // Default restore is non-destructive: a role added after the snapshot stays.
+  eq(r.roles.deleted, 0, 'extra role kept by a normal restore');
+  eq(r.roles.kept, 1, 'extra role reported as kept');
+  assert(!calls.includes('delete-extra'), 'normal restore never deletes an extra role');
   assert(!calls.includes('edit-admin'), 'admin role was never edited');
   eq(createdRoles[0].name, 'Gone');
   eq(createdChannels[0].type, 4, 'category recreated before its children');
   eq(createdChannels[1].parent, '777777777777777771', 'child re-parented under the recreated category');
+  // An exact restore is the only thing that removes roles added after the snapshot.
+  const r2 = await backup.restore(app, guild, snap, { exact: true });
+  eq(r2.roles.deleted, 1, 'exact restore deletes the extra role');
+  assert(calls.includes('delete-extra'), 'exact restore removed the extra role');
   const cap = backup.capture(guild);
   assert(JSON.stringify(cap), 'snapshot is JSON-safe (permissions stored as strings)');
   eq(typeof cap.roles.find((x) => x.id === adminRole.id).permissions, 'string');

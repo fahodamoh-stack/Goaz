@@ -145,10 +145,20 @@ async function execute(app) {
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
     await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
     await step('backup snapshot', () => {
-      if (!backup.getSnapshot(app, guild.id)) {
-        backup.takeSnapshot(app, guild);
-        console.log('[backup] initial roles/channels snapshot saved');
-      }
+      const known = Boolean(backup.getSnapshot(app, guild.id));
+      // A boot never replaces the last known-good structure: restarting right
+      // after a nuke would otherwise record the wreckage as the restore target.
+      // The boot state is recorded in the history instead.
+      backup.takeSnapshot(app, guild, { source: 'startup', updateCurrent: !known });
+      console.log(
+        known
+          ? '[backup] startup structure recorded in the history (last good snapshot kept)'
+          : '[backup] initial roles/channels/members snapshot saved',
+      );
+    });
+    await step('backup schedule', () => {
+      backup.startAutoSnapshots(app, guild);
+      console.log(`[backup] automatic snapshot every ${backup.limits.intervalMinutes} minute(s)`);
     });
     startDailyStats(app);
   } else {

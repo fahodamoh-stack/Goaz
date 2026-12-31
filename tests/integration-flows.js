@@ -102,6 +102,7 @@ test('text command registry: every command, alias and access rule', async () => 
     'autorole',
     'welcome',
     'logs',
+    'rc',
     'joinvc',
     'tst',
     'tstdel',
@@ -124,6 +125,7 @@ test('text command registry: every command, alias and access rule', async () => 
     p: ['picture'],
     lvl: ['lv2'],
     joinvc: ['join'],
+    rc: ['rec'],
   };
   for (const [name, list] of Object.entries(aliases)) {
     for (const a of list) eq(r.get(a).name, name);
@@ -2139,6 +2141,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'lvl',
       'logs',
       'rec',
+      'rc',
       'rst',
       'gif',
       'pic',
@@ -2998,7 +3001,7 @@ test('temp voice: manual room deletion prunes the record, CREATE VOICE self-heal
   w.cleanup();
 });
 
-test('/rec saves a roles+channels snapshot to the DB; restore is log-manager only', async () => {
+test('/rc and /rec save a roles+channels+members snapshot; only admins can restore', async () => {
   const w = await newWorld();
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
@@ -3008,23 +3011,45 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   let i = await slash('rec', w.user, { sub: 'save' });
   eq(i.last().content, "You don't have permission!");
   eq(w.store.getPath(`backups.${w.guild.id}`), undefined, 'denied /rec saves nothing');
+  i = await slash('rc', w.user, { sub: 'save' });
+  eq(i.last().content, "You don't have permission!");
+  eq(w.store.getPath(`backups.${w.guild.id}`), undefined, 'denied /rc saves nothing');
+  // The old log-manager role alone is not enough any more: recovery is admin-only.
   const logMgr = w.makeMember('100000000000000071', {
     name: 'RecMgr',
     roleIds: [w.config.permissions.staffManagerRole],
   });
-  i = await slash('rec', logMgr, { sub: 'save' });
+  i = await slash('rc', logMgr, { sub: 'save' });
+  eq(i.last().content, "You don't have permission!");
+  i = await slash('rc', w.admin, { sub: 'save' });
   assert(i.last().content.includes('Snapshot saved'), 'save is confirmed');
   const current = w.store.getPath(`backups.${w.guild.id}.current`);
   eq(current.roles.length, w.guild.roles.cache.size, 'every role was recorded');
   eq(current.channels.length, w.guild.channels.cache.size, 'every room was recorded');
+  assert(!Array.isArray(current.members), 'the store keeps a light copy (no member list)');
+  eq(
+    w.store.getPath(`backups.${w.guild.id}.history`)[0].members > 0,
+    true,
+    'the history records how many members the snapshot holds',
+  );
   assert(JSON.stringify(current), 'the stored snapshot is JSON-safe');
-  // Restore is destructive (can delete extra roles): it asks for confirmation first.
-  i = await slash('rec', logMgr, { sub: 'restore' });
-  eq(i.last().embeds[0].data.title, 'Confirm Restore?', 'restore asks for confirmation first');
-  eq(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), undefined, 'nothing happens before confirmation');
+  // History: one entry, and /rc list shows it.
+  const history = w.store.getPath(`backups.${w.guild.id}.history`);
+  eq(history.length, 1, 'the snapshot is in the rolling history');
+  i = await slash('rc', w.admin, { sub: 'list' });
+  assert(/Snapshots/.test(i.last().embeds[0].data.title), 'list shows the snapshots');
+  // Preview shows the diff without touching anything.
+  i = await slash('rc', w.admin, { sub: 'preview' });
+  eq(i.last().embeds[0].data.title, 'Restore preview');
+  eq(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), undefined, 'preview changes nothing');
+  // Restore asks for confirmation first.
+  i = await slash('rc', w.admin, { sub: 'restore', exact: false });
+  eq(i.last().embeds[0].data.title, 'Confirm restore');
+  const token = i.last().components[0].components[0].data.custom_id.split(':')[4];
+  assert(token && token.length === 12, 'the confirmation carries a single-use token');
   // Another member cannot press the confirmation buttons.
   const other = w.interaction('button', {
-    customId: `confirm:rec-restore:yes:${logMgr.id}`,
+    customId: `confirm:rc-restore:yes:${w.admin.id}:${token}`,
     user: w.user.user,
     member: w.user,
     channel: w.chat,
@@ -3032,17 +3057,30 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   await act(w, other);
   assert(/Only the member who ran the command/.test(other.last().content));
   const cancel = w.interaction('button', {
-    customId: `confirm:rec-restore:no:${logMgr.id}`,
-    user: logMgr.user,
-    member: logMgr,
+    customId: `confirm:rc-restore:no:${w.admin.id}:${token}`,
+    user: w.admin.user,
+    member: w.admin,
     channel: w.chat,
   });
   await act(w, cancel);
   eq(cancel.last().content, 'Cancelled.');
+  // The cancelled token is spent: pressing yes with it does nothing destructive.
+  const stale = w.interaction('button', {
+    customId: `confirm:rc-restore:yes:${w.admin.id}:${token}`,
+    user: w.admin.user,
+    member: w.admin,
+    channel: w.chat,
+  });
+  await act(w, stale);
+  assert(/expired/i.test(stale.last().content), 'a spent confirmation token is refused');
+  eq(w.store.getPath(`backups.${w.guild.id}.beforeRestore`), undefined, 'nothing ran before a real confirmation');
+  // A real confirmation restores.
+  i = await slash('rc', w.admin, { sub: 'restore', exact: false });
+  const token2 = i.last().components[0].components[0].data.custom_id.split(':')[4];
   const confirm = w.interaction('button', {
-    customId: `confirm:rec-restore:yes:${logMgr.id}`,
-    user: logMgr.user,
-    member: logMgr,
+    customId: `confirm:rc-restore:yes:${w.admin.id}:${token2}`,
+    user: w.admin.user,
+    member: w.admin,
     channel: w.chat,
   });
   await act(w, confirm);
@@ -3052,6 +3090,37 @@ test('/rec saves a roles+channels snapshot to the DB; restore is log-manager onl
   assert(
     fs.readdirSync(path.join(w.dir, 'backups')).some((f) => f.startsWith('milan-db.json.pre-rec-')),
     'a pre-restore data file backup is saved',
+  );
+  // The restore is written to the protection log with who ran it.
+  const logChannel = w.channels?.protectionLogs || w.app.settings.logChannel('protectionLogs');
+  const logSent = logChannel ? w.sentTo(logChannel) : [];
+  assert(
+    logSent.some((m) => (m.payload.embeds || []).some((e) => e.data?.title === 'Restore executed')),
+    'the restore is logged with the actor',
+  );
+  w.cleanup();
+});
+
+test('/rec restore still works through the legacy button (no token)', async () => {
+  const w = await newWorld();
+  const i = w.interaction('chat', {
+    commandName: 'rec',
+    member: w.admin,
+    user: w.admin.user,
+    options: { sub: 'save' },
+    channel: w.chat,
+  });
+  await act(w, i);
+  const legacy = w.interaction('button', {
+    customId: `confirm:rec-restore:yes:${w.admin.id}`,
+    user: w.admin.user,
+    member: w.admin,
+    channel: w.chat,
+  });
+  await act(w, legacy);
+  assert(
+    legacy.last().content.includes('Snapshot restored'),
+    'a button from an older message still restores the latest snapshot',
   );
   w.cleanup();
 });
@@ -3125,8 +3194,8 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.client.presence.activities[0].type, 3);
   eq(
     w.slashDefs.length,
-    43,
-    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 21 music commands',
+    44,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + /rc + the 21 music commands',
   );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);

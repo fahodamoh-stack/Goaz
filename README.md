@@ -169,6 +169,43 @@ every writable area bounded on its own:
   access or writes to the real `data/777.db` (the 777 suites point `GLORY_777_DB_PATH` at a temp folder).
   Restore drills against production data are still not part of automated tests.
 
+## Server recovery (`.rc` / `/rc`, short form `/rec`)
+
+One recovery engine, `src/systems/backup.js`, with three doors: `.rc` (text), `/rc` (slash) and `/rec` (the
+short alias that keeps the old save/restore shape). All three read and write the same snapshot store.
+
+- **Automatic snapshots every 30 minutes** (`GLORY_SNAPSHOT_INTERVAL_MINUTES`, 1-1440), plus a debounced one
+  after role/channel changes, and one recorded at boot. The periodic pass captures synchronously from cache,
+  writes its file in the background and never overlaps itself, so a slow disk cannot stall the bot.
+- **What is captured:** roles (name, colour, position, hoist, mentionable, permissions), channels (category,
+  name, type, position, overwrites, topic, slowmode, nsfw) and every member's roles plus their coins and level
+  record (members who left but still hold data are kept too).
+- **Storage:** the rolling index lives in `backups.<guildId>.history`; each snapshot body is one file under
+  `data/snapshots/<guildId>/`. Keeping bodies out of `data/milan-db.json` means a snapshot never makes an
+  unrelated save rewrite megabytes. Retention keeps the newest 24 snapshots plus one per hour for a day,
+  capped at 48; dropped files are deleted. Budget roughly 1 MB per snapshot per 5000 members (a 5000-member
+  server at full retention is ~47 MB under `data/snapshots/`), and the store itself grows by ~25 KB.
+- **A nuke is not a restore target:** a snapshot whose role or channel count drops by 3+ and 20%+ is recorded
+  (and logged to the protection room) but never becomes `current`, so the last good structure stays one
+  command away.
+- **Restore** (`/rc restore [snapshot] [scope] [item] [exact]`) shows the diff first and only runs after the
+  requester presses the confirmation button (single-use token, 10 min TTL). It recreates what was deleted,
+  matches a missing item by name before creating a duplicate, edits changed fields back (including positions
+  and slowmode), and never touches @everyone, admin roles or managed roles. Extra roles are kept unless
+  `exact` is given; channels are never deleted, because a channel holds messages a snapshot cannot bring back.
+  A pre-restore snapshot and a `pre-rec` data-file backup are written first, so `.rc restore pre` undoes the
+  restore itself. Every restore is logged to the protection room with who ran it.
+- **Scope:** everything, roles only, channels only, members only, or one role/channel/member by ID. A bulk
+  member restore only adds missing roles back and never touches coins or levels; restoring one member's roles,
+  coins and level is the explicit per-member path (`item:<userId>`).
+- **Rate limits:** every mutating call goes through a bounded retry that honours `retry_after`, and writes are
+  paced, so a 429 slows a restore down instead of aborting it half way.
+- **Who can run it:** admin only (server owner, Administrator/ManageGuild, or the configured admin role). The
+  log-manager role alone no longer restores.
+- Tests: `tests/backup-recovery.js` (capture, history, restart, pruning, anomaly, preview, selective and exact
+  restore, name matching, member restore, rate-limit retry, `.rc` command surface) plus the `/rc` and `/rec`
+  integration test. No live Discord in tests: every API call is a fake guild object.
+
 ## Embed style
 
 Every embed the bot sends goes through one styling system, `src/utils/embedStyle.js`. The house style is

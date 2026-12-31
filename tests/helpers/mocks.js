@@ -572,6 +572,7 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
         getRole: (k) => options[k],
         getChannel: (k) => options[k],
         getInteger: (k) => options[k],
+        getBoolean: (k) => options[k],
         getString: (k) => options[k],
         getAttachment: (k) => options[k] || null,
       },
