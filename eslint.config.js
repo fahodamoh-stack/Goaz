@@ -48,4 +48,3 @@ module.exports = [
     languageOptions: { globals: { ...globals.browser } },
   },
 ];
-

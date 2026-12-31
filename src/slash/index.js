@@ -1279,7 +1279,7 @@ After: ${result.after}`,
       }
       return reply(
         i,
-        shop.add(role.id, price, media)
+        shop.add(role.id, price, media, role.name)
           ? `Added <@&${role.id}> for **${price}**.`
           : 'That role is already in the shop.',
       );
@@ -1290,7 +1290,9 @@ After: ${result.after}`,
       const price = i.options.getInteger('price', true);
       return reply(
         i,
-        shop.setPrice(role.id, price) ? `<@&${role.id}> now costs **${price}**.` : 'That role is not in the shop.',
+        shop.setPrice(role.id, price, role.name)
+          ? `<@&${role.id}> now costs **${price}**.`
+          : 'That role is not in the shop.',
       );
     }
     if (sub === 'change') {

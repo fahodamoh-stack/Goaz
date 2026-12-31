@@ -45,9 +45,12 @@ class Shop {
     return this.items().find((i) => i.roleId === roleId);
   }
 
-  add(roleId, price, media = null) {
+  add(roleId, price, media = null, name = '') {
     if (this.find(roleId)) return false;
     const item = { roleId, price };
+    // The name is a convenience for surfaces without a guild cache (the web
+    // dashboard); Discord itself still reads the live role.
+    if (name) item.name = String(name).slice(0, 100);
     if (media) item.media = media;
     this.save([...this.items(), item]);
     return true;
@@ -110,11 +113,12 @@ class Shop {
     return kept.length !== items.length;
   }
 
-  setPrice(roleId, price) {
+  setPrice(roleId, price, name = '') {
     const items = this.items();
     const item = items.find((i) => i.roleId === roleId);
     if (!item) return false;
-    this.save(items.map((i) => (i.roleId === roleId ? { ...i, price } : i)));
+    const named = name ? { name: String(name).slice(0, 100) } : {};
+    this.save(items.map((i) => (i.roleId === roleId ? { ...i, price, ...named } : i)));
     return true;
   }
 

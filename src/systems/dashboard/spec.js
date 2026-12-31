@@ -396,7 +396,7 @@ function buildEntries(app) {
     entries.push({
       key: `shop.price.${item.roleId}`,
       section: 'shop',
-      label: role?.name || `Role ${item.roleId}`,
+      label: role?.name || item.name || `Role ${item.roleId}`,
       kind: 'number',
       min: 0,
       max: 100000000,

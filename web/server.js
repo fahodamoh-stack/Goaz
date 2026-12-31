@@ -18,6 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { buildEntries, SECTIONS } = require('../src/systems/dashboard/spec');
 const { setAt } = require('../src/systems/dashboard/overrides');
+const { THEMES, DEFAULT_THEME, isTheme, themeOrDefault } = require('./themes');
 
 const ROOT = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(ROOT, 'config.json');
@@ -36,6 +37,11 @@ const AUTHORIZE_URL = String(process.env.DISCORD_AUTHORIZE_URL || 'https://disco
 const BASE_URL = String(process.env.WEB_BASE_URL || `http://${HOST}:${PORT}`).replace(/\/+$/, '');
 const REDIRECT_URI = String(process.env.WEB_REDIRECT_URI || `${BASE_URL}/callback`);
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
+const PREF_FILE = process.env.WEB_PREF_FILE
+  ? path.resolve(ROOT, process.env.WEB_PREF_FILE)
+  : path.join(DATA_DIR, 'web-preferences.json');
+const BRAND_AR = '\u0641\u0647\u062f \u0627\u0633\u062f \u0627\u0644\u0633\u062c\u0648\u0646';
 
 // In-memory sliding-window limiter, keyed by the socket address (never a
 // client-supplied header) or by session id for the settings API.
@@ -59,6 +65,64 @@ function clientIp(req) {
   return String(req.socket?.remoteAddress || 'unknown');
 }
 
+// Names come from Discord and end up in log lines: strip control characters so
+// a crafted username cannot forge or split a log entry.
+function logSafe(value, max = 80) {
+  // Character codes, not a control-character regex: this keeps a crafted
+  // username from forging or splitting a log line.
+  return [...String(value ?? '')]
+    .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch))
+    .join('')
+    .slice(0, max);
+}
+
+// The dashboard is served for one hostname. Refusing a foreign Host header stops
+// DNS rebinding from turning a loopback bind into a page an attacker controls.
+function hostAllowed(hostHeader) {
+  let expected;
+  try {
+    expected = new URL(BASE_URL).host;
+  } catch (_) {
+    return false;
+  }
+  return String(hostHeader || '').toLowerCase() === expected.toLowerCase();
+}
+
+// ----- per-user preferences (themes) -----
+// Kept in their own file, not the bot database: the bot holds that file in memory
+// and would overwrite a change it never saw. Losing a theme pick is not worth that.
+function readPrefs() {
+  try {
+    const data = JSON.parse(fs.readFileSync(PREF_FILE, 'utf8'));
+    return data && typeof data === 'object' ? data : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writePrefs(prefs) {
+  fs.mkdirSync(path.dirname(PREF_FILE), { recursive: true });
+  const tmp = `${PREF_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(prefs, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, PREF_FILE);
+}
+
+function themeFor(userId) {
+  const themes = readPrefs().themes;
+  const saved = themes && typeof themes === 'object' ? themes[String(userId)] : null;
+  return themeOrDefault(saved);
+}
+
+function setThemeFor(userId, theme) {
+  if (!isTheme(theme)) return null;
+  const prefs = readPrefs();
+  const themes = prefs.themes && typeof prefs.themes === 'object' ? prefs.themes : {};
+  themes[String(userId)] = String(theme);
+  prefs.themes = themes;
+  writePrefs(prefs);
+  return String(theme);
+}
+
 function loadSecret() {
   const fromEnv = String(process.env.WEB_SESSION_SECRET || '').trim();
   if (fromEnv) return fromEnv;
@@ -80,6 +144,22 @@ function loadSecret() {
 }
 
 const SECRET = loadSecret();
+
+// Sessions are server-side as well as signed: a nonce is recorded here, so a
+// sign-out really ends the session and an idle one expires instead of living
+// out its full twelve hours.
+const sessions = new Map();
+
+function sweepSessions() {
+  const now = Date.now();
+  for (const [nonce, entry] of sessions) {
+    if (entry.exp < now || now - entry.lastSeen > SESSION_IDLE_MS) sessions.delete(nonce);
+  }
+  if (sessions.size > 2000) {
+    const oldest = [...sessions.entries()].sort((a, b) => a[1].lastSeen - b[1].lastSeen);
+    for (const [nonce] of oldest.slice(0, sessions.size - 2000)) sessions.delete(nonce);
+  }
+}
 
 // Both files are read through a tiny mtime cache: a request never re-parses the
 // whole bot database, and an outside edit is still picked up immediately.
@@ -131,10 +211,19 @@ function contextFor(config) {
     setPath: () => {},
     deletePath: () => {},
   };
+  const shopItems = () => {
+    const list = storePath(store, 'shopItems');
+    return Array.isArray(list) ? list : [];
+  };
   return {
     config,
     store: shim,
-    shop: null,
+    // Read-only view of the catalogue the bot keeps in its database. The web
+    // never writes it: the bot owns that file and would drop an unseen change.
+    shop: {
+      items: () => shopItems().map((item) => ({ roleId: item.roleId, price: item.price, name: item.name })),
+      find: (roleId) => shopItems().find((item) => item.roleId === roleId),
+    },
     client: null,
     guildId: config.guildId,
     settings: {
@@ -166,10 +255,12 @@ function publicValue(entry, ctx) {
   return value === undefined ? null : value;
 }
 
-function statePayload() {
+function statePayload(userId) {
   const { config, ctx, entries, overrides } = load();
   return {
     guild: config.guildId,
+    theme: themeFor(userId),
+    themes: THEMES.map(({ id, name, description }) => ({ id, name, description })),
     sections: SECTIONS.map((section) => ({
       ...section,
       entries: entries
@@ -186,7 +277,29 @@ function statePayload() {
           max: entry.max ?? null,
           maxLen: entry.maxLen ?? null,
         })),
-    })),
+    })).map((section) =>
+      // An empty shop used to render as a section with a "0" and nothing else.
+      // Say where the prices live instead of showing a number that means nothing.
+      section.id === 'shop' && section.entries.length === 0
+        ? {
+            ...section,
+            entries: [
+              {
+                key: 'shop.catalogue',
+                label: 'Shop catalogue',
+                kind: 'text',
+                value: 'No items yet - add them in Discord with /shop add',
+                editable: false,
+                overridden: false,
+                hint: 'Prices live in the bot database',
+                min: null,
+                max: null,
+                maxLen: null,
+              },
+            ],
+          }
+        : section,
+    ),
   };
 }
 
@@ -209,7 +322,40 @@ function coerce(entry, raw) {
   return String(raw ?? '').trim();
 }
 
+// One writer at a time: two saves arriving together used to read the same config
+// and the second silently dropped the first. The write is fsynced and the old
+// file is kept as config.json.bak, so a crash mid-write cannot empty the config.
+let writeChain = Promise.resolve();
+function serialize(task) {
+  const next = writeChain.then(task, task);
+  writeChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+function writeConfigFile(config) {
+  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, `${JSON.stringify(config, null, 2)}\n`);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.copyFileSync(CONFIG_FILE, `${CONFIG_FILE}.bak`);
+  } catch (_) {
+    /* first save on a fresh checkout */
+  }
+  fs.renameSync(tmp, CONFIG_FILE);
+}
+
 function saveSetting(key, raw) {
+  if (typeof key !== 'string' || key.length === 0 || key.length > 120) {
+    return { status: 400, body: { ok: false, error: 'Unknown setting.' } };
+  }
   const { config, ctx, entries } = load();
   const entry = entries.find((item) => item.key === key);
   if (!entry) return { status: 404, body: { ok: false, error: 'Unknown setting.' } };
@@ -220,9 +366,7 @@ function saveSetting(key, raw) {
     return { status: 400, body: { ok: false, error: entry.invalidReason || 'That value is not allowed.' } };
   }
   setAt(config, entry.path, value);
-  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`);
-  fs.renameSync(tmp, CONFIG_FILE);
+  writeConfigFile(config);
   const next = load();
   const fresh = next.entries.find((item) => item.key === key);
   return { status: 200, body: { ok: true, value: fresh ? publicValue(fresh, next.ctx) : value } };
@@ -235,8 +379,12 @@ function sign(payload) {
 }
 
 function makeSession(user) {
+  const nonce = crypto.randomBytes(18).toString('base64url');
+  const exp = Date.now() + SESSION_TTL_MS;
+  sessions.set(nonce, { id: String(user.id), name: user.global_name || user.username, exp, lastSeen: Date.now() });
+  sweepSessions();
   const payload = Buffer.from(
-    JSON.stringify({ id: user.id, name: user.global_name || user.username, exp: Date.now() + SESSION_TTL_MS }),
+    JSON.stringify({ id: user.id, name: user.global_name || user.username, exp, nonce }),
   ).toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
@@ -250,12 +398,34 @@ function readSession(req) {
   const a = Buffer.from(mac);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  let data;
   try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!data || !data.id || !data.exp || data.exp < Date.now()) return null;
-    return data;
+    data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch (_) {
     return null;
+  }
+  if (!data || !data.id || !data.exp || !data.nonce) return null;
+  if (data.exp < Date.now()) return null;
+  const live = sessions.get(String(data.nonce));
+  if (!live) return null;
+  if (Date.now() - live.lastSeen > SESSION_IDLE_MS) {
+    sessions.delete(String(data.nonce));
+    return null;
+  }
+  live.lastSeen = Date.now();
+  return data;
+}
+
+function endSession(req) {
+  const cookie = parseCookies(req)['goaz_session'];
+  if (!cookie) return;
+  const [payload] = cookie.split('.');
+  if (!payload) return;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (data?.nonce) sessions.delete(String(data.nonce));
+  } catch (_) {
+    /* a forged or truncated cookie has nothing to revoke */
   }
 }
 
@@ -265,7 +435,13 @@ function parseCookies(req) {
   for (const part of header.split(';')) {
     const index = part.indexOf('=');
     if (index < 0) continue;
-    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+    const name = part.slice(0, index).trim();
+    const raw = part.slice(index + 1).trim();
+    try {
+      out[name] = decodeURIComponent(raw);
+    } catch (_) {
+      out[name] = raw;
+    }
   }
   return out;
 }
@@ -285,21 +461,35 @@ function cookie(name, value, { maxAge = 0, httpOnly = true } = {}) {
 
 // ----- http helpers -----
 
-function send(res, status, body, headers = {}) {
-  const payload = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
-  res.writeHead(status, {
-    'Content-Type':
-      typeof body === 'object' && !Buffer.isBuffer(body)
-        ? 'application/json; charset=utf-8'
-        : 'text/html; charset=utf-8',
+function securityHeaders(extra = {}) {
+  const headers = {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https:; form-action 'self' https://discord.com; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; media-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     'X-Frame-Options': 'DENY',
-    ...headers,
-  });
+  };
+  if (SECURE_COOKIES) headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  return { ...headers, ...extra };
+}
+
+function send(res, status, body, headers = {}) {
+  const payload = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  res.writeHead(
+    status,
+    securityHeaders({
+      'Content-Type':
+        typeof body === 'object' && !Buffer.isBuffer(body)
+          ? 'application/json; charset=utf-8'
+          : 'text/html; charset=utf-8',
+      ...headers,
+    }),
+  );
   res.end(payload);
 }
 
@@ -343,14 +533,17 @@ function superusersOf(config) {
 
 // ----- pages -----
 
-function loginPage(message = '') {
+function loginPage(message = '', theme = DEFAULT_THEME) {
   const configured = Boolean(CLIENT_ID && CLIENT_SECRET);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Goaz dashboard</title>
+  return `<!doctype html><html lang="en" data-theme="${themeOrDefault(theme)}"><head><meta charset="utf-8">
+<title>${BRAND_AR} · Goaz dashboard</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
 <link rel="stylesheet" href="/style.css"></head><body class="center">
 <main class="login">
-  <h1>Goaz</h1>
-  <p class="muted">Bot settings dashboard</p>
+  <div class="mark" aria-hidden="true">\u0641</div>
+  <h1 class="brand-name" dir="rtl" lang="ar">${BRAND_AR}</h1>
+  <p class="brand-sub">Goaz dashboard</p>
   ${message ? `<p class="error">${message}</p>` : ''}
   ${
     configured
@@ -361,17 +554,22 @@ function loginPage(message = '') {
 </main></body></html>`;
 }
 
+function pageShell(theme) {
+  const html = fs.readFileSync(path.join(STATIC_DIR, 'ui.html'), 'utf8');
+  return html.replace('__THEME__', themeOrDefault(theme));
+}
+
 function serveStatic(res, name, type) {
   const file = path.join(STATIC_DIR, name);
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'Not found');
-    res.writeHead(200, {
-      'Content-Type': type,
-      'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy':
-        "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https:; base-uri 'none'",
-    });
+    res.writeHead(
+      200,
+      securityHeaders({
+        'Content-Type': type,
+        'Cache-Control': 'no-cache',
+      }),
+    );
     res.end(data);
   });
 }
@@ -381,9 +579,20 @@ function serveStatic(res, name, type) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, BASE_URL);
   const pathname = url.pathname;
+
+  // One hostname only. A rebound DNS name pointing at this loopback port sends a
+  // different Host header and is refused before any cookie is looked at.
+  if (!hostAllowed(req.headers.host)) return send(res, 421, 'Wrong host.');
+
   const session = readSession(req);
 
   try {
+    // A blanket per-IP ceiling under the per-route limits, so a flood of cheap
+    // requests (assets, 404s) cannot use this process as an amplifier either.
+    const waitAll = limited(`all:${clientIp(req)}`, 600, 60_000);
+    if (waitAll) {
+      return send(res, 429, { ok: false, error: `Slow down. Wait ${waitAll}s.` }, { 'Retry-After': String(waitAll) });
+    }
     if (pathname === '/style.css') return serveStatic(res, 'style.css', 'text/css; charset=utf-8');
     if (pathname === '/app.js') return serveStatic(res, 'app.js', 'text/javascript; charset=utf-8');
     if (pathname === '/favicon.ico') return send(res, 204, '');
@@ -456,10 +665,10 @@ const server = http.createServer(async (req, res) => {
       if (!user?.id) return send(res, 502, loginPage('Discord did not return your account.'));
       const allowed = superusersOf(readConfig());
       if (!allowed.includes(String(user.id))) {
-        console.warn(`[web] rejected sign-in from ${user.id}`);
+        console.warn(`[web] rejected sign-in from ${logSafe(user.id, 32)}`);
         return send(res, 403, loginPage('That account is not a superuser of this bot.'));
       }
-      console.log(`[web] ${user.username} (${user.id}) signed in`);
+      console.log(`[web] ${logSafe(user.username)} (${logSafe(user.id, 32)}) signed in`);
       res.writeHead(302, {
         Location: '/',
         'Set-Cookie': [
@@ -471,6 +680,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/logout') {
+      endSession(req);
       res.writeHead(302, { Location: '/', 'Set-Cookie': cookie('goaz_session', '', { maxAge: 1 }) });
       return res.end();
     }
@@ -485,7 +695,43 @@ const server = http.createServer(async (req, res) => {
           { ok: false, error: `Slow down. Wait ${waitState}s.` },
           { 'Retry-After': String(waitState) },
         );
-      return send(res, 200, { ok: true, user: { id: session.id, name: session.name }, ...statePayload() });
+      return send(res, 200, { ok: true, user: { id: session.id, name: session.name }, ...statePayload(session.id) });
+    }
+
+    if (pathname === '/api/theme' && req.method === 'POST') {
+      if (!session) return send(res, 401, { ok: false, error: 'Sign in first.' });
+      const origin = String(req.headers.origin || '');
+      if (origin !== BASE_URL) return send(res, 403, { ok: false, error: 'Bad origin.' });
+      if (!String(req.headers['content-type'] || '').includes('application/json')) {
+        return send(res, 415, { ok: false, error: 'Send JSON.' });
+      }
+      const allowed = superusersOf(readConfig());
+      if (!allowed.includes(String(session.id))) return send(res, 403, { ok: false, error: 'Not allowed.' });
+      const waitTheme = limited(`theme:${session.id}`, 30, 60_000);
+      if (waitTheme)
+        return send(
+          res,
+          429,
+          { ok: false, error: `Slow down. Wait ${waitTheme}s.` },
+          { 'Retry-After': String(waitTheme) },
+        );
+      let body;
+      try {
+        body = JSON.parse((await readBody(req, 4 * 1024)) || '{}');
+      } catch (_) {
+        return send(res, 400, { ok: false, error: 'Bad request body.' });
+      }
+      const saved = setThemeFor(session.id, String(body.theme || ''));
+      if (!saved) return send(res, 400, { ok: false, error: 'Unknown theme.' });
+      const name = THEMES.find((theme) => theme.id === saved)?.name || saved;
+      return send(
+        res,
+        200,
+        { ok: true, theme: saved, name },
+        {
+          'Set-Cookie': cookie('goaz_theme', saved, { maxAge: 365 * 24 * 60 * 60 * 1000 }),
+        },
+      );
     }
 
     if (pathname === '/api/settings' && req.method === 'POST') {
@@ -509,19 +755,22 @@ const server = http.createServer(async (req, res) => {
         );
       let body;
       try {
-        body = JSON.parse((await readBody(req)) || '{}');
+        body = JSON.parse((await readBody(req, 16 * 1024)) || '{}');
       } catch (_) {
         return send(res, 400, { ok: false, error: 'Bad request body.' });
       }
-      const result = saveSetting(String(body.key || ''), body.value);
+      const result = await serialize(() => saveSetting(String(body.key || ''), body.value));
       // Log the key only: setting values are not secrets, but they are not logs either.
-      console.log(`[web] ${session.name} changed ${body.key} (${result.status === 200 ? 'ok' : 'refused'})`);
+      console.log(
+        `[web] ${logSafe(session.name)} changed ${logSafe(body.key, 120)} (${result.status === 200 ? 'ok' : 'refused'})`,
+      );
       return send(res, result.status, result.body);
     }
 
     if (pathname === '/') {
-      if (!session) return send(res, 200, loginPage());
-      return send(res, 200, fs.readFileSync(path.join(STATIC_DIR, 'ui.html'), 'utf8'));
+      const theme = themeFor(session ? session.id : parseCookies(req).goaz_theme);
+      if (!session) return send(res, 200, loginPage('', theme));
+      return send(res, 200, pageShell(theme));
     }
 
     return send(res, 404, 'Not found');
@@ -530,6 +779,13 @@ const server = http.createServer(async (req, res) => {
     return send(res, 500, { ok: false, error: 'Server error.' });
   }
 });
+
+// Bound how long a half-open connection can hold a slot (slowloris) and how many
+// headers one request may send.
+server.headersTimeout = 15_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 60;
 
 if (require.main === module) {
   server.listen(PORT, HOST, () => {
@@ -551,4 +807,19 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, saveSetting, statePayload, makeSession, readSession };
+module.exports = {
+  server,
+  saveSetting,
+  statePayload,
+  makeSession,
+  readSession,
+  endSession,
+  sessions,
+  securityHeaders,
+  hostAllowed,
+  themeFor,
+  setThemeFor,
+  parseCookies,
+  loginPage,
+  THEMES,
+};

@@ -259,16 +259,40 @@ WEB_PORT=8787 DISCORD_CLIENT_ID=... DISCORD_CLIENT_SECRET=... node web/server.js
   application. Sign-in is Discord OAuth (`identify` scope) and only the superusers are accepted.
 - No framework and no build step: `web/server.js` (Node `http`), `web/ui.html`, `web/app.js`, `web/style.css`.
   It runs as its own process, so it never touches the bot's event loop.
-- It writes `config.json` atomically (tmp + rename), so the bot picks a change up on its next start.
+- Brand mark: **فهد اسد السجون** on the sign-in page and the top bar, with `Goaz dashboard` under it. The Arabic
+  name is its own right-to-left node, so it renders correctly inside an English layout.
+- Six finished themes - Midnight (default), Obsidian, Nile, Aurora, Sandstone, Paper. Each one is a full token
+  block in `web/style.css` (`html[data-theme='...']`), not a colour picker: backgrounds, panels, accent,
+  gradients, radii and shadows all move together, and the same theme covers the sign-in page.
+- The theme is saved per user in `data/web-preferences.json` (atomic write, `0600`) and served with the page, so
+  there is no flash of the wrong theme and nothing depends on browser storage. `WEB_PREF_FILE` moves that file.
+- It writes `config.json` atomically (tmp, `fsync`, keep `config.json.bak`, rename), one writer at a time, so a
+  crash mid-write cannot empty the config and two saves cannot drop each other.
+- Shop prices live in the bot database, so the Shop section reads the live catalogue from there and shows each
+  item with its price, read-only with a `Discord only` badge: the bot holds that file in memory and would
+  overwrite a change it never saw. Role names are stored with each item (`/shop add` and `/shop price` record
+  them) so the page can label rows without a guild cache. An empty catalogue says where to add items instead of
+  showing `0`.
 - Values that live in the bot database (log switches, music volume, shop prices, bot identity) are shown
-  read-only with a `Discord only` badge; a setting changed from `.dash` shows `changed from .dash` and keeps
-  winning until it is reset there.
-- Session: HMAC-signed `HttpOnly` cookie (12h), `SameSite=Lax`, `Secure` when served over https. OAuth `state`
-  is compared in constant time, `Origin` must match on every write, and login/callback/state/writes are rate
-  limited per IP or session. `WEB_BASE_URL` must be the exact public origin (it is what `Origin` is checked
-  against). Signing out clears the cookie; a copied cookie stays valid until it expires.
+  read-only; a setting changed from `.dash` shows `changed from .dash` and keeps winning until it is reset there.
+- Session: HMAC-signed `HttpOnly` cookie (12h absolute, 2h idle), `SameSite=Lax`, `Secure` when served over
+  https. Sessions are also kept server-side by nonce, so signing out really revokes the cookie instead of only
+  clearing it, and an idle session dies on its own.
+- Request guards: only the configured `Host` is served (`421` otherwise, which stops DNS rebinding against the
+  loopback bind); `Origin` must equal `WEB_BASE_URL` and the body must be JSON on every write; OAuth `state` is
+  length-checked and compared in constant time; login, callback, state, theme and writes are rate limited per IP
+  or session, under a blanket per-IP ceiling; bodies are capped at 16 KB (4 KB for a theme change).
+- Headers: CSP with `frame-ancestors 'none'`, `object-src 'none'`, `script-src 'self'`; `X-Frame-Options: DENY`;
+  `nosniff`; `no-referrer`; `Permissions-Policy` off for camera, microphone, geolocation, payment and USB;
+  `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`; `noindex`; HSTS once served over
+  https. Header and request timeouts are set so a half-open connection cannot hold a slot.
+- Names from Discord are stripped of control characters before they reach a log line, and setting values are
+  never logged, only keys.
 - Env: `WEB_PORT`, `WEB_HOST`, `WEB_BASE_URL`, `WEB_REDIRECT_URI`, `WEB_SESSION_SECRET`, `WEB_SECURE_COOKIES`,
-  `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GLORY_DATA_FILE`.
+  `WEB_PREF_FILE`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GLORY_DATA_FILE`.
+- Sign-in has been exercised end to end against a local stub of Discord's OAuth endpoints
+  (`tests/web-dashboard.js`), including the state check, the superuser gate and sign-out. It has **not** been run
+  against Discord itself from here, so that is the one path to check on first deploy.
 
 ## Bot identity and per-server branding
 

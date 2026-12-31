@@ -2198,17 +2198,21 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
     ['add', 'edit', 'remove', 'list'],
     '/lvl subcommands',
   );
+  // By name, not by index: inserting a command used to break these silently.
   eq(
-    defs[1].options.map((o) => o.name),
+    byName('add').options.map((o) => o.name),
     ['coins', 'staff'],
   );
   eq(
-    defs[3].options.map((o) => o.name),
-    ['add', 'remove', 'reset', 'list'],
+    byName('username').options.map((o) => o.name),
+    ['name'],
+    '/username takes a name now that the bot identity commands own renaming',
   );
+  // /ser is a card with buttons now, not a subcommand group.
   eq(
-    defs[4].options.map((o) => o.name),
-    ['open', 'list', 'add', 'remove', 'price', 'change'],
+    byName('ser').options.map((o) => o.name),
+    [],
+    '/ser has no options; the nickname and avatar buttons drive it',
   );
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });

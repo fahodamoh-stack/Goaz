@@ -2,7 +2,7 @@
 
 // Vanilla front end: one fetch for the whole settings tree, one POST per change.
 // No framework, no build step.
-const state = { data: null, section: null, filter: '' };
+const state = { data: null, section: null, filter: '', theme: null, themes: [] };
 
 const el = (tag, props = {}, children = []) => {
   const node = document.createElement(tag);
@@ -24,6 +24,46 @@ function toast(message, ok = true) {
   toast.timer = setTimeout(() => {
     box.className = 'toast';
   }, 4000);
+}
+
+// The theme is a data attribute on <html>, so every rule in style.css switches
+// at once and nothing is left half-painted.
+function applyTheme(id) {
+  state.theme = id;
+  document.documentElement.dataset.theme = id;
+  const select = document.getElementById('theme');
+  if (select && select.value !== id) select.value = id;
+}
+
+function fillThemePicker() {
+  const select = document.getElementById('theme');
+  select.replaceChildren(
+    ...state.themes.map((theme) => {
+      const option = el('option', { value: theme.id, text: theme.name });
+      option.title = theme.description || '';
+      return option;
+    }),
+  );
+  select.value = state.theme;
+  select.addEventListener('change', async () => {
+    const wanted = select.value;
+    const previous = state.theme;
+    applyTheme(wanted);
+    try {
+      const response = await fetch('/api/theme', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: wanted }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.ok) throw new Error(body.error || 'Could not save the theme.');
+      applyTheme(body.theme);
+      toast(`Theme: ${body.name || wanted}`);
+    } catch (err) {
+      applyTheme(previous);
+      toast(err.message, false);
+    }
+  });
 }
 
 function display(entry) {
@@ -80,8 +120,9 @@ function rowFor(entry) {
   input.disabled = !entry.editable;
   const value = el('div', { class: 'value' }, [input]);
 
+  if (!entry.editable) return el('div', { class: 'row readonly' }, [label, value]);
+
   const save = el('button', { class: 'primary', text: 'Save' });
-  save.disabled = !entry.editable;
   save.addEventListener('click', async () => {
     save.disabled = true;
     save.textContent = 'Saving…';
@@ -115,7 +156,13 @@ function rowFor(entry) {
 function render() {
   const data = state.data;
   if (!data) return;
-  document.getElementById('who').textContent = `${data.user.name} (${data.user.id})`;
+  // Name and id are separate nodes: a phone drops the id instead of overflowing.
+  document
+    .getElementById('who')
+    .replaceChildren(
+      el('bdi', { class: 'who-name', text: data.user.name }),
+      el('span', { class: 'who-id', text: `(${data.user.id})` }),
+    );
 
   const nav = document.getElementById('sections');
   nav.replaceChildren(
@@ -124,13 +171,12 @@ function render() {
         'button',
         {
           class: section.id === state.section ? 'active' : '',
-          text: section.title,
           onClick: () => {
             state.section = section.id;
             render();
           },
         },
-        [el('span', { class: 'count', text: String(section.entries.length) })],
+        [el('span', { text: section.title }), el('span', { class: 'count', text: String(section.entries.length) })],
       ),
     ),
   );
@@ -161,6 +207,9 @@ document.getElementById('search').addEventListener('input', (event) => {
     return;
   }
   state.data = await response.json();
+  state.themes = state.data.themes || [];
   state.section = state.data.sections[0]?.id || null;
+  applyTheme(state.data.theme);
+  fillThemePicker();
   render();
 })();
