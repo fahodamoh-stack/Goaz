@@ -106,6 +106,9 @@ test('text command registry: every command, alias and access rule', async () => 
     'tst',
     'tstdel',
     'tvpanel',
+    'tvsetup',
+    'tvlog',
+    'tvstats',
     'leavevc',
     'rules',
     'bost',
@@ -2813,7 +2816,9 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
     !json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'),
     'the lobby shows no control buttons that would dead-end there',
   );
-  assert(json.includes('3 steps'), 'the lobby explains how it works');
+  assert(json.includes('### الرومات'), 'the lobby carries its Arabic ### heading');
+  assert(json.includes('### طريقة الإنشاء'), 'the lobby explains how it works');
+  assert(json.includes('ادخل أي روم صوتي'), 'the lobby lists the three steps');
   assert(json.includes(w.config.emojis.voice), 'create button uses the voice emoji');
   const again = await w.app.tempVoice.ensurePanelChannel();
   eq(again.created, false, 'second ensure refreshes the same message');

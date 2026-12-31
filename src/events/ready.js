@@ -142,6 +142,10 @@ async function execute(app) {
     // First roles/channels snapshot for /rec (only when none is stored yet,
     // so a restart never overwrites the last known-good structure).
     await step('temp voice timers', () => app.tempVoice.restoreTimers());
+    // Re-apply the one-click setup channel ids and warn about any setup channel
+    // that was deleted while the bot was offline (the warning carries the
+    // restore button).
+    await step('temp voice setup health', () => app.tempVoice.applyStoredSetup());
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
     await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
     await step('backup snapshot', () => {

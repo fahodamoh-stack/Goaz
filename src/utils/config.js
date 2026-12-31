@@ -113,6 +113,62 @@ function* walkIds(config) {
   }
 }
 
+// TempVoice room types and roles: at most five types, each with a valid chat
+// mode, limit and one of the bot's existing emojis.
+/**
+ * @param {JsonObject} config
+ * @returns {string[]}
+ */
+function validateTempVoice(config) {
+  const problems = [];
+  const tv = isObject(config.tempVoice) ? config.tempVoice : {};
+  const emojis = isObject(config.emojis) ? config.emojis : {};
+  if (tv.logChannelId !== undefined && hasValue(tv.logChannelId) && !isSnowflakeLike(tv.logChannelId)) {
+    problems.push(`tempVoice.logChannelId: "${tv.logChannelId}" is not a valid snowflake`);
+  }
+  for (const key of ['adminRoles', 'exemptRoles']) {
+    if (tv[key] === undefined) continue;
+    if (!Array.isArray(tv[key])) problems.push(`tempVoice.${key} must be an array`);
+    else if (tv[key].some((id) => !isSnowflakeLike(id))) problems.push(`tempVoice.${key} holds a non-snowflake id`);
+  }
+  if (tv.types === undefined) return problems;
+  if (!Array.isArray(tv.types)) {
+    problems.push('tempVoice.types must be an array');
+    return problems;
+  }
+  if (tv.types.length > 5) problems.push('tempVoice.types holds at most five room types');
+  for (const [i, type] of tv.types.entries()) {
+    const label = `tempVoice.types[${i}]`;
+    if (!isObject(type)) {
+      problems.push(`${label} must be an object`);
+      continue;
+    }
+    if (!type.key) problems.push(`${label}.key is required`);
+    if (type.emojiKey && !emojis[type.emojiKey]) {
+      problems.push(`${label}.emojiKey "${type.emojiKey}" is not a configured emoji`);
+    }
+    if (hasValue(type.creationChannelId) && !isSnowflakeLike(type.creationChannelId)) {
+      problems.push(`${label}.creationChannelId: "${type.creationChannelId}" is not a valid snowflake`);
+    }
+    if (type.defaults === undefined) continue;
+    if (!isObject(type.defaults)) {
+      problems.push(`${label}.defaults must be an object`);
+      continue;
+    }
+    const d = type.defaults;
+    if (d.chat !== undefined && !['open', 'locked', 'none'].includes(String(d.chat))) {
+      problems.push(`${label}.defaults.chat must be open, locked or none`);
+    }
+    for (const key of ['limit', 'timeMinutes']) {
+      if (d[key] === undefined) continue;
+      if (!Number.isInteger(d[key]) || d[key] < 0 || d[key] > (key === 'limit' ? 99 : 10080)) {
+        problems.push(`${label}.defaults.${key} is out of range`);
+      }
+    }
+  }
+  return problems;
+}
+
 /**
  * Returns a list of problems (empty = valid).
  * @param {unknown} config
@@ -131,6 +187,10 @@ function validateConfig(config) {
   if (config.activity !== undefined && typeof config.activity !== 'string') problems.push('activity must be a string');
   if (config.tempVoicePanelHidden !== undefined && typeof config.tempVoicePanelHidden !== 'boolean') {
     problems.push('tempVoicePanelHidden must be a boolean');
+  }
+  if (config.tempVoice !== undefined) {
+    if (!isObject(config.tempVoice)) problems.push('tempVoice must be an object');
+    else problems.push(...validateTempVoice(config));
   }
 
   /**

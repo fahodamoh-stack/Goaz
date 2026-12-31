@@ -8,6 +8,7 @@ const { handleWarnPanelInteraction } = require('../commands/moderationCommands')
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const { isMusicInteraction, handleMusicInteraction } = require('../musicbot/bridge');
 const { ComponentRateLimiter } = require('../utils/componentRateLimiter');
+const { handleSetupInteraction } = require('../systems/tempVoiceSetup');
 
 function limiterFor(app) {
   if (!app.componentLimiter) {
@@ -68,6 +69,8 @@ async function execute(app, interaction) {
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
+    if (id.startsWith('tvtype')) return await app.tempVoice.handleTypeSelect(interaction);
+    if (id.startsWith('tvsetup:')) return await handleSetupInteraction(app, interaction);
     if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:'))
       return await app.tempVoice.handleInteraction(interaction);
     return null;

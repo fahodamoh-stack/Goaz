@@ -2641,6 +2641,18 @@ test('config validation: optional IDs, nested sections and non-object input are 
     [{ shop: { items: { [Object.keys(config.shop.items)[0]]: -1 } } }, /shop\.items/],
     [{ channels: { ...config.channels, relay: 'abc' } }, /channels\.relay/],
     [{ tempVoicePanelHidden: 'yes' }, /tempVoicePanelHidden/],
+    [
+      { tempVoice: { ...config.tempVoice, types: [{ key: 'x', defaults: { chat: 'nope' } }] } },
+      /tempVoice\.types\[0\]\.defaults\.chat/,
+    ],
+    [
+      { tempVoice: { ...config.tempVoice, types: [1, 2, 3, 4, 5, 6].map((i) => ({ key: `k${i}` })) } },
+      /at most five room types/,
+    ],
+    [
+      { tempVoice: { ...config.tempVoice, types: [{ key: 'x', emojiKey: 'tvNope' }] } },
+      /tempVoice\.types\[0\]\.emojiKey/,
+    ],
     [{ activity: 5 }, /activity/],
   ];
   for (const [patch, pattern] of cases) {

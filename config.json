@@ -70,6 +70,88 @@
     }
   },
   "tempVoicePanelHidden": false,
+  "tempVoice": {
+    "logChannelId": null,
+    "adminRoles": [],
+    "exemptRoles": [],
+    "types": [
+      {
+        "key": "public",
+        "label": "عام",
+        "emojiKey": "tvName",
+        "creationChannelId": null,
+        "preset": null,
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": false,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "squad",
+        "label": "سكواد",
+        "emojiKey": "tvTrusted",
+        "creationChannelId": null,
+        "preset": "squad",
+        "defaults": {
+          "limit": 10,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": false,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "event",
+        "label": "فعالية",
+        "emojiKey": "tvTime",
+        "creationChannelId": null,
+        "preset": "event",
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": true,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "private",
+        "label": "خاص",
+        "emojiKey": "tvPrivacy",
+        "creationChannelId": null,
+        "preset": "private",
+        "defaults": {
+          "limit": 5,
+          "locked": true,
+          "chat": "locked",
+          "joinMuted": false,
+          "waiting": true,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "quiet",
+        "label": "صامت",
+        "emojiKey": "tvBlock",
+        "creationChannelId": null,
+        "preset": null,
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "locked",
+          "joinMuted": true,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      }
+    ]
+  },
   "pictureRoleId": "1563058044856696932",
   "badwordsAllowlist": [],
   "badwordsContextWords": ["لبوة"],
