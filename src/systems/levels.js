@@ -291,6 +291,44 @@ class Levels {
     return Math.floor((rec.voiceMs || 0) / 60000);
   }
 
+  // ----- ranking -----
+  // One sorted snapshot per guild, reused by the rank card, the leaderboard
+  // and /rank. Rebuilt when the record count changes or after 20 seconds, so a
+  // member who just levelled sees their new position without a full re-sort on
+  // every card render.
+  rankSnapshot(guildId) {
+    const data = this.app.store.getPath(`levels.${guildId}`) || {};
+    const ids = Object.keys(data);
+    if (!this._rankCache) this._rankCache = new Map();
+    const hit = this._rankCache.get(guildId);
+    const now = Date.now();
+    if (hit && hit.size === ids.length && now - hit.at < 20000) return hit;
+    const rows = ids
+      .map((userId) => {
+        const messages = Math.max(0, Number(data[userId]?.messages) || 0);
+        return { userId, messages, level: this.math.levelFromMessages(messages) };
+      })
+      .filter((row) => row.messages > 0)
+      .sort((a, b) => b.messages - a.messages || (a.userId < b.userId ? -1 : 1));
+    const positions = new Map(rows.map((row, index) => [row.userId, index + 1]));
+    const snapshot = { at: now, size: ids.length, rows, positions };
+    this._rankCache.set(guildId, snapshot);
+    return snapshot;
+  }
+
+  rankOf(guildId, userId) {
+    return this.rankSnapshot(guildId).positions.get(String(userId)) || null;
+  }
+
+  trackedCount(guildId) {
+    return this.rankSnapshot(guildId).rows.length;
+  }
+
+  topByMessages(guildId, limit = 10, offset = 0) {
+    const rows = this.rankSnapshot(guildId).rows;
+    return rows.slice(offset, offset + Math.max(0, limit));
+  }
+
   // Read-only XP and milestone rewards summary (used by /coins rewards).
   rewardsSummary(guildId, userId) {
     const rec = this.user(guildId, userId);

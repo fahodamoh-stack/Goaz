@@ -42,9 +42,17 @@
     "joinLogs": "1585935979108241478",
     "inviteLogs": "1585935982883119215"
   },
-  "badwordsExemptChannels": ["1579220964586295336", "1578405381577773209"],
-  "badwordsExemptUsers": ["1093503191951347783"],
-  "imageAllowedChannels": ["1563605665421729832", "1560996858367705178"],
+  "badwordsExemptChannels": [
+    "1579220964586295336",
+    "1578405381577773209"
+  ],
+  "badwordsExemptUsers": [
+    "1093503191951347783"
+  ],
+  "imageAllowedChannels": [
+    "1563605665421729832",
+    "1560996858367705178"
+  ],
   "roleImages": {
     "defaultImage": "fahd.png",
     "specialUsers": {
@@ -72,7 +80,9 @@
   "tempVoicePanelHidden": false,
   "pictureRoleId": "1563058044856696932",
   "badwordsAllowlist": [],
-  "badwordsContextWords": ["لبوة"],
+  "badwordsContextWords": [
+    "لبوة"
+  ],
   "defaultBadwords": [
     "كسمك",
     "زبي",
@@ -211,15 +221,22 @@
   "ticketOptions": {
     "support": {
       "label": "Support",
-      "roleIds": ["1563089554028634132"]
+      "roleIds": [
+        "1563089554028634132"
+      ]
     },
     "staff": {
       "label": "Staff",
-      "roleIds": ["1539363458145853590", "1572861667396554773"]
+      "roleIds": [
+        "1539363458145853590",
+        "1572861667396554773"
+      ]
     },
     "female_verification": {
       "label": "Female Verification",
-      "roleIds": ["1587890132126797955"]
+      "roleIds": [
+        "1587890132126797955"
+      ]
     },
     "buyBot": {
       "label": "Buy Bot"
@@ -228,7 +245,9 @@
       "label": "Partner",
       "roleId": "1561044845269876736",
       "mentionRoleId": "1561044845269876736",
-      "roleIds": ["1561044845269876736"]
+      "roleIds": [
+        "1561044845269876736"
+      ]
     }
   },
   "tickets": {
@@ -327,13 +346,34 @@
     "voiceXpPerMinute": 1,
     "maxLevel": 101,
     "milestones": [
-      [1, 100],
-      [10, 1500],
-      [25, 5000],
-      [50, 14000],
-      [75, 30000],
-      [100, 55000],
-      [101, 75000]
+      [
+        1,
+        100
+      ],
+      [
+        10,
+        1500
+      ],
+      [
+        25,
+        5000
+      ],
+      [
+        50,
+        14000
+      ],
+      [
+        75,
+        30000
+      ],
+      [
+        100,
+        55000
+      ],
+      [
+        101,
+        75000
+      ]
     ],
     "levelRoles": {
       "1": "1564951443696255167",
@@ -402,28 +442,48 @@
         "minPct": 1,
         "maxPct": 29,
         "file": "bar.1.png",
-        "fallbackFill": [255, 200, 23]
+        "fallbackFill": [
+          255,
+          200,
+          23
+        ]
       },
       {
         "minPct": 30,
         "maxPct": 59,
         "file": "bar.2.png",
-        "fallbackFill": [62, 233, 57]
+        "fallbackFill": [
+          62,
+          233,
+          57
+        ]
       },
       {
         "minPct": 60,
         "maxPct": 98,
         "file": "bar.3.png",
-        "fallbackFill": [11, 144, 253]
+        "fallbackFill": [
+          11,
+          144,
+          253
+        ]
       },
       {
         "minPct": 99,
         "maxPct": 100,
         "file": "bar.4.png",
-        "fallbackFill": [173, 36, 253]
+        "fallbackFill": [
+          173,
+          36,
+          253
+        ]
       }
     ],
-    "barTrackFallback": [43, 43, 43]
+    "barTrackFallback": [
+      43,
+      43,
+      43
+    ]
   },
   "welcome": {
     "enabled": true,
@@ -454,7 +514,25 @@
     "height": 620,
     "background": "#2b2d31",
     "gifFrames": 14,
-    "gifDelayMs": 90
+    "gifDelayMs": 90,
+    "design": "ascend",
+    "locale": "ar",
+    "scale": 3,
+    "icons": {
+      "coins": "coins",
+      "xp": "sparkleHearts",
+      "rank": "verified",
+      "level": "statusIcon",
+      "messages": "comment",
+      "voice": "voice"
+    },
+    "tierNames": {
+      "Yellow": "أصفر",
+      "Green": "أخضر",
+      "Blue": "أزرق",
+      "Purple": "بنفسجي"
+    },
+    "showRole": true
   },
   "voice": {
     "watchdogMs": 30000,
@@ -465,9 +543,18 @@
     "dir": "assets",
     "fonts": {
       "ZainRounded": "alfont_com_Zain-Rounded-mob.ttf",
-      "Awkward": "Awkward.ttf"
+      "Awkward": "Awkward.ttf",
+      "cardRegular": "IBMPlexSansArabic-Regular.ttf",
+      "cardMedium": "IBMPlexSansArabic-Medium.ttf",
+      "cardSemiBold": "IBMPlexSansArabic-SemiBold.ttf",
+      "cardBold": "IBMPlexSansArabic-Bold.ttf"
     },
-    "bars": ["bar.1.png", "bar.2.png", "bar.3.png", "bar.4.png"],
+    "bars": [
+      "bar.1.png",
+      "bar.2.png",
+      "bar.3.png",
+      "bar.4.png"
+    ],
     "levelUpBackground": "lv1.png",
     "shopBanner": "shp.gif",
     "ticketPanel": "tic.png",
