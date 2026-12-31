@@ -254,6 +254,13 @@ async function handleLicenseCommand(app, interaction) {
       'Copy them now: keys are stored hashed, so this is the only time they are shown.',
     ];
     if (result.keys[0].note) lines.push('', `Note: ${result.keys[0].note}`);
+    // A 64-character key is a pain to send by hand; when the site is set up,
+    // print a claim link per key that carries it.
+    const siteUrl = String((licensing.settings && licensing.settings.siteUrl) || '').replace(/\/+$/, '');
+    if (siteUrl) {
+      lines.push('', 'Claim links:');
+      for (const k of result.keys) lines.push(`${siteUrl}/claim?key=${encodeURIComponent(k.key)}`);
+    }
     return reply(interaction, {
       embeds: [successEmbed(lines.join('\n'), 'Keys created')],
     });
