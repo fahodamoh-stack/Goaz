@@ -356,12 +356,52 @@ function getCoinBridge() {
   return coinBridge;
 }
 
+// ---------------------------------------------------------------------------
+// Legacy wallet seal
+//
+// The `users.cowoncy` column is the pre-bridge source of truth. Once the
+// currency merge has been applied the JSON wallet is authoritative and the
+// column is frozen history: it must never be read as a fallback, because a
+// member would silently see a stale number. `sealLegacyWallet()` marks that
+// state, and every legacy read then fails loudly instead of guessing.
+// ---------------------------------------------------------------------------
+
+let legacyWalletSealed = false;
+let legacyWalletSealReason = null;
+
+function sealLegacyWallet(reason = 'currency_merge_applied') {
+  legacyWalletSealed = true;
+  legacyWalletSealReason = String(reason);
+  return true;
+}
+
+function isLegacyWalletSealed() {
+  return legacyWalletSealed;
+}
+
+function legacyWalletError() {
+  const err = new Error(
+    '777 wallet source unavailable: the JSON wallet is authoritative after the currency merge, ' +
+      `but no coin bridge is bound (sealed by: ${legacyWalletSealReason || 'unknown'}). ` +
+      'Refusing to read the stale SQLite balance.',
+  );
+  err.code = 'ERR_WALLET_SOURCE_UNAVAILABLE';
+  return err;
+}
+
+// Test hook only: the seal is one-way in production.
+function _resetLegacyWalletSeal() {
+  legacyWalletSealed = false;
+  legacyWalletSealReason = null;
+}
+
 function readBalance(uid) {
   const id = String(uid);
   if (coinBridge) {
     const b = Number(coinBridge.getBalance(id));
     return Number.isFinite(b) && b > 0 ? Math.floor(b) : 0;
   }
+  if (legacyWalletSealed) throw legacyWalletError();
   return ensureUser(id).cowoncy;
 }
 
@@ -746,8 +786,11 @@ function claimDailyIfReady(id, { dayMs = 24 * 60 * 60 * 1000, now = Date.now(), 
 
 function getUser(id) {
   const u = ensureUser(id);
-  // R1: cowoncy reads come from the JSON bridge when active.
+  // R1: cowoncy reads come from the JSON bridge when active. Once the merge is
+  // applied the legacy column is frozen history, so a sealed wallet fails loudly
+  // here too instead of handing 777my the stale row value.
   if (coinBridge) return { ...u, cowoncy: readBalance(id) };
+  if (legacyWalletSealed) throw legacyWalletError();
   return u;
 }
 
@@ -802,6 +845,8 @@ function top(type, limit = 10, offset = 0) {
         .leaderboard(limit, offset)
         .map((r) => ({ id: String(r.userId), value: Number(r.balance) || 0 }));
     }
+    // Never rank by the frozen legacy column once the JSON wallet took over.
+    if (legacyWalletSealed) throw legacyWalletError();
     return stmts.topCowoncy.all(limit, offset);
   }
   if (type === 'luck') return stmts.topLuck.all(limit, offset);
@@ -813,6 +858,9 @@ function top(type, limit = 10, offset = 0) {
 module.exports = {
   setCoinBridge,
   getCoinBridge,
+  sealLegacyWallet,
+  isLegacyWalletSealed,
+  _resetLegacyWalletSeal,
   db,
   ensureUser,
   getUser,

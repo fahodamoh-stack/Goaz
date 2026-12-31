@@ -1886,7 +1886,6 @@ test('ticket model: schema v3 migration is idempotent and state machine is stric
   eq(types.staffRolesFor(app, 'female_verification'), ['role-fv']);
   eq(types.staffRolesFor(app, 'partner'), ['role-partner']);
   eq(types.displayRoleFor(app, 'support'), 'role-support');
-  eq(types.partnerMentionRoleId(app), 'role-partner');
   eq(types.panelTypeKeys(), ['support', 'staff', 'female_verification', 'partner']);
   const appNoRoles = { config: { ticketOptions: {} }, settings: { role: () => null } };
   eq(types.displayRoleFor(appNoRoles, 'support'), '1565446860359868508', 'support keeps escalation fallback');

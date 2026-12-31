@@ -76,7 +76,10 @@ const store = {
   backupNow: () => null,
 };
 const coins = new Coins(store);
-bot777.configureBridge({ coins, store, guildId: 'g', config: { guildId: 'g' } });
+// The bridge is armed by an applied merge, not by a plain boot: the merge below
+// covers no legacy rows, so it only records the marker and turns the bridge on
+// for the bridge-mode tests that follow.
+bot777.configureBridge({ coins, store, guildId: 'g', config: { guildId: 'g' } }, { apply: true });
 
 function seedSqlite(userId, cowoncy) {
   db.db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)').run(String(userId));

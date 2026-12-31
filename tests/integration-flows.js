@@ -2145,6 +2145,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'games',
       'coins',
       'staff',
+      'currency-merge',
     ],
   );
   eq(
@@ -3124,8 +3125,8 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.client.presence.activities[0].type, 3);
   eq(
     w.slashDefs.length,
-    42,
-    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + the 21 music commands',
+    43,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 21 music commands',
   );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);

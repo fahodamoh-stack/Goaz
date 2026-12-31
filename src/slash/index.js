@@ -7,11 +7,13 @@ const {
   ChannelType,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
 } = require('discord.js');
 const {
   hasRole,
   isAdmin,
+  isOwner,
   isLevelManager,
   isShopManager,
   isStaffManager,
@@ -79,6 +81,14 @@ function definitions() {
     .setDescription('Open or close staff applications (ticket panel)')
     .addSubcommand((s) => s.setName('on').setDescription('Open staff applications'))
     .addSubcommand((s) => s.setName('off').setDescription('Close staff applications'));
+
+  // Owner-only path for the one-time 777 wallet merge. The environment
+  // variable GLORY_APPLY_CURRENCY_MERGE_V2=1 stays as a fallback for hosts
+  // where nobody can run the command.
+  const currencyMerge = new SlashCommandBuilder()
+    .setName('currency-merge')
+    .setDescription('Apply the one-time 777 wallet merge into the coins wallet (server owner only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
   const level = new SlashCommandBuilder()
     .setName('level')
@@ -405,6 +415,7 @@ function definitions() {
     games,
     coins,
     staff,
+    currencyMerge,
   ].map((b) => b.toJSON());
 }
 
@@ -694,6 +705,42 @@ const handlers = {
       }
     }
     return reply(i, open ? 'Staff applications are now OPEN.' : 'Staff applications are now CLOSED.');
+  },
+
+  // /currency-merge — the in-Discord path to apply the wallet merge. Owner
+  // only, and it asks for a button press before touching a single balance.
+  async 'currency-merge'(app, i) {
+    if (!isOwner(i.member)) return reply(i, DENIED);
+    const bot777 = require('../bot777');
+    const status = bot777.currencyMergeStatus(app);
+    if (!status.ok) {
+      return reply(i, `The currency merge is not available right now (${status.reason || 'unknown reason'}).`);
+    }
+    if (status.applied) {
+      const when = Number(status.marker?.at) ? `<t:${Math.floor(Number(status.marker.at) / 1000)}:F>` : 'earlier';
+      return reply(
+        i,
+        `The wallet merge is already applied (${when}). Nothing to do — 777 balances read the coins wallet.`,
+      );
+    }
+    const lines = [
+      `${status.total} member(s) still hold a balance in the old 777 database.`,
+      `${status.conflicts} of them would go up under the merge rule (max of the two stores, never a sum).`,
+      'No balance goes down and nothing is summed.',
+    ];
+    if (status.raises.length) {
+      lines.push('', 'Highest differences:');
+      for (const row of status.raises.slice(0, 5)) {
+        lines.push(`• <@${row.userId}> ${row.json} → ${row.sqlite}`);
+      }
+    }
+    lines.push('', 'Apply it now? A backup of both stores is taken first.');
+    return i.reply({
+      embeds: [warningEmbed(lines.join('\n'), 'Apply the wallet merge?')],
+      components: [confirmRow('currency-merge', i.user.id)],
+      flags: EPH,
+      allowedMentions: { parse: [] },
+    });
   },
 
   async level(app, i) {
@@ -1266,7 +1313,7 @@ async function handleAdminConfirm(app, interaction) {
   const id = interaction.customId || '';
   if (!id.startsWith('confirm:')) return false;
   const [, action, decision, requesterId] = id.split(':');
-  if (!['rst', 'rec-restore'].includes(action)) return false;
+  if (!['rst', 'rec-restore', 'currency-merge'].includes(action)) return false;
   if (interaction.user?.id !== requesterId) {
     await reply(interaction, 'Only the member who ran the command can confirm this.');
     return true;
@@ -1303,6 +1350,55 @@ async function handleAdminConfirm(app, interaction) {
         })
         .catch(() => {});
     }
+    return true;
+  }
+
+  if (action === 'currency-merge') {
+    if (!isOwner(interaction.member)) {
+      await interaction.update({ content: DENIED, embeds: [], components: [] });
+      return true;
+    }
+    await interaction.deferUpdate();
+    const bot777 = require('../bot777');
+    const res = bot777.applyCurrencyMerge(app);
+    const applied = Boolean(res && res.ok && res.migration && (res.migration.applied || res.migration.skipped));
+    if (!applied) {
+      const why = (res && (res.reason || res.migration?.reason || res.error)) || 'unknown error';
+      await interaction
+        .editReply({
+          content: `The wallet merge did not apply (${why}). No balance was changed.`,
+          components: [],
+          embeds: [],
+          allowedMentions: { parse: [] },
+        })
+        .catch(() => {});
+      return true;
+    }
+    const marker = res.migration.summary || {};
+    const changed = Array.isArray(res.migration.changedUsers) ? res.migration.changedUsers : [];
+    const head =
+      res.migration.skipped === 'already_applied'
+        ? 'The wallet merge was already applied; nothing changed.'
+        : `Wallet merge applied: **${changed.length}** balance(s) raised out of **${Number(marker.totalSqliteUsers) || 0}** member(s) with an old 777 balance.`;
+    const lines = [head];
+    if (changed.length) {
+      lines.push('', 'Raised:');
+      for (const row of changed.slice(0, 10)) lines.push(`• <@${row.userId}> ${row.from} → ${row.to}`);
+      if (changed.length > 10) lines.push(`• …and ${changed.length - 10} more`);
+    }
+    if (marker.backups?.json || marker.backups?.sqlite) {
+      lines.push(
+        '',
+        `Backups: ${[marker.backups.json, marker.backups.sqlite]
+          .filter(Boolean)
+          .map((f) => `\`${require('path').basename(f)}\``)
+          .join(', ')}`,
+      );
+    }
+    lines.push('', '777 balances now read the coins wallet.');
+    await interaction
+      .editReply({ content: lines.join('\n'), components: [], embeds: [], allowedMentions: { parse: [] } })
+      .catch(() => {});
     return true;
   }
 

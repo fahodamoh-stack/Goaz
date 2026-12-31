@@ -849,15 +849,19 @@ test('777 index bridge: configureBridge registers a wallet bridge whose transfer
   };
   const coins = new Coins(store);
   const app = { coins, store, config: { guildId: 'g2' }, guildId: 'g2' };
-  bot777.configureBridge(app);
+  // The bridge is armed by an applied merge (a plain boot keeps 777 on the old
+  // source), so this registers it the way the owner's apply does.
+  bot777.configureBridge(app, { apply: true });
   const bridge = db.getCoinBridge();
   assert(bridge && typeof bridge.transferCoins === 'function', 'bridge registered on 777 db');
   eq(db.dbPath, path.join(tmpDir, '777.db'), 'db module stays isolated in the temp folder');
-  // R1: migration is dry-run by default and must NOT write the old
-  // migrated777CoinsToMain marker (and must not auto-import when absent).
-  assert(!store.getPath('meta.migrated777CoinsToMain'), 'old migration marker must not be written by R1 dry-run');
-  const dryRun = store.getPath('meta.currencyMergedV2DryRun');
-  assert(dryRun && dryRun.mode === 'dry-run', 'R1 dry-run report stored');
+  // R1: the merge never writes the old migrated777CoinsToMain marker, and an
+  // applied merge leaves no dry-run report behind (a boot with an applied merge
+  // has nothing to report).
+  assert(!store.getPath('meta.migrated777CoinsToMain'), 'old migration marker must not be written');
+  const marker = store.getPath('meta.currencyMergedV2');
+  assert(marker && marker.applied === true, 'the apply records meta.currencyMergedV2.applied');
+  eq(store.getPath('meta.currencyMergedV2DryRun'), undefined, 'no dry-run report after an apply');
 
   coins.set('g2', 'from', 300);
   coins.set('g2', 'to', 0);

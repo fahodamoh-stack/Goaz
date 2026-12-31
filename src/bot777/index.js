@@ -1,47 +1,95 @@
 ﻿'use strict';
 
 // 777-bot integration (runs inside Glory bot). Prefix is strictly "777".
+const { createHash } = require('crypto');
+
 let _handler = null;
 let _loadError = null;
 let _bridgeSet = false;
+// The pre-merge report is read-only and runs once per process, so a boot can
+// never rewrite the dry-run file on every message.
+let _preMergeReported = false;
+
+const MERGE_MARKER = 'meta.currencyMergedV2';
+const MERGE_DRY_RUN_MARKER = 'meta.currencyMergedV2DryRun';
+const MERGE_RULE = 'max(json,sqlite) never sum';
+
+// ---------------------------------------------------------------------------
+// Currency source ordering
+//
+// Chosen approach: reads stay on the OLD source (the legacy SQLite `cowoncy`
+// column) until the merge is actually applied. The JSON wallet bridge is only
+// installed after `meta.currencyMergedV2.applied` exists, so 777my/777top can
+// never show a member a lower balance than the one they had before the merge.
+// ---------------------------------------------------------------------------
+
+function mergeMarker(app) {
+  return app.store.getPath(MERGE_MARKER) || null;
+}
+
+function isMergeApplied(app) {
+  const marker = mergeMarker(app);
+  return Boolean(marker && marker.applied);
+}
+
+// Per-member picture of both stores. Never sums, never writes.
+function buildMergeReport(app, db, guildId) {
+  const rows = db.db.prepare('SELECT id, cowoncy FROM users WHERE cowoncy > 0').all();
+  const report = [];
+  for (const row of rows) {
+    const uid = String(row.id);
+    const sqlite = Math.max(0, Math.floor(Number(row.cowoncy) || 0));
+    if (!uid || !sqlite) continue;
+    const json = Math.max(0, Math.floor(Number(app.coins.balance(guildId, uid)) || 0));
+    report.push({ userId: uid, sqlite, json, delta: sqlite - json });
+  }
+  return { report, conflicts: report.filter((r) => r.sqlite > r.json) };
+}
+
+function reportFingerprint(report, guildId) {
+  const body = report.map((r) => `${r.userId}:${r.sqlite}:${r.json}`).join('|');
+  return `${guildId}#${createHash('sha1').update(body).digest('hex')}`;
+}
 
 function configureBridge(app, opts = {}) {
   if (!app || !app.coins || !app.store) return { ok: false, reason: 'unavailable' };
-  if (_bridgeSet) {
-    // Allow an explicit, idempotent migration apply after a dry-run/bridge.
-    if (opts && opts.apply === true) {
-      try {
-        const db = require('./database/db');
-        const gid = String(app.guildId || app.config?.guildId || '0');
-        if (!gid || gid === '0') return { ok: false, reason: 'guild_unknown' };
-        return { ok: true, alreadyBridged: true, migration: migrateCurrencyV2(app, db, gid, opts) };
-      } catch (err) {
-        return { ok: false, reason: 'error', error: String(err && err.message ? err.message : err) };
-      }
-    }
-    return { ok: true, alreadyBridged: true };
-  }
+  const db = require('./database/db');
   const gid = String(app.guildId || app.config?.guildId || '0');
-  // R1: never bind or write balances under guild 0. The lazy handleMessage
-  // call may happen before guild discovery; skip and let ready() retry.
-  if (!gid || gid === '0') return { ok: false, reason: 'guild_unknown' };
-  try {
-    const db = require('./database/db');
-    if (typeof db.setCoinBridge !== 'function') return { ok: false, reason: 'no_bridge_api' };
-    const guildId = () => String(app.guildId || app.config?.guildId || gid);
+  const apply = opts.apply === true || process.env.GLORY_APPLY_CURRENCY_MERGE_V2 === '1';
 
-    // R1 migration (currencyMergedV2): JSON wallet is the only source of truth.
-    // Backups FIRST, then (by default) a DRY RUN report. We never sum balances.
-    // If the old migrated777CoinsToMain marker exists we default to dry run and
-    // change nothing (owner must confirm merge rule). If it does NOT exist we
-    // also do not run the old "import when main balance is empty" behavior.
-    let migration = null;
-    try {
-      migration = migrateCurrencyV2(app, db, guildId(), opts);
-    } catch (mErr) {
-      console.warn('[777] currency migration skipped:', mErr && mErr.message ? mErr.message : mErr);
-      migration = { ok: false, reason: 'error', error: String(mErr && mErr.message ? mErr.message : mErr) };
-    }
+  // R1: never bind or write balances under guild 0. If the merge is already
+  // applied the JSON wallet is authoritative, so seal the frozen SQLite column
+  // here: a read must fail loudly instead of returning a stale balance.
+  if (!gid || gid === '0') {
+    if (isMergeApplied(app) && typeof db.sealLegacyWallet === 'function') db.sealLegacyWallet('guild_unknown');
+    return { ok: false, reason: 'guild_unknown' };
+  }
+
+  if (_bridgeSet) return { ok: true, alreadyBridged: true };
+
+  const applied = isMergeApplied(app);
+  if (!applied && !apply) {
+    // PRE-MERGE: no bridge, so every 777 read/write stays on the legacy store.
+    const preview = _preMergeReported
+      ? { ok: true, skipped: 'already_reported' }
+      : migrateCurrencyV2(app, db, gid, { apply: false });
+    _preMergeReported = true;
+    return { ok: true, bridged: false, pending: true, dryRun: true, migration: preview };
+  }
+
+  const migration = applied
+    ? { ok: true, skipped: 'already_applied', marker: mergeMarker(app) }
+    : migrateCurrencyV2(app, db, gid, { apply: true });
+  if (!migration.ok || migration.dryRun) {
+    // Never half-switch: if the merge did not go through, keep the old source.
+    return { ok: false, reason: 'merge_failed', migration };
+  }
+
+  try {
+    // The merge is applied: freeze the legacy column, then arm the bridge.
+    if (typeof db.sealLegacyWallet === 'function') db.sealLegacyWallet('merge_applied');
+    if (typeof db.setCoinBridge !== 'function') return { ok: false, reason: 'no_bridge_api', migration };
+    const guildId = () => String(app.guildId || app.config?.guildId || gid);
 
     db.setCoinBridge({
       getBalance(userId) {
@@ -105,42 +153,74 @@ function configureBridge(app, opts = {}) {
       },
     });
     _bridgeSet = true;
-    console.log('[777] coin bridge enabled');
-    return { ok: true, migration };
+    console.log('[777] coin bridge enabled (currency merge applied)');
+    return { ok: true, bridged: true, migration };
   } catch (err) {
     console.warn('[777] coin bridge not set:', err && err.message ? err.message : err);
-    return { ok: false, reason: 'error', error: String(err && err.message ? err.message : err) };
+    return { ok: false, reason: 'error', error: String(err && err.message ? err.message : err), migration };
   }
 }
 
+// Read-only status for the owner command: what would change, nothing written.
+function currencyMergeStatus(app) {
+  if (!app || !app.coins || !app.store) return { ok: false, reason: 'unavailable' };
+  const db = require('./database/db');
+  const gid = String(app.guildId || app.config?.guildId || '0');
+  if (!gid || gid === '0') return { ok: false, reason: 'guild_unknown' };
+  const marker = mergeMarker(app);
+  const { report, conflicts } = buildMergeReport(app, db, gid);
+  return {
+    ok: true,
+    guildId: gid,
+    applied: Boolean(marker && marker.applied),
+    marker,
+    bridged: _bridgeSet,
+    total: report.length,
+    conflicts: conflicts.length,
+    raises: conflicts.slice(0, 10),
+  };
+}
+
+// Explicit owner path: apply the merge, then arm the bridge.
+function applyCurrencyMerge(app) {
+  return configureBridge(app, { apply: true });
+}
+
 function migrateCurrencyV2(app, db, guildId, opts = {}) {
-  const markerV2 = 'meta.currencyMergedV2';
-  const oldMarker = 'meta.migrated777CoinsToMain';
-  const existing = app.store.getPath(markerV2);
+  const existing = mergeMarker(app);
   if (existing && existing.applied) return { ok: true, skipped: 'already_applied', marker: existing };
 
-  const rows = db.db.prepare('SELECT id, cowoncy FROM users WHERE cowoncy > 0').all();
-  const report = [];
-  for (const row of rows) {
-    const uid = String(row.id);
-    const sqlite = Math.max(0, Math.floor(Number(row.cowoncy) || 0));
-    if (!uid || !sqlite) continue;
-    const json = Math.max(0, Math.floor(Number(app.coins.balance(guildId, uid)) || 0));
-    report.push({ userId: uid, sqlite, json, delta: sqlite - json });
+  const { report, conflicts } = buildMergeReport(app, db, guildId);
+
+  if (opts.apply !== true) {
+    // DRY RUN: a read-only report. No JSON backup and no forced SQLite
+    // snapshot (nothing is mutated), and the report file is only rewritten
+    // when the numbers it describes actually changed.
+    const fingerprint = reportFingerprint(report, guildId);
+    const previous = app.store.getPath(MERGE_DRY_RUN_MARKER);
+    const reportWritten = !previous || previous.fingerprint !== fingerprint;
+    const summary = {
+      at: Date.now(),
+      guildId,
+      mode: 'dry-run',
+      rule: MERGE_RULE,
+      totalSqliteUsers: report.length,
+      conflicts: conflicts.length,
+      fingerprint,
+    };
+    if (reportWritten) {
+      app.store.setPath(MERGE_DRY_RUN_MARKER, {
+        ...summary,
+        users: conflicts.map((r) => ({ userId: r.userId, sqlite: r.sqlite, json: r.json })),
+      });
+    }
+    console.log(
+      `[777] currency merge v2 DRY RUN (no changes, no backups). sqliteUsers=${report.length} conflicts(sqlite>json)=${conflicts.length} reportWritten=${reportWritten}`,
+    );
+    return { ok: true, dryRun: true, summary, conflicts, reportWritten };
   }
-  const conflicts = report.filter((r) => r.sqlite > r.json);
 
-  // Default is DRY RUN when the old marker exists (owner must confirm rule).
-  // Also dry-run when not applied explicitly, because the merge rule (max vs
-  // other) is an owner decision and we must never sum / never guess.
-  const forceApply = opts.apply === true || process.env.GLORY_APPLY_CURRENCY_MERGE_V2 === '1';
-  const oldMarkerSet = Boolean(app.store.getPath(oldMarker));
-  const shouldApply = forceApply && !oldMarkerSet ? true : forceApply && oldMarkerSet ? true : false;
-  // Note: even with forceApply we only apply when explicitly requested; the
-  // owner decision for the rule is "max, never sum" per spec proposal.
-  const mode = shouldApply ? 'apply' : 'dry-run';
-
-  // Backups BEFORE any mutation (both stores).
+  // APPLY (explicit only): backups first, then max(json, sqlite) — never sum.
   const backups = {};
   try {
     if (typeof app.store.backupNow === 'function') backups.json = app.store.backupNow('pre-currency-merge-v2');
@@ -153,46 +233,29 @@ function migrateCurrencyV2(app, db, guildId, opts = {}) {
     backups.sqliteError = String(e && e.message ? e.message : e);
   }
 
-  const summary = {
-    at: Date.now(),
-    guildId,
-    mode,
-    oldMarkerSet,
-    totalSqliteUsers: report.length,
-    conflicts: conflicts.length,
-    backups,
-    rule: 'max(json,sqlite) never sum',
-  };
-
-  if (mode === 'dry-run') {
-    // Persist the dry-run report (no balance changes). This is idempotent and
-    // does NOT block a later explicit apply (markerV2.applied stays false).
-    app.store.setPath('meta.currencyMergedV2DryRun', {
-      ...summary,
-      users: conflicts.map((r) => ({ userId: r.userId, sqlite: r.sqlite, json: r.json })),
-    });
-    console.log(
-      `[777] currency merge v2 DRY RUN (no changes). sqliteUsers=${report.length} conflicts(sqlite>json)=${conflicts.length} oldMarker=${oldMarkerSet}`,
-    );
-    for (const r of conflicts) {
-      console.log(`[777] merge-dry-run user=${r.userId} sqlite=${r.sqlite} json=${r.json}`);
-    }
-    return { ok: true, dryRun: true, summary, conflicts };
-  }
-
-  // APPLY (explicit only): max(json, sqlite), never sum. Idempotent.
-  let changed = 0;
+  const changedUsers = [];
   for (const r of report) {
     const target = Math.max(r.json, r.sqlite);
     if (target !== r.json) {
       app.coins.set(guildId, r.userId, target);
-      changed += 1;
+      changedUsers.push({ userId: r.userId, from: r.json, to: target });
     }
   }
-  const marker = { ...summary, applied: true, changed, users: report.length };
-  app.store.setPath(markerV2, marker);
-  console.log(`[777] currency merge v2 APPLIED (max). users=${report.length} changed=${changed}`);
-  return { ok: true, applied: true, summary: marker, conflicts };
+  const marker = {
+    at: Date.now(),
+    guildId,
+    mode: 'apply',
+    applied: true,
+    rule: MERGE_RULE,
+    totalSqliteUsers: report.length,
+    conflicts: conflicts.length,
+    changed: changedUsers.length,
+    backups,
+    snapshot: report,
+  };
+  app.store.setPath(MERGE_MARKER, marker);
+  console.log(`[777] currency merge v2 APPLIED (max). users=${report.length} changed=${changedUsers.length}`);
+  return { ok: true, applied: true, summary: marker, conflicts, changedUsers };
 }
 
 function getHandler() {
@@ -240,4 +303,18 @@ function shutdown() {
   }
 }
 
-module.exports = { handleMessage, ensureInit: getHandler, shutdown, configureBridge };
+module.exports = {
+  handleMessage,
+  ensureInit: getHandler,
+  shutdown,
+  configureBridge,
+  currencyMergeStatus,
+  applyCurrencyMerge,
+  migrateCurrencyV2,
+  MERGE_MARKER,
+  MERGE_DRY_RUN_MARKER,
+  _resetForTests() {
+    _bridgeSet = false;
+    _preMergeReported = false;
+  },
+};

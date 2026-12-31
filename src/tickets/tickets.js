@@ -21,6 +21,7 @@ const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds'
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
 const { resolveEmoji, isRawId } = require('../utils/emoji');
+const { parsePartnerInvite, REASONS: PARTNER_LINK_REASONS } = require('./partnerLink');
 const {
   TICKET_SCHEMA_VERSION,
   TICKET_PRIORITIES,
@@ -67,6 +68,14 @@ function signature(rows) {
         options: (c.options || []).map((o) => [o.label, o.value, o.description || null, o.emoji?.id || null]),
       })),
   );
+}
+
+// Whole-message fingerprint: the components *and* the card body. A restyled
+// panel or a changed section list must reach the saved message, not only a
+// changed select menu.
+function payloadSignature(payload) {
+  const embeds = (payload?.embeds || []).map((e) => (typeof e?.toJSON === 'function' ? e.toJSON() : e?.data || e));
+  return JSON.stringify({ components: signature(payload?.components), embeds });
 }
 
 class Tickets {
@@ -171,7 +180,11 @@ class Tickets {
   // 50035 COMPONENT_INVALID_EMOJI. The Staff option only exists while
   // settings.staffApplicationsOpen is on (R4); stale clients that still hold
   // the old panel are refused in open().
-  async panelComponents() {
+  //
+  // The owner picks these ids himself, so a configured id is used as given —
+  // including one that another config entry also uses. Only an id that does not
+  // resolve at all is dropped.
+  async panelOptions() {
     const guild = this.app.client.guilds.cache.get(this.app.guildId) || null;
     const options = [];
     for (const type of panelTypeKeys()) {
@@ -186,10 +199,15 @@ class Tickets {
       }
       options.push(option);
     }
+    return options;
+  }
+
+  async panelComponents(options = null) {
+    const opts = options || (await this.panelOptions());
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
       .setPlaceholder('Select a ticket type')
-      .addOptions(...options);
+      .addOptions(...opts);
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
@@ -199,7 +217,11 @@ class Tickets {
       .setTitle('Tickets')
       .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
       .setFooter({ text: 'Glory' });
-    const payload = { embeds: [embed], components: await this.panelComponents(), allowedMentions: { parse: [] } };
+    const payload = {
+      embeds: [embed],
+      components: await this.panelComponents(),
+      allowedMentions: { parse: [] },
+    };
     const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
     if (img) {
       embed.setImage('attachment://tic.png');
@@ -268,10 +290,15 @@ class Tickets {
     try {
       const channel = client.channels.cache.get(channelId) || (await client.channels.fetch(channelId));
       const message = await channel.messages.fetch(messageId);
-      const wanted = await this.panelComponents();
-      if (signature(message.components) !== signature(wanted)) {
-        await message.edit({ components: wanted });
-        console.log('[tickets] ticket panel components updated');
+      const wanted = await this.panelPayload();
+      const current = { components: message.components, embeds: message.embeds };
+      if (payloadSignature(current) !== payloadSignature(wanted)) {
+        const edit = { components: wanted.components };
+        if (wanted.embeds && wanted.embeds.length) edit.embeds = wanted.embeds;
+        // The card carries attachment://tic.png, so the file is re-sent with it.
+        if (wanted.files && wanted.files.length) edit.files = wanted.files;
+        await message.edit(edit);
+        console.log('[tickets] ticket panel updated');
         return 'updated';
       }
       return 'unchanged';
@@ -1573,13 +1600,19 @@ ${htmlRows}
     const membersRaw = String(interaction.fields.getTextInputValue('members') || '').trim();
     const active = String(interaction.fields.getTextInputValue('active') || '').trim();
 
-    // Validate before open(): a bad link/member count must NOT create a channel.
-    const linkOk = /^https:\/\/discord\.gg\/[A-Za-z0-9-]+\/?$/.test(serverLink);
-    if (!linkOk) {
-      return interaction.reply({
-        content: 'رابط السيرفر غير صالح. لازم يكون رابط دعوة Discord مثل: https://discord.gg/example',
-        flags: 64,
-      });
+    // Validate before open(): a bad name/link/member count must NOT create a
+    // channel. Discord's required flag accepts a field of spaces, so the name is
+    // checked after trimming.
+    if (!serverName) {
+      return interaction.reply({ content: 'اسم السيرفر مطلوب.', flags: 64 });
+    }
+    const invite = parsePartnerInvite(serverLink);
+    if (!invite.ok) {
+      const content =
+        invite.reason === PARTNER_LINK_REASONS.wrong_form
+          ? 'روابط discord.com/invite غير مقبولة هنا. استخدم رابط بصيغة https://discord.gg/<الكود>.'
+          : 'رابط السيرفر غير صالح. لازم يكون رابط دعوة Discord مثل: https://discord.gg/example';
+      return interaction.reply({ content, flags: 64 });
     }
     const membersNum = Number(membersRaw);
     const membersOk = Number.isInteger(membersNum) && membersNum > 0 && /^\d+$/.test(membersRaw);
@@ -1587,7 +1620,13 @@ ${htmlRows}
       return interaction.reply({ content: 'عدد الأعضاء لازم يكون رقم صحيح أكبر من 0.', flags: 64 });
     }
 
-    return this.open(interaction, 'partner', { serverName, serverLink, members: String(membersNum), active });
+    // The stored link is the normalized invite (query string dropped).
+    return this.open(interaction, 'partner', {
+      serverName,
+      serverLink: invite.url,
+      members: String(membersNum),
+      active,
+    });
   }
 
   async handleInteraction(interaction) {
@@ -1619,4 +1658,4 @@ ${htmlRows}
   }
 }
 
-module.exports = { Tickets, signature, TICKET_PERMS };
+module.exports = { Tickets, signature, payloadSignature, TICKET_PERMS };

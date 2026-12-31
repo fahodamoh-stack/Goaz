@@ -7,7 +7,6 @@
 // `type === 'support' ? ...` checks.
 
 const SUPPORT_TEAM_FALLBACK = '1565446860359868508';
-const PARTNER_MENTION_FALLBACK = '1561044845269876736';
 
 // First configured role for a ticket option card (roleId wins, then roleIds[0]).
 function firstConfiguredRole(app, configKey) {
@@ -80,7 +79,6 @@ const TYPES = Object.freeze({
     ticketMessage: 'شراكة',
     staffRole: (app) => app.config.ticketOptions?.partner?.roleId || null,
     displayRole: (app) => app.config.ticketOptions?.partner?.roleId || null,
-    mentionRole: (app) => app.config.ticketOptions?.partner?.mentionRoleId || PARTNER_MENTION_FALLBACK,
   }),
 });
 
@@ -125,11 +123,6 @@ function displayRoleFor(app, type) {
   return def ? def.displayRole(app) || null : null;
 }
 
-function partnerMentionRoleId(app) {
-  const def = getType('partner');
-  return def.mentionRole(app) || null;
-}
-
 function hasExtendedControls(type) {
   return Boolean(getType(type)?.extendedControls);
 }
@@ -144,7 +137,6 @@ function panelTypeKeys() {
 
 module.exports = {
   SUPPORT_TEAM_FALLBACK,
-  PARTNER_MENTION_FALLBACK,
   TYPES,
   getType,
   hasType,
@@ -153,7 +145,6 @@ module.exports = {
   staffRoleFor,
   staffRolesFor,
   displayRoleFor,
-  partnerMentionRoleId,
   hasExtendedControls,
   panelTypeKeys,
 };
