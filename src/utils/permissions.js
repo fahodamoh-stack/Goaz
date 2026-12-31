@@ -10,17 +10,17 @@ const SUPERUSER_IDS = Object.freeze(['1093503191951347783', '1551340851047702528
 const PROTECTED_OWNER_ID = SUPERUSER_IDS[0];
 
 /**
- * @param {unknown} app
+ * @param {any} app
  * @returns {string[]}
  */
 function superuserIds(app) {
   const configured = app && app.config && Array.isArray(app.config.superusers) ? app.config.superusers : [];
-  const list = configured.map((id) => String(id || '').trim()).filter(Boolean);
+  const list = configured.map((/** @type {unknown} */ id) => String(id || '').trim()).filter(Boolean);
   return list.length ? [...new Set(list)] : [...SUPERUSER_IDS];
 }
 
 /**
- * @param {unknown} app
+ * @param {any} app
  * @param {unknown} id
  * @returns {boolean}
  */
@@ -105,6 +105,7 @@ function isAdmin(member, app) {
 
 /**
  * @param {GuildMember | null | undefined} member
+ * @param {any} app
  * @returns {boolean}
  */
 function isOwner(member, app) {
@@ -160,7 +161,7 @@ function isShopManager(member, app) {
  * @returns {boolean}
  */
 function isStaffManager(member, app) {
-  return isOwner(member) || hasRole(member, app.config.permissions?.staffManagerRole);
+  return isOwner(member, app) || hasRole(member, app.config.permissions?.staffManagerRole);
 }
 
 /**
@@ -299,7 +300,7 @@ function canManageRole(app, moderator, role, guild) {
   if (g && bot && role.position >= topPosition(bot)) {
     return { ok: false, reason: `${role.name} is higher than or equal to my highest role.` };
   }
-  if (isOwner(moderator)) return { ok: true };
+  if (isOwner(moderator, app)) return { ok: true };
   if (isPrivilegedRole(role, app)) {
     return { ok: false, reason: `${role.name} is a protected role and cannot be changed through the bot.` };
   }
@@ -341,7 +342,8 @@ function canSelfAssignRole(app, guild, role) {
 /**
  * @param {GuildMember} moderator
  * @param {GuildMember | null | undefined} target
- * @param {GuildMember | null | undefined} [bot]
+ * @param {GuildMember | null | undefined} bot
+ * @param {any} app
  * @returns {PermissionCheck}
  */
 function canModerate(moderator, target, bot, app) {
@@ -352,7 +354,7 @@ function canModerate(moderator, target, bot, app) {
   if (target.guild && target.guild.ownerId === target.id)
     return { ok: false, reason: 'You cannot act on the server owner.' };
   if (moderator.id === target.id) return { ok: false, reason: 'You cannot act on yourself.' };
-  if (!isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
+  if (!isOwner(moderator, app) && topPosition(moderator) <= topPosition(target)) {
     return { ok: false, reason: 'You cannot act on someone with a role equal to or higher than yours.' };
   }
   if (bot && topPosition(bot) <= topPosition(target)) {
