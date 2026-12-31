@@ -28,6 +28,8 @@ const backup = require('../systems/backup');
 const autoEmoji = require('../systems/autoEmoji');
 const { requireFeature } = require('../licensing/gate');
 const { handleLicenseCommand } = require('../licensing/commands');
+const { handleBrandCommand } = require('../branding/commands');
+const brandModules = require('../branding/modules');
 const {
   listBadWords,
   addBadWords,
@@ -459,6 +461,108 @@ function definitions() {
         ),
     );
 
+  // /brand - the customer's own customisation: name, colours, footer,
+  // language, emoji, module switches, artwork, nickname pattern and presets.
+  const brand = new SlashCommandBuilder()
+    .setName('brand')
+    .setDescription('Make the bot yours: name, colours, language, modules')
+    .addSubcommand((s) => s.setName('show').setDescription('Show this server branding and which modules are on'))
+    .addSubcommand((s) => s.setName('presets').setDescription('List the ready-made looks'))
+    .addSubcommand((s) =>
+      s
+        .setName('preset')
+        .setDescription('Apply a ready-made look')
+        .addStringOption((o) => o.setName('name').setDescription('Preset name').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('name')
+        .setDescription('Set the bot name shown in messages')
+        .addStringOption((o) => o.setName('text').setDescription('New name').setRequired(true).setMaxLength(60)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('colour')
+        .setDescription('Set the embed colour')
+        .addStringOption((o) => o.setName('hex').setDescription('Colour as #rrggbb').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('footer')
+        .setDescription('Set the footer text ({brand} becomes the name)')
+        .addStringOption((o) => o.setName('text').setDescription('Footer').setRequired(true).setMaxLength(120)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('language')
+        .setDescription('Set the language of the bot messages')
+        .addStringOption((o) =>
+          o
+            .setName('language')
+            .setDescription('Language')
+            .setRequired(true)
+            .addChoices({ name: 'English', value: 'en' }, { name: 'العربية', value: 'ar' }),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('module')
+        .setDescription('Switch a system on or off')
+        .addStringOption((o) =>
+          o
+            .setName('module')
+            .setDescription('Module')
+            .setRequired(true)
+            .addChoices(...brandModules.moduleList().map((m) => ({ name: m.label, value: m.key }))),
+        )
+        .addStringOption((o) =>
+          o
+            .setName('state')
+            .setDescription('On or off')
+            .setRequired(true)
+            .addChoices({ name: 'On', value: 'on' }, { name: 'Off', value: 'off' }),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('artwork')
+        .setDescription('Upload the welcome or rules image')
+        .addStringOption((o) =>
+          o
+            .setName('kind')
+            .setDescription('Which card')
+            .setRequired(true)
+            .addChoices({ name: 'Welcome', value: 'welcome' }, { name: 'Rules', value: 'rules' }),
+        )
+        .addAttachmentOption((o) => o.setName('image').setDescription('The image').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('nickname')
+        .setDescription("Set the bot's nickname here ({server} and {brand} work)")
+        .addStringOption((o) => o.setName('pattern').setDescription('Pattern, empty to clear').setMaxLength(32)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('reset')
+        .setDescription('Reset a section to the defaults')
+        .addStringOption((o) =>
+          o
+            .setName('section')
+            .setDescription('Which section')
+            .setRequired(true)
+            .addChoices(
+              { name: 'Everything', value: 'all' },
+              { name: 'Theme', value: 'theme' },
+              { name: 'Language', value: 'language' },
+              { name: 'Modules', value: 'modules' },
+              { name: 'Emoji', value: 'emoji' },
+              { name: 'Artwork', value: 'artwork' },
+              { name: 'Nickname', value: 'nickname' },
+            ),
+        ),
+    );
+
   return [
     vc,
     add,
@@ -483,6 +587,7 @@ function definitions() {
     staff,
     currencyMerge,
     license,
+    brand,
   ].map((b) => b.toJSON());
 }
 
@@ -737,6 +842,10 @@ const handlers = {
 
   async license(app, i) {
     return handleLicenseCommand(app, i);
+  },
+
+  async brand(app, i) {
+    return handleBrandCommand(app, i);
   },
 
   async add(app, i) {
@@ -1321,6 +1430,40 @@ const handlers = {
 async function handleSlash(app, interaction) {
   const handler = handlers[interaction.commandName];
   if (!handler) return false;
+  // A module the server switched off answers for itself, before anything runs.
+  try {
+    const guildId = interaction.guildId || (interaction.guild && interaction.guild.id) || null;
+    if (app.branding && guildId) {
+      const state = app.branding.commandState(guildId, interaction.commandName, { guild: interaction.guild });
+      if (!state.enabled) {
+        const label = state.module ? state.module.label : state.moduleKey;
+        await interaction.reply({
+          embeds: [
+            warningEmbed(
+              app.branding.t(guildId, 'module.offBody', { module: state.moduleKey }),
+              app.branding.t(guildId, 'module.offTitle', { module: label }),
+            ),
+          ],
+          flags: EPH,
+          allowedMentions: { parse: [] },
+        });
+        return true;
+      }
+    }
+  } catch (err) {
+    // A broken module gate must not switch a paid module back on.
+    warn('branding', 'the module gate failed - refusing the command', err);
+    try {
+      await interaction.reply({
+        embeds: [warningEmbed('The module check failed, so this command is closed for now.', 'Not available')],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    } catch (_err) {
+      // interaction expired
+    }
+    return true;
+  }
   try {
     await handler(app, interaction);
   } catch (err) {

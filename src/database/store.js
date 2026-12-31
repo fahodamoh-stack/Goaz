@@ -48,6 +48,8 @@ function defaultData() {
     licenseGuilds: {},
     // "I want to buy" requests waiting to reach the owner.
     salesLeads: {},
+    // Per-server white-label settings (name, theme, language, modules).
+    branding: {},
     meta: { schemaVersion: SCHEMA_VERSION },
   };
 }

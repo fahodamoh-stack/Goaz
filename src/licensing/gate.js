@@ -9,7 +9,7 @@
 // src/licensing/plans.js (or config.json -> licensing.featurePlans).
 
 const { MessageFlags } = require('discord.js');
-const { warningEmbed } = require('../utils/embedStyle');
+const { warningEmbed, errorEmbed } = require('../utils/embedStyle');
 const { warn } = require('../utils/errors');
 
 const EPH = MessageFlags.Ephemeral;
@@ -61,11 +61,26 @@ function lockedPayload(decision) {
 }
 
 /**
+ * @param {any} interaction
+ * @param {any} embed
+ * @returns {Promise<void>}
+ */
+async function replyWith(interaction, embed) {
+  const payload = { embeds: [embed], flags: EPH, allowedMentions: { parse: [] } };
+  try {
+    if (interaction.deferred || interaction.replied) await interaction.followUp(payload);
+    else await interaction.reply(payload);
+  } catch (_err) {
+    // the interaction expired; the command still does not run
+  }
+}
+
+/**
  * Returns true when the server may use the feature. When it may not, it sends
  * the locked notice and returns false.
  *
- * Fails open: if licensing itself throws, the command runs rather than the bot
- * refusing a feature over a bug in the licence code.
+ * Fails closed: if the licensing module is missing or throws, the paid feature
+ * is refused with a plain message rather than unlocked by accident.
  *
  * @param {any} app
  * @param {any} interaction
@@ -75,7 +90,16 @@ function lockedPayload(decision) {
 async function requireFeature(app, interaction, featureKey) {
   try {
     const licensing = app && app.licensing;
-    if (!licensing || typeof licensing.check !== 'function') return true;
+    if (!licensing || typeof licensing.check !== 'function') {
+      // Without the licensing module there is no way to tell a paid server from
+      // a free one. Refuse rather than hand out a paid feature by accident.
+      warn('licensing', `no licensing module in this build: refusing "${featureKey}"`);
+      await replyWith(
+        interaction,
+        errorEmbed('The licence check is not available in this build, so this feature is closed.', 'Not available'),
+      );
+      return false;
+    }
     const guildId = interaction.guildId || (interaction.guild && interaction.guild.id) || null;
     const decision = licensing.check(guildId, featureKey, { guild: interaction.guild });
     if (decision.allowed) return true;
@@ -84,8 +108,13 @@ async function requireFeature(app, interaction, featureKey) {
     else await interaction.reply(payload);
     return false;
   } catch (err) {
-    warn('licensing', `the gate for "${featureKey}" failed - running the command anyway`, err);
-    return true;
+    // A broken licence check must not unlock what it is there to protect.
+    warn('licensing', `the gate for "${featureKey}" failed - refusing it`, err);
+    await replyWith(
+      interaction,
+      errorEmbed('The licence check failed, so this feature is closed for now.', 'Not available'),
+    );
+    return false;
   }
 }
 

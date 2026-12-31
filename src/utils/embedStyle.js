@@ -125,7 +125,28 @@ function configureEmbedStyle(config) {
   return getTheme();
 }
 
+// A per-server theme, when a guild is in scope (see src/branding/context.js).
+// The resolver is installed by createApp(); without it, the global theme stands.
+let themeResolver = null;
+
+/** @param {((guildId: string) => any) | null} fn */
+function setThemeResolver(fn) {
+  themeResolver = typeof fn === 'function' ? fn : null;
+}
+
 function getTheme() {
+  if (themeResolver) {
+    try {
+      const { currentGuildId } = require('../branding/context');
+      const guildId = currentGuildId();
+      if (guildId) {
+        const themed = themeResolver(guildId);
+        if (themed) return normalizeTheme(themed, activeTheme);
+      }
+    } catch (_err) {
+      // branding is not loaded in this build; the global theme is fine
+    }
+  }
   return normalizeTheme(activeTheme, DEFAULT_THEME);
 }
 
@@ -540,6 +561,7 @@ module.exports = {
   DEFAULT_THEME,
   EmbedLimitError,
   configureEmbedStyle,
+  setThemeResolver,
   getTheme,
   setTheme,
   resetTheme,

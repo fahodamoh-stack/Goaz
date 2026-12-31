@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { installEmbedStyle, configureEmbedStyle } = require('./utils/embedStyle');
+const { installEmbedStyle, configureEmbedStyle, setThemeResolver } = require('./utils/embedStyle');
 const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
@@ -21,6 +21,7 @@ const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
 const { Licensing } = require('./licensing/licensing');
 const { Sales } = require('./licensing/sales');
+const { Branding } = require('./branding/branding');
 const { createMusicSystem } = require('./musicbot/system');
 
 // SSRF-safe default downloader (protocol/port/hostname/DNS/redirect checks,
@@ -70,6 +71,10 @@ function createApp({
   app.licensing = new Licensing(app);
   // "I want to buy": requests go to the owner as DMs, queued if he is away.
   app.sales = new Sales(app);
+  // White-label: per-server name, colours, footer, language, emoji, modules.
+  app.branding = new Branding(app);
+  // Embeds built inside a server's event pick up that server's theme.
+  setThemeResolver((guildId) => app.branding.themeFor(guildId));
   app.fetchBuffer = fetchBuffer || defaultFetchBuffer;
   app.ignoreDeleted = new Set();
   app.coins = new Coins(store);
