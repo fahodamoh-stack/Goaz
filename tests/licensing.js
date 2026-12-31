@@ -94,21 +94,54 @@ const appFor = (world) => ({ licensing: world.licensing, settings: { role: () =>
 
 const embedText = (payload) => JSON.stringify(payload.embeds ? payload.embeds.map((e) => e.toJSON()) : []);
 
-test('keys: format, case and separators are forgiven, typos are not', () => {
+test('keys: 64 characters with symbols, a checksum, forgiving separators, and hashed at rest', () => {
   const made = keys.generate();
-  assert(/^GOAZ(-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(made.key), `key shape: ${made.key}`);
-  const parsed = keys.parse(made.key);
-  eq(parsed.ok, true);
-  eq(parsed.key, made.key);
+  eq(made.key.length, 64);
+  assert(/[A-Z]/.test(made.key), 'upper case');
+  assert(/[a-z]/.test(made.key), 'lower case');
+  assert(/[0-9]/.test(made.key), 'digits');
+  assert(/[!*_.~+=@]/.test(made.key), 'symbols');
 
-  const messy = `  ${made.key.toLowerCase().replace(/-/g, ' ')}  `;
-  eq(keys.parse(messy).key, made.key, 'lowercase, spaces and no dashes still parse');
+  eq(keys.parse(made.key).ok, true);
+  eq(keys.parse(keys.format(made.key)).ok, true, 'the grouped display form parses');
+  eq(keys.parse(`  ${keys.format(made.key)}\n`).ok, true, 'a pasted key with spaces and newlines parses');
 
-  const lastChar = made.key.slice(-1);
-  const swapped = made.key.slice(0, -1) + (lastChar === '0' ? '1' : '0');
+  const last = made.key.slice(-1);
+  const swapped = made.key.slice(0, -1) + (last === 'a' ? 'b' : 'a');
   eq(keys.parse(swapped).ok, false, 'a changed character fails the checksum');
   eq(keys.parse('GOAZ-1234').reason, 'format');
   eq(keys.parse('').reason, 'format');
+
+  const hash = keys.hashKey(made.key);
+  eq(hash.length, 64);
+  assert(hash !== made.key, 'the stored form is not the key');
+  eq(keys.hashKey(made.key), hash, 'the same key hashes the same way');
+  assert(keys.hashKey(made.key, 'pepper') !== hash, 'a pepper changes the hash');
+  eq(keys.keyPrefix(made.key), made.key.slice(0, 6));
+});
+
+test('the store keeps hashes, never key text', () => {
+  const world = makeWorld();
+  try {
+    const { licensing, store } = world;
+    const made = licensing.generate({ plan: 'pro' });
+    const key = made.keys[0].key;
+    const guild = guildOf('8000000000000000aa');
+    licensing.activate(key, { guildId: guild.id });
+
+    const raw = JSON.stringify(store.data);
+    assert(!raw.includes(key), 'the key text is nowhere in the database');
+    assert(!raw.includes(keys.format(key)), 'not even in its grouped form');
+
+    const stored = Object.values(store.data.licenseKeys);
+    eq(stored.length, 1);
+    eq(stored[0].hash, keys.hashKey(key));
+    eq(stored[0].prefix, key.slice(0, 6));
+    eq(licensing.resolve(guild.id, { guild }).status, 'active');
+    eq(licensing.listKeys()[0].id, stored[0].id);
+  } finally {
+    world.cleanup();
+  }
 });
 
 test('plans: Free carries welcome and filters, Pro carries the rest, and a config edit moves a tier', () => {
@@ -329,7 +362,8 @@ test('a new key on a server that already has one replaces it and says so', () =>
     licensing.activate(first, { guildId: guild.id });
     const replaced = licensing.activate(second, { guildId: guild.id });
     eq(replaced.ok, true);
-    eq(replaced.replaced.key, first);
+    eq(replaced.replaced.plan, 'pro');
+    assert(replaced.replaced.keyId, 'the replaced key is named by its id');
     eq(licensing.resolve(guild.id, { guild }).plan, 'pro');
     eq(licensing.resolve(guild.id, { guild }).daysLeft, 90);
   } finally {
@@ -342,11 +376,16 @@ test('unknown and malformed keys are refused with a plain reason', () => {
   try {
     const { licensing } = world;
     const guild = guildOf('800000000000000901');
-    eq(licensing.activate('GOAZ-1234-5678-9012-3456', { guildId: guild.id }).reason, 'bad-checksum');
     eq(licensing.activate('nope', { guildId: guild.id }).reason, 'bad-format');
-    // A well-formed key that was never issued is not a licence.
-    const forged = keys.format('0123456789AB');
-    const unknown = licensing.activate(forged, { guildId: guild.id });
+
+    const made = keys.generate();
+    const last = made.key.slice(-1);
+    const typo = made.key.slice(0, -1) + (last === 'a' ? 'b' : 'a');
+    eq(licensing.activate(typo, { guildId: guild.id }).reason, 'bad-checksum');
+
+    // Well formed, but never issued: not a licence.
+    const forged = keys.generate();
+    const unknown = licensing.activate(forged.key, { guildId: guild.id });
     eq(unknown.ok, false);
     eq(unknown.reason, 'unknown-key');
     eq(licensing.resolve(guild.id, { guild }).status, 'free');
@@ -430,7 +469,7 @@ test('/license: owner tools generate, list, extend and show servers; others are 
     });
     await handleLicenseCommand(app, made);
     const madeText = embedText(made.last());
-    const issued = [...madeText.matchAll(/GOAZ-[0-9A-HJKMNP-TV-Z-]+/g)].map((m) => m[0]);
+    const issued = [...madeText.matchAll(/`([^`]{64})`/g)].map((m) => m[1]);
     eq(issued.length, 2, `two keys in the reply: ${madeText}`);
     assert(madeText.includes('order 7'), 'the note is kept on the key');
     eq(world.licensing.listKeys().length, 2);

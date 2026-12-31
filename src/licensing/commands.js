@@ -98,7 +98,9 @@ function statusBody(licensing, guildId, guild) {
     lines.push('No licence key on this server.');
   }
 
-  if (state.key && state.status !== 'free') lines.push(`**Key:** \`${state.key}\``);
+  if (state.prefix && state.status !== 'free') {
+    lines.push(`**Key:** \`${state.prefix}…\` (id \`${state.keyId}\`)`);
+  }
 
   const included = licensing.featuresFor(state.valid ? state.plan : 'free');
   const locked = licensing.lockedFor(state.valid ? state.plan : 'free');
@@ -175,7 +177,7 @@ async function handleLicenseCommand(app, interaction) {
     }
     const state = result.state || licensing.resolve(guildId, { guild });
     const lines = [`**${result.planLabel}** is now active on this server.`, `Expires: ${when(state.expiresAt)}`];
-    if (result.replaced) lines.push(`Replaced the previous key (\`${result.replaced.key}\`).`);
+    if (result.replaced) lines.push(`Replaced the previous key (id \`${result.replaced.keyId}\`).`);
     if (result.already) lines.push('That key was already active here - nothing changed.');
     const unlocked = licensing.featuresFor(result.plan);
     if (unlocked.length) lines.push('', `Unlocked: ${unlocked.map((f) => f.label).join(', ')}`);
@@ -196,7 +198,7 @@ async function handleLicenseCommand(app, interaction) {
       embeds: [
         warningEmbed(
           [
-            `\`${result.key}\` is released from this server and can be activated on another one.`,
+            `The key ending \`…${result.prefix}\` is released from this server and can be activated on another one.`,
             'This server is back on the Free plan until a key is activated here again.',
           ].join('\n'),
           'Licence released',
@@ -244,7 +246,13 @@ async function handleLicenseCommand(app, interaction) {
       });
     }
     const body = result.keys.map((k) => `\`${k.key}\``).join('\n');
-    const lines = [`${result.keys.length} ${result.planLabel} key(s), ${result.termDays} days each:`, '', body];
+    const lines = [
+      `${result.keys.length} ${result.planLabel} key(s), ${result.termDays} days each:`,
+      '',
+      body,
+      '',
+      'Copy them now: keys are stored hashed, so this is the only time they are shown.',
+    ];
     if (result.keys[0].note) lines.push('', `Note: ${result.keys[0].note}`);
     return reply(interaction, {
       embeds: [successEmbed(lines.join('\n'), 'Keys created')],
@@ -260,7 +268,7 @@ async function handleLicenseCommand(app, interaction) {
         embeds: [errorEmbed(REASONS[result.reason] || 'Could not revoke that key.', 'Not revoked')],
       });
     }
-    const lines = [`\`${result.key}\` (${result.planLabel}) is revoked.`];
+    const lines = [`The key ending \`…${result.prefix}\` (${result.planLabel}) is revoked.`];
     lines.push(
       result.affected.length
         ? `Dropped from ${result.affected.length} server(s): ${result.affected.map((id) => `\`${id}\``).join(', ')}.`
@@ -276,7 +284,7 @@ async function handleLicenseCommand(app, interaction) {
     const shown = all.slice(0, MAX_LINES);
     const lines = shown.map((k) => {
       const state = k.revoked ? 'revoked' : k.servers ? `${k.servers} server(s)` : 'unused';
-      return `\`${k.key}\` - ${k.planLabel}, ${k.termDays}d, ${state}${k.note ? ` - ${k.note}` : ''}`;
+      return `\`${k.prefix}…\` (\`${k.id}\`) - ${k.planLabel}, ${k.termDays}d, ${state}${k.note ? ` - ${k.note}` : ''}`;
     });
     if (all.length > shown.length) lines.push(`…and ${all.length - shown.length} more.`);
     return reply(interaction, { embeds: [infoEmbed(lines.join('\n'), `Licence keys (${all.length})`)] });
@@ -286,7 +294,9 @@ async function handleLicenseCommand(app, interaction) {
     const all = licensing.listServers();
     if (!all.length) return reply(interaction, { embeds: [infoEmbed('No server is on a paid plan yet.', 'Servers')] });
     const shown = all.slice(0, MAX_LINES);
-    const lines = shown.map((s) => `\`${s.guildId}\` - ${s.planLabel}, ${s.status}, ends ${when(s.expiresAt)}`);
+    const lines = shown.map(
+      (s) => `\`${s.guildId}\` - ${s.planLabel}, ${s.status}, key \`…${s.prefix || '?'}\`, ends ${when(s.expiresAt)}`,
+    );
     if (all.length > shown.length) lines.push(`…and ${all.length - shown.length} more.`);
     return reply(interaction, { embeds: [infoEmbed(lines.join('\n'), `Servers on a plan (${all.length})`)] });
   }
@@ -306,7 +316,7 @@ async function handleLicenseCommand(app, interaction) {
     }
     const lines = [];
     if (result.extended === 0) {
-      lines.push(`\`${result.key}\` is not active anywhere yet; its term is now ${result.termDays} days.`);
+      lines.push(`That key is not active anywhere yet; its term is now ${result.termDays} days.`);
     } else {
       lines.push(`Added ${days} day(s) to ${result.extended} server(s):`);
       for (const row of result.results) lines.push(`\`${row.guildId}\` now ends ${when(row.expiresAt)}`);

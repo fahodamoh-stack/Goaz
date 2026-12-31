@@ -46,9 +46,20 @@ runs on the owner plan (everything, no expiry). A build with
 - `/license revoke key:<key> reason:<why>` - kills the key and drops every server
   on it back to Free.
 
-Keys look like `GOAZ-7K3M-9QX2-4T8B-6YWD`. The last group is a checksum, so a
-typo is caught before the database is touched. A key is only valid because the
-database has a record for it.
+Keys are 64 characters: upper case, lower case, digits and symbols, shown in
+groups of eight (`Xk3!mQ.9~...`). The last four characters are a checksum of the
+first sixty, so a typo is caught before the database is touched, and dashes are
+only a display separator - a key never contains one.
+
+The bot never stores the key itself. It stores a SHA-256 hash of it (peppered
+with `licensing.pepper` or `GLORY_LICENSE_PEPPER` when set), so a copy of the
+database does not hand anybody a working key. `/license generate` is the only
+time a key is shown: copy it then. `/license list` shows the first six characters
+and a short id instead, which is enough to match a key to a customer's note.
+
+Redeeming a key that long: paste it into `/license activate key:<key>` (Discord
+accepts a 64-character paste), or set `licensing.siteUrl` and `/license generate`
+also prints a one-click claim link per key for the customer.
 
 ## How the plan rules work
 

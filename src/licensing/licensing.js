@@ -5,6 +5,7 @@
 //
 //   * one licence record per server, one key per server (a Pro key may sit on
 //     up to three servers; every other plan on one),
+//   * keys are 64 characters and are stored as hashes, never as the key text,
 //   * a key is bound to the first server that activates it and stays bound
 //     until it is deactivated there, so it cannot be passed around,
 //   * after the paid term the server keeps the plan for the plan's grace days
@@ -51,6 +52,9 @@ class Licensing {
     this.config = this.app.config || {};
     this.clock = typeof options.now === 'function' ? options.now : () => Date.now();
     this.catalog = plans.buildCatalog(this.settings);
+    // An optional secret mixed into every key hash, so a copy of the database on
+    // its own does not let anybody check guesses offline.
+    this.pepper = String(this.settings.pepper || process.env.GLORY_LICENSE_PEPPER || '');
   }
 
   get settings() {
@@ -197,13 +201,27 @@ class Licensing {
     if (!id) return { ...free, reason: 'no-guild' };
 
     const record = this.guilds().get(id);
-    if (!record || !record.key) return free;
+    if (!record || !record.keyHash) return free;
 
-    const keyRecord = this.keys().get(record.key);
-    if (!keyRecord) return { ...free, status: 'orphaned', reason: 'key-missing', key: record.key };
+    const keyRecord = this.keys().get(record.keyHash);
+    if (!keyRecord) {
+      return {
+        ...free,
+        status: 'orphaned',
+        reason: 'key-missing',
+        keyId: record.keyId || null,
+        prefix: record.prefix || null,
+      };
+    }
 
     const plan = this.planInfo(keyRecord.plan);
-    const base = { ...free, plan: plan.id, planLabel: plan.label, key: record.key };
+    const base = {
+      ...free,
+      plan: plan.id,
+      planLabel: plan.label,
+      keyId: keyRecord.id,
+      prefix: keyRecord.prefix,
+    };
 
     if (keyRecord.revoked) return { ...base, status: 'revoked', reason: 'revoked' };
 
@@ -312,9 +330,15 @@ class Licensing {
     const created = [];
     for (let n = 0; n < count; n += 1) {
       let made = keys.generate();
-      while (this.keys().has(made.key)) made = keys.generate();
+      let hash = keys.hashKey(made.key, this.pepper);
+      while (this.keys().has(hash)) {
+        made = keys.generate();
+        hash = keys.hashKey(made.key, this.pepper);
+      }
       const record = {
-        key: made.key,
+        id: hash.slice(0, 10),
+        hash,
+        prefix: made.prefix,
         plan: plan.id,
         termDays,
         graceDays: graceDays === null ? plan.graceDays : graceDays,
@@ -325,8 +349,9 @@ class Licensing {
         activations: [],
         released: [],
       };
-      this.keys().set(made.key, record);
-      created.push(record);
+      this.keys().set(hash, record);
+      // The key text leaves this function once and is never written down.
+      created.push({ ...record, key: made.key });
     }
     return {
       ok: true,
@@ -352,14 +377,15 @@ class Licensing {
 
     const parsed = keys.parse(rawKey);
     if (!parsed.ok) return { ok: false, reason: parsed.reason === 'checksum' ? 'bad-checksum' : 'bad-format' };
+    const hash = keys.hashKey(parsed.key, this.pepper);
 
-    const keyRecord = this.keys().get(parsed.key);
+    const keyRecord = this.keys().get(hash);
     if (!keyRecord) return { ok: false, reason: 'unknown-key' };
     if (keyRecord.revoked) return { ok: false, reason: 'revoked' };
 
     const plan = this.planInfo(keyRecord.plan);
     const existing = this.guilds().get(guildId);
-    if (existing && existing.key === parsed.key) {
+    if (existing && existing.keyHash === hash) {
       return {
         ok: true,
         already: true,
@@ -390,7 +416,9 @@ class Licensing {
     const graceDays = toPositiveInt(keyRecord.graceDays) ?? plan.graceDays;
     const licence = {
       guildId,
-      key: parsed.key,
+      keyHash: hash,
+      keyId: keyRecord.id,
+      prefix: keyRecord.prefix,
       plan: plan.id,
       termDays,
       graceDays,
@@ -404,14 +432,14 @@ class Licensing {
     const nextActivations = onThisServer
       ? activations
       : [...activations, { guildId, at: now, by: licence.activatedBy }];
-    this.keys().set(parsed.key, { ...keyRecord, activations: nextActivations });
+    this.keys().set(hash, { ...keyRecord, activations: nextActivations });
 
     return {
       ok: true,
       plan: plan.id,
       planLabel: plan.label,
       licence,
-      replaced: existing ? { key: existing.key, plan: existing.plan } : null,
+      replaced: existing ? { keyId: existing.keyId, plan: existing.plan } : null,
       state: this.resolve(guildId, options),
     };
   }
@@ -429,7 +457,7 @@ class Licensing {
     if (!record) return { ok: false, reason: 'no-licence' };
 
     this.guilds().delete(id);
-    const keyRecord = this.keys().get(record.key);
+    const keyRecord = record.keyHash ? this.keys().get(record.keyHash) : null;
     if (keyRecord) {
       const activations = (Array.isArray(keyRecord.activations) ? keyRecord.activations : []).filter(
         (a) => a && String(a.guildId) !== id,
@@ -438,9 +466,15 @@ class Licensing {
         ...(Array.isArray(keyRecord.released) ? keyRecord.released : []),
         { guildId: id, at: this.now(), by: String(options.actorId || ''), plan: record.plan },
       ];
-      this.keys().set(record.key, { ...keyRecord, activations, released });
+      this.keys().set(record.keyHash, { ...keyRecord, activations, released });
     }
-    return { ok: true, key: record.key, plan: record.plan, planLabel: this.planInfo(record.plan).label };
+    return {
+      ok: true,
+      keyId: record.keyId,
+      prefix: record.prefix,
+      plan: record.plan,
+      planLabel: this.planInfo(record.plan).label,
+    };
   }
 
   /**
@@ -451,7 +485,8 @@ class Licensing {
   revoke(rawKey, options = {}) {
     const parsed = keys.parse(rawKey);
     if (!parsed.ok) return { ok: false, reason: parsed.reason === 'checksum' ? 'bad-checksum' : 'bad-format' };
-    const keyRecord = this.keys().get(parsed.key);
+    const hash = keys.hashKey(parsed.key, this.pepper);
+    const keyRecord = this.keys().get(hash);
     if (!keyRecord) return { ok: false, reason: 'unknown-key' };
     if (keyRecord.revoked) return { ok: false, reason: 'already-revoked' };
 
@@ -461,12 +496,12 @@ class Licensing {
       const gid = String((activation && activation.guildId) || '');
       if (!gid) continue;
       const record = this.guilds().get(gid);
-      if (record && record.key === parsed.key) {
+      if (record && record.keyHash === hash) {
         this.guilds().delete(gid);
         affected.push(gid);
       }
     }
-    this.keys().set(parsed.key, {
+    this.keys().set(hash, {
       ...keyRecord,
       revoked: true,
       revokedAt: this.now(),
@@ -475,7 +510,8 @@ class Licensing {
     });
     return {
       ok: true,
-      key: parsed.key,
+      keyId: keyRecord.id,
+      prefix: keyRecord.prefix,
       plan: keyRecord.plan,
       planLabel: this.planInfo(keyRecord.plan).label,
       affected,
@@ -514,16 +550,17 @@ class Licensing {
     if (options.key) {
       const parsed = keys.parse(options.key);
       if (!parsed.ok) return { ok: false, reason: parsed.reason === 'checksum' ? 'bad-checksum' : 'bad-format' };
-      const keyRecord = this.keys().get(parsed.key);
+      const hash = keys.hashKey(parsed.key, this.pepper);
+      const keyRecord = this.keys().get(hash);
       if (!keyRecord) return { ok: false, reason: 'unknown-key' };
       const activations = Array.isArray(keyRecord.activations) ? keyRecord.activations : [];
       if (!activations.length) {
         // Never activated: lengthen the term every future activation gets.
         const termDays = (toPositiveInt(keyRecord.termDays) || 0) + days;
-        this.keys().set(parsed.key, { ...keyRecord, termDays });
+        this.keys().set(hash, { ...keyRecord, termDays });
         return {
           ok: true,
-          key: parsed.key,
+          keyId: keyRecord.id,
           extended: 0,
           termDays,
           plan: keyRecord.plan,
@@ -535,13 +572,13 @@ class Licensing {
         const gid = String((activation && activation.guildId) || '');
         if (!gid) continue;
         const record = this.guilds().get(gid);
-        if (!record || record.key !== parsed.key) continue;
+        if (!record || record.keyHash !== hash) continue;
         const next = extendRecord(gid, record, options.actorId);
         results.push({ guildId: gid, expiresAt: next.expiresAt });
       }
       return {
         ok: true,
-        key: parsed.key,
+        keyId: keyRecord.id,
         extended: results.length,
         results,
         plan: keyRecord.plan,
@@ -555,7 +592,7 @@ class Licensing {
     const next = extendRecord(guildId, record, options.actorId);
     return {
       ok: true,
-      key: record.key,
+      keyId: record.keyId,
       extended: 1,
       results: [{ guildId, expiresAt: next.expiresAt }],
       plan: record.plan,
@@ -571,7 +608,8 @@ class Licensing {
         const plan = this.planInfo(record.plan);
         const activations = Array.isArray(record.activations) ? record.activations : [];
         return {
-          key: record.key,
+          id: record.id,
+          prefix: record.prefix,
           plan: plan.id,
           planLabel: plan.label,
           revoked: Boolean(record.revoked),
@@ -601,7 +639,8 @@ class Licensing {
           planLabel: state.planLabel,
           status: state.status,
           valid: state.valid,
-          key: record.key,
+          keyId: record.keyId || null,
+          prefix: record.prefix || null,
           expiresAt: state.expiresAt,
           graceEndsAt: state.graceEndsAt,
           daysLeft: state.daysLeft,

@@ -1,23 +1,27 @@
 'use strict';
 
-// Licence key format and typo checking.
+// Licence keys: 64 characters mixing upper case, lower case, digits and
+// symbols, with the last four characters as a checksum of the first sixty.
 //
-// A key looks like  GOAZ-7K3M-9QX2-4T8B-6YWD  - three groups of four random
-// characters plus a four-character checksum of those twelve. The checksum only
-// catches typos: the key is valid because the bot's database has a record for
-// it, never because the string looks right.
+// The bot never stores the key itself. It stores a SHA-256 hash (peppered when
+// licensing.pepper is set), so a copy of the database does not hand anybody a
+// working key. A key is valid because a record matches its hash - never because
+// the string looks right.
 
 const crypto = require('crypto');
 
-const PREFIX = 'GOAZ';
-// Crockford base32: no I, L, O or U, so 1/l and 0/O cannot be confused when
-// somebody reads a key off an invoice.
-const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const BODY_LENGTH = 12;
+// No I, l, O or 0: those are the characters people misread. The symbols are all
+// safe to paste into Discord, a URL and a form (no quotes, no backtick, no
+// backslash, no space, no dash).
+// No dash: it is the display separator, so a key can never contain one.
+const CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!*_.~+=@';
+const BODY_LENGTH = 60;
 const CHECK_LENGTH = 4;
-const SALT = 'goaz-licence-v1';
-const BODY_RE = new RegExp(`^[${ALPHABET}]{${BODY_LENGTH}}$`);
-const CHECK_RE = new RegExp(`^[${ALPHABET}]{${CHECK_LENGTH}}$`);
+const KEY_LENGTH = BODY_LENGTH + CHECK_LENGTH; // 64
+const GROUP = 8;
+const SALT = 'goaz-licence-v2';
+
+const KEY_RE = new RegExp(`^[${CHARSET.replace(/[\\\]^-]/g, '\\$&')}]{${KEY_LENGTH}}$`);
 
 /**
  * @param {Buffer} bytes
@@ -26,7 +30,7 @@ const CHECK_RE = new RegExp(`^[${ALPHABET}]{${CHECK_LENGTH}}$`);
  */
 function encode(bytes, length) {
   let out = '';
-  for (let i = 0; i < length; i += 1) out += ALPHABET[bytes[i] % ALPHABET.length];
+  for (let i = 0; i < length; i += 1) out += CHARSET[bytes[i] % CHARSET.length];
   return out;
 }
 
@@ -40,26 +44,26 @@ function checksum(body) {
 }
 
 /**
- * @param {string} body
+ * Groups the key for reading: 8 characters, a dash, 8 characters, and so on.
+ * The dashes are display only and are stripped before a key is checked.
+ * @param {string} key
  * @returns {string}
  */
-function format(body) {
-  return [PREFIX, body.slice(0, 4), body.slice(4, 8), body.slice(8, 12), checksum(body)].join('-');
+function format(key) {
+  const clean = String(key || '');
+  const parts = [];
+  for (let i = 0; i < clean.length; i += GROUP) parts.push(clean.slice(i, i + GROUP));
+  return parts.join('-');
 }
 
 /**
- * Uppercases a key and drops whatever separators the customer pasted with it.
  * @param {unknown} raw
- * @returns {string}
+ * @returns {string} the key without spaces or dashes
  */
 function normalize(raw) {
-  const cleaned = String(raw || '')
-    .toUpperCase()
-    .replace(/[^0-9A-Z]/g, '');
-  // Strip the prefix before folding the look-alike letters, or the O in GOAZ
-  // would become a zero.
-  const withoutPrefix = cleaned.startsWith(PREFIX) ? cleaned.slice(PREFIX.length) : cleaned;
-  return withoutPrefix.replace(/[IL]/g, '1').replace(/O/g, '0');
+  return String(raw || '')
+    .replace(/\s+/g, '')
+    .replace(/-/g, '');
 }
 
 /**
@@ -71,21 +75,57 @@ function normalize(raw) {
  * @returns {ParsedKey}
  */
 function parse(raw) {
-  const body = normalize(raw);
-  if (body.length !== BODY_LENGTH + CHECK_LENGTH) return { ok: false, reason: 'format' };
-  const core = body.slice(0, BODY_LENGTH);
-  const check = body.slice(BODY_LENGTH);
-  if (!BODY_RE.test(core) || !CHECK_RE.test(check)) return { ok: false, reason: 'format' };
-  if (checksum(core) !== check) return { ok: false, reason: 'checksum' };
-  return { ok: true, key: format(core), body: core };
+  const key = normalize(raw);
+  if (key.length !== KEY_LENGTH || !KEY_RE.test(key)) return { ok: false, reason: 'format' };
+  const body = key.slice(0, BODY_LENGTH);
+  const check = key.slice(BODY_LENGTH);
+  if (checksum(body) !== check) return { ok: false, reason: 'checksum' };
+  return { ok: true, key, body };
 }
 
 /**
- * @returns {{ key: string, body: string }}
+ * The stored form of a key. Never store the key itself.
+ * @param {string} key a normalised key
+ * @param {string} [pepper] licensing.pepper, so a stolen database alone is not enough
+ * @returns {string} hex digest
+ */
+function hashKey(key, pepper = '') {
+  const value = String(key || '');
+  const secret = String(pepper || '');
+  return secret
+    ? crypto.createHmac('sha256', secret).update(value).digest('hex')
+    : crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * A short public handle for a key: enough to recognise it in a list, not enough
+ * to use it.
+ * @param {string} key
+ * @returns {string}
+ */
+function keyPrefix(key) {
+  return String(key || '').slice(0, 6);
+}
+
+/**
+ * @returns {{ key: string, body: string, prefix: string }}
  */
 function generate() {
   const body = encode(crypto.randomBytes(BODY_LENGTH), BODY_LENGTH);
-  return { key: format(body), body };
+  const key = body + checksum(body);
+  return { key, body, prefix: keyPrefix(key) };
 }
 
-module.exports = { PREFIX, ALPHABET, BODY_LENGTH, CHECK_LENGTH, normalize, checksum, format, parse, generate };
+module.exports = {
+  CHARSET,
+  BODY_LENGTH,
+  CHECK_LENGTH,
+  KEY_LENGTH,
+  normalize,
+  checksum,
+  format,
+  parse,
+  generate,
+  hashKey,
+  keyPrefix,
+};
