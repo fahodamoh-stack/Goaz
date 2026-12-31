@@ -108,6 +108,7 @@ async function execute(app) {
     await pace('games panel refresh', () => app.gamesPanel.refreshPanel());
     await pace('picture panel refresh', () => app.picturePanel.refreshPanel());
     if (guild) await pace('shop panel refresh', () => app.shop.refreshPanel(guild));
+    await pace('reaction role panel refresh', () => app.rolePanels.refreshAll());
   };
   await refreshAllPanels();
   // Hourly: delete the old panel messages and send fresh ones for every panel.
@@ -131,6 +132,15 @@ async function execute(app) {
     } catch (err) {
       warn('ready', 'slash registration failed', err);
     }
+    // Deleted roles must not linger in the shop catalogue or in inventories.
+    await step('shop prune', () => {
+      const pruned = app.shop.pruneGuild(guild);
+      if (pruned.items || pruned.owned) {
+        console.log(
+          `[shop] pruned ${pruned.items} deleted item(s) and ${pruned.owned} owned role(s) across ${pruned.users} member(s)`,
+        );
+      }
+    });
     const removed = app.tickets.cleanup(guild);
     if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
     app.tickets.restoreExpiryTimers();

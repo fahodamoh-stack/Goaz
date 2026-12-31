@@ -13,6 +13,7 @@ const { LevelUp } = require('./systems/levelUp');
 const { Shop } = require('./systems/shop');
 const { Tickets } = require('./tickets/tickets');
 const { ReactionRoles } = require('./reactionRoles/reactionRoles');
+const { RolePanels } = require('./reactionRoles/rolePanels');
 const { GamesPanel } = require('./systems/gamesPanel');
 const Games = require('./games');
 const { TempVoice } = require('./systems/tempVoice');
@@ -73,6 +74,7 @@ function createApp({
   app.shop.seedDefaults();
   app.tickets = new Tickets(app);
   app.reactionRoles = new ReactionRoles(app);
+  app.rolePanels = new RolePanels(app);
   app.gamesPanel = new GamesPanel(app);
   app.games = new Games(app);
   app.tempVoice = new TempVoice(app);

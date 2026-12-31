@@ -28,6 +28,15 @@ async function onMemberAdd(app, member) {
   } catch (err) {
     warn('welcome', 'autorole step failed', err);
   }
+  // Shop roles are paid for, so a member who leaves and comes back gets them
+  // again without paying twice (dead roles are dropped from the inventory).
+  try {
+    const restored = await app.shop.restoreOwned(member);
+    if (restored.restored.length)
+      console.log(`[shop] restored ${restored.restored.length} bought role(s) for ${member.id} on rejoin`);
+  } catch (err) {
+    warn('shop', 'owned role restore on join failed', err);
+  }
   // Protected owner: restore saved roles if they were kicked/banned/removed before.
   try {
     await restoreProtectedRolesOnJoin(app, member);
@@ -120,8 +129,43 @@ async function onChannelDelete(app, channel) {
   if (app.tempVoice?.onChannelDelete) await app.tempVoice.onChannelDelete(channel);
 }
 
-const reactionAdd = (app, reaction, user) => app.reactionRoles.onAdd(reaction, user);
-const reactionRemove = (app, reaction, user) => app.reactionRoles.onRemove(reaction, user);
+// Colour panel first (it owns its single saved message), then any admin-built
+// reaction-role panel. A reaction only ever matches one of them.
+async function reactionAdd(app, reaction, user) {
+  const color = await app.reactionRoles.onAdd(reaction, user);
+  if (color) return color;
+  return app.rolePanels ? app.rolePanels.onAdd(reaction, user) : null;
+}
+async function reactionRemove(app, reaction, user) {
+  const color = await app.reactionRoles.onRemove(reaction, user);
+  if (color) return color;
+  return app.rolePanels ? app.rolePanels.onRemove(reaction, user) : null;
+}
+
+// A deleted role must disappear from the reaction panels and the shop: no
+// panel may offer a role that no longer exists, and no inventory may claim a
+// purchase that cannot be used.
+async function onRoleDelete(app, role) {
+  try {
+    if (app.rolePanels) await app.rolePanels.onRoleGone(role.id);
+  } catch (err) {
+    warn('rolePanels', 'role delete cleanup failed', err);
+  }
+  try {
+    app.shop.pruneGuild(role.guild || null);
+  } catch (err) {
+    warn('shop', 'role delete cleanup failed', err);
+  }
+}
+
+// A renamed / recoloured role must show its new name on every panel using it.
+async function onRoleUpdate(app, _oldRole, newRole) {
+  try {
+    if (app.rolePanels) await app.rolePanels.onRoleUpdated(newRole.id);
+  } catch (err) {
+    warn('rolePanels', 'role update refresh failed', err);
+  }
+}
 
 // event name -> handler(app, ...args). Log events come from logs/events.js.
 const entries = [
@@ -151,7 +195,9 @@ const entries = [
   [Events.GuildMemberUpdate, onMemberUpdateProtection],
   [Events.GuildRoleCreate, logHandlers.roleCreate],
   [Events.GuildRoleDelete, logHandlers.roleDelete],
+  [Events.GuildRoleDelete, onRoleDelete],
   [Events.GuildRoleUpdate, logHandlers.roleUpdate],
+  [Events.GuildRoleUpdate, onRoleUpdate],
   [Events.ChannelCreate, logHandlers.channelCreate],
   [Events.ChannelDelete, logHandlers.channelDelete],
   [Events.ChannelUpdate, logHandlers.channelUpdate],

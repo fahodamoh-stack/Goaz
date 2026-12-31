@@ -111,6 +111,7 @@ test('text command registry: every command, alias and access rule', async () => 
     'bost',
     'top',
     'i',
+    'rr',
   ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
@@ -2146,6 +2147,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'coins',
       'staff',
       'currency-merge',
+      'reactionroles',
     ],
   );
   eq(
@@ -2168,7 +2170,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   );
   eq(
     defs[4].options.map((o) => o.name),
-    ['open', 'list', 'add', 'remove', 'price', 'change'],
+    ['open', 'list', 'add', 'remove', 'price', 'refund', 'restore', 'change'],
   );
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
@@ -3125,8 +3127,8 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.client.presence.activities[0].type, 3);
   eq(
     w.slashDefs.length,
-    43,
-    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 21 music commands',
+    44,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + /reactionroles + the 21 music commands',
   );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);

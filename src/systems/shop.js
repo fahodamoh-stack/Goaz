@@ -118,6 +118,160 @@ class Shop {
     return true;
   }
 
+  // What the member actually paid for each owned role. The inventory only says
+  // "owned"; this says "owned, for 5000 coins, on 2026-12-31", which is what a
+  // refund has to give back.
+  purchasePath(guildId, userId) {
+    return `purchases.${guildId}.${userId}`;
+  }
+
+  purchases(guildId, userId) {
+    const all = this.app.store.getPath(this.purchasePath(guildId, userId), null);
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  }
+
+  recordPurchase(guildId, userId, roleId, price) {
+    const all = { ...this.purchases(guildId, userId) };
+    all[String(roleId)] = { price: Number(price) || 0, at: Date.now() };
+    this.app.store.setPath(this.purchasePath(guildId, userId), all);
+  }
+
+  dropPurchase(guildId, userId, roleId) {
+    const all = { ...this.purchases(guildId, userId) };
+    if (!(String(roleId) in all)) return false;
+    delete all[String(roleId)];
+    this.app.store.setPath(this.purchasePath(guildId, userId), all);
+    return true;
+  }
+
+  // Owned = paid for (inventory) or currently wearing the role. Either way the
+  // member must not be charged twice for it.
+  owns(guildId, member, roleId) {
+    const id = String(roleId);
+    if (member?.roles?.cache?.has?.(id)) return true;
+    return this.app.coins.inventory(guildId, member?.id).includes(id);
+  }
+
+  ownedIds(guildId, member) {
+    const ids = new Set(this.app.coins.inventory(guildId, member?.id));
+    for (const item of this.items()) if (member?.roles?.cache?.has?.(item.roleId)) ids.add(item.roleId);
+    return [...ids];
+  }
+
+  // Owned roles the member no longer wears (a kick/leave wiped them, or a
+  // moderator removed one): give them back. Dead roles are dropped from the
+  // inventory instead of being restored.
+  async restoreOwned(member, guildArg) {
+    const guild = guildArg || member?.guild || this.guild();
+    if (!guild || !member?.id) return { restored: [], pruned: [] };
+    const owned = this.app.coins.inventory(guild.id, member.id);
+    const restored = [];
+    const pruned = [];
+    for (const roleId of owned) {
+      const role = guild.roles.cache.get(String(roleId));
+      if (!role) {
+        pruned.push(roleId);
+        continue;
+      }
+      if (member.roles.cache.has(String(roleId))) continue;
+      const allowed = canSelfAssignRole(this.app, guild, role);
+      if (!allowed.ok) continue;
+      try {
+        await member.roles.add(String(roleId), 'Shop role restore');
+        restored.push(String(roleId));
+      } catch (err) {
+        warn('shop', `could not restore ${roleId} for ${member.id}`, err);
+      }
+    }
+    if (pruned.length) this.removeOwned(guild.id, member.id, pruned);
+    return { restored, pruned };
+  }
+
+  removeOwned(guildId, userId, roleIds) {
+    const drop = new Set((roleIds || []).map(String));
+    if (!drop.size) return 0;
+    const path = `inventories.${guildId}.${userId}`;
+    const inv = this.app.store.getPath(path, []) || [];
+    const kept = inv.filter((id) => !drop.has(String(id)));
+    this.app.store.setPath(path, kept);
+    for (const id of drop) this.dropPurchase(guildId, userId, id);
+    return inv.length - kept.length;
+  }
+
+  // A role bought from the shop is removed and paid back.
+  async refund(guild, member, roleId) {
+    const id = String(roleId);
+    if (!guild || !member?.id) return { ok: false, reason: 'Member not found.' };
+    if (!this.app.coins.inventory(guild.id, member.id).includes(id)) {
+      return { ok: false, reason: 'That member does not own this role from the shop.' };
+    }
+    const role = guild.roles.cache.get(id);
+    if (role && member.roles.cache.has(id)) {
+      try {
+        await member.roles.remove(id, 'Shop refund');
+      } catch (err) {
+        warn('shop', `refund: could not remove ${id} from ${member.id}`, err);
+        return { ok: false, reason: 'I could not take that role back, so nothing was refunded.' };
+      }
+    }
+    const record = this.purchases(guild.id, member.id)[id];
+    const price = Number(record?.price ?? this.find(id)?.price ?? 0) || 0;
+    this.removeOwned(guild.id, member.id, [id]);
+    const balance =
+      price > 0 ? this.app.coins.add(guild.id, member.id, price) : this.app.coins.balance(guild.id, member.id);
+    return { ok: true, refunded: price, balance, roleGone: !role };
+  }
+
+  // Deleted roles must not linger in the catalogue or in anyone's inventory.
+  // Coins are not refunded automatically: a deleted role is usually an admin
+  // action and a mass refund could be replayed by delete/re-create cycles. A
+  // shop manager can re-add the item and refund by hand.
+  pruneGuild(guildArg) {
+    const guild = guildArg || this.guild();
+    if (!guild?.roles?.cache) return { items: 0, owned: 0, users: 0 };
+    const exists = (id) => guild.roles.cache.has(String(id));
+    const items = this.items();
+    const keptItems = items.filter((i) => exists(i.roleId));
+    const itemsRemoved = items.length - keptItems.length;
+    if (itemsRemoved) this.save(keptItems);
+    let ownedRemoved = 0;
+    let users = 0;
+    const inventories = this.app.store.getPath('inventories', null);
+    if (inventories && typeof inventories === 'object') {
+      for (const [guildId, perUser] of Object.entries(inventories)) {
+        if (!perUser || typeof perUser !== 'object') continue;
+        for (const userId of Object.keys(perUser)) {
+          const inv = Array.isArray(perUser[userId]) ? perUser[userId].map(String) : [];
+          const dead = inv.filter((id) => !exists(id));
+          if (!dead.length) continue;
+          this.removeOwned(guildId, userId, dead);
+          ownedRemoved += dead.length;
+          users += 1;
+        }
+      }
+    }
+    // Purchase records for roles that no longer exist are useless to keep.
+    const purchases = this.app.store.getPath('purchases', null);
+    if (purchases && typeof purchases === 'object') {
+      for (const [guildId, perUser] of Object.entries(purchases)) {
+        if (!perUser || typeof perUser !== 'object') continue;
+        for (const [userId, records] of Object.entries(perUser)) {
+          if (!records || typeof records !== 'object') continue;
+          for (const roleId of Object.keys(records)) {
+            if (!exists(roleId)) this.dropPurchase(guildId, userId, roleId);
+          }
+        }
+      }
+    }
+    return { items: itemsRemoved, owned: ownedRemoved, users };
+  }
+
+  guild() {
+    const client = this.app.client;
+    const id = this.app.guildId;
+    return (id && client.guilds?.cache?.get?.(id)) || client.guilds?.cache?.first?.() || null;
+  }
+
   // /shop change: update price and/or media of an existing item. Returns the item or null.
   update(roleId, changes = {}) {
     const items = this.items();
@@ -196,7 +350,7 @@ class Shop {
     }
   }
 
-  selectPayload(guild) {
+  selectPayload(guild, member = null) {
     const items = this.items().slice(0, 25);
     if (!items.length) return { content: 'The shop is empty.', flags: 64 };
     const menu = new StringSelectMenuBuilder()
@@ -205,7 +359,12 @@ class Shop {
       .addOptions(
         items.map((it) => {
           const name = guild.roles.cache.get(it.roleId)?.name || it.roleId;
-          return { label: `${name}`.slice(0, 80), description: `${it.price} coins`, value: it.roleId };
+          const owned = member?.id ? this.owns(guild.id, member, it.roleId) : false;
+          return {
+            label: `${name}`.slice(0, 80),
+            description: owned ? `${it.price} coins • owned` : `${it.price} coins`,
+            value: it.roleId,
+          };
         }),
       );
     return { content: 'Choose a role to buy:', components: [new ActionRowBuilder().addComponents(menu)], flags: 64 };
@@ -219,11 +378,16 @@ class Shop {
     const current = (((Number(page) || 0) % total) + total) % total;
     const item = items[current];
     const balance = member?.id ? this.app.coins.balance(guild.id, member.id) : 0;
+    const owned = member?.id ? this.owns(guild.id, member, item.roleId) : false;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
       .setTitle('Shop')
       .setDescription(
-        [`<@&${item.roleId}>`, `Price: **${item.price}** coins`, `Your balance: **${balance}**`].join('\n'),
+        [
+          `<@&${item.roleId}>`,
+          `Price: **${item.price}** coins`,
+          owned ? '**Owned** ✅' : `Your balance: **${balance}**`,
+        ].join('\n'),
       )
       .setFooter({ text: `Glory • Page ${current + 1}/${total}` });
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };
@@ -253,7 +417,13 @@ class Shop {
           .setLabel('Previous')
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(single),
-        new ButtonBuilder().setCustomId(`shop:buy:${item.roleId}`).setLabel('Buy').setStyle(ButtonStyle.Primary),
+        owned
+          ? new ButtonBuilder()
+              .setCustomId(`shop:owned:${item.roleId}`)
+              .setLabel('Owned')
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(true)
+          : new ButtonBuilder().setCustomId(`shop:buy:${item.roleId}`).setLabel('Buy').setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId(`shop:page:next:${current}`)
           .setLabel('Next')
@@ -278,7 +448,23 @@ class Shop {
       // cannot assign, even if it was seeded/added to the shop catalogue.
       const allowed = canSelfAssignRole(this.app, guild, guild?.roles?.cache?.get(String(roleId)));
       if (!allowed.ok) return { ok: false, reason: allowed.reason };
+      // Owned = paid for or already worn. A second purchase must never charge
+      // again, and a member who paid earlier but no longer wears the role
+      // (leave/kick, or a moderator took it off) gets it back instead of paying
+      // twice.
       if (member.roles.cache.has(roleId)) return { ok: false, reason: 'You already own this role.' };
+      if (this.app.coins.inventory(guild.id, member.id).includes(String(roleId))) {
+        try {
+          await member.roles.add(roleId, 'Shop role restore');
+          return { ok: true, restored: true, price: 0, balance: this.app.coins.balance(guild.id, member.id) };
+        } catch (err) {
+          warn('shop', `could not restore owned role ${roleId} for ${member.id}`, err);
+          return {
+            ok: false,
+            reason: 'You already own this role; I could not put it back. Ask an admin to restore it.',
+          };
+        }
+      }
       const balance = this.app.coins.balance(guild.id, member.id);
       if (balance < item.price) {
         return { ok: false, reason: `Not enough coins. Price: ${item.price}, your balance: ${balance}.` };
@@ -294,6 +480,7 @@ class Shop {
       const path = `inventories.${guild.id}.${member.id}`;
       const inv = this.app.store.getPath(path, []) || [];
       if (!inv.includes(roleId)) this.app.store.setPath(path, [...inv, roleId]);
+      this.recordPurchase(guild.id, member.id, roleId, item.price);
       return { ok: true, price: item.price, balance: this.app.coins.balance(guild.id, member.id) };
     } finally {
       this.pendingBuys.delete(key);

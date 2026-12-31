@@ -36,6 +36,10 @@ function defaultData() {
     inventories: {},
     shopItems: [],
     colorsPanel: { messageId: null, channelId: null, roles: [] },
+    // Admin-built reaction-role panels, keyed by message id (see
+    // reactionRoles/rolePanels.js). Survives restarts; entries are pruned when
+    // their role is deleted.
+    rolePanels: { panels: {} },
     gamesPanel: { messageId: null, channelId: null, entries: null, seededFrom: null },
     // Dedicated table for role-image settings: roleId ->
     // {roleId, file, path, updatedAt} (user:<id> keys hold special-person

@@ -15,6 +15,7 @@ const {
   isAdmin,
   isOwner,
   isLevelManager,
+  isRoleManager,
   isShopManager,
   isStaffManager,
   canSelfAssignRole,
@@ -151,6 +152,19 @@ function definitions() {
         .setDescription('Change a price')
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
         .addIntegerOption((o) => o.setName('price').setDescription('New price').setMinValue(0).setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('refund')
+        .setDescription('Take back a bought shop role and pay the member back')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('restore')
+        .setDescription('Give a member back the shop roles they paid for and no longer wear')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)),
     )
     .addSubcommand((s) =>
       s
@@ -393,6 +407,61 @@ function definitions() {
     .addSubcommand((s) => s.setName('rewards').setDescription('View your daily, work, and XP reward status'))
     .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top coin holders in this server'));
 
+  // /reactionroles — admin-built reaction-role panels: one message, one emoji
+  // per role. Members react to take a role and un-react to drop it.
+  const reactionRoles = new SlashCommandBuilder()
+    .setName('reactionroles')
+    .setDescription('Reaction-role panels: react to get a role, un-react to lose it')
+    .addSubcommand((s) =>
+      s
+        .setName('create')
+        .setDescription('Send a new empty reaction-role panel in a channel')
+        .addChannelOption((o) =>
+          o
+            .setName('channel')
+            .setDescription('Where to send the panel (default: here)')
+            .setRequired(false)
+            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+        )
+        .addStringOption((o) => o.setName('title').setDescription('Panel title').setRequired(false))
+        .addStringOption((o) =>
+          o
+            .setName('mode')
+            .setDescription('How many roles a member may hold from this panel')
+            .setRequired(false)
+            .addChoices({ name: 'Many roles', value: 'multi' }, { name: 'One role at a time', value: 'single' }),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('add')
+        .setDescription('Add an emoji -> role entry to a panel')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
+        .addStringOption((o) => o.setName('emoji').setDescription('Emoji or emoji id').setRequired(true))
+        .addStringOption((o) =>
+          o.setName('message_id').setDescription('Panel message id (default: the newest panel)').setRequired(false),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('remove')
+        .setDescription('Remove a role from a panel')
+        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
+        .addStringOption((o) =>
+          o.setName('message_id').setDescription('Panel message id (default: the newest panel)').setRequired(false),
+        ),
+    )
+    .addSubcommand((s) => s.setName('list').setDescription('List the reaction-role panels and their entries'))
+    .addSubcommand((s) =>
+      s
+        .setName('delete')
+        .setDescription('Delete a panel and its message')
+        .addStringOption((o) =>
+          o.setName('message_id').setDescription('Panel message id (default: the newest panel)').setRequired(false),
+        ),
+    )
+    .addSubcommand((s) => s.setName('refresh').setDescription('Re-render every panel and drop deleted roles'));
+
   return [
     vc,
     add,
@@ -416,6 +485,7 @@ function definitions() {
     coins,
     staff,
     currencyMerge,
+    reactionRoles,
   ].map((b) => b.toJSON());
 }
 
@@ -580,7 +650,7 @@ const handlers = {
 
     if (sub === 'inventory') {
       const target = i.options.getUser('user') || i.user;
-      const items = app.coins.inventory(guildId, target.id);
+      const items = app.coins.inventory(guildId, target.id).filter((id) => i.guild.roles.cache.has(id));
       const description = items.length
         ? items.map((roleId, idx) => `**${idx + 1}.** <@&${roleId}>`).join('\n')
         : 'No shop roles purchased yet.';
@@ -1165,6 +1235,66 @@ const handlers = {
     return reply(i, 'Use /warn on or /warn off.');
   },
 
+  async reactionroles(app, i) {
+    if (!isRoleManager(i.member, app)) return reply(i, DENIED);
+    const panels = app.rolePanels;
+    if (!panels) return reply(i, 'Reaction-role panels are not available.');
+    const sub = i.options.getSubcommand(true);
+
+    if (sub === 'create') {
+      const channel = i.options.getChannel('channel') || i.channel;
+      const res = await panels.create({
+        channel,
+        title: i.options.getString('title') || undefined,
+        mode: i.options.getString('mode') || 'multi',
+      });
+      if (!res.ok) return reply(i, res.reason);
+      return reply(
+        i,
+        `Panel sent in <#${channel.id}> (message \`${res.panel.messageId}\`). Add roles with /reactionroles add.`,
+      );
+    }
+
+    if (sub === 'list') {
+      const list = panels.panels();
+      if (!list.length) return reply(i, 'No reaction-role panels yet. Create one with /reactionroles create.');
+      const lines = list.map((p, n) => {
+        const entries = p.entries.length
+          ? p.entries.map((e) => `${e.emojiId} <@&${e.roleId}>`).join(', ')
+          : 'no roles yet';
+        const where = p.missing ? ' — message deleted' : '';
+        return `**${n + 1}.** ${p.title} • <#${p.channelId}> • \`${p.messageId}\` • ${p.mode}${where}\n${entries}`;
+      });
+      return reply(i, lines.join('\n\n'));
+    }
+
+    if (sub === 'refresh') {
+      const res = await panels.refreshAll();
+      return reply(i, `Refreshed ${res.updated}/${res.total} reaction-role panel(s).`);
+    }
+
+    const messageId = i.options.getString('message_id') || undefined;
+
+    if (sub === 'add') {
+      const role = i.options.getRole('role', true);
+      const emoji = i.options.getString('emoji', true);
+      const res = await panels.addEntry(messageId, role.id, emoji);
+      return reply(i, res.ok ? `Added ${emoji} → <@&${role.id}>.` : res.reason);
+    }
+
+    if (sub === 'remove') {
+      const role = i.options.getRole('role', true);
+      const res = await panels.removeEntry(messageId, role.id);
+      return reply(i, res.ok ? `Removed <@&${role.id}> from the panel.` : res.reason);
+    }
+
+    if (sub === 'delete') {
+      const res = await panels.removePanel(messageId);
+      return reply(i, res.ok ? 'Panel deleted.' : res.reason);
+    }
+    return null;
+  },
+
   async shop(app, i) {
     const sub = i.options.getSubcommand(true);
     const shop = app.shop;
@@ -1178,6 +1308,29 @@ const handlers = {
       );
     }
     if (!isShopManager(i.member, app)) return reply(i, DENIED);
+    if (sub === 'restore') {
+      const user = i.options.getUser('user', true);
+      const member = await i.guild.members.fetch(user.id).catch(() => null);
+      if (!member) return reply(i, 'Member not found.');
+      const res = await shop.restoreOwned(member, i.guild);
+      const parts = [];
+      if (res.restored.length) parts.push(`restored ${res.restored.length} role(s)`);
+      if (res.pruned.length) parts.push(`dropped ${res.pruned.length} role(s) that no longer exist`);
+      return reply(
+        i,
+        parts.length ? `For <@${user.id}>: ${parts.join(', ')}.` : `Nothing to restore for <@${user.id}>.`,
+      );
+    }
+    if (sub === 'refund') {
+      const role = i.options.getRole('role', true);
+      const user = i.options.getUser('user', true);
+      const member = await i.guild.members.fetch(user.id).catch(() => null);
+      if (!member) return reply(i, 'Member not found.');
+      const res = await shop.refund(i.guild, member, role.id);
+      if (!res.ok) return reply(i, res.reason);
+      const note = res.roleGone ? ' The role itself no longer exists in the server.' : '';
+      return reply(i, `Refunded **${res.refunded}** coins to <@${user.id}> and removed the role.${note}`);
+    }
     if (sub === 'open') {
       const sent = await i.channel.send(await shop.panelPayload(i.guild));
       app.store.setPath('messages.shopPanel', sent.id);
@@ -1290,7 +1443,11 @@ async function handleShopComponent(app, interaction) {
     const r = member
       ? await app.shop.buy(interaction.guild, member, roleId)
       : { ok: false, reason: 'Member not found.' };
-    const text = r.ok ? `Purchased <@&${roleId}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
+    const text = r.ok
+      ? r.restored
+        ? `You already owned <@&${roleId}> — I put it back. Balance: ${r.balance}`
+        : `Purchased <@&${roleId}> for **${r.price}**. Balance: ${r.balance}`
+      : r.reason;
     await interaction.update({ content: text, allowedMentions: { parse: [] } });
     return true;
   }
@@ -1301,7 +1458,11 @@ async function handleShopComponent(app, interaction) {
       return true;
     }
     const r = await app.shop.buy(interaction.guild, member, interaction.values[0]);
-    const text = r.ok ? `Purchased <@&${interaction.values[0]}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
+    const text = r.ok
+      ? r.restored
+        ? `You already owned <@&${interaction.values[0]}> — I put it back. Balance: ${r.balance}`
+        : `Purchased <@&${interaction.values[0]}> for **${r.price}**. Balance: ${r.balance}`
+      : r.reason;
     await interaction.update({ content: text, components: [], allowedMentions: { parse: [] } });
     return true;
   }
