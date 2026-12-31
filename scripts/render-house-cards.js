@@ -35,9 +35,9 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawPill(ctx, x, y, label, active) {
+function drawPill(ctx, x, y, label, active, icon = '•') {
   ctx.font = `16px "${FONT}"`;
-  const w = ctx.measureText(label).width + 46;
+  const w = ctx.measureText(label).width + 52;
   const h = 38;
   ctx.fillStyle = active ? 'rgba(88,101,242,0.18)' : '#2b2d31';
   roundRect(ctx, x, y, w, h, 19);
@@ -45,13 +45,15 @@ function drawPill(ctx, x, y, label, active) {
   ctx.strokeStyle = active ? ACTIVE : '#3f4147';
   ctx.lineWidth = active ? 2 : 1;
   ctx.stroke();
-  // a small dot stands in for the emoji icon
+  // the icon: a coloured disc standing in for the bot's own emoji (this box has
+  // no colour-emoji font; in Discord the pill carries the real application emoji)
   ctx.beginPath();
-  ctx.arc(x + 18, y + h / 2, 6, 0, Math.PI * 2);
-  ctx.fillStyle = active ? ACTIVE : '#8b8f96';
+  ctx.arc(x + 19, y + h / 2, 7, 0, Math.PI * 2);
+  ctx.fillStyle = typeof icon === 'string' && icon.startsWith('#') ? icon : active ? ACTIVE : '#8b8f96';
   ctx.fill();
+  ctx.font = `16px "${FONT}"`;
   ctx.fillStyle = active ? '#c9cdfb' : TEXT;
-  ctx.fillText(label, x + 32, y + h / 2 + 6);
+  ctx.fillText(label, x + 38, y + h / 2 + 6);
   return w;
 }
 
@@ -76,12 +78,12 @@ function drawCard(ctx, { width, card, pills = [], activePill = 0, pillsOnTop = f
     let px0 = pad + 16;
     for (let i = 0; i < pills.length; i++) {
       ctx.font = `16px "${FONT}"`;
-      const w = ctx.measureText(pills[i]).width + 46;
+      const w = ctx.measureText(pills[i].label || pills[i]).width + 52;
       if (px0 + w > width - pad - 12) {
         px0 = pad + 16;
         cy += 48;
       }
-      drawPill(ctx, px0, cy, pills[i], i === activePill);
+      drawPill(ctx, px0, cy, pills[i].label || pills[i], i === activePill, pills[i].icon || '•');
       px0 += w + 10;
     }
     cy += 38 + 16;
@@ -113,12 +115,12 @@ function drawCard(ctx, { width, card, pills = [], activePill = 0, pillsOnTop = f
   let py = cy;
   for (let i = 0; pillsOnTop ? false : i < pills.length; i++) {
     ctx.font = `16px "${FONT}"`;
-    const w = ctx.measureText(pills[i]).width + 46;
+    const w = ctx.measureText(pills[i].label || pills[i]).width + 52;
     if (px + w > width - pad - 12) {
       px = pad + 16;
       py += 48;
     }
-    drawPill(ctx, px, py, pills[i], i === activePill);
+    drawPill(ctx, px, py, pills[i].label || pills[i], i === activePill, pills[i].icon || '•');
     px += w + 10;
   }
   if (pills.length) cy = py + 38 + 20;
@@ -148,12 +150,12 @@ function drawCard(ctx, { width, card, pills = [], activePill = 0, pillsOnTop = f
     let px1 = pad + 16;
     for (let i = 0; i < pills.length; i++) {
       ctx2.font = `16px "${FONT}"`;
-      const w = ctx2.measureText(pills[i]).width + 46;
+      const w = ctx2.measureText(pills[i].label || pills[i]).width + 52;
       if (px1 + w > width - pad - 12) {
         px1 = pad + 16;
         ty += 48;
       }
-      drawPill(ctx2, px1, ty, pills[i], i === activePill);
+      drawPill(ctx2, px1, ty, pills[i].label || pills[i], i === activePill, pills[i].icon || '•');
       px1 += w + 10;
     }
     ty += 38 + 16;
@@ -186,7 +188,7 @@ function drawCard(ctx, { width, card, pills = [], activePill = 0, pillsOnTop = f
       bx = pad + 16;
       by += 48;
     }
-    drawPill(ctx2, bx, by, pills[i], i === activePill);
+    drawPill(ctx2, bx, by, pills[i].label || pills[i], i === activePill, pills[i].icon || '•');
     bx += w + 10;
   }
   return y + height + 18;
@@ -215,8 +217,18 @@ const cards = {
         sections: [{ heading: 'Solo', text: 'Trivia, hangman, number guess, word scramble, math' }],
       })
       .toJSON(),
-    pills: ['Tic Tac Toe', 'RPS', 'Trivia', 'Hangman', 'Guess', 'Scramble', 'Math', 'Sequence'],
+    pills: [
+      { label: 'tic tac toe', icon: '#5865f2' },
+      { label: 'rps', icon: '#eb459e' },
+      { label: 'trivia', icon: '#fee75c' },
+      { label: 'hangman', icon: '#57f287' },
+      { label: 'guess', icon: '#00b0f4' },
+      { label: 'scramble', icon: '#faa61a' },
+      { label: 'math', icon: '#9b59b6' },
+      { label: 'sequence', icon: '#1abc9c' },
+    ],
     active: 0,
+    pillsOnTop: true,
   },
   stats: {
     card: ui.card
@@ -230,15 +242,15 @@ const cards = {
       })
       .toJSON(),
     pills: [
-      'All',
-      'Warns',
-      'Bans',
-      'Kicks',
-      'Timeouts',
-      'Unbans',
-      'Timeouts removed',
-      'Warns removed',
-      'Needs a reason 0',
+      { label: 'all', icon: '#5865f2' },
+      { label: 'warns', icon: '#fee75c' },
+      { label: 'bans', icon: '#ed4245' },
+      { label: 'kicks', icon: '#eb459e' },
+      { label: 'timeouts', icon: '#faa61a' },
+      { label: 'unbans', icon: '#57f287' },
+      { label: 'timeouts removed', icon: '#3ba55d' },
+      { label: 'warns removed', icon: '#3ba55d' },
+      { label: 'needs a reason 0', icon: '#8b8f96' },
     ],
     active: 0,
     pillsOnTop: true,

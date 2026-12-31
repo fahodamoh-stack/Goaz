@@ -259,6 +259,40 @@ test('panel: the filter row sits above the title, then the quoted body', () => {
   eq(pills[1].label, 'needs a reason 2', 'the count rides on the label');
 });
 
+test('pill emoji: key, id, unicode resolve; an unknown id falls back to text', () => {
+  const emoji = require('../src/utils/emoji');
+  emoji.remember({ id: '1583517588200366132', name: 'ban', animated: true });
+  components.configureEmojiResolver((input) => {
+    const map = { ban: '1583517588200366132', kick: '1581576483598766090' };
+    const id = /^\d{15,25}$/.test(String(input)) ? String(input) : map[String(input)];
+    return id ? emoji.formatById(id) : null;
+  });
+  eq(components.resolvePillEmoji('ban'), { id: '1583517588200366132', name: 'ban', animated: true }, 'key -> icon');
+  eq(
+    components.resolvePillEmoji('1583517588200366132'),
+    { id: '1583517588200366132', name: 'ban', animated: true },
+    'id -> icon',
+  );
+  eq(components.resolvePillEmoji('⚠️'), '⚠️', 'a unicode emoji passes through');
+  eq(components.resolvePillEmoji('kick'), null, 'an id the cache never saw is dropped');
+  eq(components.resolvePillEmoji(null), null);
+
+  const rows = components.filterRow({
+    id: 'm',
+    active: 'ban',
+    options: [
+      { value: 'ban', label: 'Bans', emoji: 'ban' },
+      { value: 'warn', label: 'Warns', emoji: 'missing' },
+    ],
+  });
+  const pills = rows[0].toJSON().components;
+  eq(pills[0].emoji.name, 'ban', 'the pill carries the bot icon');
+  eq(pills[1].emoji, undefined, 'no emoji when the id is unknown: plain text pill');
+  eq(pills[0].style, 1, 'active pill');
+  eq(pills[1].style, 2, 'inactive pill');
+  components.configureEmojiResolver(null);
+});
+
 run('ui system tests').then((code) => {
   process.exitCode = code;
 });

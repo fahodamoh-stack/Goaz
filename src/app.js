@@ -2,6 +2,9 @@
 
 const path = require('path');
 const { installEmbedStyle, configureEmbedStyle } = require('./utils/embedStyle');
+const { configureEmojiResolver } = require('./ui/components');
+const { formatById } = require('./utils/emoji');
+const { LOG_EMOJI_IDS } = require('./logs/logEmojis');
 const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
@@ -39,6 +42,16 @@ function createApp({
 }) {
   installEmbedStyle();
   configureEmbedStyle(config);
+  // Pills resolve their icon from the bot's own emoji maps: a key or an id is
+  // looked up in config.emojis, then the log map, then the application-emoji
+  // cache. An id that is not known renders as plain text, never a broken token.
+  configureEmojiResolver((input) => {
+    const key = String(input || '').trim();
+    if (!key) return null;
+    const id = /^\d{15,25}$/.test(key) ? key : config.emojis?.[key] || LOG_EMOJI_IDS[key];
+    if (!id) return null;
+    return formatById(id);
+  });
   const app = {
     client,
     config,

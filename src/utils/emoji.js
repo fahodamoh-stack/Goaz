@@ -54,6 +54,16 @@ async function resolveEmoji(client, id, guild) {
   return key;
 }
 
+// Synchronous id -> "<:name:id>" for builders that cannot await. Returns null
+// when the id was never seen (the caller then shows plain text instead of a
+// broken <:id> token).
+function formatById(id) {
+  const key = String(id ?? '');
+  const info = cache.get(key);
+  if (!info) return null;
+  return format(key, info);
+}
+
 function isRawId(value) {
   return /^\d{15,25}$/.test(String(value));
 }
@@ -89,6 +99,7 @@ module.exports = {
   loadApplicationEmojis,
   resolveEmoji,
   resolveEmojiText,
+  formatById,
   parseEmojiInput,
   isRawId,
   remember,

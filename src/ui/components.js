@@ -9,8 +9,58 @@ const { LIMITS, COPY, clamp, normalizeTitle } = require('./tokens');
 // Label convention: short, sentence case, no decorative emoji. A caller may
 // still pass an application emoji (an id or { id }) where it carries meaning.
 function normalizeLabel(label, max = LIMITS.buttonLabel) {
-  const text = normalizeTitle(label, max);
+  // Short, lower-case, no doubled spaces, no trailing punctuation: a pill label.
+  const text = normalizeTitle(label, max)
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s*[:·—]\s*$/, '');
   return text || 'action';
+}
+
+// ----- pill emoji ----------------------------------------------------------
+
+// One resolver, wired once at startup (src/app.js) to the bot's own emoji maps.
+// It takes an id and returns "<:name:id>" / "<a:name:id>", or null when the id
+// is unknown - the pill then renders as plain text rather than a broken token.
+let emojiResolver = () => null;
+
+function configureEmojiResolver(fn) {
+  emojiResolver = typeof fn === 'function' ? fn : () => null;
+}
+
+const UNICODE_EMOJI_RE = /^[^\w\s:<>]+$/u;
+
+/**
+ * Turn a pill's `emoji` into something a ButtonBuilder accepts, or null.
+ * Accepts: a unicode emoji ("⚠️"), an application emoji id ("158351..."),
+ * a key the resolver knows ("ban"), or { id, name, animated }.
+ */
+function resolvePillEmoji(input) {
+  if (input == null || input === '') return null;
+  if (typeof input === 'object') {
+    if (input.id && input.name) return { id: String(input.id), name: String(input.name) };
+    if (input.id) {
+      const text = emojiResolver(String(input.id));
+      return text ? { id: String(input.id), name: emojiName(text), animated: text.startsWith('<a:') } : null;
+    }
+    return null;
+  }
+  const raw = String(input).trim();
+  if (!raw) return null;
+  if (/^\d{15,25}$/.test(raw)) {
+    const text = emojiResolver(raw);
+    return text ? { id: raw, name: emojiName(text), animated: text.startsWith('<a:') } : null;
+  }
+  if (UNICODE_EMOJI_RE.test(raw)) return raw;
+  // A key: let the resolver map it to an id, then to text.
+  const text = emojiResolver(raw);
+  if (!text) return null;
+  const id = /:(\d+)>$/.exec(text);
+  return id ? { id: id[1], name: emojiName(text), animated: text.startsWith('<a:') } : null;
+}
+
+function emojiName(text) {
+  const match = /^<a?:([^:]+):\d+>$/.exec(String(text || ''));
+  return match ? match[1] : 'emoji';
 }
 
 function button({ id, label, style = ButtonStyle.Secondary, emoji = null, disabled = false, url = null }) {
@@ -102,9 +152,10 @@ function filterRow({ id, ownerId = null, options = [], active = null, perRow = L
     .map((o) =>
       button({
         id: `${base}:${o.value}`,
+        // The count rides tight on the label: "warns 3".
         label: o.count == null ? String(o.label ?? o.value) : `${o.label ?? o.value} ${o.count}`,
         style: active != null && String(o.value) === String(active) ? ButtonStyle.Primary : ButtonStyle.Secondary,
-        emoji: o.emoji || null,
+        emoji: resolvePillEmoji(o.emoji),
       }),
     );
   const rows = [];
@@ -148,6 +199,8 @@ function expiredPayload(rows = []) {
 
 module.exports = {
   normalizeLabel,
+  configureEmojiResolver,
+  resolvePillEmoji,
   button,
   row,
   confirmRow,
