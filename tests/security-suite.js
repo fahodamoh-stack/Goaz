@@ -906,4 +906,227 @@ test('commands: .antilink check, .beast on/off and .automod preview answer with 
   }
 });
 
+// ---------------------------------------------------------------------------
+// slash front for the same handlers
+// ---------------------------------------------------------------------------
+const securitySlash = require('../src/slash/securitySlash');
+const { Registry, parseMessage } = require('../src/commands');
+
+// A chat-input interaction as discord.js hands it to the handler.
+function slashInteraction(world, commandName, { sub = null, options = {}, member = null } = {}) {
+  const i = world.interaction('chat', {
+    commandName,
+    member: member || world.admin,
+    options: { ...options, ...(sub ? { sub } : {}) },
+  });
+  i.options.getSubcommand = (req) => {
+    if (sub) return sub;
+    if (req === false) return null;
+    throw new Error('no subcommand');
+  };
+  return i;
+}
+
+test('slash: the eight security commands are defined with every dot subcommand', () => {
+  const defs = securitySlash.definitions();
+  eq(defs.map((d) => d.name).sort(), [
+    'antilink',
+    'antiraid',
+    'automod',
+    'beast',
+    'honeypot',
+    'security',
+    'trust',
+    'verify',
+  ]);
+  const subs = Object.fromEntries(defs.map((d) => [d.name, d.options.map((o) => o.name)]));
+  eq(subs.verify, [
+    'setup',
+    'on',
+    'off',
+    'mode',
+    'passcode',
+    'role',
+    'unverified',
+    'channel',
+    'timeout',
+    'allow',
+    'deny',
+    'panel',
+    'status',
+  ]);
+  eq(subs.honeypot, ['on', 'off', 'add', 'remove', 'action', 'purge', 'status']);
+  eq(subs.antiraid, ['on', 'off', 'threshold', 'punish', 'lock', 'invites', 'now', 'status']);
+  eq(subs.beast, ['on', 'off', 'action', 'duration', 'auto', 'status']);
+  eq(subs.automod, ['on', 'off', 'dryrun', 'toggle', 'preview', 'apply', 'clear', 'panel', 'status']);
+  eq(subs.antilink, ['on', 'off', 'invites', 'scam', 'adult', 'action', 'allow', 'deny', 'check', 'status']);
+  eq(subs.trust, ['list', 'add', 'remove', 'staff']);
+  eq(subs.security, [], '/security takes no options');
+});
+
+test('slash: every slash subcommand produces exactly the argv its dot command produces', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    const registry = new Registry();
+    const USER = '100000000000000800';
+    const ROLE = TRUSTED_ROLE;
+    const CHANNEL = TRAP_CHANNEL;
+    const cases = [
+      ['verify', 'setup', {}, '.verify setup'],
+      ['verify', 'on', {}, '.verify on'],
+      ['verify', 'off', {}, '.verify off'],
+      ['verify', 'mode', { mode: 'captcha' }, '.verify mode captcha'],
+      ['verify', 'passcode', { code: 'goaz-2026' }, '.verify passcode goaz-2026'],
+      ['verify', 'role', { role: { id: ROLE } }, `.verify role <@&${ROLE}>`],
+      ['verify', 'unverified', { role: { id: ROLE } }, `.verify unverified <@&${ROLE}>`],
+      ['verify', 'channel', { channel: { id: CHANNEL } }, `.verify channel <#${CHANNEL}>`],
+      ['verify', 'timeout', { minutes: 7, action: 'leave' }, '.verify timeout 7 leave'],
+      ['verify', 'timeout', { minutes: 3 }, '.verify timeout 3'],
+      ['verify', 'allow', { user: { id: USER } }, `.verify allow <@${USER}>`],
+      ['verify', 'allow', { role: { id: ROLE } }, `.verify allow <@&${ROLE}>`],
+      ['verify', 'deny', { user: { id: USER } }, `.verify deny <@${USER}>`],
+      ['verify', 'panel', {}, '.verify panel'],
+      ['verify', 'status', {}, '.verify status'],
+      ['honeypot', 'add', { channel: { id: CHANNEL } }, `.honeypot add <#${CHANNEL}>`],
+      ['honeypot', 'remove', { channel: { id: CHANNEL } }, `.honeypot remove <#${CHANNEL}>`],
+      ['honeypot', 'action', { action: 'ban' }, '.honeypot action ban'],
+      ['honeypot', 'purge', { count: 5 }, '.honeypot purge 5'],
+      ['honeypot', 'status', {}, '.honeypot status'],
+      ['antiraid', 'threshold', { count: 5, seconds: 30 }, '.antiraid threshold 5 30'],
+      ['antiraid', 'punish', { action: 'ban' }, '.antiraid punish ban'],
+      ['antiraid', 'lock', { state: 'off' }, '.antiraid lock off'],
+      ['antiraid', 'invites', { state: 'on' }, '.antiraid invites on'],
+      ['antiraid', 'status', {}, '.antiraid status'],
+      ['beast', 'on', {}, '.beast on'],
+      ['beast', 'action', { action: 'kick' }, '.beast action kick'],
+      ['beast', 'duration', { minutes: 15 }, '.beast duration 15'],
+      ['beast', 'auto', { state: 'off' }, '.beast auto off'],
+      ['beast', 'status', {}, '.beast status'],
+      ['automod', 'dryrun', { state: 'off' }, '.automod dryrun off'],
+      ['automod', 'toggle', { rule: 'profanity' }, '.automod toggle profanity'],
+      ['automod', 'preview', {}, '.automod preview'],
+      ['automod', 'apply', {}, '.automod apply'],
+      ['automod', 'clear', {}, '.automod clear'],
+      ['automod', 'panel', {}, '.automod panel'],
+      ['automod', 'status', {}, '.automod status'],
+      ['antilink', 'invites', { state: 'off' }, '.antilink invites off'],
+      ['antilink', 'scam', { state: 'off' }, '.antilink scam off'],
+      ['antilink', 'adult', { state: 'off' }, '.antilink adult off'],
+      ['antilink', 'action', { action: 'timeout' }, '.antilink action timeout'],
+      ['antilink', 'allow', { domain: 'youtube.com' }, '.antilink allow youtube.com'],
+      ['antilink', 'deny', { domain: 'bad.example' }, '.antilink deny bad.example'],
+      ['antilink', 'check', { url: 'https://discord.gg/x' }, '.antilink check https://discord.gg/x'],
+      ['antilink', 'status', {}, '.antilink status'],
+      ['trust', 'list', {}, '.trust list'],
+      ['trust', 'add', { user: { id: USER } }, `.trust add <@${USER}>`],
+      ['trust', 'add', { role: { id: ROLE } }, `.trust add <@&${ROLE}>`],
+      ['trust', 'remove', { user: { id: USER } }, `.trust remove <@${USER}>`],
+      ['trust', 'staff', { state: 'on' }, '.trust staff on'],
+    ];
+    for (const [commandName, sub, options, dotText] of cases) {
+      const spec = securitySlash.SPEC.find((s) => s.name === commandName);
+      const interaction = slashInteraction(w, commandName, { sub, options });
+      const slashArgv = securitySlash.argvFor(spec, interaction);
+      const parsed = parseMessage(w.app, dotText, registry);
+      assert(parsed && parsed.command && parsed.command.name === commandName, `${dotText} parses`);
+      eq(slashArgv, parsed.args, `${dotText} argv`);
+    }
+
+    // /security has no subcommand at all.
+    const bare = securitySlash.argvFor(
+      securitySlash.SPEC.find((s) => s.name === 'security'),
+      slashInteraction(w, 'security'),
+    );
+    eq(bare, [], '/security takes no arguments');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('slash: /verify, /honeypot, /trust, /automod and /beast run the same command objects', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    const registry = w.app.registry;
+    const seen = [];
+    for (const name of ['verify', 'honeypot', 'trust', 'automod', 'beast', 'antilink', 'antiraid', 'security']) {
+      const command = registry.get(name);
+      const original = command.run.bind(command);
+      command.run = async (ctx) => {
+        seen.push({ name, command: ctx.command, args: ctx.args, hasGuild: Boolean(ctx.message.guild) });
+        return original(ctx);
+      };
+    }
+
+    const verifySlash = require('../src/slash/securitySlash');
+    const run = async (name, opts) => {
+      const interaction = slashInteraction(w, name, opts);
+      const handled = await verifySlash.handle(w.app, interaction);
+      eq(handled, true, `/${name} handled`);
+      return interaction;
+    };
+
+    await run('verify', { sub: 'mode', options: { mode: 'captcha' } });
+    eq(verification.cfg(w.app).mode, 'captcha', '/verify mode changes the same setting as .verify mode');
+
+    await run('honeypot', { sub: 'add', options: { channel: { id: TRAP_CHANNEL } } });
+    assert(honeypot.cfg(w.app).channelIds.includes(TRAP_CHANNEL), '/honeypot add works');
+
+    await run('trust', { sub: 'add', options: { user: { id: w.user.id } } });
+    assert(trust.isTrustedId(w.app, w.user.id), '/trust add works');
+
+    await run('automod', { sub: 'toggle', options: { rule: 'profanity' } });
+    eq(automod.cfg(w.app).profanity.enabled, false, '/automod toggle works');
+
+    await run('beast', { sub: 'on' });
+    eq(beast.isActive(w.app), true, '/beast on works');
+    await run('beast', { sub: 'off' });
+    eq(beast.isActive(w.app), false, '/beast off works');
+
+    await run('antiraid', { sub: 'threshold', options: { count: 4, seconds: 20 } });
+    eq(antiraid.cfg(w.app).joinThreshold, 4, '/antiraid threshold works');
+
+    const check = await run('antilink', { sub: 'check', options: { url: 'https://discord.gg/x' } });
+    eq(check.responses.length, 1, '/antilink check answered');
+
+    const status = await run('security');
+    eq(status.responses.length, 1, '/security answered');
+    eq(status.responses[0].flags, 64, 'the answer is ephemeral');
+    eq(status.responses[0].embeds[0].data.footer, undefined, 'house card, no footer');
+
+    for (const name of ['verify', 'honeypot', 'trust', 'automod', 'beast', 'antilink', 'antiraid', 'security']) {
+      const hit = seen.find((s) => s.name === name);
+      assert(hit, `/${name} reached its command object`);
+      eq(hit.command, registry.get(name), `/${name} used the registry command, not a copy`);
+      assert(hit.hasGuild, `/${name} context carries the guild`);
+    }
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('slash: the admin check still applies, and a refused slash command changes nothing', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    beast.setConfig(w.app, { enabled: true });
+    await beast.activate(w.app, { reason: 'test', by: w.admin.id, guild: w.guild });
+    eq(beast.isActive(w.app), true, 'beast is on before the attempt');
+
+    const denied = slashInteraction(w, 'beast', { sub: 'off', member: w.user });
+    const handled = await securitySlash.handle(w.app, denied);
+    eq(handled, true, 'the interaction is consumed');
+    eq(denied.responses.length, 1, 'the member got an answer');
+    eq(denied.responses[0].flags, 64, 'refusal is ephemeral');
+    eq(beast.isActive(w.app), true, 'a normal member cannot turn beast mode off');
+
+    const allowed = slashInteraction(w, 'beast', { sub: 'off', member: w.admin });
+    await securitySlash.handle(w.app, allowed);
+    eq(beast.isActive(w.app), false, 'an admin can');
+  } finally {
+    w.cleanup();
+  }
+});
+
 run('security suite tests');

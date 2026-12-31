@@ -17,6 +17,29 @@ protection: they are reused, and the new code extends them.
 
 Arabic aliases: `.تحقق`, `.فخ`, `.رايد`, `.ثقة`, `.لينك`, `.وحش`, `.اوتو`, `.امان`.
 
+## Slash commands
+
+Every security command exists twice: as a dot command and as a slash command.
+There is one implementation — the text command objects in
+`src/commands/securityCommands.js` — and `src/slash/securitySlash.js` only turns
+the interaction into the same `{app, message, args}` context, so the two can
+never drift. `tests/security-suite.js` proves it: a table of 50 slash
+invocations is compared argument-by-argument with what the dot parser produces.
+
+| Slash       | Subcommands                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `/verify`   | setup, on, off, mode, passcode, role, unverified, channel, timeout, allow, deny, panel, status |
+| `/honeypot` | on, off, add, remove, action, purge, status                                                    |
+| `/antiraid` | on, off, threshold, punish, lock, invites, now, status                                         |
+| `/beast`    | on, off, action, duration, auto, status                                                        |
+| `/automod`  | on, off, dryrun, toggle, preview, apply, clear, panel, status                                  |
+| `/antilink` | on, off, invites, scam, adult, action, allow, deny, check, status                              |
+| `/trust`    | list, add, remove, staff                                                                       |
+| `/security` | (no options — one status card)                                                                 |
+
+Slash answers are ephemeral, so a settings card does not clutter the room. The
+same admin check runs for both forms (`hasAccess` on the registry command).
+
 ## Cards
 
 Every card in this suite is built by `src/security/cards.js`: a **lowercase bold

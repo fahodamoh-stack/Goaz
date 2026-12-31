@@ -36,6 +36,7 @@ const {
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
+const securitySlash = require('./securitySlash');
 
 const EPH = MessageFlags.Ephemeral;
 const DENIED = "You don't have permission!";
@@ -416,6 +417,9 @@ function definitions() {
     coins,
     staff,
     currencyMerge,
+    // Security suite: /verify, /honeypot, /antiraid, /beast, /automod,
+    // /antilink, /trust, /security. Same handlers as the dot commands.
+    ...securitySlash.definitions(),
   ].map((b) => b.toJSON());
 }
 
@@ -478,6 +482,8 @@ const formatWait = (ms) => {
 };
 
 const handlers = {
+  // Security slash commands reuse the text command objects (one implementation).
+  ...securitySlash.handlers(),
   async coins(app, i) {
     const guildId = i.guildId || i.guild?.id;
     if (!guildId) return i.reply({ embeds: [errorEmbed('This command can only be used in a server.')], flags: EPH });
