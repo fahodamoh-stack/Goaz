@@ -1267,36 +1267,33 @@ test('rank message: highest-role image gallery, XP caption, plain-number level p
   w.cleanup();
 });
 
-test('logging: every event routes to exactly one of the configured channels', async () => {
+test('logging: every event routes through one dispatcher to its category room', async () => {
   const w = createWorld();
-  eq(Object.keys(ROUTES).length, 21);
+  const catalog = require('../src/logs/catalog');
+  const toggles = require('../src/logs/toggles');
+  eq(catalog.CATEGORIES.length, 8, 'eight categories');
+  for (const category of catalog.CATEGORIES) {
+    assert(toggles.categoryChannel(w.app, category.key), `${category.key} resolves a room from config.json`);
+  }
   for (const key of Object.values(ROUTES)) assert(ROUTE_KEYS.includes(key), key);
-  eq(ROUTES.messageDelete, 'deletedMessages');
-  eq(ROUTES.messageUpdate, 'editedMessages');
-  eq(ROUTES.messageBulkDelete, 'bulkDeleteLogs');
-  eq(ROUTES.guildEmojisUpdate, 'serverLogs');
-  eq(ROUTES.guildStickersUpdate, 'serverLogs');
-  eq(ROUTES.guildBanAdd, 'moderationLogs');
-  eq(ROUTES.roleUpdate, 'roleLogs');
-  eq(ROUTES.guildMemberAdd, 'joinLogs');
-  eq(ROUTES.inviteCreate, 'inviteLogs');
-  eq(ROUTES.inviteDelete, 'inviteLogs');
-  eq(ROUTES.inviteUsed, 'inviteLogs');
-  eq(ROUTES.voiceStateUpdate, 'voiceLogs');
+  eq(Object.keys(ROUTES).length, 21, 'the legacy route map is unchanged');
+
   const { handlers } = require('../src/logs/events');
-  const msg = w.say(w.user, w.chat, 'deleted text');
-  await handlers.messageDelete(w.app, msg);
-  eq(w.lastSent(w.config.channels.deletedMessages).payload.embeds[0].data.title, 'Message Deleted');
-  await handlers.messageUpdate(w.app, { content: 'a' }, { ...msg, content: 'b' });
-  assert(w.lastSent(w.config.channels.editedMessages));
+  const title = (channelId) => w.lastSent(channelId).payload.embeds[0].data.title;
+  const messagesRoom = toggles.categoryChannel(w.app, 'messages');
+  const rolesRoom = toggles.categoryChannel(w.app, 'roles');
+  const modRoom = toggles.categoryChannel(w.app, 'mod');
+  const membersRoom = toggles.categoryChannel(w.app, 'members');
+  const actionsRoom = toggles.categoryChannel(w.app, 'actions');
+
+  await handlers.messageDelete(w.app, w.say(w.user, w.chat, 'deleted text'));
+  eq(title(messagesRoom), 'رسالة اتمسحت', 'message delete lands in the messages category');
   await handlers.roleCreate(w.app, w.guild.roles.cache.get(w.config.roles.admin));
-  eq(w.lastSent(w.config.channels.roleLogs).payload.embeds[0].data.title, 'Role Created');
-  await handlers.guildBanAdd(w.app, { user: w.user.user, reason: 'r' });
-  eq(w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.title, 'Member Banned');
-  w.app.store.setPath('settings.logChannels.joinLogs', w.chat.id);
+  eq(title(rolesRoom), 'رتبة اتعملت', 'role create lands in the roles category');
+  await handlers.guildBanAdd(w.app, { guild: w.guild, user: w.user.user, reason: 'r' });
+  eq(title(modRoom), 'عضو اتبند', 'ban lands in the mod category');
   await handlers.guildMemberAdd(w.app, w.user);
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Member Joined');
-  w.app.store.setPath('settings.logChannels.inviteLogs', w.chat.id);
+  eq(title(membersRoom), 'عضو دخل', 'join lands in the members category');
   await handlers.inviteCreate(w.app, {
     guild: w.guild,
     code: 'abc123',
@@ -1304,12 +1301,7 @@ test('logging: every event routes to exactly one of the configured channels', as
     channel: w.chat,
     maxUses: 5,
   });
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Created');
-  await handlers.inviteUsed(w.app, w.user, w.user2.id, 'abc123');
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Used');
-  w.app.store.setPath('settings.logChannels.channelLogs', w.chat.id);
-  await handlers.channelCreate(w.app, w.chat);
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Channel Created', 'DB override wins');
+  eq(title(actionsRoom), 'دعوة اتعملت', 'invite create lands in the actions category');
   w.cleanup();
 });
 
@@ -1323,12 +1315,16 @@ test('logging: every log emoji id is a real application emoji', async () => {
 
 test('logging: member profile, voice flags and emoji changes each log once', async () => {
   const w = createWorld();
-  for (const k of ['memberLogs', 'moderationLogs', 'voiceLogs', 'serverLogs']) {
-    w.app.store.setPath(`settings.logChannels.${k}`, w.chat.id);
-  }
+  const toggles = require('../src/logs/toggles');
   const { handlers } = require('../src/logs/events');
+  const dispatch = require('../src/logs/dispatch');
+  dispatch._resetDedupe();
+  const membersRoom = toggles.categoryChannel(w.app, 'members');
+  const voiceRoom = toggles.categoryChannel(w.app, 'voice');
+  const actionsRoom = toggles.categoryChannel(w.app, 'actions');
+  const titlesIn = (channelId) => w.sentTo(channelId).map((s) => s.payload.embeds[0].data.title);
 
-  // Profile changes arrive as one embed (nickname + username + avatar + timeout).
+  // Profile changes: nickname, avatar and timeout are separate cards, one each.
   const oldM = {
     guild: w.guild,
     id: w.user.id,
@@ -1345,26 +1341,28 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     user: { ...oldM.user, username: 'newname', avatar: 'abc' },
   };
   await handlers.guildMemberUpdate(w.app, oldM, newM);
-  const profile = w.lastSent(w.chat.id).payload.embeds[0].data;
-  const fields = JSON.stringify(profile.fields);
-  for (const name of ['Nickname', 'Username', 'Avatar', 'Timeout']) assert(fields.includes(name), `${name} logged`);
+  eq(titlesIn(membersRoom).filter((t) => t === 'اسم مستعار اتغير').length, 1, 'one nickname card');
+  eq(titlesIn(membersRoom).filter((t) => t === 'صورة العضو اتغيرت').length, 1, 'one avatar card');
+  // A timeout is a mod action, so its card belongs to the mod category.
   eq(
-    w.sent.filter(
-      (s) => s.message.channelId === w.chat.id && s.payload.embeds?.[0]?.data?.title.includes('Member Updated'),
-    ).length,
+    titlesIn(toggles.categoryChannel(w.app, 'mod')).filter((t) => t === 'عضو اتاخد تايم أوت').length,
     1,
-    'one embed for the whole update',
+    'one timeout card',
+  );
+  const nicknameCard = w.sentTo(membersRoom).find((s) => s.payload.embeds[0].data.title === 'اسم مستعار اتغير').payload
+    .embeds[0].data;
+  assert(
+    nicknameCard.fields[0].value.includes('old') && nicknameCard.fields[0].value.includes('new'),
+    'before -> after',
   );
 
-  // A mute change inside the same channel is a voice log (not a join/leave).
+  // A mute change inside the same channel is a voice card, not a join/leave.
   await handlers.voiceStateUpdate(
     w.app,
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: false, selfDeaf: false },
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: true, selfDeaf: false },
   );
-  const voice = w.lastSent(w.chat.id).payload.embeds[0].data;
-  eq(voice.title, 'Voice State Updated');
-  assert(JSON.stringify(voice.fields).includes('Server Mute'), 'mute change logged');
+  eq(titlesIn(voiceRoom), ['اتكتم'], 'only the mute card');
 
   // Emoji changes: one added, one renamed, one removed.
   const before = new Map([
@@ -1376,11 +1374,10 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     ['3', { id: '3', name: 'added', guild: w.guild }],
   ]);
   await handlers.guildEmojisUpdate(w.app, before, after);
-  const emojis = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data.fields);
-  assert(
-    emojis.includes('added') && emojis.includes('gone') && emojis.includes('old'),
-    'added/removed/renamed all reported',
-  );
+  const emojiCards = w.sentTo(actionsRoom).map((s) => JSON.stringify(s.payload.embeds[0].data.fields));
+  eq(emojiCards.length, 3, 'one card per emoji change');
+  const all = emojiCards.join(' ');
+  assert(all.includes('added') && all.includes('gone') && all.includes('old'), 'added/removed/renamed all reported');
   w.cleanup();
 });
 

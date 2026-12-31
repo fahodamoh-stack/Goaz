@@ -2,16 +2,36 @@
 
 const { ChannelType } = require('discord.js');
 
-// Split log rooms: one text channel per log type inside the logs category
-// (config.channels.logCategory, default 1585560975258689637). The bot creates
-// whichever rooms are missing (at startup and via /logs) and stores each
-// room's ID in settings.logChannels.<key>, which is exactly where sendLog
-// looks first — so after setup every log lands in its own room.
+// One room per logging category, inside the logs category
+// (config.channels.logCategory, default 1585560975258689637).
 //
-// Rooms are staff-only: @everyone cannot view them, the log-manager role
-// (config.permissions.staffManagerRole, 1561045275643215992) and the bot can.
+// The bot creates whichever rooms are missing and points each category at its
+// room (settings.logging.categories.<key>.channel, mirrored into
+// settings.logChannels.<key>). Rooms are staff-only: @everyone cannot view
+// them, the log-manager role and the bot can.
+//
+// The same run retires the old split rooms the bot used before the rebuild
+// (member-log, message-delete-log, voice-log ...): a room is deleted only when
+// it is one this bot made, it sits inside the logs category, its route has
+// moved into a category room, and it is not one of the rooms still in use
+// (the ticket room and the protection room stay). Re-running is safe: a room
+// that is already gone, or was never ours, is skipped and the store entry is
+// dropped.
 
-const LOG_CHANNELS = [
+const LOG_ROOMS = [
+  { key: 'members', name: 'logs-members' },
+  { key: 'messages', name: 'logs-messages' },
+  { key: 'voice', name: 'logs-voice' },
+  { key: 'actions', name: 'logs-actions' },
+  { key: 'channels', name: 'logs-channels' },
+  { key: 'server', name: 'logs-server' },
+  { key: 'roles', name: 'logs-roles' },
+  { key: 'mod', name: 'logs-mod' },
+];
+
+// Old split rooms, by the settings key that still points at them. ticketLogs
+// and protectionLogs are NOT here: those logs did not move into a category.
+const RETIRED_ROOMS = [
   { key: 'memberLogs', name: 'member-log' },
   { key: 'joinLogs', name: 'join-log' },
   { key: 'leaveLog', name: 'leave-log' },
@@ -24,9 +44,10 @@ const LOG_CHANNELS = [
   { key: 'channelLogs', name: 'channel-log' },
   { key: 'serverLogs', name: 'server-log' },
   { key: 'voiceLogs', name: 'voice-log' },
-  { key: 'ticketLogs', name: 'ticket-log' },
-  { key: 'protectionLogs', name: 'protection-log' },
 ];
+
+// Kept for callers that only want the list of rooms (tests, /logs summary).
+const LOG_CHANNELS = LOG_ROOMS;
 
 function staffRoleId(app) {
   return app.config.permissions?.staffManagerRole || '1561045275643215992';
@@ -65,19 +86,24 @@ function findRoom(app, guild, categoryId, def) {
   return stored && stored.parentId === categoryId ? stored : null;
 }
 
-// Creates every missing log room in the category and points each log route
-// at its room (persisted in settings.logChannels). Safe to re-run: existing
-// rooms are kept and reported, never duplicated.
-async function ensureLogChannels(app, guild, { categoryId = null } = {}) {
+function rememberRoom(app, key, channelId) {
+  app.store.setPath(`settings.logging.categories.${key}.channel`, channelId);
+  app.store.setPath(`settings.logChannels.${key}`, channelId);
+}
+
+// Creates every missing category room, points the category at it, then retires
+// the old split rooms that are no longer written to.
+async function ensureLogChannels(app, guild, { categoryId = null, cleanup = true } = {}) {
   const category = await resolveCategory(app, guild, categoryId);
   const created = [];
   const existed = [];
-  for (const def of LOG_CHANNELS) {
+  const kept = new Set();
+
+  for (const def of LOG_ROOMS) {
     const found = findRoom(app, guild, category.id, def);
     if (found) {
-      if (app.settings.logChannel(def.key) !== found.id) {
-        app.store.setPath(`settings.logChannels.${def.key}`, found.id);
-      }
+      rememberRoom(app, def.key, found.id);
+      kept.add(found.id);
       existed.push({ key: def.key, channel: found });
       continue;
     }
@@ -86,17 +112,65 @@ async function ensureLogChannels(app, guild, { categoryId = null } = {}) {
       type: ChannelType.GuildText,
       parent: category.id,
       permissionOverwrites: overwritesFor(app, guild),
-      reason: 'Glory split log rooms (/logs)',
+      reason: 'Glory logging categories (/logs)',
     });
-    app.store.setPath(`settings.logChannels.${def.key}`, channel.id);
+    rememberRoom(app, def.key, channel.id);
+    kept.add(channel.id);
     created.push({ key: def.key, channel });
   }
-  if (created.length) {
+
+  const deleted = [];
+  const skipped = [];
+  if (cleanup) {
+    for (const def of RETIRED_ROOMS) {
+      const storedId = app.store.getPath(`settings.logChannels.${def.key}`);
+      const candidates = [
+        ...new Set(
+          [
+            storedId,
+            ...guild.channels.cache.filter((ch) => ch.name === def.name && ch.parentId === category.id).keys(),
+          ].filter(Boolean),
+        ),
+      ];
+      for (const id of candidates) {
+        const channel = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
+        if (!channel) {
+          app.store.deletePath(`settings.logChannels.${def.key}`);
+          skipped.push({ key: def.key, id, reason: 'already gone' });
+          continue;
+        }
+        if (kept.has(channel.id)) {
+          skipped.push({ key: def.key, id, reason: 'already a category room' });
+          continue;
+        }
+        // Only a log room this bot created, inside the logs category, and never
+        // the category itself or anything outside it.
+        if (channel.parentId !== category.id) {
+          skipped.push({ key: def.key, id, reason: 'not inside the logs category' });
+          continue;
+        }
+        if (channel.type !== ChannelType.GuildText) {
+          skipped.push({ key: def.key, id, reason: 'not a text channel' });
+          continue;
+        }
+        try {
+          await channel.delete('Glory logging: replaced by the category rooms');
+          deleted.push({ key: def.key, name: channel.name, id });
+          app.store.deletePath(`settings.logChannels.${def.key}`);
+        } catch (err) {
+          skipped.push({ key: def.key, id, reason: `delete failed: ${err.message}` });
+        }
+      }
+    }
+  }
+
+  if (created.length || deleted.length) {
     console.log(
-      `[logs] created ${created.length} log room(s) in category ${category.id}: ${created.map((c) => c.channel.name).join(', ')}`,
+      `[logs] ${created.length} room(s) created (${created.map((c) => c.channel.name).join(', ') || '—'}), ` +
+        `${deleted.length} old room(s) removed (${deleted.map((d) => d.name).join(', ') || '—'}) in category ${category.id}`,
     );
   }
-  return { created, existed, category };
+  return { created, existed, deleted, skipped, category };
 }
 
-module.exports = { LOG_CHANNELS, ensureLogChannels, resolveCategory, staffRoleId };
+module.exports = { LOG_ROOMS, LOG_CHANNELS, RETIRED_ROOMS, ensureLogChannels, resolveCategory, staffRoleId };

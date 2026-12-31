@@ -893,7 +893,8 @@ const handlers = {
       `Log rooms ready in <#${r.category.id}>:`,
       ...r.created.map((e) => `Created ${line(e)}`),
       ...r.existed.map((e) => `Already there ${line(e)}`),
-      `${LOG_CHANNELS.length} log types covered.`,
+      ...r.deleted.map((e) => `Removed old room ${e.name} (${e.id})`),
+      `${LOG_CHANNELS.length} categories covered.`,
     ].join('\n');
     return i.editReply({ content: text.slice(0, 1900), allowedMentions: { parse: [] } });
   },

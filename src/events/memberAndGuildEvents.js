@@ -123,16 +123,24 @@ async function onChannelDelete(app, channel) {
 const reactionAdd = (app, reaction, user) => app.reactionRoles.onAdd(reaction, user);
 const reactionRemove = (app, reaction, user) => app.reactionRoles.onRemove(reaction, user);
 
-// event name -> handler(app, ...args). Log events come from logs/events.js.
+// event name -> handler(app, ...args). Log events come from logs/events.js;
+// every one of them goes through logs/dispatch.js.
 const entries = [
   [Events.GuildMemberAdd, logHandlers.guildMemberAdd],
   [Events.GuildMemberAdd, onMemberAdd],
   [Events.VoiceStateUpdate, logHandlers.voiceStateUpdate],
   [Events.VoiceStateUpdate, onVoiceState],
+  [Events.ThreadCreate, logHandlers.threadCreate],
   [Events.ThreadCreate, onThreadCreate],
+  [Events.ThreadDelete, logHandlers.threadDelete],
+  [Events.ThreadUpdate, logHandlers.threadUpdate],
+  [Events.ThreadMembersUpdate, logHandlers.threadMembersUpdate],
+  [Events.ChannelPinsUpdate, logHandlers.channelPinsUpdate],
   [Events.ChannelDelete, onChannelDelete],
   [Events.MessageReactionAdd, reactionAdd],
+  [Events.MessageReactionRemove, logHandlers.messageReactionRemove],
   [Events.MessageReactionRemove, reactionRemove],
+  [Events.MessageReactionRemoveEmoji, logHandlers.messageReactionRemoveEmoji],
   [Events.MessageDelete, logHandlers.messageDelete],
   [Events.MessageBulkDelete, logHandlers.messageBulkDelete],
   [
@@ -158,11 +166,25 @@ const entries = [
   [Events.GuildUpdate, logHandlers.guildUpdate],
   [Events.GuildEmojisUpdate, logHandlers.guildEmojisUpdate],
   [Events.GuildStickersUpdate, logHandlers.guildStickersUpdate],
+  [Events.GuildSoundboardSoundCreate, logHandlers.guildSoundboardSoundCreate],
+  [Events.GuildSoundboardSoundDelete, logHandlers.guildSoundboardSoundDelete],
+  [Events.GuildSoundboardSoundUpdate, logHandlers.guildSoundboardSoundUpdate],
   [Events.GuildBanAdd, logHandlers.guildBanAdd],
   [Events.GuildBanAdd, onBanAddProtection],
   [Events.GuildBanRemove, logHandlers.guildBanRemove],
   [Events.InviteCreate, logHandlers.inviteCreate],
   [Events.InviteDelete, logHandlers.inviteDelete],
+  [Events.AutoModerationActionExecution, logHandlers.autoModerationActionExecution],
+  [Events.AutoModerationRuleCreate, logHandlers.autoModerationRuleCreate],
+  [Events.AutoModerationRuleUpdate, logHandlers.autoModerationRuleUpdate],
+  [Events.AutoModerationRuleDelete, logHandlers.autoModerationRuleDelete],
+  [Events.GuildScheduledEventCreate, logHandlers.guildScheduledEventCreate],
+  [Events.GuildScheduledEventUpdate, logHandlers.guildScheduledEventUpdate],
+  [Events.GuildScheduledEventDelete, logHandlers.guildScheduledEventDelete],
+  [Events.StageInstanceCreate, logHandlers.stageInstanceCreate],
+  [Events.StageInstanceUpdate, logHandlers.stageInstanceUpdate],
+  [Events.StageInstanceDelete, logHandlers.stageInstanceDelete],
+  [Events.WebhooksUpdate, logHandlers.webhooksUpdate],
 ];
 
 module.exports = { entries, onMemberAdd, onMemberRemove, onVoiceState, onThreadCreate, onChannelDelete };

@@ -16,6 +16,15 @@ const LOG_KEYS = [
   'protectionLogs',
   'bulkDeleteLogs',
   'leaveLog',
+  // logging categories (src/logs/catalog.js): one room per category
+  'members',
+  'messages',
+  'voice',
+  'actions',
+  'channels',
+  'server',
+  'roles',
+  'mod',
 ];
 const WELCOME_KEYS = ['firstWelcome', 'gifWelcome'];
 
@@ -40,7 +49,12 @@ class Settings {
   }
 
   logChannel(key) {
-    return this.store.getPath(`settings.logChannels.${key}`) || this.config.channels[key] || null;
+    const stored = this.store.getPath(`settings.logChannels.${key}`);
+    if (stored) return stored;
+    // A logging category can own its own room without touching the legacy keys.
+    const category = this.store.getPath(`settings.logging.categories.${key}.channel`);
+    if (category) return category;
+    return this.config.channels[key] || null;
   }
 
   welcomeChannel(key) {

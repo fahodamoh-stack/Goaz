@@ -108,6 +108,9 @@ test('text command registry: every command, alias and access rule', async () => 
     'tvpanel',
     'leavevc',
     'rules',
+    'logcat',
+    'logevent',
+    'logstatus',
     'bost',
     'top',
     'i',
@@ -601,7 +604,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
     assert(chatJson.includes(label), `welcome button: ${label}`);
   }
   w.register();
-  w.app.store.setPath('settings.logChannels.joinLogs', w.chat.id);
+  w.app.store.setPath('settings.logChannels.memberLogs', w.chat.id);
   w.app.store.setPath('settings.autoroleId', '1566541164138594324');
   const joiner = w.makeMember('100000000000000030', { name: 'Newbie' });
   w.client.emit('guildMemberAdd', joiner);
@@ -615,7 +618,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
   assert(
-    w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'Member Joined'),
+    w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'عضو دخل'),
     'join log',
   );
   w.cleanup();
@@ -2398,6 +2401,7 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   const { LOG_CHANNELS } = require('../src/logs/logChannels');
   const category = w.makeChannel('1581564564628185159', { name: 'logs-category' });
   category.type = 4; // GuildCategory (the mock helper only makes text/voice)
+
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
     await act(w, i);
@@ -2408,36 +2412,50 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   eq(i.last().content, "You don't have permission!");
   eq(roomsInCategory().length, 0, 'only the log-manager role may set up logs');
 
+  // The rooms the bot made before the rebuild, still sitting in the category,
+  // plus a room that is not a log room (it must survive the cleanup).
+  const legacyRoom = w.makeChannel('1581564564628185161', { name: 'message-delete-log', parentId: category.id });
+  const legacyVoice = w.makeChannel('1581564564628185162', { name: 'voice-log', parentId: category.id });
+  const keepRoom = w.makeChannel('1581564564628185163', { name: 'general-chat', parentId: category.id });
+
   const logMgr = w.makeMember('100000000000000070', {
     name: 'LogMgr',
     roleIds: [w.config.permissions.staffManagerRole],
   });
   i = await slash('logs', logMgr, { category });
   assert(i.last().content.includes('Created'), 'setup reports the created rooms');
-  eq(roomsInCategory().length, LOG_CHANNELS.length, 'one room per log type');
+  eq(
+    roomsInCategory().length,
+    LOG_CHANNELS.length + 1,
+    'one room per category, the unrelated room kept, old log rooms gone',
+  );
+  assert(!w.guild.channels.cache.get(legacyRoom.id), 'the old message-delete-log room was deleted');
+  assert(!w.guild.channels.cache.get(legacyVoice.id), 'the old voice-log room was deleted');
+  assert(w.guild.channels.cache.get(keepRoom.id), 'a room that is not a log room is never deleted');
+  assert(w.guild.channels.cache.get(category.id), 'the category itself is never deleted');
   for (const def of LOG_CHANNELS) {
     const room = roomsInCategory().find((ch) => ch.name === def.name);
     assert(room, `room ${def.name} created`);
     eq(w.app.settings.logChannel(def.key), room.id, `${def.key} route points at its room`);
   }
-  const voiceRoom = roomsInCategory().find((ch) => ch.name === 'voice-log');
-  const protectionRoom = roomsInCategory().find((ch) => ch.name === 'protection-log');
-  const deletedRoom = roomsInCategory().find((ch) => ch.name === 'message-delete-log');
+  const voiceRoom = roomsInCategory().find((ch) => ch.name === 'logs-voice');
+  const protectionRoom = w.ch('protectionLogs');
+  const deletedRoom = roomsInCategory().find((ch) => ch.name === 'logs-messages');
 
   i = await slash('logs', logMgr, { category });
   assert(i.last().content.includes('Already there'), 'second run reuses the rooms');
-  eq(roomsInCategory().length, LOG_CHANNELS.length, 'no duplicated rooms');
+  eq(roomsInCategory().length, LOG_CHANNELS.length + 1, 'no duplicated rooms, cleanup is idempotent');
 
   // Logs now land in the split rooms.
   const secret = w.say(w.user, w.chat, 'secret text');
   await handlers.messageDelete(w.app, secret);
-  eq(w.lastSent(deletedRoom.id).payload.embeds[0].data.title, 'Message Deleted');
+  eq(w.lastSent(deletedRoom.id).payload.embeds[0].data.title, 'رسالة اتمسحت');
   await handlers.voiceStateUpdate(
     w.app,
     { guild: w.guild, member: w.user, channelId: w.chat.id },
     { guild: w.guild, member: w.user, channelId: w.voiceChannel.id },
   );
-  eq(w.lastSent(voiceRoom.id).payload.embeds[0].data.title, 'Voice Moved');
+  eq(w.lastSent(voiceRoom.id).payload.embeds[0].data.title, 'اتنقل بين الرومات');
 
   // Administrator protection: granting the bit is logged + reverted.
   let revertedTo = null;
@@ -3094,20 +3112,14 @@ test('event logs: registered events route to their channels', async () => {
   w.client.emit('guildMemberRemove', w.user);
   w.client.emit('inviteCreate', { guild: w.guild, code: 'evt1', inviter: w.user.user, channel: w.chat });
   await w.sleep(50);
-  for (const key of [
-    'deletedMessages',
-    'editedMessages',
-    'roleLogs',
-    'channelLogs',
-    'moderationLogs',
-    'joinLogs',
-    'leaveLog',
-    'inviteLogs',
-  ]) {
-    assert(w.sentTo(w.config.channels[key]).length >= 1, key);
+  const toggles = require('../src/logs/toggles');
+  for (const key of ['messages', 'roles', 'channels', 'mod', 'members', 'actions']) {
+    assert(w.sentTo(toggles.categoryChannel(w.app, key)).length >= 1, key);
   }
   assert(
-    w.sentTo(w.config.channels.inviteLogs).some((s) => s.payload.embeds?.[0]?.data?.title === 'Invite Created'),
+    w
+      .sentTo(toggles.categoryChannel(w.app, 'actions'))
+      .some((s) => s.payload.embeds?.[0]?.data?.title === 'دعوة اتعملت'),
     'invite log',
   );
   w.cleanup();
