@@ -26,6 +26,7 @@ const LOG_CHANNELS = [
   { key: 'voiceLogs', name: 'voice-log' },
   { key: 'ticketLogs', name: 'ticket-log' },
   { key: 'protectionLogs', name: 'protection-log' },
+  { key: 'securityLogs', name: 'security-log' },
 ];
 
 function staffRoleId(app) {

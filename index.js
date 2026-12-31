@@ -71,6 +71,11 @@ async function shutdown(app, client, reason = 'shutdown', options = {}) {
         /* best effort */
       }
       try {
+        app.security?.stop?.();
+      } catch (_) {
+        /* best effort */
+      }
+      try {
         app.tickets.clearTimers();
       } catch (_) {
         /* best effort */

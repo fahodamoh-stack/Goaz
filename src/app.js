@@ -19,6 +19,7 @@ const { TempVoice } = require('./systems/tempVoice');
 const { PicturePanel } = require('./systems/picturePanel');
 const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
+const { createSecurity } = require('./security');
 const { createMusicSystem } = require('./musicbot/system');
 
 // SSRF-safe default downloader (protocol/port/hostname/DNS/redirect checks,
@@ -79,6 +80,9 @@ function createApp({
   app.picturePanel = new PicturePanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
   app.registry = new Registry();
+  // Security suite (verification, honeypot, anti-raid): own modules, own config,
+  // own log events, wired to the same event pipeline as everything else.
+  app.security = createSecurity(app);
   // Integrated music system (separate commands, uses main bot client + data store)
   try {
     app.music = createMusicSystem(app);

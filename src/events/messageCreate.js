@@ -97,6 +97,9 @@ async function execute(app, message) {
     warn('tickets', 'activity update failed', err);
   }
 
+  // Security suite first: honeypot trap, then the verification gate. Both can
+  // delete the message, so they run before anything reads or relays it.
+  if (await app.security?.handleMessage?.(message)) return;
   if (await handleBadWordMessage(app, message)) return; // filtered words: delete before anything relays/uses it
   if (await handleRepeatedMessages(app, message)) return; // repeated spam: delete same message sent 5 times in a row
 

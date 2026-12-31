@@ -42,6 +42,14 @@ async function onMemberAdd(app, member) {
   } catch (err) {
     warn('invites', 'invite credit failed', err);
   }
+  // Security gate: verification hold + anti-raid join counting. Runs after
+  // autorole so a trusted role granted on join already counts as an allowlist
+  // hit, and before the welcome card so a gated member is greeted by the gate.
+  try {
+    await app.security?.onMemberJoin?.(member);
+  } catch (err) {
+    warn('security', 'join gate failed', err);
+  }
   try {
     await sendWelcome(app, member, { inviterId });
   } catch (err) {

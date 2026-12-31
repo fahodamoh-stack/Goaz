@@ -151,6 +151,12 @@ async function execute(app) {
       }
     });
     startDailyStats(app);
+    // Security timers: verification deadline sweep + anti-raid auto release.
+    try {
+      app.security?.start?.();
+    } catch (err) {
+      warn('security', 'could not start the security timers', err);
+    }
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
   }

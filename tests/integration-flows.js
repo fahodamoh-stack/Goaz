@@ -111,6 +111,11 @@ test('text command registry: every command, alias and access rule', async () => 
     'bost',
     'top',
     'i',
+    'verify',
+    'honeypot',
+    'antiraid',
+    'trust',
+    'security',
   ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');

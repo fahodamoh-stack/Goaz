@@ -111,6 +111,30 @@ function* walkIds(config) {
   for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
     yield [`permissions.${k}`, permissions[k]];
   }
+
+  // Security suite: every configured id must be a real snowflake too.
+  const security = isObject(config.security) ? config.security : {};
+  const whitelist = isObject(security.whitelist) ? security.whitelist : {};
+  for (const key of ['users', 'roles']) {
+    if (!Array.isArray(whitelist[key])) continue;
+    for (const [i, id] of whitelist[key].entries()) yield [`security.whitelist.${key}[${i}]`, id];
+  }
+  const verification = isObject(security.verification) ? security.verification : {};
+  for (const key of ['channelId', 'verifiedRoleId', 'unverifiedRoleId']) {
+    if (hasValue(verification[key])) yield [`security.verification.${key}`, verification[key]];
+  }
+  for (const key of ['allowUsers', 'allowRoles']) {
+    if (!Array.isArray(verification[key])) continue;
+    for (const [i, id] of verification[key].entries()) yield [`security.verification.${key}[${i}]`, id];
+  }
+  const honeypot = isObject(security.honeypot) ? security.honeypot : {};
+  if (Array.isArray(honeypot.channelIds)) {
+    for (const [i, id] of honeypot.channelIds.entries()) yield [`security.honeypot.channelIds[${i}]`, id];
+  }
+  const antiraid = isObject(security.antiraid) ? security.antiraid : {};
+  if (Array.isArray(antiraid.lockChannelIds)) {
+    for (const [i, id] of antiraid.lockChannelIds.entries()) yield [`security.antiraid.lockChannelIds[${i}]`, id];
+  }
 }
 
 /**
@@ -247,6 +271,68 @@ function validateConfig(config) {
   if (isObject(config.permissions)) {
     if (config.permissions.roleManagerRoles !== undefined && !Array.isArray(config.permissions.roleManagerRoles)) {
       problems.push('permissions.roleManagerRoles must be an array');
+    }
+  }
+
+  // Security suite: shapes and enumerations only; the feature modules clamp the rest.
+  if (config.security !== undefined) {
+    if (!isObject(config.security)) {
+      problems.push('security must be an object');
+    } else {
+      const security = config.security;
+      if (security.whitelist !== undefined && !isObject(security.whitelist)) {
+        problems.push('security.whitelist must be an object');
+      }
+      const verification = security.verification;
+      if (verification !== undefined) {
+        if (!isObject(verification)) {
+          problems.push('security.verification must be an object');
+        } else {
+          if (verification.enabled !== undefined && typeof verification.enabled !== 'boolean') {
+            problems.push('security.verification.enabled must be a boolean');
+          }
+          if (verification.mode !== undefined && !['button', 'captcha', 'passcode'].includes(verification.mode)) {
+            problems.push('security.verification.mode must be one of button, captcha, passcode');
+          }
+          if (verification.timeoutAction !== undefined && !['kick', 'leave'].includes(verification.timeoutAction)) {
+            problems.push('security.verification.timeoutAction must be kick or leave');
+          }
+          for (const key of ['allowUsers', 'allowRoles']) {
+            if (verification[key] !== undefined && !Array.isArray(verification[key])) {
+              problems.push(`security.verification.${key} must be an array`);
+            }
+          }
+        }
+      }
+      const honeypot = security.honeypot;
+      if (honeypot !== undefined) {
+        if (!isObject(honeypot)) {
+          problems.push('security.honeypot must be an object');
+        } else {
+          if (honeypot.action !== undefined && !['kick', 'ban'].includes(honeypot.action)) {
+            problems.push('security.honeypot.action must be kick or ban');
+          }
+          if (honeypot.channelIds !== undefined && !Array.isArray(honeypot.channelIds)) {
+            problems.push('security.honeypot.channelIds must be an array');
+          }
+        }
+      }
+      const antiraid = security.antiraid;
+      if (antiraid !== undefined) {
+        if (!isObject(antiraid)) {
+          problems.push('security.antiraid must be an object');
+        } else {
+          if (
+            antiraid.punishJoiners !== undefined &&
+            !['kick', 'ban', 'timeout', 'none'].includes(antiraid.punishJoiners)
+          ) {
+            problems.push('security.antiraid.punishJoiners must be one of kick, ban, timeout, none');
+          }
+          if (antiraid.lockChannelIds !== undefined && !Array.isArray(antiraid.lockChannelIds)) {
+            problems.push('security.antiraid.lockChannelIds must be an array');
+          }
+        }
+      }
     }
   }
 

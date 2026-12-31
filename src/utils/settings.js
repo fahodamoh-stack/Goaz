@@ -14,6 +14,7 @@ const LOG_KEYS = [
   'channelLogs',
   'voiceLogs',
   'protectionLogs',
+  'securityLogs',
   'bulkDeleteLogs',
   'leaveLog',
 ];

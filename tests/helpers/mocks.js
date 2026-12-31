@@ -196,6 +196,14 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     voiceStates: { cache: new Collection() },
   };
   guild.roles.fetch = async () => roles;
+  guild.roles.create = async (opts = {}) => {
+    const role = addRole(nextId(), opts.name || 'new-role', Number(opts.position) || 23, {
+      color: opts.color ?? 0,
+      permissions: { bitfield: BigInt(opts.permissions?.bitfield ?? 0) },
+    });
+    world.createdRoles = [...(world.createdRoles || []), role];
+    return role;
+  };
   // Invites mock: tests fill _list and bump `uses` to simulate a join through one.
   guild.invites = {
     _list: [],

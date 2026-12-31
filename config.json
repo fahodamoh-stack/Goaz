@@ -478,6 +478,51 @@
     "boosterRoleId": "1580289334999908423"
   },
   "activity": "Glory | .help",
+  "security": {
+    "whitelist": {
+      "users": [],
+      "roles": [],
+      "includeStaff": false
+    },
+    "verification": {
+      "enabled": false,
+      "mode": "button",
+      "channelId": null,
+      "verifiedRoleId": null,
+      "unverifiedRoleId": null,
+      "passcode": "",
+      "timeoutMinutes": 10,
+      "timeoutAction": "kick",
+      "maxAttempts": 3,
+      "allowUsers": [],
+      "allowRoles": [],
+      "dm": true,
+      "noticeInChannel": true
+    },
+    "honeypot": {
+      "enabled": false,
+      "channelIds": [],
+      "action": "kick",
+      "deleteMessage": true,
+      "purgeRecent": 0,
+      "exemptBots": true,
+      "alertOwner": false
+    },
+    "antiraid": {
+      "enabled": false,
+      "joinThreshold": 8,
+      "windowSeconds": 60,
+      "punishJoiners": "kick",
+      "timeoutMinutes": 10,
+      "pauseInvites": true,
+      "lockChannels": true,
+      "lockChannelIds": [],
+      "autoUnlockMinutes": 10,
+      "alertOwner": true,
+      "skipStaff": true,
+      "punishWindowSeconds": 300
+    }
+  },
   "embedStyle": {
     "branding": "Glory",
     "footer": "{branding}",

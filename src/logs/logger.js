@@ -17,6 +17,7 @@ const ROUTE_KEYS = [
   'channelLogs',
   'voiceLogs',
   'protectionLogs',
+  'securityLogs',
   'bulkDeleteLogs',
   'leaveLog',
 ];
