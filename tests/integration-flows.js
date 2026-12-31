@@ -2187,13 +2187,14 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
       'currency-merge',
     ],
   );
+  const byName = (name) => defs.find((d) => d.name === name);
   eq(
-    defs[11].options.map((o) => o.name),
+    byName('xp').options.map((o) => o.name),
     ['speed', 'text_xp', 'voice_xp', 'cooldown'],
     '/xp options',
   );
   eq(
-    defs[12].options.map((o) => o.name),
+    byName('lvl').options.map((o) => o.name),
     ['add', 'edit', 'remove', 'list'],
     '/lvl subcommands',
   );
