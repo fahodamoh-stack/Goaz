@@ -297,10 +297,10 @@ function validateConfig(config) {
           if (verification.enabled !== undefined && typeof verification.enabled !== 'boolean') {
             problems.push('security.verification.enabled must be a boolean');
           }
-          if (verification.mode !== undefined && !['button', 'captcha', 'passcode'].includes(verification.mode)) {
+          if (verification.mode !== undefined && !['button', 'captcha', 'passcode'].includes(String(verification.mode))) {
             problems.push('security.verification.mode must be one of button, captcha, passcode');
           }
-          if (verification.timeoutAction !== undefined && !['kick', 'leave'].includes(verification.timeoutAction)) {
+          if (verification.timeoutAction !== undefined && !['kick', 'leave'].includes(String(verification.timeoutAction))) {
             problems.push('security.verification.timeoutAction must be kick or leave');
           }
           for (const key of ['allowUsers', 'allowRoles']) {
@@ -315,7 +315,7 @@ function validateConfig(config) {
         if (!isObject(honeypot)) {
           problems.push('security.honeypot must be an object');
         } else {
-          if (honeypot.action !== undefined && !['kick', 'ban'].includes(honeypot.action)) {
+          if (honeypot.action !== undefined && !['kick', 'ban'].includes(String(honeypot.action))) {
             problems.push('security.honeypot.action must be kick or ban');
           }
           if (honeypot.channelIds !== undefined && !Array.isArray(honeypot.channelIds)) {
@@ -328,7 +328,7 @@ function validateConfig(config) {
         if (!isObject(antilink)) {
           problems.push('security.antilink must be an object');
         } else {
-          if (antilink.action !== undefined && !['delete', 'warn', 'timeout'].includes(antilink.action)) {
+          if (antilink.action !== undefined && !['delete', 'warn', 'timeout'].includes(String(antilink.action))) {
             problems.push('security.antilink.action must be one of delete, warn, timeout');
           }
           for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds', 'exemptRoleIds']) {
@@ -347,7 +347,7 @@ function validateConfig(config) {
       if (beast !== undefined) {
         if (!isObject(beast)) {
           problems.push('security.beast must be an object');
-        } else if (beast.action !== undefined && !['ban', 'kick', 'timeout'].includes(beast.action)) {
+        } else if (beast.action !== undefined && !['ban', 'kick', 'timeout'].includes(String(beast.action))) {
           problems.push('security.beast.action must be one of ban, kick, timeout');
         }
       }
@@ -356,7 +356,7 @@ function validateConfig(config) {
         if (!isObject(automod)) {
           problems.push('security.automod must be an object');
         } else {
-          if (automod.action !== undefined && !['block', 'timeout'].includes(automod.action)) {
+          if (automod.action !== undefined && !['block', 'timeout'].includes(String(automod.action))) {
             problems.push('security.automod.action must be block or timeout');
           }
           for (const key of ['keyword', 'mentions', 'links', 'profanity']) {
@@ -373,7 +373,7 @@ function validateConfig(config) {
         } else {
           if (
             antiraid.punishJoiners !== undefined &&
-            !['kick', 'ban', 'timeout', 'none'].includes(antiraid.punishJoiners)
+            !['kick', 'ban', 'timeout', 'none'].includes(String(antiraid.punishJoiners))
           ) {
             problems.push('security.antiraid.punishJoiners must be one of kick, ban, timeout, none');
           }
