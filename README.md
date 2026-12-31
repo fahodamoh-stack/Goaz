@@ -226,3 +226,68 @@ and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `A
 
 - Panels (tickets, color roles) are only sent by `.tct` / `.clr`. Startup only updates a saved panel and never sends a new one.
 - Voice XP is enabled; its rate is `levelSystem.voiceXpPerMinute` in `config.json` (default 1, to be confirmed).
+
+## Superusers
+
+`config.superusers` lists the two accounts that own the bot (`1093503191951347783`, `1551340851047702528`).
+They pass every gate (`isAdmin`, `isOwner`, `isSuperuserOrOwner`), cannot be banned, kicked, timed out or
+stripped of roles through the bot (their roles are snapshotted and restored, a kick earns a fresh invite),
+and they are the only accounts that can open `.dash` or the web dashboard.
+
+## Settings dashboard (`.dash`)
+
+`.dash` is the in-Discord settings hub: welcome, logs, protection, economy, levels, shop, music, tickets,
+autoroles, general and bot identity. Every entry is generated from `src/systems/dashboard/spec.js`, so a
+setting that exists in `config.json` appears there without extra UI code.
+
+- Changes are stored as overrides (`settings.configOverrides`) and applied to the live config immediately, then
+  re-applied on every boot. `Reset` puts the `config.json` value back.
+- Every component re-checks the opener and the superuser list; nobody else can drive a dashboard message.
+- Logs: each category has its own room and its own on/off switch (`app.settings.logEnabled`); `.logs` still works.
+- The bot bio is fixed in `config.botBio` and shown read-only: it is re-asserted on boot and after any identity
+  change, and no command writes it.
+
+## Web dashboard
+
+A second, small surface for the same settings, for when Discord is awkward:
+
+```
+WEB_PORT=8787 DISCORD_CLIENT_ID=... DISCORD_CLIENT_SECRET=... node web/server.js
+```
+
+- Opens on `http://127.0.0.1:8787`. Register `http://<host>:8787/callback` as the redirect URI on the Discord
+  application. Sign-in is Discord OAuth (`identify` scope) and only the superusers are accepted.
+- No framework and no build step: `web/server.js` (Node `http`), `web/ui.html`, `web/app.js`, `web/style.css`.
+  It runs as its own process, so it never touches the bot's event loop.
+- It writes `config.json` atomically (tmp + rename), so the bot picks a change up on its next start.
+- Values that live in the bot database (log switches, music volume, shop prices, bot identity) are shown
+  read-only with a `Discord only` badge; a setting changed from `.dash` shows `changed from .dash` and keeps
+  winning until it is reset there.
+- Session: HMAC-signed `HttpOnly` cookie (12h), `SameSite=Lax`, `Secure` when served over https. OAuth `state`
+  is compared in constant time, `Origin` must match on every write, and login/callback/state/writes are rate
+  limited per IP or session. `WEB_BASE_URL` must be the exact public origin (it is what `Origin` is checked
+  against). Signing out clears the cookie; a copied cookie stays valid until it expires.
+- Env: `WEB_PORT`, `WEB_HOST`, `WEB_BASE_URL`, `WEB_REDIRECT_URI`, `WEB_SESSION_SECRET`, `WEB_SECURE_COOKIES`,
+  `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GLORY_DATA_FILE`.
+
+## Bot identity and per-server branding
+
+- `/avatar` (attachment or URL), `/username` and `/nickname` change the bot's own identity. Superusers only.
+  Discord rate-limits avatar and username changes hard; the bot says so plainly instead of failing silently.
+- The bio stays exactly `Dev by فهد اسد السجون` (`config.botBio`) and is re-asserted on every boot.
+- `/ser` is the server identity card (icon, members, boosts, creation date, owner) with the server icon as the
+  thumbnail and Discord's default avatar when there is no icon.
+- Per server, the bot can only change its **nickname**: `/ser` → "Take the server name" (or `/nickname`), stored
+  in `settings.branding.<guild>.nickname` and re-applied after every restart.
+- A bot account has **one avatar across every server it is in**. There is no per-server picture on Discord, and
+  the bot says that plainly when asked. A customer who wants their own name _and_ picture needs their own bot
+  account: one token per server, which is exactly the multi-bot token list used for the music workers
+  (`GLORY_*` worker tokens). Run one instance per customer, each with its own application, name and picture.
+
+## Help surfaces
+
+- `.info` - members: what the server systems are (levels, coins/shop, tickets, music, temp voice, partner,
+  invites/boost, AFK) plus every command members can use. No staff command ever appears here.
+- `.help` - staff only: the admin systems (dashboard, logs, protection, panels) plus staff commands, with
+  `.help <command>` for details. Member commands are sent back to `.info`.
+- `.m` - music: text `.play` plus the slash commands and the panel.
