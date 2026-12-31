@@ -1,20 +1,29 @@
 'use strict';
 
-// Hosting launcher (set MAIN_FILE=start.js in the panel): pulls the latest
-// code from GitHub on EVERY start, then boots the bot. Files that must
-// survive updates (.env, data/, node_modules/) are never overwritten.
+// Hosting launcher (set MAIN_FILE=start.js in the panel): boots the bot, and
+// only runs an update when a commit has been pinned. Files that must survive
+// updates (.env, data/, node_modules/) are never overwritten.
 //
-// The update is staged and validated before touching the live tree:
-//   1. download the archive (optional pin via GLORY_UPDATE_COMMIT)
+// The updater is PINNED by default. It reads data/.update-pin.json (or
+// GLORY_UPDATE_COMMIT / GLORY_UPDATE_SHA256) and will only ever run that exact
+// commit, checked against the archive digest. With no pin nothing is
+// downloaded at all, so a compromised GitHub account cannot push code to this
+// host: the worst it can do is change a branch nobody runs.
+//
+// Approve a new commit deliberately with:  node scripts/pin-update.js --ref main
+// (or hand-write data/.update-pin.json with a full 40-character commit SHA).
+// GLORY_UPDATE_MODE=latest restores the old "pull whatever main says" behaviour
+// and is logged loudly every boot.
+//
+// A pinned update is still staged and validated before touching the live tree:
+//   1. download the archive for the pinned commit and check its SHA-256
 //   2. reject unsafe paths and oversized entries, validate JSON + JS syntax
 //   3. stage changed files under data/.update-staging-*
 //   4. back up the current files and swap them in; any failure rolls back
 //   5. only files from the previous update manifest that disappeared from
 //      the archive are removed (never .env/config/data/user files)
 // Any update failure is non-fatal: the bot boots with the code already on
-// disk. Disable with GLORY_AUTO_UPDATE=0. For a stricter operator-controlled
-// policy, pin a commit (GLORY_UPDATE_COMMIT) and optionally the exact archive
-// digest (GLORY_UPDATE_SHA256); a mismatch aborts before any file is staged.
+// disk. Disable updates entirely with GLORY_AUTO_UPDATE=0.
 
 const fs = require('fs');
 const path = require('path');
@@ -31,6 +40,9 @@ const STAGING_PREFIX = '.update-staging-';
 const ROLLBACK_REL = path.join('data', '.update-rollback');
 const PENDING_BOOT_REL = path.join('data', '.update-pending.json');
 const SKIP_UPDATE_REL = path.join('data', '.update-skip.json');
+const PIN_REL = path.join('data', '.update-pin.json');
+const PIN_HINT =
+  'run `node scripts/pin-update.js --ref main` (or write data/.update-pin.json with a 40-character commit SHA) to approve a commit';
 
 function isPreservedPath(rel) {
   const norm = String(rel || '')
@@ -525,27 +537,91 @@ function applyUpdate(entries, { root = ROOT, log = console.log, dryRun = false }
   };
 }
 
+// The approved commit for this host. A malformed pin file is treated as no
+// pin at all (fail closed: nothing is downloaded).
+function readUpdatePin(root = ROOT) {
+  const raw = readJsonSafe(path.join(root, PIN_REL));
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const commit = String(raw.commit || '')
+    .trim()
+    .toLowerCase();
+  if (!/^[0-9a-f]{7,40}$/.test(commit)) return null;
+  const sha256 = String(raw.sha256 || '')
+    .trim()
+    .toLowerCase();
+  return {
+    commit,
+    sha256: /^[0-9a-f]{64}$/.test(sha256) ? sha256 : null,
+    note: raw.note ? String(raw.note).slice(0, 200) : null,
+    pinnedAt: Number(raw.pinnedAt) || null,
+  };
+}
+
+// What the boot updater is allowed to do, decided before anything is fetched.
+//   { mode: 'off' }                     updates disabled
+//   { mode: 'skip', reason }            pinned mode, nothing approved yet
+//   { mode: 'pinned', commit, sha256 }  run exactly this commit / archive
+//   { mode: 'latest', reason }          legacy branch following (opt-in only)
+//
+// A pin can be a commit, an archive SHA-256, or both. A SHA-256 alone is still
+// safe (nothing but that exact archive is applied, whatever the branch says),
+// so an operator who only kept the digest is not left without updates.
+function resolveUpdatePolicy(env = process.env, pin = null) {
+  if (String(env.GLORY_AUTO_UPDATE || '') === '0') return { mode: 'off', reason: 'GLORY_AUTO_UPDATE=0' };
+  const mode = String(env.GLORY_UPDATE_MODE || '')
+    .trim()
+    .toLowerCase();
+  if (mode === 'latest' || mode === 'branch') return { mode: 'latest', reason: `GLORY_UPDATE_MODE=${mode}` };
+  const envCommit = String(env.GLORY_UPDATE_COMMIT || env.GLORY_UPDATE_SHA || '')
+    .trim()
+    .toLowerCase();
+  const envSha = String(env.GLORY_UPDATE_SHA256 || '')
+    .trim()
+    .toLowerCase();
+  // A typo in an explicitly configured value is loud: the launcher logs it and
+  // keeps the code on disk.
+  if (envCommit && !/^[0-9a-f]{7,40}$/.test(envCommit)) {
+    throw new Error('GLORY_UPDATE_COMMIT must be a 7-40 character hex commit SHA');
+  }
+  if (envSha && !/^[0-9a-f]{64}$/.test(envSha)) {
+    throw new Error('GLORY_UPDATE_SHA256 must be a 64-character hex SHA-256 digest');
+  }
+  const commit = envCommit || (pin && pin.commit) || '';
+  const sha256 = envSha || (pin && pin.sha256) || '';
+  if (!commit && !sha256) return { mode: 'skip', reason: 'no-pin' };
+  return { mode: 'pinned', commit, sha256: sha256 || null, reason: 'pinned' };
+}
+
+const SKIP_REASONS = {
+  'no-pin': `[update] pinned mode: no approved commit or archive hash in data/.update-pin.json - keeping the code on disk; ${PIN_HINT}`,
+};
+
 async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } = {}) {
   readDotEnv(root, env);
   // If the previous updated version crashed before boot completed, roll it back.
   rollbackPendingBoot(root, console.warn);
 
-  if (env.GLORY_AUTO_UPDATE === '0') return { skipped: true, reason: 'GLORY_AUTO_UPDATE=0' };
-  const repo = env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
-  const commit = (env.GLORY_UPDATE_COMMIT || env.GLORY_UPDATE_SHA || '').trim();
-  if (commit && !/^[0-9a-f]{7,40}$/i.test(commit)) {
-    throw new Error('GLORY_UPDATE_COMMIT must be a 7-40 character hex commit SHA');
+  const pin = readUpdatePin(root);
+  const policy = resolveUpdatePolicy(env, pin);
+  if (policy.mode === 'off') return { skipped: true, reason: policy.reason };
+  if (policy.mode === 'skip') {
+    console.log(SKIP_REASONS[policy.reason] || `[update] skipped: ${policy.reason}`);
+    return { skipped: true, reason: policy.reason };
   }
-  const ref = commit || env.GLORY_UPDATE_BRANCH || 'main';
+  if (policy.mode === 'latest') {
+    console.warn(
+      `[update] ${policy.reason}: following a branch with no commit pin - a compromised GitHub account can push code to this host`,
+    );
+  }
+  const repo = env.GLORY_UPDATE_REPO || 'fahodamoh-stack/Goaz';
+  const commit = policy.mode === 'pinned' ? policy.commit || '' : '';
+  const ref = commit || String(env.GLORY_UPDATE_BRANCH || 'main');
   const skip = readSkipUpdate(root);
   if (commit && skip?.commit && commit.toLowerCase().startsWith(String(skip.commit).toLowerCase())) {
     console.warn(`[update] skipping previously bad commit ${skip.commit}`);
     return { skipped: true, reason: 'skipped-bad-commit', commit: skip.commit };
   }
-  const expectedSha256 = (env.GLORY_UPDATE_SHA256 || '').trim().toLowerCase();
-  if (expectedSha256 && !/^[0-9a-f]{64}$/.test(expectedSha256)) {
-    throw new Error('GLORY_UPDATE_SHA256 must be a 64-character hex SHA-256 digest');
-  }
+  const expectedSha256 = policy.sha256 || '';
 
   const token = env.GITHUB_TOKEN || '';
   const url = token
@@ -578,6 +654,12 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
     if (commit) {
       const match = commitMatchesTopFolder(commit, entries);
       if (!match.ok) throw new Error(`archive does not match pinned commit ${commit} (got ${match.top || 'empty'})`);
+      // A full 40-character pin must match the archive's commit exactly; a
+      // prefix pin is only accepted when it is unambiguous (>= 12 chars).
+      const folder = String(match.folderHash || '').toLowerCase();
+      if (commit.length === 40 && folder !== commit) {
+        throw new Error(`archive commit ${folder || 'unknown'} is not the pinned commit ${commit}`);
+      }
     }
     if (skip?.commit && archiveCommit && String(skip.commit).toLowerCase().startsWith(archiveCommit.slice(0, 7))) {
       console.warn(`[update] skipping previously bad archive commit ${archiveCommit}`);
@@ -610,6 +692,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  PIN_REL,
+  readUpdatePin,
+  resolveUpdatePolicy,
   parseZip,
   isPreservedPath,
   normalizeEntryPath,

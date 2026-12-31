@@ -90,8 +90,9 @@ Never commit `.env`; copy `.env.example` and fill values there.
 
 - `GLORY_BOT_TOKEN` (or `DISCORD_TOKEN`): required bot token.
 - `GLORY_AUTO_UPDATE=0`: disables the `start.js` self-updater.
-- `GLORY_UPDATE_BRANCH`, `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_REPO`: updater policy
-  (see below). `GLORY_UPDATE_COMMIT` pins a commit; `GLORY_UPDATE_SHA256` pins the exact zipball digest.
+- `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_MODE`, `GLORY_UPDATE_REPO`: updater policy
+  (see below). Pinned by default: `GLORY_UPDATE_COMMIT` names the only commit that may run,
+  `GLORY_UPDATE_SHA256` the only archive, and `GLORY_UPDATE_MODE=latest` is the explicit opt-out.
 - `MUSIC_VOICE_CHANNEL_ID`: optional fixed music voice channel.
 - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`: optional Spotify metadata credentials.
 - `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
@@ -99,21 +100,36 @@ Never commit `.env`; copy `.env.example` and fill values there.
 - `GLORY_DATA_FILE`, `GLORY_BADWORDS_FILE`, `OWNER_ID`: optional data file overrides and 777 owner/admin checks.
 - `GLORY_COMPONENT_RATE_LIMIT` (default 10), `GLORY_COMPONENT_RATE_WINDOW_MS` (default 5000),
   `GLORY_COMPONENT_ACTION_LIMIT` (default 8), `GLORY_COMPONENT_ACTION_WINDOW_MS` (default 2000):
-  per-user and per-namespace limits for button/select/modal interactions (slash commands are unaffected).
+  per-user and per-namespace limits for button/select/modal interactions.
+- `GLORY_SLASH_RATE_LIMIT` (default 10), `GLORY_SLASH_RATE_WINDOW_MS` (default 10000),
+  `GLORY_SLASH_COMMAND_LIMIT` (default 5), `GLORY_SLASH_COMMAND_WINDOW_MS` (default 10000):
+  per-member and per-member+command limits for slash commands. The owner and server admins are exempt.
 - `GLORY_777_DB_PATH`: overrides the 777 SQLite file path (default `data/777.db`; set a temp path before
   running tests or staging copies).
 - `GLORY_DISABLE_DATA_BACKUP=1`: disables the hourly 777 SQLite snapshots in `data/backups/`.
 
 ## Updater & deployment security
 
-`start.js` downloads a GitHub zipball on every start and applies it after path validation, size limits,
-staging, `node --check` validation and a rollback copy. Any failure keeps the current working tree. To pin
-trust, set `GLORY_UPDATE_COMMIT` and, when you can pre-compute it, `GLORY_UPDATE_SHA256` for the downloaded
-zip; a digest mismatch aborts before any file is staged. The updater still trusts the configured GitHub
-repository/ref by default (no release signature verification), and it does not run `npm install`, so
-dependency changes need a manual `npm install`/redeploy. **On this branch (`goaz/phase-3-games`), the default
-`GLORY_UPDATE_BRANCH=main` points at an older divergent tree**; set the branch explicitly or disable/pin
-updates before deploying. Updating from an untrusted repository or moving branch is unsafe.
+`start.js` is **pinned by default**: it reads `data/.update-pin.json` (or `GLORY_UPDATE_COMMIT` /
+`GLORY_UPDATE_SHA256`) and only ever runs that exact commit, checked against the archive digest. With no pin
+it downloads nothing at all and boots the code already on disk, so a compromised GitHub account can change a
+branch but cannot run code on the host.
+
+Approve a commit deliberately:
+
+```bash
+node scripts/pin-update.js --ref main     # resolves main, records the commit + archive SHA-256
+node scripts/pin-update.js --ref <sha>    # pin an exact commit
+node scripts/pin-update.js --print        # show what would be pinned, write nothing
+```
+
+Or hand-write `data/.update-pin.json` as `{"commit": "<40-char sha>", "sha256": "<64 hex, optional>"}`.
+A pin is re-checked on every boot; a hash mismatch aborts before any file is staged. `data/` is never
+overwritten by an update, so the pin survives.
+
+`GLORY_UPDATE_MODE=latest` restores the old "pull whatever the branch says" behaviour and logs a warning on
+every boot; do not use it on a host you care about. The updater does not run `npm install`, so dependency
+changes still need a manual `npm install`/redeploy.
 
 ## Hosting disk hygiene
 
@@ -168,6 +184,32 @@ every writable area bounded on its own:
 - Tests: `tests/security-hardening.js` and `tests/bot777-atomicity.js` cover these guarantees without network
   access or writes to the real `data/777.db` (the 777 suites point `GLORY_777_DB_PATH` at a temp folder).
   Restore drills against production data are still not part of automated tests.
+
+## Protection
+
+Four systems, all switched in `config.json` under `protection` and all toggled at runtime with
+`/protection set <feature> on|off` (server owner only). Overrides and the runtime whitelist live in the
+database, so they survive a restart.
+
+| System           | What it stops                                                                                                           | Defaults                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Anti-nuke        | a burst of bans, kicks, channel deletes, role deletes, webhook creates or permission changes by one executor            | 3 per action per 60s, 2 for webhooks      |
+| Anti-raid        | a join wave: 10 joins in 60s flips raid mode and kicks every join until it expires                                      | 10 joins / 60s, 10 minutes                |
+| Anti-spam        | the same or a near-copy message repeated, alternating copies, copies spread over channels, message bursts, mention spam | 5 copies / 60s, 11 msgs / 10s, 6 mentions |
+| Slash rate limit | slash-command spam, per member and per member+command, with a spoken "wait Ns" refusal                                  | 10 / 10s, 5 per command / 10s             |
+
+Anti-nuke needs the bot to hold **View Audit Log**, and it undoes what Discord lets it undo: bans are lifted,
+deleted channels and roles are recreated from the live snapshot (name, type, parent, position, topic, nsfw,
+slow mode, permission overwrites; guild-level powers are stripped from restored overwrites), new webhooks are
+deleted, and role permission edits are put back. The executor's roles are pulled, and a bot executor that
+keeps its power through a managed role is kicked. Every breach writes one embed to `protectionLogs` and one
+console line.
+
+Exempt from all of it: the server owner, the protected owner id, the bot itself, and anyone on the whitelist
+(`protection.antiNuke.whitelist`, `protection.antiRaid.whitelist`, or `/protection whitelist add <member>`).
+**Other bots and any staff who do bulk operations must be whitelisted**, or anti-nuke will stop them too.
+
+`/protection status` shows what is on, who is whitelisted and whether raid mode is active.
 
 ## Embed style
 

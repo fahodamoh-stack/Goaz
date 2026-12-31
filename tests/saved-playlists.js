@@ -277,6 +277,10 @@ test('main JSON Store integration persists under musicPlaylists and flushes', as
 
 function invoke(w, member, options, extra = {}) {
   w.app.music.services.cooldowns.buckets.clear();
+  // This sequence fires a whole playlist workflow in a few milliseconds, which
+  // no human does: the slash rate limit has its own test (tests/protection.js)
+  // and would otherwise refuse the ninth call.
+  w.app.slashLimiter.clear();
   const interaction = w.interaction('chat', {
     commandName: 'playlist',
     member,

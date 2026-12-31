@@ -139,6 +139,13 @@ async function execute(app) {
     await step('forum catch-up', () => catchUpForumThanks(app));
     // Split log rooms in the logs category (idempotent: missing ones only).
     await step('log rooms setup', () => ensureLogChannels(app, guild));
+    // Anti-nuke keeps its own live snapshot of channels/roles for restores.
+    try {
+      const seeded = app.antiNuke ? app.antiNuke.seed(guild) : { channels: 0, roles: 0 };
+      console.log(`[antiNuke] snapshots: ${seeded.channels} channel(s), ${seeded.roles} role(s)`);
+    } catch (err) {
+      warn('antiNuke', 'snapshot seed failed', err);
+    }
     // First roles/channels snapshot for /rec (only when none is stored yet,
     // so a restart never overwrites the last known-good structure).
     await step('temp voice timers', () => app.tempVoice.restoreTimers());

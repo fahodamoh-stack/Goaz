@@ -17,6 +17,7 @@ const {
   isLevelManager,
   isShopManager,
   isStaffManager,
+  isProtectedOwnerId,
   canSelfAssignRole,
 } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
@@ -35,6 +36,7 @@ const {
   changeAllowed,
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
+const protectionSettings = require('../systems/protectionSettings');
 const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
 
 const EPH = MessageFlags.Ephemeral;
@@ -308,6 +310,51 @@ function definitions() {
 
   const rst = new SlashCommandBuilder().setName('rst').setDescription('Reset all coins and levels for every member');
 
+  // /protection — status and switches for anti-nuke, anti-raid and anti-spam.
+  // Owner only: these switches decide whether the bot fights back.
+  const protection = new SlashCommandBuilder()
+    .setName('protection')
+    .setDescription('Protection status and switches (server owner only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((s) => s.setName('status').setDescription('Show what protection is on'))
+    .addSubcommand((s) =>
+      s
+        .setName('set')
+        .setDescription('Turn a protection on or off')
+        .addStringOption((o) =>
+          o
+            .setName('feature')
+            .setDescription('Feature')
+            .setRequired(true)
+            .addChoices(
+              { name: 'Anti-nuke', value: 'antinuke' },
+              { name: 'Anti-raid', value: 'antiraid' },
+              { name: 'Anti-spam', value: 'antispam' },
+              { name: 'Slash rate limit', value: 'slashratelimit' },
+            ),
+        )
+        .addStringOption((o) =>
+          o
+            .setName('state')
+            .setDescription('On or off')
+            .setRequired(true)
+            .addChoices({ name: 'On', value: 'on' }, { name: 'Off', value: 'off' }),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('whitelist')
+        .setDescription('Exempt a member from every protection')
+        .addStringOption((o) =>
+          o
+            .setName('action')
+            .setDescription('Add or remove')
+            .setRequired(true)
+            .addChoices({ name: 'Add', value: 'add' }, { name: 'Remove', value: 'remove' }),
+        )
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)),
+    );
+
   const gif = new SlashCommandBuilder()
     .setName('gif')
     .setDescription('Send a GIF in a big embed')
@@ -410,6 +457,7 @@ function definitions() {
     logs,
     rec,
     rst,
+    protection,
     gif,
     pic,
     games,
@@ -958,6 +1006,51 @@ const handlers = {
       flags: EPH,
       allowedMentions: { parse: [] },
     });
+  },
+
+  // /protection — owner-only view and switches. The anti-nuke reversal and the
+  // anti-raid kicks are automated, so the owner needs a way to see and stop
+  // them without editing config.json and restarting.
+  async protection(app, i) {
+    if (!isOwner(i.member) && !isProtectedOwnerId(i.user?.id)) return reply(i, DENIED);
+    const sub = i.options.getSubcommand(true);
+    const features = ['antinuke', 'antiraid', 'antispam', 'slashratelimit'];
+    if (sub === 'set') {
+      const feature = String(i.options.getString('feature', true) || '').toLowerCase();
+      const on = i.options.getString('state', true) === 'on';
+      if (!features.includes(feature)) return reply(i, 'Unknown feature.');
+      protectionSettings.setEnabled(app, feature, on);
+      if (feature === 'antiraid' && !on) app.antiRaid?.clear?.();
+      return reply(i, `${feature} is now **${on ? 'on' : 'off'}**.`);
+    }
+    if (sub === 'whitelist') {
+      const action = i.options.getString('action', true);
+      const user = i.options.getUser('user', true);
+      if (action === 'add') {
+        protectionSettings.addToWhitelist(app, user.id);
+        return reply(i, `<@${user.id}> is whitelisted: no protection applies to them.`);
+      }
+      protectionSettings.removeFromWhitelist(app, user.id);
+      return reply(i, `<@${user.id}> is no longer whitelisted.`);
+    }
+    const lines = features.map((f) => `**${f}**: ${protectionSettings.isEnabled(app, f) ? 'on' : 'off'}`);
+    const white = protectionSettings.storedWhitelist(app);
+    const raid = app.antiRaid?.inRaid?.(i.guildId || i.guild?.id);
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('Protection')
+      .setDescription(
+        [
+          ...lines,
+          '',
+          `**Whitelisted**: ${white.length ? white.map((id) => `<@${id}>`).join(', ') : 'nobody'}`,
+          `**Raid mode**: ${raid ? `on until <t:${Math.floor(raid.until / 1000)}:R>` : 'off'}`,
+          '',
+          'Anti-nuke needs the bot to hold **View Audit Log**.',
+        ].join('\n'),
+      )
+      .setFooter({ text: 'Glory' });
+    return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
   },
 
   async emoji(app, i) {

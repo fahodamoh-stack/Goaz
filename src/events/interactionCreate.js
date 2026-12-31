@@ -8,6 +8,17 @@ const { handleWarnPanelInteraction } = require('../commands/moderationCommands')
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const { isMusicInteraction, handleMusicInteraction } = require('../musicbot/bridge');
 const { ComponentRateLimiter } = require('../utils/componentRateLimiter');
+const { isAdmin, isOwner, isProtectedOwnerId } = require('../utils/permissions');
+const { SlashRateLimiter } = require('../utils/slashRateLimiter');
+
+// Slash commands: per-member and per-member+command limit. Buttons, menus and
+// modals have their own limiter below.
+function slashLimiterFor(app) {
+  if (!app.slashLimiter) {
+    app.slashLimiter = new SlashRateLimiter(SlashRateLimiter.optionsFrom(app.config?.protection?.slashRateLimit));
+  }
+  return app.slashLimiter;
+}
 
 function limiterFor(app) {
   if (!app.componentLimiter) {
@@ -32,6 +43,23 @@ async function denyInteraction(interaction, verdict) {
   }
 }
 
+// Ephemeral "slow down" answer for a rate-limited slash command. A refusal is
+// always said out loud; a silent drop looks like the bot is broken.
+async function denySlash(interaction, verdict) {
+  try {
+    if (typeof interaction.reply !== 'function') return;
+    const seconds = Math.max(1, Math.ceil((Number(verdict && verdict.retryAfterMs) || 1000) / 1000));
+    const what = verdict && verdict.scope === 'command' ? `/${interaction.commandName}` : 'commands';
+    await interaction.reply({
+      content: `Too many ${what}. Please wait ${seconds}s and try again.`,
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
+    });
+  } catch (_) {
+    /* interaction expired or was already answered */
+  }
+}
+
 // Interactions on deleted messages / expired tokens are ignored quietly.
 async function execute(app, interaction) {
   try {
@@ -39,8 +67,20 @@ async function execute(app, interaction) {
 
     // Buttons, select menus and modals share one per-user rate limit so spam
     // cannot hammer role grants, DB writes, image downloads or the music queue.
-    // Slash commands keep their own handlers/cooldowns and bypass this guard.
-    if (!isChatInput) {
+    // Slash commands are limited separately (per member + per command) just
+    // below, with a spoken refusal instead of a silent drop.
+    if (isChatInput) {
+      // The owner and the server's admins are never throttled: they are the
+      // ones fixing things, and they can do far worse from the Discord UI.
+      // Everyone else is, because a stolen member account is the usual spammer.
+      const exempt =
+        isProtectedOwnerId(interaction.user?.id) || isOwner(interaction.member) || isAdmin(interaction.member, app);
+      const verdict = slashLimiterFor(app).check(interaction, { exempt });
+      if (!verdict.allowed) {
+        await denySlash(interaction, verdict);
+        return true;
+      }
+    } else {
       const verdict = limiterFor(app).check(interaction);
       if (!verdict.allowed) {
         if (verdict.duplicate) return true; // Discord retry of an interaction already processed

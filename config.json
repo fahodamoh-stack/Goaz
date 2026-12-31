@@ -309,6 +309,56 @@
     "staffManagerRole": "1561045275643215992",
     "shopManagerRole": "1561045275643215992"
   },
+  "protection": {
+    "antiNuke": {
+      "enabled": true,
+      "windowSeconds": 60,
+      "punishCooldownSeconds": 600,
+      "thresholds": {
+        "ban": 3,
+        "kick": 3,
+        "channelDelete": 3,
+        "roleDelete": 3,
+        "webhookCreate": 2,
+        "permissionChange": 5,
+        "memberRoleChange": 8
+      },
+      "actions": {
+        "unban": true,
+        "restoreChannels": true,
+        "restoreRoles": true,
+        "deleteWebhooks": true,
+        "revertPermissions": true,
+        "stripRoles": true
+      },
+      "whitelist": [],
+      "whitelistRoles": []
+    },
+    "antiRaid": {
+      "enabled": true,
+      "joins": 10,
+      "windowSeconds": 60,
+      "raidSeconds": 600,
+      "kickDuringRaid": true,
+      "whitelist": []
+    },
+    "antiSpam": {
+      "enabled": true,
+      "limit": 5,
+      "windowSeconds": 60,
+      "similarity": 0.85,
+      "burst": 10,
+      "burstWindowSeconds": 10,
+      "mentionLimit": 6
+    },
+    "slashRateLimit": {
+      "enabled": true,
+      "limit": 10,
+      "windowSeconds": 10,
+      "commandLimit": 5,
+      "commandWindowSeconds": 10
+    }
+  },
   "cooldowns": {
     "default": 3,
     "avatar": 10,

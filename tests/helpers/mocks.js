@@ -112,6 +112,30 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
       return u;
     },
   };
+  // Webhooks created by a member during a nuke are deleted by anti-nuke.
+  world.webhooks = new Map();
+  world.addWebhook = (id) => {
+    const hook = {
+      id,
+      deleted: false,
+      async delete(reason) {
+        hook.deleted = true;
+        hook.deleteReason = reason;
+        world.webhooks.delete(id);
+      },
+    };
+    world.webhooks.set(id, hook);
+    return hook;
+  };
+  client.fetchWebhook = async (id) => {
+    const hook = world.webhooks.get(id);
+    if (!hook) {
+      const e = new Error('Unknown Webhook');
+      e.code = 10015;
+      throw e;
+    }
+    return hook;
+  };
   client.application = {
     emojis: {
       cache: new Collection(),
@@ -130,8 +154,46 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
 
   // ----- roles -----
   const roles = new Collection();
-  const addRole = (id, name, position, extra = {}) =>
-    roles.set(id, { id, name, position, managed: false, color: 0, permissions: { bitfield: 0n }, ...extra });
+  const addRole = (id, name, position, extra = {}) => {
+    const role = {
+      id,
+      name,
+      position,
+      managed: false,
+      color: 0,
+      hoist: false,
+      mentionable: false,
+      permissions: { bitfield: 0n },
+      permissionSets: [],
+      positions: [],
+      edits: [],
+      deleted: false,
+      async setPermissions(bits, reason) {
+        role.permissions = { bitfield: BigInt(bits) };
+        role.permissionSets.push([String(bits), reason]);
+        return role;
+      },
+      async setPosition(pos, opts) {
+        role.position = Number(pos);
+        role.positions.push([Number(pos), opts]);
+        return role;
+      },
+      async edit(patch) {
+        Object.assign(role, patch);
+        role.edits.push(patch);
+        return role;
+      },
+      async delete(reason) {
+        role.deleted = true;
+        role.deleteReason = reason;
+        roles.delete(id);
+        return role;
+      },
+      ...extra,
+    };
+    roles.set(id, role);
+    return role;
+  };
   addRole(GUILD_ID, '@everyone', 0);
   const r = config.roles;
   addRole(r.admin, 'Admin', 90);
@@ -196,6 +258,18 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     voiceStates: { cache: new Collection() },
   };
   guild.roles.fetch = async () => roles;
+  guild.roles.create = async (opts = {}) => {
+    const id = nextId();
+    const created = addRole(id, opts.name || 'role', Number.isFinite(opts.position) ? opts.position : 1, {
+      color: opts.color || 0,
+      hoist: Boolean(opts.hoist),
+      mentionable: Boolean(opts.mentionable),
+      permissions: { bitfield: BigInt(opts.permissions || 0) },
+    });
+    created.createOpts = opts;
+    world.createdRoles = [...(world.createdRoles || []), created];
+    return created;
+  };
   // Invites mock: tests fill _list and bump `uses` to simulate a join through one.
   guild.invites = {
     _list: [],

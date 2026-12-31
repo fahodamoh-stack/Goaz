@@ -6,6 +6,9 @@ const { Settings } = require('./utils/settings');
 const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
 const { ComponentRateLimiter } = require('./utils/componentRateLimiter');
+const { SlashRateLimiter } = require('./utils/slashRateLimiter');
+const { AntiNuke } = require('./systems/antiNuke');
+const { AntiRaid } = require('./systems/antiRaid');
 const { safeFetchBuffer } = require('./utils/safeFetch');
 const { Coins } = require('./systems/coins');
 const { Levels } = require('./systems/levels');
@@ -64,6 +67,13 @@ function createApp({
   app.assets = new Assets(config, rootDir);
   app.cooldowns = new Cooldowns();
   app.componentLimiter = new ComponentRateLimiter(ComponentRateLimiter.optionsFromEnv());
+  app.slashLimiter = new SlashRateLimiter(
+    SlashRateLimiter.optionsFrom(config?.protection?.slashRateLimit, process.env),
+  );
+  // Protection systems keep state across events (burst counters, snapshots of
+  // channels/roles, raid mode), so they live on the app container.
+  app.antiNuke = new AntiNuke(app);
+  app.antiRaid = new AntiRaid(app);
   app.fetchBuffer = fetchBuffer || defaultFetchBuffer;
   app.ignoreDeleted = new Set();
   app.coins = new Coins(store);

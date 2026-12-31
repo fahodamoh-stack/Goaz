@@ -111,6 +111,17 @@ function* walkIds(config) {
   for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
     yield [`permissions.${k}`, permissions[k]];
   }
+  const protection = isObject(config.protection) ? config.protection : {};
+  for (const key of ['antiNuke', 'antiRaid', 'antiSpam']) {
+    const b = isObject(protection[key]) ? protection[key] : {};
+    if (Array.isArray(b.whitelist)) {
+      for (const [i, id] of b.whitelist.entries()) yield [`protection.${key}.whitelist[${i}]`, id];
+    }
+  }
+  const antiNuke = isObject(protection.antiNuke) ? protection.antiNuke : {};
+  if (Array.isArray(antiNuke.whitelistRoles)) {
+    for (const [i, id] of antiNuke.whitelistRoles.entries()) yield [`protection.antiNuke.whitelistRoles[${i}]`, id];
+  }
 }
 
 /**
@@ -247,6 +258,77 @@ function validateConfig(config) {
   if (isObject(config.permissions)) {
     if (config.permissions.roleManagerRoles !== undefined && !Array.isArray(config.permissions.roleManagerRoles)) {
       problems.push('permissions.roleManagerRoles must be an array');
+    }
+  }
+
+  // Protection: every switch and threshold has to be a real number/boolean so
+  // a typo cannot silently disable the bot's defences.
+  if (config.protection !== undefined) {
+    if (!isObject(config.protection)) problems.push('protection must be an object');
+    else {
+      const p = config.protection;
+      for (const key of ['antiNuke', 'antiRaid', 'antiSpam', 'slashRateLimit']) {
+        if (p[key] === undefined) continue;
+        if (!isObject(p[key])) {
+          problems.push(`protection.${key} must be an object`);
+          continue;
+        }
+        checkBooleans(`protection.${key}`, p[key], ['enabled']);
+      }
+      const antiNuke = isObject(p.antiNuke) ? p.antiNuke : {};
+      checkNumbers('protection.antiNuke', antiNuke, ['windowSeconds', 'punishCooldownSeconds'], {
+        integer: true,
+        min: 1,
+      });
+      if (antiNuke.thresholds !== undefined) {
+        if (!isObject(antiNuke.thresholds)) problems.push('protection.antiNuke.thresholds must be an object');
+        else {
+          checkNumbers(
+            'protection.antiNuke.thresholds',
+            antiNuke.thresholds,
+            ['ban', 'kick', 'channelDelete', 'roleDelete', 'webhookCreate', 'permissionChange', 'memberRoleChange'],
+            { integer: true, min: 1 },
+          );
+        }
+      }
+      if (antiNuke.actions !== undefined) {
+        if (!isObject(antiNuke.actions)) problems.push('protection.antiNuke.actions must be an object');
+        else {
+          checkBooleans('protection.antiNuke.actions', antiNuke.actions, [
+            'unban',
+            'restoreChannels',
+            'restoreRoles',
+            'deleteWebhooks',
+            'revertPermissions',
+            'stripRoles',
+          ]);
+        }
+      }
+      for (const key of ['whitelist', 'whitelistRoles']) {
+        if (antiNuke[key] !== undefined) needArray(`protection.antiNuke.${key}`, antiNuke[key]);
+      }
+      const antiRaid = isObject(p.antiRaid) ? p.antiRaid : {};
+      checkNumbers('protection.antiRaid', antiRaid, ['joins', 'windowSeconds', 'raidSeconds'], {
+        integer: true,
+        min: 1,
+      });
+      checkBooleans('protection.antiRaid', antiRaid, ['kickDuringRaid']);
+      if (antiRaid.whitelist !== undefined) needArray('protection.antiRaid.whitelist', antiRaid.whitelist);
+      const antiSpamBlock = isObject(p.antiSpam) ? p.antiSpam : {};
+      checkNumbers(
+        'protection.antiSpam',
+        antiSpamBlock,
+        ['limit', 'windowSeconds', 'burst', 'burstWindowSeconds', 'mentionLimit'],
+        { integer: true, min: 1 },
+      );
+      checkNumbers('protection.antiSpam', antiSpamBlock, ['similarity'], { min: 0, max: 1 });
+      const slashLimit = isObject(p.slashRateLimit) ? p.slashRateLimit : {};
+      checkNumbers(
+        'protection.slashRateLimit',
+        slashLimit,
+        ['limit', 'windowSeconds', 'commandLimit', 'commandWindowSeconds'],
+        { integer: true, min: 1 },
+      );
     }
   }
 

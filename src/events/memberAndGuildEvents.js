@@ -21,6 +21,14 @@ const {
 // Welcome + autorole on join (old order: the join log handler is registered
 // before this one, so the log lands first, then autorole, then the welcomes).
 async function onMemberAdd(app, member) {
+  // Anti-raid runs first: someone joining during a wave is removed before any
+  // welcome card or autorole is spent on them.
+  try {
+    const raid = app.antiRaid ? await app.antiRaid.onMemberAdd(member) : { raid: false, kicked: false };
+    if (raid.kicked) return;
+  } catch (err) {
+    warn('antiRaid', 'join check failed', err);
+  }
   // Autorole is best-effort: a missing role / missing permission must never
   // stop the invite credit or the welcome card.
   try {
@@ -120,6 +128,23 @@ async function onChannelDelete(app, channel) {
   if (app.tempVoice?.onChannelDelete) await app.tempVoice.onChannelDelete(channel);
 }
 
+// Anti-nuke: one executor, one burst, one punishment. The audit-log stream is
+// the only source that names who did it.
+async function onAuditLogEntry(app, entry) {
+  if (!app.antiNuke) return null;
+  return app.antiNuke.handleAuditEntry(entry);
+}
+
+// Live snapshots of channels and roles, so a mass delete can be undone with
+// what the structure looked like a moment before.
+function rememberChannel(app, channel) {
+  if (app.antiNuke) app.antiNuke.rememberChannel(channel);
+}
+
+function rememberRole(app, role) {
+  if (app.antiNuke) app.antiNuke.rememberRole(role);
+}
+
 const reactionAdd = (app, reaction, user) => app.reactionRoles.onAdd(reaction, user);
 const reactionRemove = (app, reaction, user) => app.reactionRoles.onRemove(reaction, user);
 
@@ -163,6 +188,21 @@ const entries = [
   [Events.GuildBanRemove, logHandlers.guildBanRemove],
   [Events.InviteCreate, logHandlers.inviteCreate],
   [Events.InviteDelete, logHandlers.inviteDelete],
+  // Protection: audit-log stream (executor + action), and snapshots of the
+  // live structure that anti-nuke restores from.
+  [Events.GuildAuditLogEntryCreate, onAuditLogEntry],
+  [Events.ChannelCreate, rememberChannel],
+  [Events.ChannelUpdate, rememberChannel],
+  [Events.RoleCreate, rememberRole],
+  [Events.RoleUpdate, rememberRole],
 ];
 
-module.exports = { entries, onMemberAdd, onMemberRemove, onVoiceState, onThreadCreate, onChannelDelete };
+module.exports = {
+  entries,
+  onMemberAdd,
+  onMemberRemove,
+  onVoiceState,
+  onThreadCreate,
+  onChannelDelete,
+  onAuditLogEntry,
+};
