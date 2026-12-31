@@ -53,53 +53,55 @@ function recordTimeout(app, guildId, userId) {
   return next;
 }
 
-// ----- moderation DMs (same style for every action) -----
+// ----- moderation DMs (one shape for every action) -----
+// The reference he sent: a title that names the action with the bot's own
+// emoji, then the action with the member mention, then one labelled line per
+// fact - السبب, المدة, عدد الإنذارات - each on its own line. No dash-chained
+// sentence and never "no reason" stuck at the end of another line.
+const { applicationEmoji } = require('../utils/emoji');
+
+const MOD_ACTIONS = {
+  warn: { key: 'caution', title: 'إنذار', verb: 'اتاخد إنذار' },
+  timeout: { key: 'tvWaiting', title: 'تايم أوت', verb: 'اتاخد تايم أوت' },
+  kick: { key: 'tvKick', title: 'طرد', verb: 'اتطرد' },
+  ban: { key: 'tvBlock', title: 'حظر', verb: 'اتحظر' },
+  softban: { key: 'tvBlock', title: 'سوفت بان', verb: 'اتعمله سوفت بان' },
+  unwarn: { key: 'check', title: 'شيل إنذار', verb: 'اتشال منه إنذار' },
+  warnall: { key: 'tvDelete', title: 'مسح الإنذارات', verb: 'إنذاراته اتشالت' },
+  untimeout: { key: 'tvTrusted', title: 'شيل التايم أوت', verb: 'التايم أوت بتاعه اتشال' },
+  unban: { key: 'tvUnblock', title: 'فك الحظر', verb: 'الحظر اتفك عنه' },
+};
+
+function actionTitle(app, key, titleAr) {
+  const emoji = applicationEmoji(app?.client, app?.config?.emojis?.[key]);
+  if (!emoji) return titleAr;
+  return `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}> ${titleAr}`;
+}
+
+// The card itself, exported so the renderer and the tests build the same thing.
+function moderationEmbed(app, { guild, userId, kind, reason, total, durationMs }) {
+  const action = MOD_ACTIONS[kind];
+  if (!action) return null;
+  const server = guild?.name || 'Glory';
+  const why = reason && String(reason).trim() ? String(reason).trim() : 'مفيش سبب مكتوب';
+  const lines = [`${action.verb} <@${userId}> في **${server}**`, `**السبب:** ${why}`];
+  if (kind === 'warn' || kind === 'unwarn') {
+    const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
+    lines.push(`**عدد الإنذارات:** ${count}`);
+  }
+  if (kind === 'timeout') {
+    if (durationMs) lines.push(`**المدة:** ${formatOpenFor(durationMs)}`);
+    lines.push(`**مرات التايم أوت:** ${timeoutCount(app, guild.id, userId)}`);
+  }
+  if ((kind === 'ban' || kind === 'softban') && durationMs) lines.push(`**المدة:** ${formatOpenFor(durationMs)}`);
+  return styledEmbed(guild, actionTitle(app, action.key, action.title)).setDescription(lines.join('\n'));
+}
+
 async function sendModerationDm(app, { guild, member, user, kind, reason, total, durationMs }) {
   const userId = (member && member.id) || (user && user.id) || null;
   if (!userId || !guild) return false;
-  const server = guild.name || 'Glory';
-  const why = reason || 'مش متظبط';
-  let embed;
-
-  // House style: Arabic title, then one fact per line, no English label inside
-  // an Arabic sentence. Durations use the shared Arabic formatter.
-  const durationLine = durationMs ? `المدة · ${formatOpenFor(durationMs)}` : null;
-  if (kind === 'warn') {
-    const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, 'إنذار').setDescription(
-      [`خدت إنذار في **${server}**`, `السبب · ${why}`, `إنذاراتك · ${count}`].join('\n'),
-    );
-  } else if (kind === 'kick') {
-    embed = styledEmbed(guild, 'طرد').setDescription([`اتطردت من **${server}**`, `السبب · ${why}`].join('\n'));
-  } else if (kind === 'timeout') {
-    const count = timeoutCount(app, guild.id, userId);
-    embed = styledEmbed(guild, 'تايم أوت').setDescription(
-      [`خدت تايم أوت في **${server}**`, `السبب · ${why}`, durationLine, `مرات التايم أوت · ${count}`]
-        .filter(Boolean)
-        .join('\n'),
-    );
-  } else if (kind === 'ban') {
-    embed = styledEmbed(guild, 'حظر').setDescription(
-      [`اتحظرت من **${server}**`, `السبب · ${why}`, durationLine].filter(Boolean).join('\n'),
-    );
-  } else if (kind === 'softban') {
-    embed = styledEmbed(guild, 'سوفت بان').setDescription(
-      [`اتعمل لك سوفت بان في **${server}**`, `السبب · ${why}`, durationLine].filter(Boolean).join('\n'),
-    );
-  } else if (kind === 'unwarn') {
-    const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, 'شيل إنذار').setDescription(
-      [`اتشال إنذار منك في **${server}**`, `إنذاراتك · ${count}`].join('\n'),
-    );
-  } else if (kind === 'warnall') {
-    embed = styledEmbed(guild, 'مسح الإنذارات').setDescription(`كل إنذاراتك في **${server}** اتشالت.`);
-  } else if (kind === 'untimeout') {
-    embed = styledEmbed(guild, 'شيل التايم أوت').setDescription(`التايم أوت بتاعك في **${server}** اتشال.`);
-  } else if (kind === 'unban') {
-    embed = styledEmbed(guild, 'فك الحظر').setDescription(`اتفك الحظر عنك في **${server}**.`);
-  } else {
-    return false;
-  }
+  const embed = moderationEmbed(app, { guild, userId, kind, reason, total, durationMs });
+  if (!embed) return false;
   return sendDm(app, userId, embed);
 }
 
@@ -154,6 +156,8 @@ async function sendTicketDm(app, record, kind, { closedBy = null, components = n
 module.exports = {
   sendDm,
   sendModerationDm,
+  moderationEmbed,
+  MOD_ACTIONS,
   sendTicketDm,
   recordTimeout,
   timeoutCount,

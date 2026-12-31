@@ -1531,12 +1531,17 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   const w = await newWorld();
   const lastEmbed = (member) => w.sentTo(`dm:${member.id}`).at(-1).payload.embeds[0].data;
 
+  // The moderation card: a title that names the action with the bot's emoji,
+  // then the action with the member mention inside the line, then one labelled
+  // line per fact. Nothing is chained with a dash or a dot.
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
   let e = lastEmbed(w.user2);
-  eq(e.title, 'إنذار', `warn title is clean neutral text: ${e.title}`);
-  assert(e.description.includes('خدت إنذار في **Glory**'), `warn body: ${e.description}`);
-  assert(e.description.includes('السبب · spamming'), `warn reason: ${e.description}`);
-  assert(e.description.includes('إنذاراتك · 1'), `warn count: ${e.description}`);
+  assert(e.title.includes('إنذار'), `warn title names the action: ${e.title}`);
+  assert(/اتاخد إنذار <@\d+> في \*\*Glory\*\*/.test(e.description), `warn body: ${e.description}`);
+  assert(e.description.includes('**السبب:** spamming'), `warn reason on its own line: ${e.description}`);
+  assert(e.description.includes('**عدد الإنذارات:** 1'), `warn count: ${e.description}`);
+  assert(!/·|—/.test(e.description), 'no dash or dot separators in the card');
+
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
   const dm = w
     .sentTo(`dm:${w.user2.id}`)
@@ -1545,29 +1550,27 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
   assert(
-    dm.some((d) => d.title === 'إنذار' && d.description.includes('إنذاراتك · 2')),
+    dm.some((d) => d.title.includes('إنذار') && d.description.includes('**عدد الإنذارات:** 2')),
     `second warning DM shows the count: ${JSON.stringify(dm.map((d) => d.description))}`,
   );
-  const autoTimeout = dm.find((d) => d.title === 'تايم أوت' && /2/.test(d.description));
+  const autoTimeout = dm.find((d) => d.title.includes('تايم أوت') && /2/.test(d.description));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
-  // The duration line is the shared Arabic formatter, so one minute reads as a
-  // word rather than "1m".
-  assert(/المدة · /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
+  assert(/\*\*المدة:\*\* /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
-  eq(e.title, 'تايم أوت', `timeout title: ${e.title}`);
-  assert(e.description.includes('السبب · flooding'), `timeout reason: ${e.description}`);
+  assert(e.title.includes('تايم أوت'), `timeout title: ${e.title}`);
+  assert(e.description.includes('**السبب:** flooding'), `timeout reason: ${e.description}`);
   // The automatic 1-minute timeout from warning #2 already counted once.
-  assert(e.description.includes('مرات التايم أوت · 2'), `timeout count: ${e.description}`);
+  assert(e.description.includes('**مرات التايم أوت:** 2'), `timeout count: ${e.description}`);
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
-  assert(lastEmbed(w.user2).description.includes('مرات التايم أوت · 3'));
+  assert(lastEmbed(w.user2).description.includes('**مرات التايم أوت:** 3'));
 
   await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
   e = lastEmbed(w.user2);
-  assert(e.title === 'طرد', `kick title: ${e.title}`);
-  assert(/اتطردت من \*\*.+\*\*/.test(e.description), `kick body: ${e.description}`);
-  assert(e.description.includes('السبب · bye now'), `kick reason: ${e.description}`);
+  assert(e.title.includes('طرد'), `kick title: ${e.title}`);
+  assert(/اتطرد <@\d+> في \*\*.+\*\*/.test(e.description), `kick body: ${e.description}`);
+  assert(e.description.includes('**السبب:** bye now'), `kick reason: ${e.description}`);
 
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];

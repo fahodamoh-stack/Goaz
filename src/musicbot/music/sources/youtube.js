@@ -7,6 +7,7 @@ const { validateHttpUrl, assertSafeHttpUrl, SafeFetchError } = require('../../..
 const { UserError } = require('../../utils/errors');
 const { cleanTmpDir, pickTmpDir } = require('../../ensureYtDlp');
 const { formatSelector } = require('../quality');
+const { searchTerms, rankTracks } = require('../query');
 const path = require('node:path');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
@@ -219,23 +220,44 @@ class YouTubeSource extends AudioSource {
 
     // SoundCloud only (owner's choice): YouTube answers datacenter IPs with a
     // bot check, SoundCloud needs no cookies.
-    const attempts = ['scsearch'];
+    //
+    // The query is forgiving on both sides. It is cleaned of the words people
+    // paste around a song ("official video", "lyrics"), and the provider is
+    // asked for more results than needed so they can be ranked: an artist name
+    // on its own, a partial title or a missing word still puts the real song on
+    // top, and a remix, a cover or a clip does not win just by being uploaded
+    // last. The raw query is a second attempt when cleaning changed it and the
+    // cleaned one came back thin.
+    const prefix = 'scsearch';
+    const wanted = Math.min(Math.max(limit * 3, limit), 30);
+    const collected = [];
+    const seen = new Set();
     let lastError = null;
-    for (const prefix of attempts) {
+    for (const term of searchTerms(trimmed)) {
       try {
-        const results = await this._searchWithPrefix(prefix, trimmed, limit, requester);
-        if (results.length) return results;
+        const results = await this._searchWithPrefix(prefix, term, wanted, requester);
+        for (const track of results) {
+          const key = track.url || track.id;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          collected.push(track);
+        }
       } catch (error) {
         lastError = error;
         this.logger.warn('search attempt failed', {
           prefix,
-          query: trimmed,
+          query: term,
           error: error.message?.slice?.(0, 200) || String(error),
         });
       }
+      // The first pass answered well enough; no second search.
+      if (collected.length >= limit * 2) break;
     }
-    if (lastError) throw lastError;
-    return [];
+    if (!collected.length) {
+      if (lastError) throw lastError;
+      return [];
+    }
+    return rankTracks(collected, trimmed).slice(0, limit);
   }
 
   // Spotify supplies the metadata (title, artist, cover); the audio itself

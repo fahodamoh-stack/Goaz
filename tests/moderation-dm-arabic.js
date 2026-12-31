@@ -32,10 +32,14 @@ function capture() {
   check('timeout DM is one fact per line', () => {
     const lines = timeoutEmbed.description.split('\n');
     assert.strictEqual(lines.length, 4);
-    assert.ok(lines[0].startsWith('خدت تايم أوت في'));
-    assert.strictEqual(lines[1], 'السبب · سبام');
-    assert.strictEqual(lines[2], 'المدة · ساعتين و 5 دقائق');
-    assert.strictEqual(lines[3], 'مرات التايم أوت · 0');
+    assert.ok(lines[0].startsWith('اتاخد تايم أوت'), lines[0]);
+    assert.ok(/<@u1>/.test(lines[0]), 'the member mention sits inside the action line');
+    assert.ok(lines[0].includes('**GLORY**'));
+    assert.strictEqual(lines[1], '**السبب:** سبام');
+    assert.strictEqual(lines[2], '**المدة:** ساعتين و 5 دقائق');
+    assert.strictEqual(lines[3], '**مرات التايم أوت:** 0');
+    // Nothing on the card is chained with a dash or a middle dot.
+    assert.ok(!/[·—–]/.test(timeoutEmbed.description), 'dash or dot separator on the card');
   });
 
   const b = capture();
@@ -43,7 +47,7 @@ function capture() {
   const banEmbed = b.box.payload.embeds[0].toJSON();
   check('a missing reason reads as not set, not English', () => {
     assert.strictEqual(banEmbed.title, 'حظر');
-    assert.ok(banEmbed.description.includes('السبب · مش متظبط'));
+    assert.ok(banEmbed.description.includes('**السبب:** مفيش سبب مكتوب'));
     // The server name is his data and may be Latin; the labels must not be.
     const withoutName = banEmbed.description.split('GLORY').join('');
     assert.ok(!/[A-Za-z]{3,}/.test(withoutName), 'latin words in the ban DM');

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node tests/run-tests.js && node tests/badwords.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/currency-merge-flow.js && node tests/tickets-review.js && node tests/artist-playlist.js && node tests/saved-playlists.js && node tests/voice-stability.js && node tests/security-hardening.js && node tests/bot777-atomicity.js && node tests/economy-games-upgrade.js && node tests/dashboard-help.js && node tests/rules-panel.js && node tests/afk-arabic.js && node tests/reply-titles.js && node tests/moderation-dm-arabic.js && node tests/ticket-panel-emojis.js && node tests/ticket-type-labels.js && node tests/ranking-arabic.js && node tests/afk-return-card.js && node tests/log-health.js",
+    "test": "node tests/run-tests.js && node tests/badwords.js && node tests/integration-flows.js && node tests/economy-bridge.js && node tests/currency-merge-flow.js && node tests/tickets-review.js && node tests/artist-playlist.js && node tests/saved-playlists.js && node tests/voice-stability.js && node tests/security-hardening.js && node tests/bot777-atomicity.js && node tests/economy-games-upgrade.js && node tests/dashboard-help.js && node tests/rules-panel.js && node tests/afk-arabic.js && node tests/reply-titles.js && node tests/moderation-dm-arabic.js && node tests/ticket-panel-emojis.js && node tests/ticket-type-labels.js && node tests/ranking-arabic.js && node tests/afk-return-card.js && node tests/log-health.js && node tests/music-query.js",
     "check": "node scripts/check.js",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",

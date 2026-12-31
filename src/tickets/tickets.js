@@ -483,16 +483,24 @@ class Tickets {
   // permission rules are identical: claim is staff, close is the owner or the
   // support team, the transcript is staff.
   cardButtons(record) {
-    const mk = (id, label, style, disabled = false) =>
-      new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
+    // Each button carries the bot's own application emoji, taken from the same
+    // config keys temp voice uses (tvClaim, tvClose, userGroup, comment). An
+    // emoji the set does not hold is simply left off the button.
+    const emoji = (key) => applicationEmoji(this.app.client, this.app.config.emojis?.[key]);
+    const mk = (id, label, style, emojiKey, disabled = false) => {
+      const button = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
+      const art = emojiKey ? emoji(emojiKey) : null;
+      if (art) button.setEmoji(art);
+      return button;
+    };
     const buttons = [];
     // A claimed ticket loses its claim button: the staff row already names who
     // has it, so the row is three buttons.
-    if (!record.claimedBy) buttons.push(mk('ticket:claim', 'استلام', ButtonStyle.Success));
+    if (!record.claimedBy) buttons.push(mk('ticket:claim', 'استلام', ButtonStyle.Success, 'tvClaim'));
     buttons.push(
-      mk('ticket:close', 'إغلاق', ButtonStyle.Danger),
-      mk('ticket:add', 'إضافة عضو', ButtonStyle.Secondary),
-      mk('ticket:transcript', 'نسخة المحادثة', ButtonStyle.Secondary),
+      mk('ticket:close', 'إغلاق', ButtonStyle.Danger, 'tvClose'),
+      mk('ticket:add', 'إضافة عضو', ButtonStyle.Secondary, 'userGroup'),
+      mk('ticket:transcript', 'نسخة المحادثة', ButtonStyle.Secondary, 'comment'),
     );
     return new ActionRowBuilder().addComponents(...buttons);
   }
