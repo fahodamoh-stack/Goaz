@@ -92,8 +92,14 @@ function hasType(type) {
 
 function typeLabel(app, type) {
   const def = getType(type);
+  // /customize tickets.label.<type> wins; config.json stays the default source.
+  const custom = def && app.customize ? app.customize.get(app.guildId, `tickets.label.${def.key}`) : '';
   const opt = def ? app.config.ticketOptions?.[def.configKey] : null;
-  return (opt && opt.label) || (def && def.labelFallback) || String(type || 'Ticket');
+  const fallback = (opt && opt.label) || (def && def.labelFallback) || String(type || 'Ticket');
+  if (!custom) return fallback;
+  // A customised label is only used when it was actually set by the admin, so
+  // the built-in default never shadows config.json labels.
+  return app.customize.isOverridden(app.guildId, `tickets.label.${def.key}`) ? custom : fallback;
 }
 
 function channelPrefix(type) {

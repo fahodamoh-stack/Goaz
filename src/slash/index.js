@@ -36,6 +36,14 @@ const {
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
+const {
+  customizeDefinition,
+  commandsDefinition,
+  handleCustomize,
+  handleCommands,
+  autocomplete: customizeAutocomplete,
+  resetAll: customizeResetAll,
+} = require('./customize');
 
 const EPH = MessageFlags.Ephemeral;
 const DENIED = "You don't have permission!";
@@ -416,11 +424,14 @@ function definitions() {
     coins,
     staff,
     currencyMerge,
+    customizeDefinition(),
+    commandsDefinition(),
   ].map((b) => b.toJSON());
 }
 
 // Registered in the discovered guild only.
 async function registerSlash(app, guild) {
+  app.slashHandlers = handlers;
   const defs = definitions();
   // Merge music bot slash commands (play/queue/pause/...) into the same guild.
   try {
@@ -1132,7 +1143,10 @@ const handlers = {
 
   // /warn on|off ? enable/disable warn system (and badword auto-warns).
   async gif(app, i) {
-    if (String(i.channelId) !== '1583509729496404240') {
+    // The room is configurable (settings -> config.json channels.gifRoom)
+    // instead of a guild id baked into the command.
+    const room = String(app.settings.channel('gifRoom') || '1583509729496404240');
+    if (String(i.channelId) !== room) {
       return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
@@ -1141,7 +1155,8 @@ const handlers = {
   },
 
   async pic(app, i) {
-    if (String(i.channelId) !== '1583509751495532784') {
+    const room = String(app.settings.channel('pictureRoom') || '1583509751495532784');
+    if (String(i.channelId) !== room) {
       return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
@@ -1152,17 +1167,34 @@ const handlers = {
   async warn(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
+    // Follows /customize language, so the reply matches the rest of the bot.
+    const ar = app.customize.language(i.guildId || i.guild?.id) === 'ar';
     if (sub === 'on') {
-      if (app.settings.warnsEnabled !== false) return reply(i, 'نظام التحذيرات شغال بالفعل.');
+      if (app.settings.warnsEnabled !== false)
+        return reply(i, ar ? 'نظام التحذيرات شغال بالفعل.' : 'Warnings are already on.');
       app.store.setPath('settings.warnsEnabled', true);
-      return reply(i, 'تم تشغيل نظام التحذيرات. التحذيرات الجديدة هتتسجل من دلوقتي.');
+      return reply(
+        i,
+        ar
+          ? 'تم تشغيل نظام التحذيرات. التحذيرات الجديدة هتتسجل من دلوقتي.'
+          : 'Warnings are on. New warnings are recorded from now on.',
+      );
     }
     if (sub === 'off') {
-      if (app.settings.warnsEnabled === false) return reply(i, 'نظام التحذيرات مقفول بالفعل.');
+      if (app.settings.warnsEnabled === false)
+        return reply(i, ar ? 'نظام التحذيرات مقفول بالفعل.' : 'Warnings are already off.');
       app.store.setPath('settings.warnsEnabled', false);
-      return reply(i, 'تم إيقاف نظام التحذيرات.');
+      return reply(i, ar ? 'تم إيقاف نظام التحذيرات.' : 'Warnings are off.');
     }
     return reply(i, 'Use /warn on or /warn off.');
+  },
+
+  async customize(app, i) {
+    return handleCustomize(app, i);
+  },
+
+  async commands(app, i) {
+    return handleCommands(app, i);
   },
 
   async shop(app, i) {
@@ -1290,7 +1322,14 @@ async function handleShopComponent(app, interaction) {
     const r = member
       ? await app.shop.buy(interaction.guild, member, roleId)
       : { ok: false, reason: 'Member not found.' };
-    const text = r.ok ? `Purchased <@&${roleId}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
+    const text = r.ok
+      ? app.customize.render(interaction.guild?.id, 'shop.bought', {
+          role: `<@&${roleId}>`,
+          price: r.price,
+          balance: r.balance,
+          user: `<@${interaction.user.id}>`,
+        })
+      : r.reason;
     await interaction.update({ content: text, allowedMentions: { parse: [] } });
     return true;
   }
@@ -1301,7 +1340,14 @@ async function handleShopComponent(app, interaction) {
       return true;
     }
     const r = await app.shop.buy(interaction.guild, member, interaction.values[0]);
-    const text = r.ok ? `Purchased <@&${interaction.values[0]}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
+    const text = r.ok
+      ? app.customize.render(interaction.guild?.id, 'shop.bought', {
+          role: `<@&${interaction.values[0]}>`,
+          price: r.price,
+          balance: r.balance,
+          user: `<@${interaction.user.id}>`,
+        })
+      : r.reason;
     await interaction.update({ content: text, components: [], allowedMentions: { parse: [] } });
     return true;
   }
@@ -1313,7 +1359,7 @@ async function handleAdminConfirm(app, interaction) {
   const id = interaction.customId || '';
   if (!id.startsWith('confirm:')) return false;
   const [, action, decision, requesterId] = id.split(':');
-  if (!['rst', 'rec-restore', 'currency-merge'].includes(action)) return false;
+  if (!['rst', 'rec-restore', 'currency-merge', 'customize-reset'].includes(action)) return false;
   if (interaction.user?.id !== requesterId) {
     await reply(interaction, 'Only the member who ran the command can confirm this.');
     return true;
@@ -1323,6 +1369,10 @@ async function handleAdminConfirm(app, interaction) {
     return true;
   }
   if (decision !== 'yes') return false;
+
+  if (action === 'customize-reset') {
+    return customizeResetAll(app, interaction).then(() => true);
+  }
 
   if (action === 'rst') {
     if (!isAdmin(interaction.member, app)) {
@@ -1441,4 +1491,23 @@ async function handleAdminConfirm(app, interaction) {
   return true;
 }
 
-module.exports = { definitions, registerSlash, handleSlash, handleShopComponent, handleAdminConfirm, handlers };
+// Autocomplete for /customize (area and key suggestions).
+async function handleAutocomplete(app, interaction) {
+  if (interaction.commandName !== 'customize') return false;
+  try {
+    await customizeAutocomplete(app, interaction);
+  } catch (err) {
+    if (!isIgnorableDiscordError(err)) warn('slash', 'autocomplete failed', err);
+  }
+  return true;
+}
+
+module.exports = {
+  definitions,
+  registerSlash,
+  handleSlash,
+  handleShopComponent,
+  handleAdminConfirm,
+  handleAutocomplete,
+  handlers,
+};

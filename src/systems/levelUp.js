@@ -41,7 +41,10 @@ class LevelUp {
     if (r.bonus) lines.push(`Bonus: <@&${s.role('levelPermanent')}>`);
     if (r.max) lines.push(`MAX: <@&${s.role('max')}>`);
     if (result.coins > 0) {
-      const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild);
+      // /customize emoji coins wins; otherwise the bot's configured emoji.
+      const emoji =
+        (await this.app.customize.emoji(guild?.id, 'coins', guild)) ||
+        (await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild));
       lines.push(`Coins: +${result.coins} ${emoji}`.trim());
     }
     return lines;
@@ -49,7 +52,9 @@ class LevelUp {
 
   async buildEmbedAnnouncement({ guild, member, level, result }) {
     const tier = this.app.levels.math.statusTier(level);
-    const statusEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis.statusIcon, guild);
+    const statusEmoji =
+      (await this.app.customize.emoji(guild?.id, 'statusIcon', guild)) ||
+      (await resolveEmojiText(this.app.client, this.app.config.emojis.statusIcon, guild));
     const lines = await this.buildRewardLines({ guild, level, result });
     return new EmbedBuilder().setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0)).addFields(
       { name: 'Level up', value: `Your Level Now: <@${member.id}>\nLevel: **${level}**`, inline: false },
@@ -89,8 +94,12 @@ class LevelUp {
     const files = [];
 
     // Part 1 — welcome: the greeting with the member's avatar on the right.
+    const vars = { user: `<@${member.id}>`, user_name: username, level, server: guild?.name || 'the server' };
     const welcome = new TextDisplayBuilder().setContent(
-      [`## Level up, ${username}!`, `### <@${member.id}> reached level **${level}**`].join('\n'),
+      [
+        `## ${this.app.customize.render(guild?.id, 'levels.heading', vars)}`,
+        `### ${this.app.customize.render(guild?.id, 'levels.subtitle', vars)}`,
+      ].join('\n'),
     );
     if (avatarUrl) {
       container.addSectionComponents(
@@ -155,7 +164,9 @@ class LevelUp {
       // Fallback: fields-only embed (title + three fields) if the card render fails.
       warn('levelup', 'level-up card render failed, sending fields only', err);
       const embed = await this.buildEmbedAnnouncement({ guild, member, level, result });
-      embed.setTitle('Level up').setDescription(`Level ${level}\n<@${member.id}>`);
+      embed
+        .setTitle(this.app.customize.render(guild?.id, 'levels.embedTitle', { level, user: `<@${member.id}>` }))
+        .setDescription(`Level ${level}\n<@${member.id}>`);
       payload = { content: `<@${member.id}>`, embeds: [embed], allowedMentions: { users: [member.id] } };
     }
 
@@ -170,7 +181,12 @@ class LevelUp {
       prev < this.app.config.levelSystem.permanentRoleLevel &&
       level >= this.app.config.levelSystem.permanentRoleLevel
     ) {
-      await target.send({ content: 'Add *photo*', allowedMentions: { parse: [] } }).catch(() => {});
+      await target
+        .send({
+          content: this.app.customize.render(guild?.id, 'levels.photoPrompt', { user: `<@${member.id}>`, level }),
+          allowedMentions: { parse: [] },
+        })
+        .catch(() => {});
     }
   }
 }

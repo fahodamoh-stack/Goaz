@@ -1,7 +1,7 @@
 'use strict';
 
 const { Events, MessageFlags } = require('discord.js');
-const { handleSlash, handleShopComponent, handleAdminConfirm } = require('../slash');
+const { handleSlash, handleShopComponent, handleAdminConfirm, handleAutocomplete } = require('../slash');
 const roleMenu = require('../moderation/roleMenu');
 const { handleHelpInteraction } = require('../commands/general');
 const { handleWarnPanelInteraction } = require('../commands/moderationCommands');
@@ -53,6 +53,10 @@ async function execute(app, interaction) {
     if (isMusicInteraction(interaction)) {
       const handled = await handleMusicInteraction(app, interaction);
       if (handled) return true;
+    }
+
+    if (typeof interaction.isAutocomplete === 'function' && interaction.isAutocomplete()) {
+      return await handleAutocomplete(app, interaction);
     }
 
     if (isChatInput) return await handleSlash(app, interaction);

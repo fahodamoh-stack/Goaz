@@ -28,7 +28,16 @@ function createMusicSystem(app) {
   const engine = new AudioEngine({ config, logger: logger.child('engine') });
   const voice = new VoiceManager({ config, logger: logger.child('voice') });
   // panel needs a client; we set it after app.client exists.
-  const panel = new PanelManager({ config, logger: logger.child('panel'), client: app.client });
+  const panel = new PanelManager({
+    config,
+    logger: logger.child('panel'),
+    client: app.client,
+    // Panel title/footer are customisable from /customize.
+    titles: (guildId) => ({
+      title: app.customize ? app.customize.render(guildId, 'music.panelTitle') : config.panel?.title,
+      footer: app.customize ? app.customize.render(guildId, 'music.panelFooter') : config.panel?.footer,
+    }),
+  });
 
   const players = new PlayerManager({
     config,

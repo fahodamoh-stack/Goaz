@@ -129,9 +129,10 @@ class Shop {
     return items[idx];
   }
 
-  async panelPayload() {
+  async panelPayload(guild = null) {
     // Minimal panel: banner gif, the word Shop, and the Shop button below. No item list here.
-    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Shop');
+    const gid = guild?.id || this.app.guildId;
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(this.app.customize.render(gid, 'shop.panelTitle'));
     const payload = { embeds: [embed], allowedMentions: { parse: [] } };
     const banner = this.app.assets.readImage(this.app.config.assets.shopBanner);
     if (banner) {
@@ -140,7 +141,10 @@ class Shop {
     }
     payload.components = [
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('shop:open').setLabel('Shop').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('shop:open')
+          .setLabel(this.app.customize.render(gid, 'shop.button'))
+          .setStyle(ButtonStyle.Primary),
       ),
     ];
     return payload;
@@ -221,7 +225,7 @@ class Shop {
     const balance = member?.id ? this.app.coins.balance(guild.id, member.id) : 0;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('Shop')
+      .setTitle(this.app.customize.render(guild?.id || this.app.guildId, 'shop.panelTitle'))
       .setDescription(
         [`<@&${item.roleId}>`, `Price: **${item.price}** coins`, `Your balance: **${balance}**`].join('\n'),
       )

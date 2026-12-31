@@ -167,7 +167,10 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     const hasSeen = Boolean(app.store.getPath(seenKey));
     const welcomeEmoji =
       (await resolveEmojiText(app.client, '1583899199588794388', member.guild)) || '<:e:1583899199588794388>';
-    const chatText = hasSeen ? `Welcome back ${mention} ${welcomeEmoji}` : `Welcome ${mention} ${welcomeEmoji}`;
+    // Text comes from /customize (welcome.message / welcome.returning); the
+    // built-in wording is unchanged for a server that never customises it.
+    const welcomeVars = { user: mention, server: member.guild?.name || 'GLORY', emoji: welcomeEmoji };
+    const chatText = app.customize.render(guildId, hasSeen ? 'welcome.returning' : 'welcome.message', welcomeVars);
     app.store.setPath(seenKey, Date.now());
     try {
       if (typeof app.store.flush === 'function') app.store.flush();
@@ -175,19 +178,23 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
       /* flush is best-effort; the store keeps the value in memory */
     }
 
+    // Button labels are customisable, and the links follow the server the
+    // member joined (they used to be pinned to one guild id).
+    const rulesId = app.config.channels.rules || '1539365749418762311';
+    const linkFor = (channelId) => `https://discord.com/channels/${member.guild.id}/${channelId}`;
     const welcomeButtons = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setLabel('Take your role')
+        .setLabel(app.customize.render(guildId, 'welcome.roleButton'))
         .setStyle(ButtonStyle.Link)
-        .setURL('https://discord.com/channels/1539363168579747840/1560996831645798441'),
+        .setURL(linkFor(app.config.channels.reactionRoles || '1560996831645798441')),
       new ButtonBuilder()
-        .setLabel('Read rules')
+        .setLabel(app.customize.render(guildId, 'welcome.rulesButton'))
         .setStyle(ButtonStyle.Link)
-        .setURL('https://discord.com/channels/1539363168579747840/1539365749418762311'),
+        .setURL(linkFor(rulesId)),
       new ButtonBuilder()
-        .setLabel('Talk with ppl')
+        .setLabel(app.customize.render(guildId, 'welcome.chatButton'))
         .setStyle(ButtonStyle.Link)
-        .setURL('https://discord.com/channels/1539363168579747840/1560996836808855593'),
+        .setURL(linkFor(app.config.channels.chat || '1560996836808855593')),
     );
 
     let gifBuffer = null;
@@ -202,15 +209,20 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     }
 
     // Channel ids live in config.json so they can be swapped without code edits.
-    const rulesId = app.config.channels.rules || '1539365749418762311';
     const chatId = app.config.channels.chat || '1560996836808855593';
+    const cardVars = {
+      user: mention,
+      server: member.guild?.name || 'GLORY',
+      rules: `<#${rulesId}>`,
+      chat: `<#${chatId}>`,
+    };
     const lines = [
-      '## Welcome!',
-      `## Welcome ${mention} to GLORY!`,
-      `### pls read the <#${rulesId}>`,
-      `### talk with ppl here <#${chatId}>`,
-      `Welcome ${mention}`,
-    ];
+      app.customize.render(guildId, 'welcome.heading', cardVars),
+      app.customize.render(guildId, 'welcome.greeting', cardVars),
+      app.customize.render(guildId, 'welcome.rulesLine', cardVars),
+      app.customize.render(guildId, 'welcome.chatLine', cardVars),
+      app.customize.render(guildId, 'welcome.signature', cardVars),
+    ].filter((line) => String(line || '').trim());
     if (inviterId) lines.push(`invite by <@${inviterId}>`);
 
     const avatarUrl =

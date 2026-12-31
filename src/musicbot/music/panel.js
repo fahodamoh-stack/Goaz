@@ -61,7 +61,7 @@ function pickImage(snapshot) {
 }
 
 /** Builds the music panel payload (Components V2 card: image + buttons inside one container). */
-function buildPanel(gp, config) {
+function buildPanel(gp, config, titles = null) {
   const snapshot =
     typeof gp?.snapshot === 'function'
       ? gp.snapshot()
@@ -95,7 +95,9 @@ function buildPanel(gp, config) {
   const container = new ContainerBuilder().setAccentColor(colorFromHex(config.embedColor, BRAND_COLOR));
 
   // Header / title
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${config.panel?.title || 'Music Panel'}`));
+  const panelTitle = (titles && titles.title) || config.panel?.title || 'Music Panel';
+  const panelFooter = (titles && titles.footer) || config.panel?.footer || 'Glory';
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${panelTitle}`));
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
   // Track info
@@ -230,7 +232,7 @@ function buildPanel(gp, config) {
   }
 
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${config.panel?.footer || 'Glory'}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${panelFooter}`));
 
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
   if (files.length) payload.files = files;
@@ -239,10 +241,12 @@ function buildPanel(gp, config) {
 
 /** Sends and edits the single panel message per guild. */
 class PanelManager {
-  constructor({ config, logger, client }) {
+  constructor({ config, logger, client, titles = null }) {
     this.config = config;
     this.logger = logger;
     this.client = client;
+    // titles(guildId) -> {title, footer}: /customize music.panelTitle|panelFooter.
+    this.titles = typeof titles === 'function' ? titles : null;
     this.timers = new Map();
     this.inFlight = new Set();
   }
@@ -334,7 +338,7 @@ class PanelManager {
       const channel = await this.resolveChannel(gp);
       if (!channel || typeof channel.send !== 'function') return null;
 
-      const payload = buildPanel(gp, this.config);
+      const payload = buildPanel(gp, this.config, this.titles ? this.titles(gp.guildId) : null);
       // Edits must not re-set V2 flags; also clear old attachments.
       const editPayload = { ...payload, attachments: [] };
       delete editPayload.flags;

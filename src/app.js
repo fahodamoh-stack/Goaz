@@ -7,6 +7,7 @@ const { Assets } = require('./utils/assets');
 const { Cooldowns } = require('./utils/cooldown');
 const { ComponentRateLimiter } = require('./utils/componentRateLimiter');
 const { safeFetchBuffer } = require('./utils/safeFetch');
+const { Customize } = require('./systems/customize');
 const { Coins } = require('./systems/coins');
 const { Levels } = require('./systems/levels');
 const { LevelUp } = require('./systems/levelUp');
@@ -61,6 +62,8 @@ function createApp({
     },
   });
   app.settings = new Settings(config, store);
+  // Everything the bot says and shows, changeable from /customize.
+  app.customize = new Customize(app);
   app.assets = new Assets(config, rootDir);
   app.cooldowns = new Cooldowns();
   app.componentLimiter = new ComponentRateLimiter(ComponentRateLimiter.optionsFromEnv());
@@ -79,6 +82,12 @@ function createApp({
   app.picturePanel = new PicturePanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
   app.registry = new Registry();
+  // Apply emoji overrides from the server to the shared embed theme.
+  try {
+    app.customize.applyTheme();
+  } catch (err) {
+    console.error('[customize] could not apply emoji overrides:', err && err.message ? err.message : err);
+  }
   // Integrated music system (separate commands, uses main bot client + data store)
   try {
     app.music = createMusicSystem(app);

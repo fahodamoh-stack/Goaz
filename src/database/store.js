@@ -22,6 +22,8 @@ function defaultData() {
       // Never pin XP defaults here: config.json is the source of truth for the
       // level system (only real overrides are ever written to this object).
       levelSystem: {},
+      // /customize overrides: texts, emoji swaps and the language, per guild.
+      customization: { guilds: {} },
       // Legacy /lvl overrides location; migrated into the roleImages
       // collection on load (see systems/roleImages.js), then cleared.
       roleImages: { roles: {} },

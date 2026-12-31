@@ -60,37 +60,33 @@ async function sendModerationDm(app, { guild, member, user, kind, reason, total,
   if (!userId || !guild) return false;
   const server = guild.name || 'Glory';
   const why = reason || 'No reason provided';
+  // Wording comes from /customize moderation.* (title + text per action).
+  const custom = (key, vars) => app.customize.render(guild.id, key, vars);
+  const text = (key, vars) => {
+    const rendered = custom(key, vars);
+    // A blank line left by an empty {duration} would look broken; drop those.
+    return String(rendered || '')
+      .split('\n')
+      .filter((line) => line.trim())
+      .join('\n');
+  };
+  const vars = { server, reason: why, user: `<@${userId}>`, duration: durationMs ? formatDuration(durationMs) : '' };
   let embed;
 
   if (kind === 'warn') {
     const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, 'Warning').setDescription(
-      `You received a warning in **${server}**.\n**Reason:** ${why}\n**Your warnings:** ${count}`,
+    embed = styledEmbed(guild, custom('moderation.warnTitle')).setDescription(
+      text('moderation.warnText', { ...vars, count }),
     );
   } else if (kind === 'kick') {
-    embed = styledEmbed(guild, 'Kick').setDescription(`You received a kick in **${server}**.\n**Reason:** ${why}`);
+    embed = styledEmbed(guild, custom('moderation.kickTitle')).setDescription(text('moderation.kickText', vars));
   } else if (kind === 'timeout') {
     const count = timeoutCount(app, guild.id, userId);
-    embed = styledEmbed(guild, 'Timeout').setDescription(
-      [
-        `You received a timeout in **${server}**.`,
-        `**Reason:** ${why}`,
-        durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
-        `**Times timed out:** ${count}`,
-      ]
-        .filter(Boolean)
-        .join('\n'),
+    embed = styledEmbed(guild, custom('moderation.timeoutTitle')).setDescription(
+      text('moderation.timeoutText', { ...vars, count }),
     );
   } else if (kind === 'ban') {
-    embed = styledEmbed(guild, 'Ban').setDescription(
-      [
-        `You received a ban in **${server}**.`,
-        `**Reason:** ${why}`,
-        durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
+    embed = styledEmbed(guild, custom('moderation.banTitle')).setDescription(text('moderation.banText', vars));
   } else if (kind === 'softban') {
     embed = styledEmbed(guild, 'Softban').setDescription(
       [

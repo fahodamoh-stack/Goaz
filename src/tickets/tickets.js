@@ -202,20 +202,28 @@ class Tickets {
     return options;
   }
 
+  // The guild the panel belongs to: the live guild first, then the configured one.
+  panelGuildId() {
+    return this.app.client?.guilds?.cache?.get(this.app.guildId)?.id || this.app.guildId;
+  }
+
   async panelComponents(options = null) {
     const opts = options || (await this.panelOptions());
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
-      .setPlaceholder('Select a ticket type')
+      .setPlaceholder(this.app.customize.render(this.panelGuildId(), 'tickets.placeholder'))
       .addOptions(...opts);
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
-  async panelPayload() {
+  async panelPayload(guildArg = null) {
+    const guild = guildArg || this.app.client?.guilds?.cache?.get(this.app.guildId) || null;
+    const gid = guild?.id || this.app.guildId;
+    const vars = { server: guild?.name || 'the server', count: panelTypeKeys().length };
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('Tickets')
-      .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
+      .setTitle(this.app.customize.render(gid, 'tickets.panelTitle', vars))
+      .setDescription(this.app.customize.render(gid, 'tickets.panelText', vars))
       .setFooter({ text: 'Glory' });
     const payload = {
       embeds: [embed],
@@ -782,7 +790,13 @@ class Tickets {
     await this.log('Opened', record, user.id);
     await sendTicketDm(this.app, record, 'opened');
     if (type === 'partner') await this.notifyOwner(guild, record);
-    return interaction.editReply({ content: `Your ticket has been created: <#${channel.id}>` });
+    return interaction.editReply({
+      content: this.app.customize.render(this.app.guildId, 'tickets.created', {
+        channel: `<#${channel.id}>`,
+        user: `<@${user.id}>`,
+        server: guild.name || 'the server',
+      }),
+    });
   }
 
   // Partner tickets ping the server owner the moment they open (DM first;
@@ -1094,8 +1108,15 @@ ${htmlRows}
       return interaction.update({ content: 'This ticket is already being closed.', embeds: [], components: [] });
     }
     const cfg = this.app.config.tickets;
+    const closedBy = this.app.customize.render(this.app.guildId, 'tickets.closed', {
+      user: `<@${interaction.user.id}>`,
+      server: interaction.guild?.name || 'the server',
+    });
+    const deleted = cfg.deleteOnClose
+      ? ` ${this.app.customize.render(this.app.guildId, 'tickets.closedDelete', { seconds: cfg.deleteDelaySeconds })}`
+      : '';
     await interaction.update({
-      content: `Ticket closed by <@${interaction.user.id}>.${cfg.deleteOnClose ? ` This channel will be deleted in ${cfg.deleteDelaySeconds} seconds.` : ''}`,
+      content: `${closedBy}${deleted}`,
       embeds: [],
       components: [],
       allowedMentions: { users: [interaction.user.id] },
