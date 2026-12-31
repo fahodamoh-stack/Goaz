@@ -73,6 +73,11 @@ class Licensing {
     return [...new Set(all.filter(Boolean))];
   }
 
+  /** Servers granted Pro without a key (config.json -> licensing.proGuildIds). */
+  get proGuildIds() {
+    return Array.isArray(this.settings.proGuildIds) ? this.settings.proGuildIds.map(String) : [];
+  }
+
   /** @returns {string[]} */
   get homeGuildIds() {
     return Array.isArray(this.settings.homeGuildIds) ? this.settings.homeGuildIds.map(String) : [];
@@ -200,6 +205,18 @@ class Licensing {
     }
     if (!id) return { ...free, reason: 'no-guild' };
 
+    if (this.proGuildIds.includes(id)) {
+      const plan = this.planInfo('pro');
+      return {
+        ...free,
+        plan: 'pro',
+        planLabel: plan.label,
+        status: 'granted',
+        valid: true,
+        reason: 'granted-pro',
+      };
+    }
+
     const record = this.guilds().get(id);
     if (!record || !record.keyHash) return free;
 
@@ -302,6 +319,20 @@ class Licensing {
   }
 
   /**
+   * The bot owner only: the ids in config (licensing.ownerIds) plus the built-in
+   * ones. Being the owner of the Discord server the bot happens to sit in is
+   * NOT this - on a customer's copy that person is the customer, and the owner
+   * tools (generate/revoke/list/servers/extend) must never be theirs.
+   *
+   * @param {any} member
+   * @returns {boolean}
+   */
+  isBotOwner(member) {
+    return Boolean(member && this.ownerIds.includes(String(member.id || '')));
+  }
+
+  /**
+   * The server owner, or a bot owner. Used for activate/deactivate only.
    * @param {any} member
    * @returns {boolean}
    */

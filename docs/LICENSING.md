@@ -36,6 +36,20 @@ runs on the owner plan (everything, no expiry). A build with
   includes it, and `/license activate key:<key>`. It never crashes and it never
   touches the server's data.
 
+## Who may do what
+
+- **Bot owner** (the ids in `licensing.ownerIds`): the key tools - generate,
+  list, servers, extend, revoke.
+- **Server owner or an admin of that server**: activate and deactivate a key on
+  their own server, and nothing else.
+
+The two are deliberately separate: on a customer's own copy of the bot the
+customer owns the server, and issuing keys must never be theirs.
+
+A server can also be put on Pro without a key: list its id in
+`licensing.proGuildIds` (used for a server the owner runs himself). It resolves
+to Pro, never expires, and never shows the free brand mark.
+
 ## The owner's side
 
 - `/license generate plan:pro days:30 count:1 note:<customer>` - one or more keys.

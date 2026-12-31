@@ -512,6 +512,67 @@ test('/license: owner tools generate, list, extend and show servers; others are 
   }
 });
 
+test('the owner tools belong to the bot owner, not to whoever owns the server', async () => {
+  const world = makeWorld();
+  try {
+    const app = appFor(world);
+    const guild = guildOf('800000000000001401', '800000000000001499');
+    // The customer owns their own copy's server: they may activate, never issue.
+    const serverOwner = {
+      id: '800000000000001499',
+      guild,
+      roles: { cache: { has: () => false } },
+      permissions: { has: () => false },
+    };
+    eq(world.licensing.isBotOwner(serverOwner), false);
+    eq(world.licensing.isOwnerMember(serverOwner), true);
+
+    const denied = fakeInteraction({ sub: 'generate', options: { plan: 'pro' }, guild, member: serverOwner });
+    await handleLicenseCommand(app, denied);
+    eq(denied.last().content, "You don't have permission!");
+
+    const listDenied = fakeInteraction({ sub: 'servers', guild, member: serverOwner });
+    await handleLicenseCommand(app, listDenied);
+    eq(listDenied.last().content, "You don't have permission!");
+
+    // Activation is theirs: it is their key and their server.
+    const key = world.licensing.generate({ plan: 'pro' }).keys[0].key;
+    const activate = fakeInteraction({ sub: 'activate', options: { key }, guild, member: serverOwner });
+    await handleLicenseCommand(app, activate);
+    assert(embedText(activate.last()).includes('Licence activated'), embedText(activate.last()));
+
+    // The bot owner still issues.
+    const botOwner = adminMember('1093503191951347783', guild);
+    const allowed = fakeInteraction({ sub: 'generate', options: { plan: 'pro' }, guild, member: botOwner });
+    await handleLicenseCommand(app, allowed);
+    assert(embedText(allowed.last()).includes('key(s)'), embedText(allowed.last()));
+  } finally {
+    world.cleanup();
+  }
+});
+
+test('a server granted Pro in config needs no key and gets the Pro features', () => {
+  const granted = '1539363168579747840';
+  const world = makeWorld({ licensing: { proGuildIds: [granted] } });
+  try {
+    const { licensing } = world;
+    const state = licensing.resolve(granted, { guild: guildOf(granted, '900000000000000001') });
+    eq(state.plan, 'pro');
+    eq(state.status, 'granted');
+    eq(state.valid, true);
+    eq(state.expiresAt, null, 'it never expires');
+    eq(licensing.check(granted, 'levels', {}).allowed, true);
+    eq(licensing.check(granted, 'voice247', {}).allowed, true);
+    eq(licensing.check(granted, 'whiteLabel', {}).allowed, true);
+
+    const other = '800000000000001501';
+    eq(licensing.resolve(other, { guild: guildOf(other) }).status, 'free');
+    eq(licensing.check(other, 'levels', {}).allowed, false);
+  } finally {
+    world.cleanup();
+  }
+});
+
 test('the payment seam: no provider means no checkout, a provider turns a paid event into a key', async () => {
   const world = makeWorld();
   try {

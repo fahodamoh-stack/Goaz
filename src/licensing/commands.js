@@ -229,8 +229,9 @@ async function handleLicenseCommand(app, interaction) {
     return reply(interaction, { embeds: [infoEmbed(lines.join('\n'), 'Buy Goaz')], components: [row] });
   }
 
-  // Everything below is owner-only.
-  if (!licensing.isOwnerMember(interaction.member)) {
+  // Everything below is owner-only: the bot owner, not the owner of the server
+  // the bot sits in (on a customer's copy that person is the customer).
+  if (!licensing.isBotOwner(interaction.member)) {
     return reply(interaction, { content: "You don't have permission!" });
   }
 
