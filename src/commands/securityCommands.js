@@ -613,7 +613,7 @@ const linkCmd = {
   aliases: ['لينك', 'روابط'],
   category: cat,
   description: 'Block invite links, scam/phishing hosts and adult links.',
-  usage: 'antilink <on|off|invites|scam|adult|action|allow|deny|check|status>',
+  usage: 'antilink <on|off|invites|scam|adult|gifs|tickets|exempt|unexempt|action|allow|deny|check|status>',
   access: 'admin',
   cooldown: 'setup',
   async run({ app, message, args }) {
@@ -647,6 +647,51 @@ const linkCmd = {
       return say(message, {
         title: `فلتر ${sub} اتظبط`,
         lines: [`الحالة: ${next[key] ? 'مفعل' : 'مقفول'}`],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'gifs' || sub === 'tickets') {
+      const on = String(args[1] || '').toLowerCase();
+      if (on !== 'on' && on !== 'off') {
+        return say(message, {
+          title: 'اختار on أو off',
+          lines: [`مثال: \`.antilink ${sub} on\`.`],
+          color: COLORS.error,
+        });
+      }
+      const key = sub === 'gifs' ? 'allowGifs' : 'allowTickets';
+      const next = antilink.setConfig(app, { [key]: on === 'on' });
+      return say(message, {
+        title: sub === 'gifs' ? 'قاعدة الجيف' : 'قاعدة التذاكر',
+        lines: [
+          sub === 'gifs'
+            ? `الجيف ${next.allowGifs ? 'مسموح دايمًا' : 'بيتعامل كرابط عادي'}`
+            : `روابط التذاكر ${next.allowTickets ? 'مسموحة بالكامل' : 'بتخضع للقواعد'}`,
+        ],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'exempt' || sub === 'unexempt') {
+      const role = resolveRole(message.guild, args.slice(1));
+      if (!role)
+        return say(message, {
+          title: 'مش لاقي الرتبة',
+          lines: ['منشن الرتبة: `.antilink exempt @رتبة`.'],
+          color: COLORS.error,
+        });
+      const set = new Set(config.exemptRoleIds);
+      if (sub === 'exempt') set.add(role.id);
+      else set.delete(role.id);
+      const next = antilink.setConfig(app, { exemptRoleIds: [...set] });
+      return say(message, {
+        title: sub === 'exempt' ? 'رتبة مسموح لها بالروابط' : 'الرتبة اتشالت',
+        lines: [
+          `الرتبة: <@&${role.id}>`,
+          'مسموح لها بالروابط العادية، لكن الدعوات لسه ممنوعة عليها.',
+          `عدد الرتب المسموحة: ${next.exemptRoleIds.length}`,
+        ],
         color: COLORS.success,
       });
     }
@@ -714,6 +759,8 @@ const linkCmd = {
         `نصب/تصيّد: ${config.blockScam ? 'محجوب' : 'مسموح'}`,
         `محتوى غير لائق: ${config.blockAdult ? 'محجوب' : 'مسموح'}`,
         `الإجراء: ${config.action}`,
+        `الجيف: ${config.allowGifs ? 'مسموح دايمًا' : 'كرابط عادي'} • التذاكر: ${config.allowTickets ? 'مسموحة بالكامل' : 'بتخضع للقواعد'}`,
+        `رتب مسموح لها بالروابط: ${config.exemptRoleIds.length} (الدعوات ممنوعة عليها برضه)`,
         `دومينات مسموحة: ${config.allowDomains.length} • مضافة للحظر: ${config.extraDomains.length}`,
       ],
       color: COLORS.neutral,

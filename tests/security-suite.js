@@ -634,7 +634,7 @@ test('antilink: invite links, scam hosts and adult links are detected, allowlist
   }
 });
 
-test('antilink: a blocked link is deleted, logged, and trusted members are exempt', async () => {
+test('antilink: a blocked link is deleted, logged, and trusted members are exempt from the domain rules', async () => {
   const w = await createWorld();
   try {
     prepare(w);
@@ -645,8 +645,8 @@ test('antilink: a blocked link is deleted, logged, and trusted members are exemp
     assert(hasLog(w, w.config.channels.protectionLogs, 'anti-link blocked'), 'anti-link event logged');
 
     trust.addUser(w.app, w.user2.id);
-    const ok = w.say(w.user2, w.chat, 'https://discord.gg/ours');
-    eq(await w.app.security.handleMessage(ok), false, 'trusted member not filtered');
+    const ok = w.say(w.user2, w.chat, 'شوف https://free-nitro-gift.com/x');
+    eq(await w.app.security.handleMessage(ok), false, 'trusted member skips the domain rules');
     assert(!ok.deleted, 'trusted message kept');
   } finally {
     w.cleanup();
@@ -959,7 +959,22 @@ test('slash: the eight security commands are defined with every dot subcommand',
   eq(subs.antiraid, ['on', 'off', 'threshold', 'punish', 'lock', 'invites', 'now', 'status']);
   eq(subs.beast, ['on', 'off', 'action', 'duration', 'auto', 'status']);
   eq(subs.automod, ['on', 'off', 'dryrun', 'toggle', 'preview', 'apply', 'clear', 'panel', 'status']);
-  eq(subs.antilink, ['on', 'off', 'invites', 'scam', 'adult', 'action', 'allow', 'deny', 'check', 'status']);
+  eq(subs.antilink, [
+    'on',
+    'off',
+    'invites',
+    'scam',
+    'adult',
+    'gifs',
+    'tickets',
+    'exempt',
+    'unexempt',
+    'action',
+    'allow',
+    'deny',
+    'check',
+    'status',
+  ]);
   eq(subs.trust, ['list', 'add', 'remove', 'staff']);
   eq(subs.security, [], '/security takes no options');
 });
@@ -1013,6 +1028,10 @@ test('slash: every slash subcommand produces exactly the argv its dot command pr
       ['antilink', 'invites', { state: 'off' }, '.antilink invites off'],
       ['antilink', 'scam', { state: 'off' }, '.antilink scam off'],
       ['antilink', 'adult', { state: 'off' }, '.antilink adult off'],
+      ['antilink', 'gifs', { state: 'off' }, '.antilink gifs off'],
+      ['antilink', 'tickets', { state: 'off' }, '.antilink tickets off'],
+      ['antilink', 'exempt', { role: { id: ROLE } }, `.antilink exempt <@&${ROLE}>`],
+      ['antilink', 'unexempt', { role: { id: ROLE } }, `.antilink unexempt <@&${ROLE}>`],
       ['antilink', 'action', { action: 'timeout' }, '.antilink action timeout'],
       ['antilink', 'allow', { domain: 'youtube.com' }, '.antilink allow youtube.com'],
       ['antilink', 'deny', { domain: 'bad.example' }, '.antilink deny bad.example'],
@@ -1124,6 +1143,189 @@ test('slash: the admin check still applies, and a refused slash command changes 
     const allowed = slashInteraction(w, 'beast', { sub: 'off', member: w.admin });
     await securitySlash.handle(w.app, allowed);
     eq(beast.isActive(w.app), false, 'an admin can');
+  } finally {
+    w.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// anti-link precedence: ticket -> gif -> invite -> exempt role -> rules
+// ---------------------------------------------------------------------------
+const EXEMPT_ROLE = '1563058044856696932'; // the owner's link role, from config.json
+const TICKET_CHANNEL = '900000000000000103';
+
+function ticketWorld(world) {
+  const channel = world.makeChannel(TICKET_CHANNEL, {
+    name: 'ticket-0001',
+    parentId: world.config.channels.ticketCategory,
+  });
+  world.app.tickets.get = (id) =>
+    String(id) === TICKET_CHANNEL ? { channelId: TICKET_CHANNEL, status: 'open' } : undefined;
+  return channel;
+}
+
+test('antilink: precedence is ticket, then gif, then invite, then exempt role, then the domain rules', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    addRole(w, EXEMPT_ROLE, 'Linker', 8);
+    const ticket = ticketWorld(w);
+    antilink.setConfig(w.app, { enabled: true, exemptRoleIds: [EXEMPT_ROLE] });
+    const linker = w.makeMember('100000000000000900', { name: 'Linker', roleIds: [EXEMPT_ROLE] });
+
+    const layer = (member, channel, text) => antilink.decide(w.app, w.say(member, channel, text)).layer;
+
+    eq(layer(w.user, ticket, 'https://discord.gg/xyz'), 'ticket', '1. ticket room wins over everything');
+    eq(layer(w.user, w.chat, 'https://tenor.com/view/cat-123'), 'gif', '2. a GIF is allowed');
+    eq(layer(linker, w.chat, 'https://discord.gg/xyz'), 'invite', '3. an invite is blocked before the exempt role');
+    eq(layer(w.user, w.chat, 'https://discord.gg/xyz'), 'invite', '3. and for a normal member too');
+    eq(layer(linker, w.chat, 'https://free-nitro-gift.com/x'), 'exempt', '4. the exempt role skips the domain rules');
+    eq(layer(w.user, w.chat, 'https://free-nitro-gift.com/x'), 'rules', '5. a normal member hits the rules');
+    eq(layer(w.user, w.chat, 'كلام عادي'), 'none', 'plain text is untouched');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: GIFs are never a violation, in any channel, and not in beast mode either', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    antilink.setConfig(w.app, { enabled: true, allowGifs: true });
+    for (const url of [
+      'https://tenor.com/view/funny-cat-12345',
+      'https://giphy.com/gifs/cat-xyz',
+      'https://media.giphy.com/media/abc/giphy.gif',
+      'https://cdn.example.com/funny.gif',
+      'https://www.tenor.co/view/x-1',
+    ]) {
+      const msg = w.say(w.user, w.chat, `شوف ${url}`);
+      eq(await w.app.security.handleMessage(msg), false, `${url} is allowed`);
+      assert(!msg.deleted, `${url} message kept`);
+    }
+
+    // A GIF in a room where links are otherwise blocked is still allowed.
+    const blockedRoom = w.makeChannel('900000000000000104', { name: 'links-only' });
+    antilink.setConfig(w.app, { exemptChannelIds: [] });
+    const inRoom = w.say(w.user, blockedRoom, 'https://tenor.com/view/dog-9');
+    eq(await w.app.security.handleMessage(inRoom), false, 'GIF allowed in a blocked room');
+    assert(!inRoom.deleted, 'GIF message kept');
+
+    // Beast mode punishes risky actions, not a GIF.
+    beast.setConfig(w.app, { enabled: true, action: 'kick' });
+    await beast.activate(w.app, { reason: 'test', by: w.admin.id, guild: w.guild });
+    const inBeast = w.say(w.user, w.chat, 'https://media.giphy.com/media/abc/giphy.gif');
+    eq(await w.app.security.handleMessage(inBeast), false, 'beast mode ignores a GIF');
+    assert(!w.user.calls.some((c) => c[0] === 'kick'), 'nobody was punished for a GIF');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: an invite is blocked for everyone — exempt role, trusted member and staff', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    addRole(w, EXEMPT_ROLE, 'Linker', 8);
+    antilink.setConfig(w.app, { enabled: true, exemptRoleIds: [EXEMPT_ROLE] });
+    const linker = w.makeMember('100000000000000910', { name: 'Linker', roleIds: [EXEMPT_ROLE] });
+    trust.addUser(w.app, w.admin.id);
+
+    for (const [who, label] of [
+      [linker, 'the exempt role'],
+      [w.admin, 'a trusted admin'],
+      [w.user, 'a normal member'],
+    ]) {
+      const msg = w.say(who, w.chat, 'خد https://discord.gg/raid-code');
+      eq(await w.app.security.handleMessage(msg), true, `invite blocked for ${label}`);
+      assert(msg.deleted, `invite message deleted for ${label}`);
+    }
+    assert(hasLog(w, w.config.channels.protectionLogs, 'anti-link blocked'), 'the invite is logged');
+    eq(
+      antilink.decide(w.app, w.say(linker, w.chat, 'https://discord.gg/raid-code')).layer,
+      'invite',
+      'the invite layer is the one that fires, not the exempt-role layer',
+    );
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: the exempt role may post ordinary blocked links, a normal member may not', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    addRole(w, EXEMPT_ROLE, 'Linker', 8);
+    antilink.setConfig(w.app, { enabled: true, exemptRoleIds: [EXEMPT_ROLE] });
+    const linker = w.makeMember('100000000000000920', { name: 'Linker', roleIds: [EXEMPT_ROLE] });
+
+    const allowed = w.say(linker, w.chat, 'https://free-nitro-gift.com/x');
+    eq(await w.app.security.handleMessage(allowed), false, 'exempt role is not filtered');
+    assert(!allowed.deleted, 'exempt message kept');
+
+    const blocked = w.say(w.user, w.chat, 'https://free-nitro-gift.com/x');
+    eq(await w.app.security.handleMessage(blocked), true, 'normal member is filtered');
+    assert(blocked.deleted, 'normal message deleted');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: a ticket channel allows every link, invites included, for every member', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    addRole(w, EXEMPT_ROLE, 'Linker', 8);
+    const ticket = ticketWorld(w);
+    antilink.setConfig(w.app, { enabled: true, exemptRoleIds: [EXEMPT_ROLE] });
+    const linker = w.makeMember('100000000000000930', { name: 'Linker', roleIds: [EXEMPT_ROLE] });
+
+    for (const [who, label] of [
+      [w.user, 'a normal member'],
+      [linker, 'the exempt role'],
+      [w.admin, 'staff'],
+    ]) {
+      const invite = w.say(who, ticket, 'https://discord.gg/other-server');
+      eq(await w.app.security.handleMessage(invite), false, `invite allowed in a ticket for ${label}`);
+      assert(!invite.deleted, `invite kept in a ticket for ${label}`);
+    }
+    const scam = w.say(w.user, ticket, 'https://free-nitro-gift.com/x');
+    eq(await w.app.security.handleMessage(scam), false, 'scam link allowed in a ticket');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: each layer has its own toggle', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    const ticket = ticketWorld(w);
+
+    // GIF layer off: a GIF that also sits on a scam host falls to the rules.
+    antilink.setConfig(w.app, { enabled: true, allowGifs: false });
+    eq(
+      antilink.decide(w.app, w.say(w.user, w.chat, 'https://free-nitro-gift.com/cat.gif')).layer,
+      'rules',
+      'allowGifs off',
+    );
+    antilink.setConfig(w.app, { allowGifs: true });
+    eq(
+      antilink.decide(w.app, w.say(w.user, w.chat, 'https://free-nitro-gift.com/cat.gif')).layer,
+      'gif',
+      'allowGifs on',
+    );
+
+    // Invite layer off: invites are not blocked at all, not even for staff.
+    antilink.setConfig(w.app, { blockInvites: false });
+    eq(antilink.decide(w.app, w.say(w.user, w.chat, 'https://discord.gg/x')).layer, 'none', 'blockInvites off');
+    antilink.setConfig(w.app, { blockInvites: true });
+
+    // Ticket layer off: a ticket room gets the normal treatment.
+    antilink.setConfig(w.app, { allowTickets: false });
+    eq(antilink.decide(w.app, w.say(w.user, ticket, 'https://discord.gg/x')).layer, 'invite', 'allowTickets off');
+    antilink.setConfig(w.app, { allowTickets: true });
+    eq(antilink.decide(w.app, w.say(w.user, ticket, 'https://discord.gg/x')).layer, 'ticket', 'allowTickets on');
   } finally {
     w.cleanup();
   }

@@ -140,6 +140,21 @@ look-alike discord domains, steam/robux scams) and adult hosts, handles both
 `extraDomains`. `action` is `delete`, `warn` (uses the existing warn escalation)
 or `timeout`. `.antilink check <url>` tests a link without posting it.
 
+**Precedence, in this order** (`decide()` in `src/security/antilink.js`):
+
+1. **ticket room** → allow everything (`allowTickets`). An open ticket record,
+   the ticket category, or an exempt channel. Links in a ticket are the point.
+2. **GIF** → allow (`allowGifs`). Tenor/Giphy and their media hosts, plus any
+   URL whose path ends `.gif`. A GIF is never a link violation, and beast mode
+   does not punish one either.
+3. **server invite** → block, **for everybody** — staff, the exempt role and
+   trusted members included (`blockInvites`). This layer runs before every
+   exemption on purpose.
+4. **exempt role** → allow (`exemptRoleIds`, plus the shared trust list). The
+   owner's link role `1563058044856696932` is seeded in `config.json`; it is a
+   list, not a hardcoded id.
+5. **domain rules** → scam, adult and `extraDomains` are blocked.
+
 ## Logs
 
 Every feature emits its own event to the `securityLogs` room. Until `/logs`

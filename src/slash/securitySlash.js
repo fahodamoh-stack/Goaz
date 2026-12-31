@@ -315,6 +315,30 @@ const SPEC = [
         args: (o) => ['adult', o.state],
       },
       {
+        name: 'gifs',
+        description: 'الجيف مسموح دايمًا',
+        opts: [{ kind: 'string', name: 'state', description: 'on أو off', required: true, choices: ON_OFF }],
+        args: (o) => ['gifs', o.state],
+      },
+      {
+        name: 'tickets',
+        description: 'الروابط مسموحة بالكامل جوه التذاكر',
+        opts: [{ kind: 'string', name: 'state', description: 'on أو off', required: true, choices: ON_OFF }],
+        args: (o) => ['tickets', o.state],
+      },
+      {
+        name: 'exempt',
+        description: 'رتبة مسموح لها بالروابط (الدعوات لأ)',
+        opts: [{ kind: 'role', name: 'role', description: 'الرتبة', required: true }],
+        args: (o) => ['exempt', o.role],
+      },
+      {
+        name: 'unexempt',
+        description: 'شيل رتبة من المسموح لها',
+        opts: [{ kind: 'role', name: 'role', description: 'الرتبة', required: true }],
+        args: (o) => ['unexempt', o.role],
+      },
+      {
         name: 'action',
         description: 'الاجراء',
         opts: [

@@ -531,7 +531,10 @@
       "timeoutMinutes": 10,
       "extraDomains": [],
       "allowDomains": [],
-      "exemptChannelIds": []
+      "exemptChannelIds": [],
+      "allowGifs": true,
+      "allowTickets": true,
+      "exemptRoleIds": ["1563058044856696932"]
     },
     "beast": {
       "enabled": false,

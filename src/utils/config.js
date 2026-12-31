@@ -127,6 +127,10 @@ function* walkIds(config) {
     if (!Array.isArray(verification[key])) continue;
     for (const [i, id] of verification[key].entries()) yield [`security.verification.${key}[${i}]`, id];
   }
+  const antilink = isObject(security.antilink) ? security.antilink : {};
+  if (Array.isArray(antilink.exemptRoleIds)) {
+    for (const [i, id] of antilink.exemptRoleIds.entries()) yield [`security.antilink.exemptRoleIds[${i}]`, id];
+  }
   const honeypot = isObject(security.honeypot) ? security.honeypot : {};
   if (Array.isArray(honeypot.channelIds)) {
     for (const [i, id] of honeypot.channelIds.entries()) yield [`security.honeypot.channelIds[${i}]`, id];
@@ -327,9 +331,14 @@ function validateConfig(config) {
           if (antilink.action !== undefined && !['delete', 'warn', 'timeout'].includes(antilink.action)) {
             problems.push('security.antilink.action must be one of delete, warn, timeout');
           }
-          for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds']) {
+          for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds', 'exemptRoleIds']) {
             if (antilink[key] !== undefined && !Array.isArray(antilink[key])) {
               problems.push(`security.antilink.${key} must be an array`);
+            }
+          }
+          for (const key of ['allowGifs', 'allowTickets']) {
+            if (antilink[key] !== undefined && typeof antilink[key] !== 'boolean') {
+              problems.push(`security.antilink.${key} must be a boolean`);
             }
           }
         }

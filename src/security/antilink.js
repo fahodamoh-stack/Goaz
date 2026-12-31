@@ -16,6 +16,14 @@ const mod = require('../moderation/moderation');
 // Three kinds are recognised: Discord invites, known scam/phishing hosts and
 // adult hosts. Each can be switched off, extra domains can be blocked and a
 // domain allow list keeps legitimate links working.
+//
+// Order matters, and it is explicit in decide():
+//   1. ticket room      -> allow everything (links in a ticket are the point)
+//   2. GIF              -> allow (Tenor/Giphy, media hosts, .gif files)
+//   3. server invite    -> block, for everybody, staff and exempt roles included
+//   4. exempt role      -> allow (the general link/domain rules only)
+//   5. normal rules     -> scam / adult / custom domains
+// Each layer has its own toggle where a toggle makes sense.
 const CFG_KEY = 'security.antilink.config';
 
 const DEFAULTS = Object.freeze({
@@ -28,7 +36,22 @@ const DEFAULTS = Object.freeze({
   extraDomains: [],
   allowDomains: [],
   exemptChannelIds: [],
+  allowGifs: true, // layer 2
+  allowTickets: true, // layer 1
+  exemptRoleIds: [], // layer 4: roles that may post links normally
 });
+
+// GIF links are never a violation: Discord's own picker (Tenor/Giphy), the
+// media hosts, and any URL whose path ends in .gif.
+const GIF_HOSTS = Object.freeze([
+  'tenor.com',
+  'tenor.co',
+  'giphy.com',
+  'gph.is',
+  'media.tenor.com',
+  'media.giphy.com',
+  'c.tenor.com',
+]);
 
 const INVITE_HOSTS = Object.freeze([
   'discord.gg',
@@ -90,7 +113,7 @@ function cfg(app) {
   };
   if (!['delete', 'warn', 'timeout'].includes(merged.action)) merged.action = 'delete';
   merged.timeoutMinutes = Math.max(1, Number(merged.timeoutMinutes) || DEFAULTS.timeoutMinutes);
-  for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds']) {
+  for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds', 'exemptRoleIds']) {
     merged[key] = (Array.isArray(merged[key]) ? merged[key] : [])
       .map((d) => String(d).toLowerCase().trim())
       .filter(Boolean);
@@ -162,7 +185,7 @@ function isAllowlisted(host, config) {
  * Classify one link. Returns null when it is fine.
  * @returns {{ kind: 'invite'|'scam'|'adult'|'custom', host: string, url: string } | null}
  */
-function classify(link, config) {
+function classify(link, config, { invites = true } = {}) {
   const host = hostOf(link);
   if (!host) return null;
   if (isAllowlisted(host, config)) return null;
@@ -171,7 +194,7 @@ function classify(link, config) {
   if (config.extraDomains.some((d) => host === d || host.endsWith(`.${d}`))) {
     return { kind: 'custom', host, url: link };
   }
-  if (config.blockInvites) {
+  if (invites && config.blockInvites) {
     const inviteHost = INVITE_HOSTS.includes(host);
     const invitePath = (host === 'discord.com' || host === 'discordapp.com') && path.startsWith('/invite');
     if (inviteHost && host !== 'discord.com' && host !== 'discordapp.com') {
@@ -201,6 +224,94 @@ function scan(text, config) {
   return hits;
 }
 
+// ----- the precedence layers -----
+
+/** A Tenor/Giphy link, a media host, or any .gif file. */
+function isGifLink(link) {
+  const host = hostOf(link);
+  if (!host) return false;
+  if (GIF_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return true;
+  const path = pathOf(link);
+  return path.endsWith('.gif') || path.endsWith('.gifv');
+}
+
+/** A Discord server invite in any of the forms people paste. */
+function isInviteLink(link) {
+  const host = hostOf(link);
+  if (!host) return false;
+  const path = pathOf(link);
+  if (host === 'discord.com' || host === 'discordapp.com') return path.startsWith('/invite');
+  return INVITE_HOSTS.includes(host);
+}
+
+/** Ticket rooms: an open ticket record, the ticket category, or an exempt room. */
+function isTicketChannel(app, channel, channelId, config) {
+  const id = String(channelId || channel?.id || '');
+  if (!id) return false;
+  if (config.exemptChannelIds.includes(id)) return true;
+  if (!config.allowTickets) return false;
+  try {
+    if (app.tickets?.get?.(id)) return true;
+  } catch (_) {
+    /* tickets system not loaded */
+  }
+  const parent = channel?.parentId;
+  const category = app.config?.channels?.ticketCategory;
+  if (parent && category && String(parent) === String(category)) return true;
+  return false;
+}
+
+function hasExemptRole(member, config) {
+  if (!member || !config.exemptRoleIds.length) return false;
+  const roles = member.roles?.cache;
+  if (!roles || typeof roles.keys !== 'function') return false;
+  for (const id of roles.keys()) {
+    if (config.exemptRoleIds.includes(String(id))) return true;
+  }
+  return false;
+}
+
+/**
+ * The ordered decision for one message. Pure apart from reading app.tickets.
+ * @returns {{ action: 'allow'|'block', layer: string, hits: object[] }}
+ */
+function decide(app, message, config = cfg(app)) {
+  const allow = (layer) => ({ action: 'allow', layer, hits: [] });
+  if (!config.enabled) return allow('disabled');
+  const channelId = String(message?.channelId || message?.channel?.id || '');
+  if (isTicketChannel(app, message?.channel, channelId, config)) return allow('ticket');
+  if (config.exemptChannelIds.includes(channelId)) return allow('channel');
+
+  const links = extractLinks(message?.content);
+  if (!links.length) return allow('none');
+
+  // With the GIF layer off, a .gif URL is just a link and the rules see it.
+  const gifs = config.allowGifs ? links.filter(isGifLink) : [];
+  const rest = links.filter((l) => !gifs.includes(l));
+  if (gifs.length && !rest.length) return allow('gif');
+
+  // Layer 3 runs before every exemption: an invite is blocked for everybody.
+  if (config.blockInvites) {
+    const invites = rest.filter(isInviteLink);
+    if (invites.length) {
+      return {
+        action: 'block',
+        layer: 'invite',
+        hits: invites.map((url) => ({ kind: 'invite', host: hostOf(url), url })),
+      };
+    }
+  }
+
+  // Layer 4: exempt roles (and the shared trust list) skip the domain rules.
+  if (message?.member && (hasExemptRole(message.member, config) || isTrusted(app, message.member))) {
+    return allow('exempt');
+  }
+
+  const hits = rest.map((link) => classify(link, config, { invites: false })).filter(Boolean);
+  if (hits.length) return { action: 'block', layer: 'rules', hits };
+  return allow('none');
+}
+
 const KIND_LABEL = Object.freeze({
   invite: 'دعوة سيرفر',
   scam: 'رابط نصب/تصيّد',
@@ -217,11 +328,10 @@ async function handleMessage(app, message) {
   const config = cfg(app);
   if (!config.enabled) return false;
   if (!message?.guild || !message.author || message.author.bot) return false;
-  if (config.exemptChannelIds.includes(String(message.channelId || ''))) return false;
-  if (message.member && isTrusted(app, message.member)) return false;
 
-  const hits = scan(message.content, config);
-  if (!hits.length) return false;
+  const decision = decide(app, message, config);
+  if (decision.action !== 'block') return false;
+  const hits = decision.hits;
 
   try {
     await message.delete();
@@ -255,6 +365,7 @@ async function handleMessage(app, message) {
       { name: 'العضو', value: `<@${message.author.id}> (${message.author.id})` },
       { name: 'الروم', value: `<#${message.channelId}>` },
       { name: 'النوع', value: hits.map((h) => KIND_LABEL[h.kind] || h.kind).join(' • ') },
+      { name: 'القاعدة', value: decision.layer === 'invite' ? 'دعوة سيرفر (ممنوعة على الكل)' : 'قواعد الروابط' },
       { name: 'الرابط', value: hits.map((h) => h.host).join(' • ') },
       { name: 'الإجراء', value: action },
     ],
@@ -283,6 +394,7 @@ module.exports = {
   DEFAULTS,
   KIND_LABEL,
   INVITE_HOSTS,
+  GIF_HOSTS,
   SCAM_PATTERNS,
   ADULT_HOSTS,
   cfg,
@@ -291,5 +403,10 @@ module.exports = {
   hostOf,
   classify,
   scan,
+  isGifLink,
+  isInviteLink,
+  isTicketChannel,
+  hasExemptRole,
+  decide,
   handleMessage,
 };
