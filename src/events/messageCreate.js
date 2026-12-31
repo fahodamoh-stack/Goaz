@@ -2,7 +2,8 @@
 
 const { Events } = require('discord.js');
 const { handleRelay } = require('../systems/relay');
-const { handleCommand } = require('../commands');
+const { handleCommand, parseMessage } = require('../commands');
+const { handleMessageUploads } = require('../musicbot/music/uploadPlay');
 const { buildRankMessage } = require('../systems/rankCard');
 const autoEmoji = require('../systems/autoEmoji');
 const { handleAfkSet, checkWelcomeBack, notifyAfkMentions } = require('../systems/afk');
@@ -130,6 +131,35 @@ async function execute(app, message) {
       return false;
     });
     if (handled) return;
+  }
+
+  // An audio file posted straight into the chat plays it, through the same
+  // pipeline as /play. Real commands (.say and friends) are left alone.
+  let isCommand = false;
+  try {
+    const parsed = parseMessage(app, message.content, app.registry);
+    isCommand = Boolean(parsed && parsed.command);
+  } catch (_) {
+    // A message that cannot be parsed is not a command.
+  }
+  if (!isCommand) {
+    const handledUpload = await handleMessageUploads({
+      app,
+      message,
+      resolveChannel: async () => {
+        const memberChannel = message.member?.voice?.channel;
+        if (memberChannel) return memberChannel;
+        const fixedId = String(app.music?.services?.config?.fixedVoiceChannelId || '');
+        if (!fixedId) return null;
+        return (
+          message.guild.channels.cache.get(fixedId) || (await message.guild.channels.fetch(fixedId).catch(() => null))
+        );
+      },
+    }).catch((err) => {
+      warn('music', 'upload handling failed', err);
+      return false;
+    });
+    if (handledUpload) return;
   }
 
   if (await bot777.handleMessage(message, app)) return; // 777 prefix commands (separate system)

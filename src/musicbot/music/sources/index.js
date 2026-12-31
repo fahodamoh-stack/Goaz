@@ -1,6 +1,7 @@
 'use strict';
 
 const { YouTubeSource } = require('./youtube');
+const { LocalFileSource } = require('./local');
 
 /**
  * Source registry. To add a source later, implement the AudioSource contract
@@ -35,6 +36,8 @@ class SourceRegistry {
 function createRegistry({ config, logger }) {
   const registry = new SourceRegistry();
   registry.register(new YouTubeSource({ config, logger: logger.child('youtube') }));
+  // Uploaded files: played from disk, no network, no yt-dlp.
+  registry.register(new LocalFileSource({ config, logger: logger.child('local') }));
   return registry;
 }
 

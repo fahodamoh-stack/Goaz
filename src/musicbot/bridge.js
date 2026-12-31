@@ -116,6 +116,13 @@ async function onMusicReady(app) {
   } catch (error) {
     logger.error('music bot pool failed to start', { error: describeError(error) });
   }
+  // Uploaded files that survived a restart are cleaned up by age.
+  try {
+    const swept = services.uploads.sweep();
+    if (swept) logger.info('stale uploads removed on boot', { removed: swept });
+  } catch (error) {
+    logger.debug('upload sweep failed', { error: describeError(error) });
+  }
   // Ensure yt-dlp exists on hosts that don't have it preinstalled.
   try {
     const { ensureYtDlp } = require('./ensureYtDlp');

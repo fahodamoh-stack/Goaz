@@ -15,7 +15,7 @@ function requesterLabel(track) {
 function nowPlayingLine(snapshot) {
   const track = snapshot.current;
   if (!track) return '**Now playing**\n-# Nothing playing';
-  const total = track.isLive ? 'LIVE' : formatDuration(track.durationMs);
+  const total = track.isLive ? 'LIVE' : track.durationMs > 0 ? formatDuration(track.durationMs) : '?:??';
   const elapsed = track.isLive ? 'LIVE' : formatDuration(snapshot.elapsedMs || 0);
   return [
     '**Now playing**',
@@ -45,7 +45,7 @@ function buildQueueView(snapshot, { page = 1, pageSize = PAGE_SIZE } = {}) {
     );
     for (const [index, track] of slice.entries()) {
       const number = start + index + 1;
-      const length = track.isLive ? 'LIVE' : formatDuration(track.durationMs);
+      const length = track.isLive ? 'LIVE' : track.durationMs > 0 ? formatDuration(track.durationMs) : '?:??';
       lines.push(`**${number}.** ${truncate(track.title, 48)}`);
       lines.push(`-# \`${length}\` • ${requesterLabel(track)}`);
     }

@@ -7,6 +7,7 @@ const { VoiceManager } = require('./music/voice-manager');
 const { PanelManager } = require('./music/panel');
 const { PlayerManager } = require('./managers/PlayerManager');
 const { MusicBotPool } = require('./music/botPool');
+const { UploadStore } = require('./music/uploads');
 const { CommandRegistry } = require('./managers/CommandRegistry');
 const { ComponentRouter } = require('./managers/ComponentRouter');
 const { CooldownManager } = require('./managers/CooldownManager');
@@ -36,6 +37,8 @@ function createMusicSystem(app) {
   // Every configured music account. The main bot is the first one; extra
   // accounts are picked up from config with no code change.
   const bots = new MusicBotPool({ config, logger: logger.child('bots'), primaryClient: app.client });
+  // Uploaded audio: validated, downloaded to data/uploads, played from disk.
+  const uploads = new UploadStore({ config, logger: logger.child('uploads') });
 
   const players = new PlayerManager({
     config,
@@ -45,6 +48,7 @@ function createMusicSystem(app) {
     panel,
     settings,
     bots,
+    uploads,
   });
 
   const registry = new CommandRegistry({ logger: logger.child('commands') });
@@ -66,6 +70,7 @@ function createMusicSystem(app) {
     panel,
     players,
     bots,
+    uploads,
     registry,
     components,
     cooldowns: new CooldownManager({ defaultMs: config.cooldownMs }),

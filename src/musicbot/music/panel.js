@@ -122,7 +122,7 @@ function buildPanel(gp, config) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(loadingLine(loading, track) + requester));
   } else if (track && snapshot.status !== 'idle') {
     const bar = config.panel?.showProgressBar === false ? '' : `${progressBar(elapsed, total)}\n`;
-    const totalLabel = track.isLive ? 'LIVE' : formatDuration(total);
+    const totalLabel = track.isLive ? 'LIVE' : total > 0 ? formatDuration(total) : '?:??';
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `**${sourceEmoji(track)}${truncate(track.title, 90)}**\n${bar}\`${formatDuration(elapsed)} / ${totalLabel}\``,

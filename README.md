@@ -80,6 +80,12 @@ The music system is mounted on the main client (`src/musicbot/system.js`) and sh
   Discord's ceiling). The stream is Opus-encoded by the bot so the bitrate is real, and the **HD** button
   switches a server to the highest tier and keeps the current position. Volume is capped by `maxVolume`
   (default 150%, hard ceiling 200%) and applied in the audio pipeline, so it never clips into distortion.
+- Uploaded audio: `/play file:` with an attachment, or just post an audio file in the chat (up to 3 per
+  message). The file is downloaded to `data/uploads` (cap `maxUploadMb`, default 50 MB), probed with ffmpeg
+  for codec and duration, and played from disk through the same pipeline as a search result - panel, queue,
+  seek and volume all work on it. Files that ffmpeg cannot decode are refused with a plain message, files are
+  deleted when the player goes away, and anything older than `uploadTtlMinutes` (default 180) is swept at boot
+  and during playback.
 - Seek: `/seek 1:23` or the panel's `-10s` / `+10s`. A seek re-resolves the stream from that point
   (`yt-dlp --download-sections`) and the elapsed time keeps counting from the offset.
 - Several music bots: `musicBots` in the music config (or `MUSIC_BOT_TOKENS`) takes a list of
@@ -112,6 +118,8 @@ Never commit `.env`; copy `.env.example` and fill values there.
 - `MUSIC_VOICE_CHANNEL_ID`: optional fixed music voice channel.
 - `MUSIC_BOT_TOKENS`: extra music bot tokens, comma or space separated (each logs in as its own account).
 - `AUDIO_QUALITY`: `standard`, `high` (default) or `hd`, unless the music config sets `audioQuality`.
+- `maxUploadMb` (default 50), `uploadTtlMinutes` (default 180), `uploadTimeoutMs` (default 60000): limits for
+  uploaded audio files.
 - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`: optional Spotify metadata credentials.
 - `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
 - `GLORY_VOICE_ONLY=1`, `GLORY_VOICE_CHANNEL_ID`: voice-only worker mode for extra copies.

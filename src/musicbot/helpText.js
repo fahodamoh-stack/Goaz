@@ -73,6 +73,7 @@ function buildMusicHelp({ registry, config = {}, sources = [] } = {}) {
 
   const details = [
     `Prefix: \`${config.prefix || '.'}play <song or link>\` also works in chat.`,
+    'Audio files: `/play file:` with an attachment, or just post the file in the chat - mp3, m4a, wav, flac, ogg, opus, webm and anything else ffmpeg can decode.',
     `Volume cap: **${config.maxVolume ?? 150}%** • Default quality: **${qualityLabel(config.audioQuality)}** • HD button switches to the highest bitrate.`,
     `Sources: ${sources.length ? sources.join(', ') : 'youtube, soundcloud, spotify links'}.`,
   ];

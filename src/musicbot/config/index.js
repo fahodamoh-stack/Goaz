@@ -20,6 +20,11 @@ const DEFAULTS = {
   volumeStep: 10,
   seekStepSeconds: 10,
   audioQuality: 'high',
+  // Uploaded audio files: how big, how long they may sit on disk, how long a
+  // download may take before we give up.
+  maxUploadMb: 50,
+  uploadTtlMinutes: 180,
+  uploadTimeoutMs: 60000,
   musicBots: [],
   primaryBotLabel: 'Main bot',
   emptyChannelTimeout: 60,
@@ -154,6 +159,9 @@ function buildConfig(env = process.env, fileConfig = {}) {
         ? fileConfig.embedColor
         : DEFAULTS.embedColor,
     volumeStep: clamp(toInt(fileConfig.volumeStep, DEFAULTS.volumeStep), 1, 50),
+    maxUploadMb: clamp(toInt(fileConfig.maxUploadMb, DEFAULTS.maxUploadMb), 1, 200),
+    uploadTtlMinutes: clamp(toInt(fileConfig.uploadTtlMinutes, DEFAULTS.uploadTtlMinutes), 1, 1440),
+    uploadTimeoutMs: clamp(toInt(fileConfig.uploadTimeoutMs, DEFAULTS.uploadTimeoutMs), 5000, 300000),
     seekStepSeconds: clamp(toInt(fileConfig.seekStepSeconds, DEFAULTS.seekStepSeconds), 1, 600),
     audioQuality: normalizeQuality(env.AUDIO_QUALITY || fileConfig.audioQuality),
     musicBots: parseMusicBots(fileConfig.musicBots, env.MUSIC_BOT_TOKENS),
@@ -204,6 +212,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.logsDir = path.join(ROOT, 'logs');
   merged.databaseDir = path.join(ROOT, 'database');
   merged.databaseFile = path.join(ROOT, 'database', 'settings.sqlite');
+  merged.uploadsDir = path.join(merged.databaseDir, 'uploads');
 
   return merged;
 }

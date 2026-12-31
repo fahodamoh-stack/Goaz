@@ -43,6 +43,7 @@ class GuildPlayer {
     settings,
     lock,
     bots = null,
+    uploads = null,
     createPlayer = createAudioPlayer,
   }) {
     this.guildId = guildId;
@@ -69,6 +70,9 @@ class GuildPlayer {
     // main bot client, which is what a single-bot setup always uses).
     this.bot = null;
     this.bots = bots;
+    // Uploaded files on disk: deleted when they leave the player or age out.
+    this.uploads = uploads;
+    this.lastSweep = 0;
     this.fry = false;
     this.volumeBeforeFry = null;
     this.failedTrackKey = null;
@@ -206,6 +210,7 @@ class GuildPlayer {
       }
 
       const next = await this.startNext();
+      this.sweepUploads();
       if (!next) {
         this.logger.info('queue finished', { guildId: this.guildId });
         this.scheduleAutoLeave();
@@ -564,8 +569,11 @@ class GuildPlayer {
       this.stopPlayerSilently();
       this.queue.current = null;
       if (clear) {
+        const cleared = this.queue.upcoming;
         this.queue.clear();
         this._lastEnqueueUrls.clear();
+        for (const track of cleared) this.releaseUpload(track);
+        if (stopped) this.releaseUpload(stopped);
       }
       this.scheduleAutoLeave();
       this.syncVoiceStatus().catch(() => {});
@@ -681,6 +689,22 @@ class GuildPlayer {
     return isHd(this.quality);
   }
 
+  /** Drop a cached upload once nothing can still play it. */
+  releaseUpload(track) {
+    if (!this.uploads || !track || !track.localPath) return false;
+    if (this.queue.current === track || this.queue.tracks.includes(track)) return false;
+    return this.uploads.release(track);
+  }
+
+  /** Age out old uploads; cheap, and throttled so it never runs per command. */
+  sweepUploads(force = false) {
+    if (!this.uploads || typeof this.uploads.sweep !== 'function') return 0;
+    const now = Date.now();
+    if (!force && now - this.lastSweep < 10 * 60 * 1000) return 0;
+    this.lastSweep = now;
+    return this.uploads.sweep(now);
+  }
+
   async setLoop(mode) {
     return this.lock.run(this.guildId, async () => {
       const applied = this.queue.setLoop(mode);
@@ -713,6 +737,7 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       const removed = this.queue.removeAt(index);
       if (!removed) throw new UserError('That track is not in the queue.', { code: 'NOT_IN_QUEUE' });
+      this.releaseUpload(removed);
       this.refreshPanel();
       return removed;
     });
@@ -760,7 +785,9 @@ class GuildPlayer {
 
   async clearQueue() {
     return this.lock.run(this.guildId, async () => {
+      const cleared = this.queue.upcoming;
       const removed = this.queue.clear();
+      for (const track of cleared) this.releaseUpload(track);
       this.refreshPanel();
       return removed;
     });
@@ -826,6 +853,10 @@ class GuildPlayer {
   async destroy({ leave = true } = {}) {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.uploads) {
+      const held = [this.queue.current, ...this.queue.upcoming, ...this.queue.history];
+      for (const track of held) if (track && track.localPath) this.uploads.release(track);
+    }
     this.cancelAutoLeave();
     if (this.emptyTimer) {
       clearTimeout(this.emptyTimer);
