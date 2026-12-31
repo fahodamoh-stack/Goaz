@@ -287,6 +287,24 @@ function validateConfig(config) {
     checkNumbers('tickets', config.tickets, ['deleteDelaySeconds', 'autoDeleteAfterHours', 'reminderAfterHours']);
   }
 
+  // Periodic cache sweep (memory hygiene on a small host).
+  if (config.cacheSweep !== undefined) {
+    if (!isObject(config.cacheSweep)) problems.push('cacheSweep must be an object');
+    else {
+      checkBooleans('cacheSweep', config.cacheSweep, [
+        'enabled',
+        'forceGc',
+        'clearMessages',
+        'pruneMembers',
+        'clearPresence',
+        'dropStaleTimers',
+        'clearPerGuildCaches',
+      ]);
+      checkNumbers('cacheSweep', config.cacheSweep, ['intervalMinutes'], { min: 5, max: 1440, integer: true });
+      checkNumbers('cacheSweep', config.cacheSweep, ['memberCacheLimit'], { min: 100, integer: true });
+    }
+  }
+
   // Shop prices.
   if (isObject(config.shop) && config.shop.items !== undefined) {
     if (!isObject(config.shop.items)) {

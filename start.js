@@ -20,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('node:crypto');
-const { spawnSync } = require('child_process');
+const { spawnSync, spawn } = require('child_process');
 
 const ROOT = __dirname;
 const MAX_ENTRY_BYTES = 20 * 1024 * 1024;
@@ -31,6 +31,44 @@ const STAGING_PREFIX = '.update-staging-';
 const ROLLBACK_REL = path.join('data', '.update-rollback');
 const PENDING_BOOT_REL = path.join('data', '.update-pending.json');
 const SKIP_UPDATE_REL = path.join('data', '.update-skip.json');
+
+// V8's collector is only reachable through the `--expose-gc` command-line flag.
+// Hosting panels start `node start.js`, so when the owner sets GLORY_EXPOSE_GC=1
+// this launcher restarts itself once with the flag and hands its stdio, signals
+// and exit code to the child. Off by default: without it the periodic cache
+// sweep simply skips the forced collection.
+function wantsGcExposure(env = process.env, gcAvailable = typeof global.gc === 'function') {
+  const flag = String(env.GLORY_EXPOSE_GC || '').toLowerCase();
+  if (flag !== '1' && flag !== 'true') return false;
+  if (String(env.GLORY_GC_REEXEC || '') === '1') return false;
+  return !gcAvailable;
+}
+
+// Returns true when this process became the supervisor of a --expose-gc child.
+function respawnWithGc(argv = process.argv.slice(2)) {
+  if (!wantsGcExposure()) return false;
+  const child = spawn(process.execPath, ['--expose-gc', __filename, ...argv], {
+    stdio: 'inherit',
+    env: { ...process.env, GLORY_GC_REEXEC: '1' },
+  });
+  const forward = (signal) => {
+    try {
+      child.kill(signal);
+    } catch (_) {
+      /* child already gone */
+    }
+  };
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => forward(signal));
+  child.on('error', (err) => {
+    console.error(`[gc] restart with --expose-gc failed: ${err.message}`);
+    process.exit(1);
+  });
+  child.on('exit', (code, signal) => {
+    process.exit(Number.isInteger(code) ? code : signal ? 1 : 0);
+  });
+  console.log('[gc] restarting with --expose-gc so the cache sweep can force collection');
+  return true;
+}
 
 function isPreservedPath(rel) {
   const norm = String(rel || '')
@@ -596,17 +634,19 @@ async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } 
 }
 
 if (require.main === module) {
-  (async () => {
-    await selfUpdate().catch((err) => {
-      console.warn(`[update] skipped (keeping current code): ${err.message}`);
-    });
-    require('./index.js')
-      .main()
-      .catch((err) => {
-        console.error('[main] failed to start:', err);
-        process.exit(1);
+  if (!respawnWithGc()) {
+    (async () => {
+      await selfUpdate().catch((err) => {
+        console.warn(`[update] skipped (keeping current code): ${err.message}`);
       });
-  })();
+      require('./index.js')
+        .main()
+        .catch((err) => {
+          console.error('[main] failed to start:', err);
+          process.exit(1);
+        });
+    })();
+  }
 }
 
 module.exports = {
@@ -626,4 +666,6 @@ module.exports = {
   archiveTopFolder,
   commitMatchesTopFolder,
   readResponseLimited,
+  wantsGcExposure,
+  respawnWithGc,
 };

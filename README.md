@@ -103,6 +103,8 @@ Never commit `.env`; copy `.env.example` and fill values there.
 - `GLORY_777_DB_PATH`: overrides the 777 SQLite file path (default `data/777.db`; set a temp path before
   running tests or staging copies).
 - `GLORY_DISABLE_DATA_BACKUP=1`: disables the hourly 777 SQLite snapshots in `data/backups/`.
+- `GLORY_EXPOSE_GC=1`: restarts `start.js` once with `--expose-gc` so the periodic cache sweep can force a
+  garbage collection (off by default; the sweep works without it).
 
 ## Updater & deployment security
 
@@ -138,6 +140,50 @@ every writable area bounded on its own:
   `npm cache clean --force` on the host (npm's `~/.npm` cache can be tens of MB on the same quota), delete
   any uploaded zip/archive after extracting, never copy Windows `node_modules`, and prefer `node index.js`
   (or `GLORY_AUTO_UPDATE=0`) so `start.js` does not stage/rollback a copy of the code tree on every boot.
+
+## Memory hygiene (periodic cache sweep)
+
+On a small host the process grows over time even when nothing leaks: discord.js keeps message, member and
+presence caches, decoded avatars and asset images stay decoded, rate-limit windows and music search sessions
+accumulate, and timers outlive the game/ticket/room they were made for. `src/systems/cacheSweeper.js` frees
+that on an interval and on demand.
+
+Configure it in `config.json`:
+
+```json
+"cacheSweep": {
+  "enabled": true,
+  "intervalMinutes": 30,
+  "forceGc": true,
+  "clearMessages": true,
+  "pruneMembers": true,
+  "memberCacheLimit": 2000,
+  "clearPresence": true,
+  "dropStaleTimers": true,
+  "clearPerGuildCaches": true
+}
+```
+
+Each sweep drops cached messages, prunes the member cache past `memberCacheLimit` (never below 100), clears
+presences and orphaned users, drops timers whose game/ticket/room no longer exists, and clears decoded image
+caches, cooldown windows and expired music sessions. It logs one line:
+
+```
+[cache-sweep] reason=periodic duration=14ms freed messages=210 members=1840 presences=760 users=95 timers=3 caches=6 heap 214.3MB -> 188.1MB (-26.2MB) skipped games=1 tickets=2 rooms=1 gc=on
+```
+
+Two rules hold on every sweep:
+
+- **Nothing persistent is touched.** The store is only read to learn which sessions are alive; no key is
+  written or deleted, so levels, coins, tickets, temp-voice records and settings survive a sweep.
+- **Live sessions are never interrupted.** Channels and users belonging to a running game, an open ticket or
+  an existing temp voice room are skipped, and their timers are kept. Closed tickets that still have a channel
+  keep their delete timer too.
+
+The owner can force a sweep with `.sweep` (aliases `.cachesweep`, `.clearcache`). Garbage collection runs only
+when the runtime exposes `global.gc`: start the bot with `node --expose-gc start.js`, set
+`NODE_OPTIONS=--expose-gc`, or set `GLORY_EXPOSE_GC=1` and let `start.js` restart itself with the flag. Without
+it the sweep skips collection silently and the log line says `gc=off`.
 
 ## Stability & security hardening
 

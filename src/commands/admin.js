@@ -643,6 +643,27 @@ const logs = {
   },
 };
 
+const sweep = {
+  name: 'sweep',
+  aliases: ['cachesweep', 'clearcache'],
+  category: 'Admin',
+  description: 'Free memory now: clears caches and stale timers, skipping live games, tickets and voice rooms.',
+  usage: 'sweep',
+  access: 'owner',
+  cooldown: 'setup',
+  async run({ app, message }) {
+    const sweeper = app.cacheSweeper;
+    if (!sweeper) return quick(message, 'The cache sweeper is not running on this build.');
+    try {
+      const report = await sweeper.sweep({ reason: 'manual' });
+      const { summaryLine } = require('../systems/cacheSweeper');
+      return adminReply(message, { content: `\`${summaryLine(report)}\`` });
+    } catch (err) {
+      return fail(message, err, 'Cache sweep');
+    }
+  },
+};
+
 module.exports = [
   reopen,
   tct,
@@ -663,4 +684,5 @@ module.exports = [
   welcome,
   logs,
   rules,
+  sweep,
 ];

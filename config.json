@@ -237,6 +237,17 @@
     "autoDeleteAfterHours": 4,
     "reminderAfterHours": 3
   },
+  "cacheSweep": {
+    "enabled": true,
+    "intervalMinutes": 30,
+    "forceGc": true,
+    "clearMessages": true,
+    "pruneMembers": true,
+    "memberCacheLimit": 2000,
+    "clearPresence": true,
+    "dropStaleTimers": true,
+    "clearPerGuildCaches": true
+  },
   "reactionRoles": {
     "1563110033372356754": "1570689989384347689",
     "1563118956426960979": "1570689977195433994",

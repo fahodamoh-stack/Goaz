@@ -108,6 +108,7 @@ test('text command registry: every command, alias and access rule', async () => 
     'tvpanel',
     'leavevc',
     'rules',
+    'sweep',
     'bost',
     'top',
     'i',

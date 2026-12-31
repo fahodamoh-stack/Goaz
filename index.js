@@ -202,6 +202,16 @@ async function main() {
   logMemory('startup');
   app.timers.push(setInterval(() => logMemory('periodic'), 5 * 60 * 1000));
 
+  // Periodic cache sweep (config.cacheSweep): frees discord.js caches, decoded
+  // images and stale timers so a small host does not grow without limit. Live
+  // games, open tickets and temp voice rooms are always skipped.
+  try {
+    const { startCacheSweeper } = require('./src/systems/cacheSweeper');
+    startCacheSweeper(app);
+  } catch (err) {
+    console.error(`[cache-sweep] unavailable: ${err && err.message ? err.message : err}`);
+  }
+
   let closing = false;
   const stop = async (signal) => {
     if (closing) return;

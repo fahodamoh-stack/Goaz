@@ -84,6 +84,15 @@ class Assets {
     }
   }
 
+  // Drops every decoded asset image (the periodic cache sweep calls this).
+  // Files stay on disk; the next render decodes them again.
+  clearImageCache() {
+    const n = this.imageCache.size;
+    this.imageCache.clear();
+    this._cacheBytes = 0;
+    return n;
+  }
+
   invalidate(name) {
     const p = this.file(name);
     const entry = this.imageCache.get(p);

@@ -66,6 +66,14 @@ function cacheAvatar(url, image) {
   }
 }
 
+// Drops every decoded avatar (the periodic cache sweep calls this). The next
+// render fetches and decodes again, so nothing is lost.
+function clearAvatarCache() {
+  const n = avatarCache.size;
+  avatarCache.clear();
+  return n;
+}
+
 async function loadAvatar(app, target, size, label) {
   try {
     const src = typeof target.displayAvatarURL === 'function' ? target : target.user;
@@ -161,6 +169,7 @@ module.exports = {
   drawCover,
   placeholderAvatar,
   loadAvatar,
+  clearAvatarCache,
   renderGif,
   countGifFrames,
   hexToRgb,

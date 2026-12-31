@@ -77,6 +77,16 @@ function layout(width) {
 // Loads a custom emoji as a canvas image (static frame) from the CDN; null on any failure.
 // Per-app cache (emoji ids are stable) plus timer cleanup.
 const emojiImageCache = new WeakMap();
+// Drops the decoded custom-emoji images for one app (the periodic cache sweep
+// calls this). They are re-fetched on the next rank card render.
+function clearEmojiImages(app) {
+  const map = emojiImageCache.get(app);
+  if (!map) return 0;
+  const n = map.size;
+  map.clear();
+  return n;
+}
+
 async function loadEmojiImage(app, id) {
   if (!id) return null;
   let map = emojiImageCache.get(app);
@@ -387,4 +397,4 @@ async function buildRankMessage(app, member) {
   }
 }
 
-module.exports = { renderRankCard, buildRankMessage, barPalette };
+module.exports = { renderRankCard, buildRankMessage, barPalette, clearEmojiImages };
