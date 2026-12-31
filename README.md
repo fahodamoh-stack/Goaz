@@ -115,6 +115,10 @@ Never commit `.env`; copy `.env.example` and fill values there.
 it downloads nothing at all and boots the code already on disk, so a compromised GitHub account can change a
 branch but cannot run code on the host.
 
+With no pin the bot logs one plain line at boot - `updates are disabled until a commit is pinned (this is
+normal, not an error). To allow the current main to run: node scripts/pin-update.js --ref main` - and boots
+the code on disk. Nothing is downloaded and nothing looks broken.
+
 Approve a commit deliberately:
 
 ```bash
@@ -205,8 +209,11 @@ deleted, and role permission edits are put back. The executor's roles are pulled
 keeps its power through a managed role is kicked. Every breach writes one embed to `protectionLogs` and one
 console line.
 
-Exempt from all of it: the server owner, the protected owner id, the bot itself, and anyone on the whitelist
-(`protection.antiNuke.whitelist`, `protection.antiRaid.whitelist`, or `/protection whitelist add <member>`).
+Exempt from all of it: the server owner, the protected owner id, the bot itself, and anyone on the whitelist.
+The whitelist is config first: `protection.whitelist` is the one list that covers every system (it ships with
+the owner's two trusted people, `1093503191951347783` and `1551340851047702528`), and
+`protection.antiNuke.whitelist` / `protection.antiRaid.whitelist` add to it per system.
+`/protection whitelist add <member>` adds to the runtime list without touching config.json.
 **Other bots and any staff who do bulk operations must be whitelisted**, or anti-nuke will stop them too.
 
 `/protection status` shows what is on, who is whitelisted and whether raid mode is active.

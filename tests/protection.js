@@ -197,6 +197,53 @@ test('anti-nuke: the owner and whitelisted members are never punished', async ()
   }
 });
 
+test('protection: the configured superusers are exempt from every system', async () => {
+  const w = createWorld();
+  try {
+    w.register();
+    const superusers = w.config.protection.whitelist;
+    assert(superusers.length >= 2, 'the owner-configured superusers live in config.json');
+    for (const id of superusers) {
+      eq(protectionSettings.whitelistIds(w.app).has(String(id)), true, `${id} is on the merged whitelist`);
+      const member = w.makeMember(String(id), {
+        name: `super${String(id).slice(-4)}`,
+        roleIds: ['700000000000000004'],
+      });
+      // Anti-nuke: five bans from a superuser do nothing.
+      for (const victim of ['300000000000000041', '300000000000000042', '300000000000000043', '300000000000000044']) {
+        await w.client.emit(Events.GuildAuditLogEntryCreate, entry(AuditLogEvent.MemberBanAdd, member.id, victim));
+        await w.sleep(2);
+      }
+      eq(member.roleOps.filter(([op]) => op === 'remove').length, 0, 'a superuser keeps their roles');
+      // Anti-spam: six identical messages are left alone.
+      antiSpam._reset(w.app);
+      for (let i = 0; i < 6; i += 1) {
+        const message = w.say(member, w.chat, 'من فضلكم التزموا بالقوانين');
+        eq(await antiSpam.handleRepeatedMessages(w.app, message), false, 'a superuser is never treated as spam');
+      }
+      // Anti-raid: a superuser joining during raid mode is not kicked.
+      w.app.antiRaid.raids.set(GUILD_ID, { until: Date.now() + 60000, kicked: 0, joins: 0, startedAt: Date.now() });
+      eq((await w.app.antiRaid.onMemberAdd(member)).kicked, false, 'a superuser is never kicked by anti-raid');
+      w.app.antiRaid.clear();
+      // Slash limits: twenty commands in a row are all allowed.
+      w.app.slashLimiter.clear();
+      for (let i = 0; i < 20; i += 1) {
+        const i2 = slash(w, member, 'coins');
+        await interactionCreate.execute(w.app, i2);
+        assert(
+          !(i2.responses[0]?.content || '').includes('Too many'),
+          `a superuser is never rate limited (${i2.responses[0]?.content})`,
+        );
+      }
+    }
+    eq((w.unbans || []).length, 0, 'no ban was lifted for a superuser');
+    eq(w.sentTo(PROTECTION_LOG).length, 0, 'no protection log for a superuser');
+  } finally {
+    antiSpam._reset(w.app);
+    w.cleanup();
+  }
+});
+
 test('anti-nuke: deleted channels and roles are recreated from the snapshot', async () => {
   const w = createWorld();
   try {
@@ -367,6 +414,9 @@ test('slash rate limit: the limiter itself allows the configured budget and refu
 test('updater: pinned mode with no pin downloads nothing and keeps the code on disk', async () => {
   const root = tmpRoot();
   let fetched = 0;
+  const logs = [];
+  const realLog = console.log;
+  console.log = (...args) => logs.push(args.join(' '));
   const result = await start.selfUpdate({
     root,
     env: { GLORY_UPDATE_BRANCH: 'main' },
@@ -379,6 +429,12 @@ test('updater: pinned mode with no pin downloads nothing and keeps the code on d
   eq(result.reason, 'no-pin');
   eq(fetched, 0, 'no network call at all');
   eq(fs.existsSync(path.join(root, 'index.js')), false, 'nothing written');
+  const line = logs.join('\n');
+  assert(/updates are disabled until a commit is pinned/.test(line), 'the boot line says updates are off');
+  assert(/not an error/.test(line), 'and says it is not a failure');
+  assert(/node scripts\/pin-update\.js --ref main/.test(line), 'and carries the exact command to allow one');
+  eq(logs.filter((l) => l.includes('pinned')).length, 1, 'exactly one line, not a wall of text');
+  console.log = realLog;
 });
 
 test('updater: a wrong archive hash aborts before anything is staged', async () => {

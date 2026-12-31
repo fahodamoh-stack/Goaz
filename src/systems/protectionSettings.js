@@ -58,6 +58,10 @@ function whitelistIds(app) {
     const s = String(v).trim();
     if (s) ids.add(s);
   };
+  // protection.whitelist is the one list that covers every system; the
+  // per-system lists and the runtime /protection whitelist add to it.
+  const top = (app && app.config && app.config.protection && app.config.protection.whitelist) || [];
+  if (Array.isArray(top)) top.forEach(add);
   for (const key of ['antiNuke', 'antiRaid', 'antiSpam']) {
     const list = block(app, key).whitelist;
     if (Array.isArray(list)) list.forEach(add);

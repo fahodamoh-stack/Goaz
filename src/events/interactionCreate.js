@@ -10,6 +10,7 @@ const { isMusicInteraction, handleMusicInteraction } = require('../musicbot/brid
 const { ComponentRateLimiter } = require('../utils/componentRateLimiter');
 const { isAdmin, isOwner, isProtectedOwnerId } = require('../utils/permissions');
 const { SlashRateLimiter } = require('../utils/slashRateLimiter');
+const protectionSettings = require('../systems/protectionSettings');
 
 // Slash commands: per-member and per-member+command limit. Buttons, menus and
 // modals have their own limiter below.
@@ -73,8 +74,12 @@ async function execute(app, interaction) {
       // The owner and the server's admins are never throttled: they are the
       // ones fixing things, and they can do far worse from the Discord UI.
       // Everyone else is, because a stolen member account is the usual spammer.
+      const userId = interaction.user?.id ? String(interaction.user.id) : '';
       const exempt =
-        isProtectedOwnerId(interaction.user?.id) || isOwner(interaction.member) || isAdmin(interaction.member, app);
+        isProtectedOwnerId(userId) ||
+        isOwner(interaction.member) ||
+        isAdmin(interaction.member, app) ||
+        (userId !== '' && protectionSettings.whitelistIds(app).has(userId));
       const verdict = slashLimiterFor(app).check(interaction, { exempt });
       if (!verdict.allowed) {
         await denySlash(interaction, verdict);

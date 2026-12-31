@@ -112,6 +112,9 @@ function* walkIds(config) {
     yield [`permissions.${k}`, permissions[k]];
   }
   const protection = isObject(config.protection) ? config.protection : {};
+  if (Array.isArray(protection.whitelist)) {
+    for (const [i, id] of protection.whitelist.entries()) yield [`protection.whitelist[${i}]`, id];
+  }
   for (const key of ['antiNuke', 'antiRaid', 'antiSpam']) {
     const b = isObject(protection[key]) ? protection[key] : {};
     if (Array.isArray(b.whitelist)) {
@@ -267,6 +270,7 @@ function validateConfig(config) {
     if (!isObject(config.protection)) problems.push('protection must be an object');
     else {
       const p = config.protection;
+      if (p.whitelist !== undefined) needArray('protection.whitelist', p.whitelist);
       for (const key of ['antiNuke', 'antiRaid', 'antiSpam', 'slashRateLimit']) {
         if (p[key] === undefined) continue;
         if (!isObject(p[key])) {

@@ -41,8 +41,6 @@ const ROLLBACK_REL = path.join('data', '.update-rollback');
 const PENDING_BOOT_REL = path.join('data', '.update-pending.json');
 const SKIP_UPDATE_REL = path.join('data', '.update-skip.json');
 const PIN_REL = path.join('data', '.update-pin.json');
-const PIN_HINT =
-  'run `node scripts/pin-update.js --ref main` (or write data/.update-pin.json with a 40-character commit SHA) to approve a commit';
 
 function isPreservedPath(rel) {
   const norm = String(rel || '')
@@ -592,8 +590,12 @@ function resolveUpdatePolicy(env = process.env, pin = null) {
   return { mode: 'pinned', commit, sha256: sha256 || null, reason: 'pinned' };
 }
 
+// Not a failure: pinned mode with nothing approved yet is the normal state on
+// a fresh host, and the line says exactly what to run to allow an update.
 const SKIP_REASONS = {
-  'no-pin': `[update] pinned mode: no approved commit or archive hash in data/.update-pin.json - keeping the code on disk; ${PIN_HINT}`,
+  'no-pin':
+    '[update] updates are disabled until a commit is pinned (this is normal, not an error). ' +
+    'To allow the current main to run: node scripts/pin-update.js --ref main',
 };
 
 async function selfUpdate({ root = ROOT, env = process.env, fetchImpl = fetch } = {}) {

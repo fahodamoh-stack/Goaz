@@ -310,6 +310,7 @@
     "shopManagerRole": "1561045275643215992"
   },
   "protection": {
+    "whitelist": ["1093503191951347783", "1551340851047702528"],
     "antiNuke": {
       "enabled": true,
       "windowSeconds": 60,

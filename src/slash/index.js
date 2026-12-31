@@ -1034,7 +1034,7 @@ const handlers = {
       return reply(i, `<@${user.id}> is no longer whitelisted.`);
     }
     const lines = features.map((f) => `**${f}**: ${protectionSettings.isEnabled(app, f) ? 'on' : 'off'}`);
-    const white = protectionSettings.storedWhitelist(app);
+    const white = [...protectionSettings.whitelistIds(app)];
     const raid = app.antiRaid?.inRaid?.(i.guildId || i.guild?.id);
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
