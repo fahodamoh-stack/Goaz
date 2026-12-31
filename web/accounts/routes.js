@@ -11,11 +11,27 @@
 //   GET  /api/account        the same as JSON
 //   POST /api/account/licence   activate a licence key on the account
 
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Accounts, PLANS, ONE_TIME, BRAND_MARK, sectionFeature } = require('./service');
 
 const ROOT = path.join(__dirname, '..', '..');
+
+// The dashboard section ids, in words a customer reads.
+const SECTION_LABELS = Object.freeze({
+  welcome: 'Welcome',
+  general: 'General and branding',
+  protection: 'Filters and moderation',
+  autoroles: 'Autoroles',
+  logs: 'Logs',
+  economy: 'Economy',
+  levels: 'Levels',
+  shop: 'Shop',
+  music: 'Music',
+  tickets: 'Tickets',
+  bot: 'Bot identity',
+});
 
 /**
  * @param {Record<string, any>} [env]
@@ -51,7 +67,8 @@ function escapeHtml(value) {
 function page(title, body) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css"></head><body><main class="page">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/accounts.css"></head><body class="acct"><main class="acct-wrap">
 ${body}
 </main></body></html>`;
 }
@@ -64,77 +81,98 @@ ${body}
 function pricingHtml(pricing, account = null) {
   const plans = pricing.plans
     .map(
-      (plan) => `<section class="card">
-      <h2>${escapeHtml(plan.label)} <span class="price">${escapeHtml(plan.price)}</span></h2>
-      <p class="muted">${escapeHtml(plan.summary)}</p>
-      <p class="small muted">${escapeHtml(plan.term)}</p>
+      (plan) => `<section class="acct-card">
+      <h2>${escapeHtml(plan.label)} <span class="acct-price">${escapeHtml(plan.price)}</span></h2>
+      <p>${escapeHtml(plan.summary)}</p>
+      <p class="acct-meta">${escapeHtml(plan.term)}</p>
     </section>`,
     )
     .join('');
-  const oneTime = `<section class="card">
-      <h2>${escapeHtml(pricing.oneTime.label)} <span class="price">${escapeHtml(pricing.oneTime.price)}</span></h2>
-      <p class="muted">${escapeHtml(pricing.oneTime.summary)}</p>
-      <p class="small">Buy the bot once, or buy a Pro licence - either way you talk to the owner:
-        <a class="button" href="${escapeHtml(pricing.owner.profileUrl)}">Message the owner on Discord</a></p>
-      <p class="small muted">الشراء بالتواصل مع صاحب البوت على ديسكورد: البوت كامل بـ ٤٥ دولار مرة واحدة، أو اشتراك برو بـ ٥ دولار شهريًا.</p>
+  const oneTime = `<section class="acct-card">
+      <h2>${escapeHtml(pricing.oneTime.label)} <span class="acct-price">${escapeHtml(pricing.oneTime.price)}</span></h2>
+      <p>${escapeHtml(pricing.oneTime.summary)}</p>
+      <p class="acct-meta">One payment, no subscription.</p>
+      <a class="acct-cta" href="${escapeHtml(pricing.owner.profileUrl)}">Message the owner on Discord</a>
     </section>`;
   const signedIn = account
-    ? `<p class="small">Signed in as <strong>${escapeHtml(account.username || account.discord_id)}</strong> - <a href="/account">your account</a></p>`
-    : '<p class="small"><a class="button" href="/join">Create an account with Discord</a></p>';
+    ? `<p class="acct-meta">Signed in as <strong>${escapeHtml(account.username || account.discord_id)}</strong> - <a href="/account">your account</a></p>`
+    : '<a class="acct-cta secondary" href="/join">Create an account with Discord</a>';
   return page(
     'Goaz - plans',
-    `<h1>Goaz</h1>
-    <p class="muted">A Discord bot you can make your own: your name, your colours, your language, your modules.</p>
+    `<div class="acct-head"><h1>Goaz</h1></div>
+    <p class="acct-lede">A Discord bot you can make your own: your name, your colours, your language, your modules.</p>
     ${signedIn}
-    <div class="grid">${plans}${oneTime}</div>
-    <p class="small muted">Free keeps a small "powered by" line on the bot's pages. Pro removes it.</p>
-    <p class="small muted">${escapeHtml(BRAND_MARK)}</p>`,
+    <div class="acct-grid" style="margin-top:18px">${plans}${oneTime}</div>
+    <p class="acct-meta">Every purchase goes through the owner: he sends your licence key himself, then you activate it here or in Discord with <code>/license activate</code>.</p>
+    <p class="acct-meta" dir="rtl" lang="ar">الشراء بالتواصل مع صاحب البوت: البوت كامل بـ ٤٥ دولار مرة واحدة، أو اشتراك برو بـ ٥ دولار شهريًا. هو اللي بيبعتلك المفتاح بنفسه.</p>
+    <p class="acct-mark">${escapeHtml(BRAND_MARK)}</p>`,
   );
 }
 
 /**
  * @param {any} account
  * @param {any} plan
- * @param {string[]} sections
+ * @param {any[]} sections
  * @returns {string}
  */
 function accountHtml(account, plan, sections) {
   const rows = sections
     .map(
       (section) =>
-        `<li>${escapeHtml(section.id)} - ${section.editable ? 'editable' : 'locked'}${
-          section.editable ? '' : ` (needs ${escapeHtml(section.needs)})`
+        `<li>${escapeHtml(section.label || section.id)} - ${
+          section.editable ? 'editable' : `<span class="acct-locked">locked (${escapeHtml(section.needs)})</span>`
         }</li>`,
     )
     .join('');
   const mark = plan.brandingMark
-    ? `<p class="small muted">Free plan: ${escapeHtml(BRAND_MARK)}</p>`
-    : '<p class="small muted">Pro: the bot brand mark is hidden.</p>';
+    ? `<p class="acct-mark">Free plan keeps this line on your pages: ${escapeHtml(BRAND_MARK)}</p>`
+    : '<p class="acct-mark">Pro: the bot brand mark is hidden.</p>';
   const expiry = plan.expiresAt
-    ? `<p class="small">Paid until ${new Date(plan.expiresAt).toISOString().slice(0, 10)}.</p>`
+    ? `<p class="acct-meta">Paid until ${new Date(plan.expiresAt).toISOString().slice(0, 10)}.</p>`
     : '';
   return page(
     'Your Goaz account',
-    `<h1>${escapeHtml(account.username || account.discord_id)}</h1>
-    <section class="card">
-      <h2>Plan: ${escapeHtml(plan.label)}</h2>
-      <p class="muted">${escapeHtml(plan.summary)}</p>
-      ${expiry}
-      ${mark}
-    </section>
-    <section class="card">
-      <h2>What you can edit</h2>
-      <ul class="small">${rows}</ul>
-    </section>
-    <section class="card">
+    `<div class="acct-head"><h1>${escapeHtml(account.username || account.discord_id)}</h1>
+      <a class="acct-cta secondary" href="/pricing">Plans</a></div>
+    <p class="acct-lede">Your account, your plan, and the sections you can edit.</p>
+    <div class="acct-grid">
+      <section class="acct-card">
+        <h2>Plan <span class="acct-price">${escapeHtml(plan.label)}</span></h2>
+        <p>${escapeHtml(plan.summary)}</p>
+        ${expiry}
+        ${mark}
+      </section>
+      <section class="acct-card">
+        <h2>What you can edit</h2>
+        <ul>${rows}</ul>
+      </section>
+    </div>
+    <section class="acct-card">
       <h2>Licence key</h2>
-      <form method="post" action="/api/account/licence">
-        <input name="key" placeholder="GOAZ-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
+      <p>Paste the key the owner sent you.</p>
+      <form class="acct-form" method="post" action="/api/account/licence">
+        <input name="key" placeholder="paste your licence key" autocomplete="off" spellcheck="false">
         <button type="submit">Activate</button>
       </form>
-      <p class="small muted">One key per server. Pro covers up to three servers.</p>
+      <p class="acct-meta">One key per server. Pro covers up to three servers.</p>
+    </section>`,
+  );
+}
+
+/**
+ * @returns {string}
+ */
+function joinHtml() {
+  return page(
+    'Join Goaz',
+    `<div class="acct-head"><h1>Goaz</h1></div>
+    <p class="acct-lede">Sign in with Discord to get your account: your plan, your server and your settings in one place.</p>
+    <section class="acct-card">
+      <h2>Sign in</h2>
+      <p>We only read your Discord id and username. No messages, no server list.</p>
+      <a class="acct-cta" href="/join?go=1">Sign in with Discord</a>
     </section>
-    <p class="small"><a href="/pricing">See the plans</a></p>`,
+    <p class="acct-meta">Buying the bot or a Pro plan? <a href="/pricing">See the plans</a> and message the owner.</p>`,
   );
 }
 
@@ -189,11 +227,23 @@ function createRoutes(options = {}) {
     } catch (_err) {
       ids = [];
     }
-    return ids.map((id) => {
+    const labelled = ids.map((id) => {
       const editable = accounts.canEdit(account, id);
       const feature = sectionFeature(id);
-      return { id, editable, needs: feature === 'welcome' || feature === 'filters' ? 'Free' : 'Pro' };
+      return {
+        id,
+        label: SECTION_LABELS[id] || id,
+        editable,
+        needs: feature === 'welcome' || feature === 'filters' ? 'Free' : 'Pro',
+      };
     });
+    // Editable sections first, in the order a new customer works through them.
+    const order = ['welcome', 'general', 'protection', 'autoroles'];
+    const rank = (item) => {
+      const index = order.indexOf(item.id);
+      return (item.editable ? 0 : 100) + (index === -1 ? 50 : index);
+    };
+    return labelled.sort((a, b) => rank(a) - rank(b));
   }
 
   /**
@@ -210,7 +260,17 @@ function createRoutes(options = {}) {
       return (send(res, 200, pricingHtml(accounts.pricing(), account)), true);
     }
 
+    if (pathname === '/accounts.css') {
+      return (
+        send(res, 200, fs.readFileSync(path.join(__dirname, '..', 'accounts.css'), 'utf8'), {
+          'Content-Type': 'text/css; charset=utf-8',
+        }),
+        true
+      );
+    }
+
     if (pathname === '/join') {
+      if (url.searchParams.get('go') !== '1') return (send(res, 200, joinHtml()), true);
       if (!clientId || !clientSecret) {
         return (
           send(
@@ -340,4 +400,14 @@ function createRoutes(options = {}) {
   return { accounts, handle, sectionForKey, canEditKey };
 }
 
-module.exports = { createRoutes, createAccounts, pricingHtml, accountHtml, escapeHtml, page, PLANS, ONE_TIME };
+module.exports = {
+  createRoutes,
+  createAccounts,
+  pricingHtml,
+  accountHtml,
+  joinHtml,
+  escapeHtml,
+  page,
+  PLANS,
+  ONE_TIME,
+};
