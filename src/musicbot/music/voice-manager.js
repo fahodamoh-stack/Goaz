@@ -5,31 +5,36 @@ const { UserError, describeError } = require('../utils/errors');
 
 const CONNECT_TIMEOUT_MS = 20000;
 const MAX_REJOIN_ATTEMPTS = 3;
+const REJOIN_BASE_MS = 1000;
+const REJOIN_MAX_MS = 30000;
 
 /**
  * Owns voice connections. One connection per guild, reused on every command,
  * with a bounded rejoin when the gateway drops us.
  */
 class VoiceManager {
-  constructor({ config, logger }) {
+  constructor({ config, logger, lib = null }) {
     this.config = config;
     this.logger = logger;
     this.rejoinAttempts = new Map();
+    // Injectable so the handshake paths can be tested without a real socket.
+    this.lib = lib || { joinVoiceChannel, getVoiceConnection, entersState, VoiceConnectionStatus };
   }
 
-  get(guildId) {
-    const connection = getVoiceConnection(guildId);
-    if (!connection || connection.state.status === VoiceConnectionStatus.Destroyed) return null;
+  get(guildId, group = null) {
+    const connection = group ? this.lib.getVoiceConnection(guildId, group) : this.lib.getVoiceConnection(guildId);
+    if (!connection || connection.state.status === this.lib.VoiceConnectionStatus.Destroyed) return null;
     return connection;
   }
 
-  async join(channel, { selfDeaf = true, selfMute = false } = {}) {
+  async join(channel, { selfDeaf = true, selfMute = false, bot = null } = {}) {
     const guildId = channel.guild.id;
-    const existing = this.get(guildId);
+    const group = bot ? bot.id : null;
+    const existing = this.get(guildId, group);
 
     if (existing) {
       const currentChannel = existing.joinConfig.channelId;
-      if (currentChannel === channel.id && existing.state.status === VoiceConnectionStatus.Ready) {
+      if (currentChannel === channel.id && existing.state.status === this.lib.VoiceConnectionStatus.Ready) {
         return existing;
       }
       if (currentChannel !== channel.id) {
@@ -41,12 +46,21 @@ class VoiceManager {
       }
     }
 
+    // Another music account joins with its own client, so it needs that
+    // client's adapter and its own voice group (two bots, one guild).
+    const adapterCreator =
+      bot && bot.client ? bot.client.guilds.cache.get(guildId)?.voiceAdapterCreator : channel.guild.voiceAdapterCreator;
+    if (!adapterCreator) {
+      throw new UserError(`The music bot **${bot.label}** is not in this server.`, { code: 'BOT_NOT_IN_GUILD' });
+    }
+
     let connection;
     try {
-      connection = joinVoiceChannel({
+      connection = this.lib.joinVoiceChannel({
         channelId: channel.id,
         guildId,
-        adapterCreator: channel.guild.voiceAdapterCreator,
+        adapterCreator,
+        ...(group ? { group } : {}),
         selfDeaf,
         selfMute,
       });
@@ -58,7 +72,7 @@ class VoiceManager {
     this.attach(connection, channel);
 
     try {
-      await entersState(connection, VoiceConnectionStatus.Ready, CONNECT_TIMEOUT_MS);
+      await this.lib.entersState(connection, this.lib.VoiceConnectionStatus.Ready, CONNECT_TIMEOUT_MS);
       this.rejoinAttempts.set(guildId, 0);
       this.logger.info('voice ready', { guildId, channelId: channel.id });
       return connection;
@@ -75,24 +89,33 @@ class VoiceManager {
     }
   }
 
+  /** 1s, 2s, 4s... capped: a rejoin storm is what fills a host's log. */
+  rejoinDelay(attempt) {
+    return Math.min(REJOIN_MAX_MS, REJOIN_BASE_MS * 2 ** Math.max(0, attempt - 1));
+  }
+
   attach(connection, channel) {
     const guildId = channel.guild.id;
 
+    // The voice library re-emits socket failures (IP discovery, UDP close) as
+    // an 'error' event. With no listener that throws; this listener is the
+    // reason a dead UDP socket cannot take the process down.
     connection.on('error', (error) => {
-      this.logger.error('voice connection error', { guildId, error: describeError(error) });
+      this.logger.warn('voice connection error', { guildId, error: describeError(error) });
     });
 
-    connection.on(VoiceConnectionStatus.Disconnected, async () => {
+    connection.on(this.lib.VoiceConnectionStatus.Disconnected, async () => {
       try {
         // A move between channels or a short network blip recovers on its own.
         await Promise.race([
-          entersState(connection, VoiceConnectionStatus.Signalling, 5000),
-          entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+          this.lib.entersState(connection, this.lib.VoiceConnectionStatus.Signalling, 5000),
+          this.lib.entersState(connection, this.lib.VoiceConnectionStatus.Connecting, 5000),
         ]);
       } catch {
         const attempts = (this.rejoinAttempts.get(guildId) || 0) + 1;
         this.rejoinAttempts.set(guildId, attempts);
         if (attempts > MAX_REJOIN_ATTEMPTS) {
+          // Stop, rather than rejoin forever: the next /play starts fresh.
           this.logger.warn('giving up on voice reconnect', { guildId, attempts });
           try {
             connection.destroy();
@@ -102,9 +125,11 @@ class VoiceManager {
           return;
         }
         try {
-          this.logger.warn('attempting voice rejoin', { guildId, attempts });
+          const delay = this.rejoinDelay(attempts);
+          this.logger.warn('attempting voice rejoin', { guildId, attempts, delayMs: delay });
+          await new Promise((resolve) => setTimeout(resolve, delay));
           connection.rejoin();
-          await entersState(connection, VoiceConnectionStatus.Ready, 10000);
+          await this.lib.entersState(connection, this.lib.VoiceConnectionStatus.Ready, 10000);
           this.logger.info('voice rejoined', { guildId });
         } catch (error) {
           this.logger.error('voice rejoin failed', { guildId, error: describeError(error) });
@@ -118,8 +143,8 @@ class VoiceManager {
     });
   }
 
-  destroy(guildId) {
-    const connection = this.get(guildId);
+  destroy(guildId, group = null) {
+    const connection = this.get(guildId, group);
     this.rejoinAttempts.delete(guildId);
     if (!connection) return false;
     try {
