@@ -14,7 +14,17 @@
 
 const MAX_TYPES = 5;
 const CHAT_MODES = ['open', 'locked', 'none'];
+// The room name, in one place: this prefix and the room's number —
+// "Glory TempVc #1". The server name is not part of it; a numbered or
+// per-member variant keeps the same shape ("Glory TempVc #2 فهد").
+const ROOM_NAME_PREFIX = 'Glory TempVc #';
 const DEFAULT_ROOM_NAME = '੭୧-𝙜֟𝗹𑄝ִ𝗼𝗿𝘆๋';
+
+function roomNameFor(_guild, { index = 1, member = null } = {}) {
+  const number = Number(index) > 0 ? Math.floor(Number(index)) : 1;
+  const who = member ? String(member.displayName || member.user?.username || '').trim() : '';
+  return `${ROOM_NAME_PREFIX}${number}${who ? ` ${who}` : ''}`.slice(0, 100);
+}
 
 // Presets for the three room kinds the spec names: events, squads, private.
 const PRESETS = {
@@ -149,6 +159,8 @@ module.exports = {
   CHAT_MODES,
   CHAT_LABELS,
   DEFAULT_ROOM_NAME,
+  ROOM_NAME_PREFIX,
+  roomNameFor,
   DEFAULT_TYPES,
   PRESETS,
   types,

@@ -23,8 +23,9 @@ const { Collection } = require('discord.js');
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
 const interactionCreate = require('../src/events/interactionCreate');
-const { ACTIONS, VOICE_ACTIONS, PANEL_TEXT } = require('../src/systems/tempVoice');
-const { types, typeByKey, PRESETS, CHAT_MODES, chatLabel } = require('../src/systems/tempVoiceTypes');
+const { ACTIONS, VOICE_ACTIONS, CONTROL_GROUPS, SETTINGS_GROUPS, BITRATE_STEPS } = require('../src/systems/tempVoice');
+const tvDiag = require('../src/systems/tempVoiceDiag');
+const { types, typeByKey, PRESETS, CHAT_MODES, chatLabel, roomNameFor } = require('../src/systems/tempVoiceTypes');
 const { LOG_EVENTS, states: logStates, setEnabled: setLogEvent } = require('../src/systems/tempVoiceLog');
 const tvStats = require('../src/systems/tempVoiceStats');
 const tvSetup = require('../src/systems/tempVoiceSetup');
@@ -68,14 +69,12 @@ const submit = (w, room, action, member, fields) =>
     fields,
   });
 
-async function createRoom(w, owner, { typeKey = null, creator = null } = {}) {
-  const from = creator || w.ch('tempVoiceCreator');
-  await w.app.tempVoice.handleVoiceState(
-    { guild: w.guild, member: owner, channelId: null },
-    { guild: w.guild, member: owner, channelId: from.id },
-  );
-  const rooms = (w.created || []).filter((ch) => ch.createOpts?.type === 2 && w.app.tempVoice.getRecord(ch.id));
-  const room = rooms[rooms.length - 1];
+// The same path the CREATE VOICE button takes: a room is only ever opened by
+// the button, never by joining a channel.
+async function createRoom(w, owner, { typeKey = null } = {}) {
+  const before = (w.created || []).length;
+  const rec = await w.app.tempVoice.createForMember(w.guild, owner, { typeKey });
+  const room = (w.created || []).slice(before).find((ch) => ch.id === rec.channelId);
   if (!room) throw new Error('no temp room was created');
   if (typeKey) eq(w.app.tempVoice.getRecord(room.id).typeKey, typeKey, 'room carries the type it was opened as');
   return room;
@@ -106,19 +105,36 @@ test('tempvoice spec: five room types, each with its own defaults and the event/
     assert(w.config.emojis[def.emojiKey], `${def.action} uses a configured emoji`);
     assert(def.emojiKey.startsWith('tv'), `${def.action} uses a tv emoji (${def.emojiKey})`);
   }
-  eq(ACTIONS.length, 18, 'the original 18-button control card is untouched');
-  assert(PANEL_TEXT.room.startsWith('### '), 'panel headings are ### lines');
+  eq(ACTIONS.length, 15, 'his 15 room controls, one button each');
+  eq(
+    ACTIONS.map((a) => a.action),
+    [
+      'privacy',
+      'hide',
+      'invite',
+      'name',
+      'limitup',
+      'limitdown',
+      'limit',
+      'trusted',
+      'untrust',
+      'block',
+      'unblock',
+      'kick',
+      'transfer',
+      'claim',
+      'delete',
+    ],
+    'the room card carries every control he listed, in his order',
+  );
+  eq(VOICE_ACTIONS.length, 12, 'the second card keeps the voice and room settings');
   w.cleanup();
 });
 
-test('tempvoice spec: each type has its own creation room and opens rooms with its defaults', async () => {
+test('tempvoice spec: opening a room as a type applies that type defaults', async () => {
   const w = await newWorld();
-  const creator = w.makeChannel('600000000000000201', { name: 'create-private', voice: true });
-  w.config.tempVoice.types = w.config.tempVoice.types.map((t) =>
-    t.key === 'private' ? { ...t, creationChannelId: creator.id } : t,
-  );
   const owner = makeOwner(w);
-  const room = await createRoom(w, owner, { typeKey: 'private', creator });
+  const room = await createRoom(w, owner, { typeKey: 'private' });
   const rec = w.app.tempVoice.getRecord(room.id);
   eq(rec.locked, true, 'private room opens locked');
   eq(rec.chatMode, 'locked', 'private room opens with a locked chat');
@@ -134,31 +150,59 @@ test('tempvoice spec: each type has its own creation room and opens rooms with i
   w.cleanup();
 });
 
-test('tempvoice spec: the lobby offers every type with its tv emoji and picking one opens that room', async () => {
+test('tempvoice spec: the lobby is a title and one button, and one press opens the default room', async () => {
   const w = await newWorld();
   const panelCh = w.ch('tempVoicePanel');
   const panel = await w.app.tempVoice.ensurePanelChannel();
   const json = JSON.stringify(panel.message.components[0].toJSON());
-  assert(json.includes('"custom_id":"tvtype"'), 'lobby has the room-type select menu');
-  for (const type of types(w.app)) assert(json.includes(type.key), `lobby lists the ${type.key} type`);
-  assert(json.includes(w.config.emojis.tvPrivacy), 'the private option carries its tv emoji');
-  eq(json.split('"custom_id":"tvtype"').length - 1, 1, 'exactly one type menu');
+  assert(json.includes('"custom_id":"tvcreate"'), 'the lobby carries CREATE VOICE');
+  assert(!json.includes('"custom_id":"tvtype"'), 'no room-type menu in the lobby');
+  assert(!json.includes('ادخل'), 'no instruction paragraph in the lobby');
+  const buttons = (json.match(/"custom_id":"tv:/g) || []).length;
+  eq(buttons, 0, 'no room controls in the lobby');
+  eq(countComponents(panel.message.components[0].toJSON()), 5, 'banner, title, and the button');
+  eq(w.lastSent(panelCh.id).payload.files?.length || 0, 1, 'the banner file rides with the panel');
+  assert(json.includes('attachment://glory-banner.jpg'), 'the banner is referenced from the card, not hotlinked');
 
+  // One press, the default type, no menu in the way.
   const owner = makeOwner(w, '100000000000000202', 'PickerOwner');
   owner.voice.channelId = w.voiceChannel.id;
-  const i = w.interaction('select', {
-    customId: 'tvtype',
-    values: ['event'],
+  const i = w.interaction('button', {
+    customId: 'tvcreate',
     user: owner.user,
     member: owner,
     channel: panelCh,
   });
   await act(w, i);
   const room = (w.created || []).filter((ch) => ch.createOpts?.type === 2).pop();
-  assert(room, 'picking a type creates a room');
+  assert(room, 'one press creates a room');
   const rec = w.app.tempVoice.getRecord(room.id);
-  eq(rec.typeKey, 'event', 'the picked type is recorded');
-  eq(rec.joinMuted, true, 'the event preset starts join-muted');
+  eq(rec.typeKey, types(w.app)[0].key, 'the room opens as the default type');
+  eq(rec.ownerId, owner.id, 'the presser owns it');
+  assert(rec.panelMessageId, 'its card is posted inside the room');
+
+  // Pressing it without being in voice names the trigger channel as a mention.
+  const stray = w.makeMember('100000000000000227', { name: 'NoVoice' });
+  const j = w.interaction('button', {
+    customId: 'tvcreate',
+    user: stray.user,
+    member: stray,
+    channel: panelCh,
+  });
+  await act(w, j);
+  assert(j.last().content.includes(`<#${w.ch('tempVoiceCreator').id}>`), 'the reply mentions the trigger channel');
+  assert(
+    (w.created || []).some((ch) => ch.createOpts?.type === 2),
+    'and the room was still built for them',
+  );
+  eq(
+    j
+      .last()
+      .content.replace(/<#[0-9]+>/g, '')
+      .match(/\d{15,}/),
+    null,
+    'and prints no bare channel id',
+  );
   w.cleanup();
 });
 
@@ -472,6 +516,615 @@ test('tempvoice spec: one-click setup builds everything, warns when a setup room
   });
   await act(w, denied);
   assert(denied.last().content.includes('Only staff'), 'a plain member cannot restore the setup');
+  w.cleanup();
+});
+
+// ----- the rebuilt room panel -------------------------------------------
+
+// Every object that carries a component type, nested ones included: what
+// Discord counts against a Components V2 message's 40-component budget.
+function countComponents(node) {
+  let total = 0;
+  const walk = (value) => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    if (typeof value.type === 'number') total += 1;
+    if (value.components) walk(value.components);
+    if (value.accessory) walk(value.accessory);
+  };
+  walk(node);
+  return total;
+}
+
+const roomCard = (w, room) =>
+  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes(`tv:privacy:${room.id}`));
+const settingsCard = (w, room) =>
+  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes(`tv:muteall:${room.id}`));
+const cardJson = (entry) => JSON.stringify(entry.payload.components[0].toJSON());
+
+test('tempvoice panel: the room card is the house card — Arabic title block, one fact per line, every control, no banner image', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  const panel = roomCard(w, room);
+  assert(panel, 'the control card is posted in the room');
+  eq(panel.payload.files?.length || 0, 0, 'no banner image: text and buttons only');
+  eq(panel.payload.embeds?.length || 0, 0, 'no embed image either');
+  const json = cardJson(panel);
+  assert(json.includes('لوحة الروم'), 'the card opens with its Arabic title block');
+  assert(json.includes(`<#${room.id}>`), 'the subtitle names the room');
+  for (const group of CONTROL_GROUPS)
+    assert(json.includes(group.heading), `the ${group.key} group carries its Arabic heading`);
+
+  // Every control he listed, with the exact label it shows.
+  const rec = w.app.tempVoice.getRecord(room.id);
+  for (const def of ACTIONS) {
+    assert(json.includes(`tv:${def.action}:${room.id}`), `${def.action} is on the card`);
+    assert(json.includes(def.label(rec)), `${def.action} shows its label (${def.label(rec)})`);
+  }
+  assert(json.includes(`tvbitrate:${room.id}`), 'the bitrate menu sits inside the panel message');
+  for (const kbps of BITRATE_STEPS) {
+    if (kbps * 1000 > 96000) continue; // a tier-0 guild cannot offer more
+    assert(json.includes(`${kbps} kbps`), `${kbps} kbps is offered`);
+  }
+
+  // One fact per line, in the value pill the rest of the build uses.
+  for (const fact of ['الحد', 'القفل']) assert(json.includes(`**${fact}**`), `${fact} is a fact line`);
+  assert(json.includes('"custom_id":"card:noop"'), 'the facts use the house value pill');
+
+  // Both cards fit Discord's Components V2 budget.
+  const roomCount = countComponents(panel.payload.components[0].toJSON());
+  assert(roomCount <= 40, `the room card fits 40 components (${roomCount})`);
+  const settings = settingsCard(w, room);
+  assert(settings, 'the settings card is posted too');
+  const settingsJson = cardJson(settings);
+  for (const group of SETTINGS_GROUPS)
+    assert(settingsJson.includes(group.heading), `the ${group.key} group carries its Arabic heading`);
+  for (const def of VOICE_ACTIONS) {
+    assert(settingsJson.includes(`tv:${def.action}:${room.id}`), `${def.action} is on the settings card`);
+    assert(settingsJson.includes(def.label(rec)), `${def.action} shows its label (${def.label(rec)})`);
+  }
+  const settingsCount = countComponents(settings.payload.components[0].toJSON());
+  assert(settingsCount <= 40, `the settings card fits 40 components (${settingsCount})`);
+  w.cleanup();
+});
+
+test('tempvoice panel: a stranger pressing every control is refused and nothing changes', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  const stranger = w.makeMember('100000000000000221', { name: 'PanelStranger' });
+  // The spam limiter is not what this test is about: every press has to reach
+  // the room's own permission check.
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  // The owner is home, so CLAIM has nothing to hand over either.
+  fillRoom(room, [owner]);
+  const before = JSON.stringify(w.app.tempVoice.getRecord(room.id));
+  const overwritesBefore = room.overwriteEdits.length;
+
+  const refused = (i, action) => {
+    eq(i.last()?.type, 'reply', `${action} answered the stranger instead of acting`);
+    assert(
+      /owner|claim|voice channel|صاحب/.test(i.last().content),
+      `${action} refuses for a permission reason, not a throttle (${i.last().content})`,
+    );
+    assert(!i.responses.some((r) => r.type === 'modal'), `${action} did not open a modal for a stranger`);
+    assert(!i.responses.some((r) => r.type === 'update'), `${action} did not edit anything for a stranger`);
+  };
+
+  for (const def of [...ACTIONS, ...VOICE_ACTIONS]) {
+    const i = press(w, room, def.action, stranger);
+    await act(w, i);
+    refused(i, def.action);
+  }
+  for (const [customId, values] of [
+    [`tvregion:${room.id}`, ['eu-west']],
+    [`tvbitrate:${room.id}`, ['96']],
+    [`tvpull:${room.id}`, [stranger.id]],
+    [`tvroomtype:${room.id}`, ['event']],
+  ]) {
+    const i = w.interaction('select', { customId, values, user: stranger.user, member: stranger, channel: room });
+    await act(w, i);
+    refused(i, customId);
+  }
+  for (const action of [
+    'name',
+    'limit',
+    'time',
+    'trusted',
+    'untrust',
+    'kick',
+    'block',
+    'unblock',
+    'transfer',
+    'edit',
+    'speakers',
+  ]) {
+    const m = submit(w, room, action, stranger, { value: '1' });
+    await act(w, m);
+    refused(m, `modal ${action}`);
+  }
+
+  eq(JSON.stringify(w.app.tempVoice.getRecord(room.id)), before, 'no control changed the room record');
+  eq(room.overwriteEdits.length, overwritesBefore, 'no permission overwrite was written for a stranger');
+  eq(room.name === 'PanelStranger', false, 'the room was not renamed');
+  w.cleanup();
+});
+
+test('tempvoice panel: the owner drives every control from the card', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  const guest = w.makeMember('100000000000000222', { name: 'PanelGuest' });
+  const kicked = [];
+  guest.voice.setChannel = async (ch) => {
+    guest.voice.channelId = ch.id;
+  };
+  guest.voice.disconnect = async (reason) => {
+    kicked.push(reason);
+    guest.voice.channelId = null;
+  };
+  fillRoom(room, [owner, guest]);
+  const rec = () => w.app.tempVoice.getRecord(room.id);
+
+  // Lock / unlock, and the button flips to the action it will take.
+  await act(w, press(w, room, 'privacy', owner));
+  eq(rec().locked, true, 'lock');
+  assert(
+    room.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.Connect === false),
+    'everyone loses Connect',
+  );
+  const panelMsg = room.messageStore.get(rec().panelMessageId);
+  const lastEdit = JSON.stringify(panelMsg.edits.at(-1).components[0].toJSON());
+  assert(lastEdit.includes('فتح الروم'), 'the lock button now offers فتح الروم');
+  await act(w, press(w, room, 'privacy', owner));
+  eq(rec().locked, false, 'unlock');
+
+  // Hide / show.
+  await act(w, press(w, room, 'hide', owner));
+  eq(rec().hidden, true, 'hide');
+  assert(
+    room.overwriteEdits.some((e) => e.id === w.guild.id && e.perms.ViewChannel === false),
+    'everyone loses View Channel',
+  );
+  await act(w, press(w, room, 'hide', owner));
+  eq(rec().hidden, false, 'show');
+
+  // Invite answers with the room link.
+  let i = press(w, room, 'invite', owner);
+  await act(w, i);
+  assert(
+    i.last().content.includes(`https://discord.com/channels/${w.guild.id}/${room.id}`),
+    'invite answers with a link to the room',
+  );
+
+  // Rename.
+  await act(w, submit(w, room, 'name', owner, { value: 'روم فهد' }));
+  eq(room.name, 'روم فهد', 'rename');
+
+  // Limit +, limit -, set limit.
+  await act(w, press(w, room, 'limitup', owner));
+  eq(rec().limit, 2, 'limit + from no limit starts at 2');
+  await act(w, press(w, room, 'limitup', owner));
+  eq(rec().limit, 3, 'limit + adds one');
+  await act(w, press(w, room, 'limitdown', owner));
+  eq(rec().limit, 2, 'limit - takes one');
+  await act(w, submit(w, room, 'limit', owner, { value: '5' }));
+  eq(rec().limit, 5, 'set limit');
+  eq(room.userLimit, 5, 'the channel carries the limit');
+
+  // Bitrate.
+  i = w.interaction('select', {
+    customId: `tvbitrate:${room.id}`,
+    values: ['96'],
+    user: owner.user,
+    member: owner,
+    channel: room,
+  });
+  await act(w, i);
+  eq(rec().bitrate, 96, 'bitrate recorded');
+  eq(room.bitrate, 96000, 'the channel carries the bitrate');
+
+  // Trust / untrust.
+  await act(w, submit(w, room, 'trusted', owner, { value: guest.id }));
+  eq(rec().trusted, [guest.id], 'trust');
+  await act(w, submit(w, room, 'untrust', owner, { value: guest.id }));
+  eq(rec().trusted, [], 'untrust');
+
+  // Block / unblock.
+  await act(w, submit(w, room, 'block', owner, { value: guest.id }));
+  eq(rec().blocked, [guest.id], 'block');
+  await act(w, submit(w, room, 'unblock', owner, { value: guest.id }));
+  eq(rec().blocked, [], 'unblock');
+
+  // Kick.
+  guest.voice.channelId = room.id;
+  await act(w, submit(w, room, 'kick', owner, { value: guest.id }));
+  eq(kicked.length, 1, 'kick disconnects the member');
+
+  // Transfer.
+  guest.voice.channelId = room.id;
+  await act(w, submit(w, room, 'transfer', owner, { value: guest.id }));
+  eq(rec().ownerId, guest.id, 'transfer hands the room over');
+
+  // Claim: the owner leaves, someone still inside takes it.
+  const claimer = w.makeMember('100000000000000223', { name: 'PanelClaimer' });
+  room.members = new Collection([[claimer.id, claimer]]);
+  claimer.voice.channelId = room.id;
+  guest.voice.channelId = null;
+  i = press(w, room, 'claim', claimer);
+  await act(w, i);
+  eq(rec().ownerId, claimer.id, 'claim takes ownership when the owner has left');
+  w.cleanup();
+});
+
+test('tempvoice panel: a failure names the real cause instead of "check my permissions"', async () => {
+  // Discord's own codes, translated into one line each.
+  assert(tvDiag.describe({ code: 50013 }, 'rename').includes('Manage Channels'), '50013 names the permission');
+  assert(tvDiag.describe({ code: 50001 }, 'kick').includes('Missing Access'), '50001 says the bot cannot see it');
+  assert(tvDiag.describe({ code: 10003 }, 'bitrate').includes('مش موجود'), '10003 says the room is gone');
+  assert(tvDiag.describe({ code: 429 }, 'delete').includes('بعد شوية'), 'a rate limit says to wait');
+  assert(tvDiag.describe(new Error('boom'), 'hide').includes('boom'), 'anything else carries its own message');
+
+  // The role that is actually in the way, when the bot's top role sits below it.
+  const fakeGuild = {
+    id: '900000000000000001',
+    members: { me: { roles: { highest: { position: 5 } } } },
+    roles: {
+      cache: new Collection([['900000000000000002', { id: '900000000000000002', name: 'Admin', position: 9 }]]),
+    },
+  };
+  eq(tvDiag.roleAboveBot(fakeGuild, ['900000000000000002']).name, 'Admin', 'the role above the bot is found');
+  const hierarchy = tvDiag.describe({ code: 50013 }, 'create', { guild: fakeGuild, roleIds: ['900000000000000002'] });
+  assert(hierarchy.includes('Admin') && hierarchy.includes('ارفع رول البوت فوقه'), 'the hierarchy line names the role');
+  eq(tvDiag.roleAboveBot(fakeGuild, []), null, 'no role is above the bot when none is listed');
+
+  // A create that really failed is explained by the preflight, in Arabic.
+  const noPerms = await newWorld();
+  noPerms.botPerms.delete('ManageChannels');
+  noPerms.guild.channels.create = async () => {
+    const err = new Error('Missing Permissions');
+    err.code = 50013;
+    throw err;
+  };
+  const blockedMember = noPerms.makeMember('100000000000000231', { name: 'NoPerms' });
+  blockedMember.voice.channelId = noPerms.ch('tempVoiceCreator').id;
+  let i = noPerms.interaction('button', {
+    customId: 'tvcreate',
+    user: blockedMember.user,
+    member: blockedMember,
+    channel: noPerms.ch('tempVoicePanel'),
+  });
+  await act(noPerms, i);
+  assert(i.last().content.includes('معنديش صلاحية'), 'the refusal is Arabic');
+  assert(i.last().content.includes('Manage Channels'), 'the refusal names Manage Channels');
+  eq((noPerms.created || []).length, 0, 'no channel was created');
+  noPerms.cleanup();
+
+  // The preflight never blocks a create that would have worked.
+  const doubtful = await newWorld();
+  doubtful.botPerms.delete('ManageChannels');
+  const doubtfulMember = doubtful.makeMember('100000000000000233', { name: 'Doubtful' });
+  doubtfulMember.voice.channelId = doubtful.ch('tempVoiceCreator').id;
+  i = doubtful.interaction('button', {
+    customId: 'tvcreate',
+    user: doubtfulMember.user,
+    member: doubtfulMember,
+    channel: doubtful.ch('tempVoicePanel'),
+  });
+  await act(doubtful, i);
+  assert(
+    (doubtful.created || []).some((ch) => ch.createOpts?.type === 2),
+    'a doubtful preflight still attempts the create',
+  );
+  doubtful.cleanup();
+
+  // Discord refusing the create itself is translated the same way.
+  const createFails = await newWorld();
+  createFails.guild.channels.create = async () => {
+    const err = new Error('Missing Permissions');
+    err.code = 50013;
+    throw err;
+  };
+  const member = createFails.makeMember('100000000000000232', { name: 'CreateFails' });
+  member.voice.channelId = createFails.ch('tempVoiceCreator').id;
+  i = createFails.interaction('button', {
+    customId: 'tvcreate',
+    user: member.user,
+    member,
+    channel: createFails.ch('tempVoicePanel'),
+  });
+  await act(createFails, i);
+  assert(i.last().content.includes('Manage Channels'), 'a refused create names Manage Channels');
+  createFails.cleanup();
+
+  // A refused overwrite does not leave the record claiming the new state.
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  room.permissionOverwrites.edit = async () => {
+    const err = new Error('Missing Permissions');
+    err.code = 50013;
+    throw err;
+  };
+  i = press(w, room, 'hide', owner);
+  await act(w, i);
+  assert(i.last().content.includes('Manage Channels'), 'a refused overwrite names the permission');
+  eq(w.app.tempVoice.getRecord(room.id).hidden, false, 'the room is not recorded as hidden');
+
+  // A refused channel edit says which action failed and why.
+  room.edit = async () => {
+    const err = new Error('Missing Permissions');
+    err.code = 50013;
+    throw err;
+  };
+  i = w.interaction('select', {
+    customId: `tvbitrate:${room.id}`,
+    values: ['96'],
+    user: owner.user,
+    member: owner,
+    channel: room,
+  });
+  await act(w, i);
+  assert(i.last().content.includes('جودة الصوت'), 'the bitrate refusal names the action');
+  assert(i.last().content.includes('Manage Channels'), 'and the permission behind it');
+  w.cleanup();
+});
+
+test('tempvoice panel: the card is a real message in the room, follows every state change, and is re-posted after a restart', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  const rec = () => w.app.tempVoice.getRecord(room.id);
+  const cards = () =>
+    w.sentTo(room.id).filter((s) => JSON.stringify(s.payload.components || []).includes(`tv:privacy:${room.id}`));
+
+  // Posted as a real message in the room's own chat, and the record points at it.
+  eq(cards().length, 1, 'the control card is posted in the room chat');
+  const posted = room.messageStore.get(rec().panelMessageId);
+  assert(posted && !posted.deleted, 'the record points at the posted card');
+  const lastEdit = () => JSON.stringify(posted.edits.at(-1).components[0].toJSON());
+
+  // The buttons act on this posted card.
+  const pressOnCard = (action, member) =>
+    w.interaction('button', {
+      customId: `tv:${action}:${room.id}`,
+      user: member.user,
+      member,
+      channel: room,
+      message: posted,
+    });
+  await act(w, pressOnCard('privacy', owner));
+  eq(rec().locked, true, 'a press on the posted card locks the room');
+  assert(lastEdit().includes('فتح الروم'), 'the posted card shows the new lock state');
+  assert(lastEdit().includes('"label":"مقفل"'), 'and the lock fact');
+
+  // Every state change edits that same message instead of posting another.
+  await act(w, press(w, room, 'hide', owner));
+  assert(lastEdit().includes('إظهار الروم'), 'the card shows the new visibility state');
+  await act(w, press(w, room, 'limitup', owner));
+  assert(lastEdit().includes('"label":"2"'), 'the card shows the new limit');
+  await act(w, press(w, room, 'privacy', owner));
+  eq(rec().locked, false, 'unlock from the same card');
+  const bitrate = w.interaction('select', {
+    customId: `tvbitrate:${room.id}`,
+    values: ['96'],
+    user: owner.user,
+    member: owner,
+    channel: room,
+    message: posted,
+  });
+  await act(w, bitrate);
+  assert(lastEdit().includes('96 kbps'), 'the card shows the new bitrate');
+
+  // Ownership moving is a state change like any other.
+  const next = w.makeMember('100000000000000224', { name: 'NextOwner' });
+  next.voice.channelId = room.id;
+  await act(w, submit(w, room, 'transfer', owner, { value: next.id }));
+  eq(rec().ownerId, next.id, 'ownership moved');
+  assert(lastEdit().includes(`<@${next.id}>`), 'the posted card names the new owner');
+  eq(cards().length, 1, 'all of that edited one card instead of posting more');
+
+  // Restart with the message gone: boot re-posts a live card, not dead buttons.
+  await posted.delete();
+  await w.app.tempVoice.restoreTimers();
+  const reposted = cards().at(-1);
+  eq(rec().panelMessageId, reposted.message.id, 'the record points at the re-posted card');
+  assert(reposted.message.id !== posted.id, 'a fresh message replaced the dead one');
+  assert(!reposted.message.deleted, 'the re-posted card is live');
+
+  const stranger = w.makeMember('100000000000000225', { name: 'AfterRestart' });
+  const i = press(w, room, 'privacy', stranger);
+  await act(w, i);
+  assert(/owner/.test(i.last().content), 'a stranger is still refused on the re-posted card');
+  eq(rec().locked, false, 'and nothing changed');
+  w.cleanup();
+});
+
+test('tempvoice panel: INVITE answers with the room link and still pulls members out of the waiting room', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  // The waiting room the private preset relies on.
+  await act(w, press(w, room, 'waiting', owner));
+  const waitingId = w.app.tempVoice.getRecord(room.id).waitingRoomId;
+  assert(waitingId, 'the waiting room exists');
+  const guest = w.makeMember('100000000000000226', { name: 'WaitingGuest' });
+  guest.voice.setChannel = async (ch) => {
+    guest.voice.channelId = ch.id;
+  };
+  const waitingChannel = w.guild.channels.cache.get(waitingId);
+  waitingChannel.members = new Collection([[guest.id, guest]]);
+  guest.voice.channelId = waitingId;
+
+  const i = press(w, room, 'invite', owner);
+  await act(w, i);
+  assert(
+    i.last().content.includes(`https://discord.com/channels/${w.guild.id}/${room.id}`),
+    'invite answers with a link to the room',
+  );
+  const menu = i.last().components?.[0]?.components?.[0];
+  eq(menu?.data?.custom_id, `tvpull:${room.id}`, 'the same press offers the member waiting outside');
+
+  const pull = w.interaction('select', {
+    customId: `tvpull:${room.id}`,
+    values: [guest.id],
+    user: owner.user,
+    member: owner,
+    channel: room,
+  });
+  await act(w, pull);
+  eq(guest.voice.channelId, room.id, 'the waiting member is pulled into the room');
+  w.cleanup();
+});
+
+test('tempvoice panel: the room type menu lives in the room and only the owner can switch it', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+  const rec = () => w.app.tempVoice.getRecord(room.id);
+  const pick = (member, key) =>
+    w.interaction('select', {
+      customId: `tvroomtype:${room.id}`,
+      values: [key],
+      user: member.user,
+      member,
+      channel: room,
+    });
+  eq(rec().typeKey, 'public', 'the room starts on the default type');
+
+  // A trusted member cannot switch it, let alone a stranger.
+  const trusted = w.makeMember('100000000000000228', { name: 'TrustedMember' });
+  rec().trusted = [trusted.id];
+  w.app.tempVoice.saveRecord(rec());
+  let i = pick(trusted, 'event');
+  await act(w, i);
+  eq(rec().typeKey, 'public', 'a trusted member cannot switch the type');
+  assert(i.last().content.includes('صاحب الروم'), 'and is told the owner does it');
+
+  // The owner can, and the preset lands on the room he is standing in.
+  i = pick(owner, 'event');
+  await act(w, i);
+  eq(rec().typeKey, 'event', 'the owner switched the type');
+  eq(rec().joinMuted, true, 'the event preset applies join-muted');
+  assert(i.last().content.includes('فعالية'), 'the reply names the new type');
+
+  // A locked preset applies its lock, limit and chat mode too.
+  i = pick(owner, 'private');
+  await act(w, i);
+  eq(rec().typeKey, 'private', 'private picked');
+  eq(rec().locked, true, 'the private preset locks the room');
+  eq(rec().limit, 5, 'and applies its limit');
+  eq(rec().chatMode, 'locked', 'and its chat mode');
+  assert(rec().waitingRoomId, 'and its waiting room');
+
+  // The posted card follows the switch.
+  const panelMsg = room.messageStore.get(rec().panelMessageId);
+  const lastEdit = JSON.stringify(panelMsg.edits.at(-1).components[0].toJSON());
+  assert(lastEdit.includes('نوع الروم · خاص'), 'the type menu shows the new type');
+  assert(lastEdit.includes('"label":"مقفل"'), 'and the lock fact');
+  w.cleanup();
+});
+
+test('tempvoice: rooms are named Glory TempVc #N from one place, and the rename suggestion uses it', async () => {
+  const w = await newWorld();
+  // One pattern, one place: the prefix and the room's number.
+  eq(roomNameFor(w.guild), 'Glory TempVc #1', 'prefix + number');
+  eq(roomNameFor(w.guild, { index: 7 }), 'Glory TempVc #7', 'the number follows the counter');
+  eq(
+    roomNameFor(w.guild, { index: 2, member: { displayName: 'فهد' } }),
+    'Glory TempVc #2 فهد',
+    'a per-member variant keeps the shape',
+  );
+
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  eq(room.createOpts.name, 'Glory TempVc #1', 'the first room is #1');
+  const owner2 = makeOwner(w, '100000000000000229', 'SecondOwner');
+  const room2 = await createRoom(w, owner2);
+  eq(room2.createOpts.name, 'Glory TempVc #2', 'the counter moves on');
+
+  // The rename modal suggests the room's own name, which carries the pattern.
+  const modal = press(w, room, 'name', owner);
+  await act(w, modal);
+  const field = modal.last().modal.components[0].components[0].data;
+  eq(field.placeholder, 'Glory TempVc #1', 'the rename suggestion is the pattern');
+  w.cleanup();
+});
+
+test('tempvoice: CREATE VOICE is the only thing that moves anyone, and the second press does the move', async () => {
+  const w = await newWorld();
+  const panelCh = w.ch('tempVoicePanel');
+  const creator = w.ch('tempVoiceCreator');
+  await w.app.tempVoice.ensurePanelChannel();
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+
+  // A plain join with no press creates nothing and moves nobody.
+  const quiet = w.makeMember('100000000000000240', { name: 'JustJoining' });
+  let moved = null;
+  quiet.voice.setChannel = async (ch) => {
+    moved = ch.id;
+    quiet.voice.channelId = ch.id;
+  };
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: quiet, channelId: null },
+    { guild: w.guild, member: quiet, channelId: creator.id },
+  );
+  eq(moved, null, 'joining the trigger does not move anyone');
+  eq((w.created || []).length, 0, 'and opens no room');
+  eq(quiet.voice.channelId, null, 'the member stays exactly where they were');
+
+  // First press, not in voice: the room is built and the reply asks for the
+  // trigger plus a second press. Nothing is moved.
+  const owner = w.makeMember('100000000000000241', { name: 'Presser' });
+  owner.voice.setChannel = async (ch) => {
+    moved = ch.id;
+    owner.voice.channelId = ch.id;
+  };
+  let i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
+  await act(w, i);
+  const room = (w.created || []).filter((ch) => ch.createOpts?.type === 2).pop();
+  assert(room, 'the room is built even before they are in voice');
+  eq(w.app.tempVoice.getRecord(room.id).ownerId, owner.id, 'the presser owns it');
+  assert(i.last().content.includes(`<#${room.id}>`), 'the reply mentions the new room');
+  assert(i.last().content.includes(`<#${creator.id}>`), 'and mentions the trigger channel');
+  eq(
+    i
+      .last()
+      .content.replace(/<#[0-9]+>/g, '')
+      .match(/\d{15,}/),
+    null,
+    'with no bare channel id anywhere',
+  );
+  eq(moved, null, 'the first press moves nobody either');
+
+  // They join the trigger: still no move.
+  await w.app.tempVoice.handleVoiceState(
+    { guild: w.guild, member: owner, channelId: null },
+    { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  eq(moved, null, 'joining after the press still does not move them');
+  eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 1, 'and opens no second room');
+
+  // The second press does the move, into the room they already own.
+  owner.voice.channelId = creator.id;
+  i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
+  await act(w, i);
+  eq(moved, room.id, 'the second press moves them into their room');
+  eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 1, 'reusing the room, not opening another');
+
+  // And pressing again while already inside just says so.
+  i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
+  await act(w, i);
+  assert(i.last().content.includes('بالفعل'), 'already inside is reported, not repeated');
   w.cleanup();
 });
 

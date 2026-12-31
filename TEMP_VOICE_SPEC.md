@@ -1,9 +1,11 @@
 # TempVoice: what was added
 
 This branch keeps the existing TempVoice build (`src/systems/tempVoice.js`) and adds
-only the parts of the spec it did not have. Nothing was rebuilt or replaced: the
-18-button control card, its emoji mapping, the music panel, the waiting room, the
-claim/transfer locks and the expiry timers all work exactly as before.
+only the parts of the spec it did not have: the music panel, the waiting room, the
+claim/transfer locks and the expiry timers all work as before. The room's control
+card was rebuilt on request into the house card (see "The rebuilt room panel"
+below); every control it had is still there, and every permission check is
+unchanged.
 
 ## What was already there
 
@@ -75,3 +77,118 @@ wording is a one-line change.
 2. **Log channel.** The log writes to the room `.tvsetup` creates (or
    `config.tempVoice.logChannelId`). With neither set it stays silent instead of
    spilling room events into the general log room.
+
+## The rebuilt room panel
+
+The room's control card is now built with the same helper as the rest of the build
+(`src/ui/cardMessage.js`): a title block, one fact per line with its value in a
+pill, then the controls grouped under Arabic headings. Nothing is drawn — there is
+no banner image and no generated picture.
+
+The room gets two cards, because Discord caps a Components V2 message at 40
+components (nested ones included):
+
+| Card            | Contents                                                                              |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `لوحة الروم`    | facts (الحد، القفل), his four groups, the bitrate menu and the room-type menu         |
+| `الصوت و الشات` | facts (الجميع مكتوم، دخول مكتوم، المتحدثون), the voice controls and the room settings |
+
+### Controls and the exact label each one shows
+
+Toggles name the action the press will take, so the card always reads as the next
+step: a locked room shows `فتح الروم`.
+
+| Group             | Control               | Label                         | What it does                                                  |
+| ----------------- | --------------------- | ----------------------------- | ------------------------------------------------------------- |
+| الوصول و الخصوصية | Lock / Unlock         | `قفل الروم` / `فتح الروم`     | @everyone `Connect` deny / clear                              |
+| الوصول و الخصوصية | Hide / Show           | `إخفاء الروم` / `إظهار الروم` | @everyone `ViewChannel` deny / clear                          |
+| الوصول و الخصوصية | Invite                | `رابط الروم`                  | the room link, plus a menu of anyone in the waiting room      |
+| إعدادات الروم     | Rename                | `تغيير الاسم`                 | modal                                                         |
+| إعدادات الروم     | Limit +               | `الحد +1`                     | one more (0 = no limit, so the first + sets 2)                |
+| إعدادات الروم     | Limit -               | `الحد -1`                     | one fewer (below 1 turns the limit off)                       |
+| إعدادات الروم     | Set Limit             | `تحديد الحد`                  | modal, exact number 0-99                                      |
+| إعدادات الروم     | Bitrate               | `جودة الصوت · 64 kbps` (menu) | 64 / 96 / 128 / 256 / 384 kbps, cut to the guild's boost tier |
+| الأعضاء و الوصول  | Trust                 | `توثيق عضو`                   | modal                                                         |
+| الأعضاء و الوصول  | Untrust               | `إلغاء التوثيق`               | modal                                                         |
+| الأعضاء و الوصول  | Block                 | `حظر عضو`                     | modal                                                         |
+| الأعضاء و الوصول  | Unblock               | `فك الحظر`                    | modal                                                         |
+| الإدارة و الملكية | Kick                  | `طرد عضو`                     | modal                                                         |
+| الإدارة و الملكية | Transfer              | `نقل الملكية`                 | modal                                                         |
+| الإدارة و الملكية | Claim                 | `المطالبة بالملكية`           | takes the room when the owner has left                        |
+| الإدارة و الملكية | Delete                | `حذف الروم`                   | owner only                                                    |
+| الصوت             | Mute all / Unmute all | `كتم الجميع` / `إلغاء الكتم`  | one press, undone the same way                                |
+| الصوت             | Join muted            | `دخول مكتوم`                  |                                                               |
+| الصوت             | Speakers              | `المتحدثون` / `مسح المتحدثين` |                                                               |
+| الشات             | Chat mode             | `حالة الشات`                  | open / locked / hidden                                        |
+| الشات             | Clear chat            | `مسح الشات`                   |                                                               |
+| إعدادات إضافية    | Waiting room          | `غرفة الانتظار`               |                                                               |
+| إعدادات إضافية    | Region                | `المنطقة`                     |                                                               |
+| إعدادات إضافية    | Auto-delete timer     | `مؤقت الحذف`                  |                                                               |
+| إعدادات إضافية    | Edit name and limit   | `تعديل الاسم و الحد`          |                                                               |
+| إعدادات إضافية    | Close                 | `إغلاق الروم`                 | disconnects everyone else and locks                           |
+
+### Checks
+
+Every button and every select menu passes the same gate in `handleInteraction`:
+the record is read from the channel in the customId, then staff, then
+`canControl` (owner, trusted, or staff role), then `OWNER_ONLY`
+(delete / transfer / close). Claim keeps its own stricter path inside the room
+lock (must be inside the room, the owner must have left). Nothing was relaxed —
+the selects that used to have their own copy of the check now share the gate.
+
+### The posted card
+
+The card is a real message in the room chat (`rec.panelMessageId`). Every state
+change that the card shows — lock, hide, limit, bitrate, transfer, claim, close —
+re-renders that same message instead of posting a new one. On boot, `restoreTimers`
+re-resolves the message and re-posts it when it is gone, so a restart never leaves
+dead buttons behind.
+
+### Why a refusal reads the way it does
+
+`src/systems/tempVoiceDiag.js` turns a failure into one Arabic line that names the
+real cause: a translated Discord code (50013 missing permissions, 50001 missing
+access, 10003 gone, 429 throttled), the permission the bot is missing in that
+category or channel, or the role sitting at or above the bot's top role when
+Discord answers 50013 anyway. A preflight runs before a room is created and before
+a channel edit; it only blocks on something it can prove, so it can never refuse a
+room that would have worked. The role-position finding rides along with the error
+instead: if the create really fails, the line names the role that is in the way.
+
+### Tests
+
+`tests/tempvoice-spec.js` covers the panel:
+
+- every control is on the card with its label, the four group headings, the
+  bitrate menu, no banner image, and both cards inside the 40-component cap;
+- a stranger pressing every button, every select menu and every modal submit is
+  refused and the room record does not change;
+- the owner drives every control from the card (lock, hide, invite, rename, limit
+  +/-, set limit, bitrate, trust, untrust, block, unblock, kick, transfer, claim);
+- INVITE answers with the link and still pulls members out of the waiting room;
+- the card is a real message in the room, follows every state change on that same
+  message, and is re-posted after a restart;
+- a failure names the real cause instead of "check my permissions".
+
+### The lobby is one press
+
+`CREATE VOICE` opens a room of the default type immediately: the type menu is not
+in the lobby and never blocks the button. The lobby card is a title and that
+button, nothing else. The room's own card carries the type menu instead, owner
+only — a shared Discord message cannot hide a control from the other members, so
+the press is what refuses them. Picking a type applies that preset to the room it
+is in (limit, lock, chat mode, join-muted, and its waiting room when the preset
+wants one). Typed rooms still open from a type's own creation room, as before.
+
+When the presser is not in a voice channel the refusal names the trigger channel
+as a real mention (`<#id>`), never as bare digits.
+
+### The room name
+
+`roomNameFor` in `src/systems/tempVoiceTypes.js` is the one place the pattern
+lives: the server name, then `Temp vc sys` — a room in a server called Glory is
+`Glory Temp vc sys`. A numbered or per-member variant keeps that shape
+(`Glory Temp vc sys 2`, `Glory Temp vc sys فهد`). It names every new room and it
+is the placeholder the rename modal suggests. A name nobody chose — the build's
+own default or the generated pattern — is not remembered for the next room; a name
+the owner typed is.

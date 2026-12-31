@@ -50,14 +50,12 @@ function clearAfk(app, guildId, userId) {
   return rec;
 }
 
+// One duration formatter for the whole bot: Arabic units with their own
+// plurals, never "31m 15s" inside an Arabic sentence.
+const { arabicDuration } = require('../utils/arabicDuration');
+
 function formatAfkDuration(ms) {
-  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h > 0) return `${h}h ${m}m ${sec}s`;
-  if (m > 0) return `${m}m ${sec}s`;
-  return `${sec}s`;
+  return arabicDuration(ms);
 }
 
 function afkEmbed(title, description) {
@@ -66,6 +64,16 @@ function afkEmbed(title, description) {
     .setTitle(String(title || '').slice(0, 256))
     .setDescription(String(description || '').slice(0, 4096))
     .setFooter({ text: 'Glory' });
+}
+
+// Sends any payload (embed or Components V2 card) and swallows the failure.
+async function safeSendPayload(message, payload) {
+  try {
+    return await message.channel.send(payload);
+  } catch (err) {
+    warn('afk', 'could not send the afk card', err);
+    return null;
+  }
 }
 
 async function safeSend(message, embed) {
@@ -122,8 +130,8 @@ async function handleAfkSet(app, message) {
   const parsed = parseAfkFor(app, message.content);
   if (!parsed) return false;
   const rec = setAfk(app, message.guild.id, message.author.id, parsed.reason, message.channelId || message.channel?.id);
-  const name = message.member?.displayName || message.author.username || 'User';
-  const text = rec.reason ? `**${name}** is AFK — ${rec.reason}` : `**${name}** is AFK`;
+  const name = message.member?.displayName || message.author.username || 'عضو';
+  const text = rec.reason ? `**${name}** مش هنا دلوقتي\nالسبب · ${rec.reason}` : `**${name}** مش هنا دلوقتي`;
   await safeSend(message, resultEmbed(message, text, 'afk'));
   await success(app, message);
   return true;
@@ -131,31 +139,68 @@ async function handleAfkSet(app, message) {
 
 // "You were AFK for …" + the messages missed while away.
 function welcomeBackDescription(rec, now = Date.now()) {
-  let description = `You were AFK for ${formatAfkDuration(now - (Number(rec.since) || now))}.`;
+  let description = `كنت غايب · ${formatAfkDuration(now - (Number(rec.since) || now))}`;
   const queue = Array.isArray(rec.queue) ? rec.queue : [];
   if (queue.length) {
     const shown = queue.slice(-10);
     const lines = shown.map(
       (entry) =>
-        `• **${entry.fromName}** in <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`,
+        `• **${entry.fromName}** في <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> · ${entry.content}`,
     );
-    let section = `\n\n**While you were away (${queue.length} message${queue.length === 1 ? '' : 's'}):**\n${lines.join('\n')}`;
-    if (queue.length > shown.length) section += `\n… and ${queue.length - shown.length} more`;
+    const count = queue.length;
+    const heading =
+      count === 1 ? 'رسالة واحدة و انت غايب:' : count === 2 ? 'رسالتين و انت غايب:' : `${count} رسايل و انت غايب:`;
+    let section = `\n\n**${heading}**\n${lines.join('\n')}`;
+    if (queue.length > shown.length) section += `\nو ${queue.length - shown.length} كمان`;
     description += section;
   }
   return description;
 }
 
-async function welcomeBackEmbed(_app, { rec, avatarUrl }) {
-  const embed = afkEmbed('Welcome back', welcomeBackDescription(rec));
-  if (avatarUrl) {
-    try {
-      embed.setThumbnail(avatarUrl);
-    } catch (_) {
-      /* no avatar, the card still sends */
-    }
+// The return card, in the same layout as the rank card: title, a line under it,
+// the facts with their emoji, the missed messages, then a jump button.
+function welcomeBackCard(_app, { rec, guild, mention }) {
+  const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
+  const { ButtonBuilder, ButtonStyle } = require('discord.js');
+  const duration = formatAfkDuration(Date.now() - (Number(rec.since) || Date.now()));
+  const queue = Array.isArray(rec.queue) ? rec.queue : [];
+  const count = queue.length;
+
+  const parts = [statRow('غايب من', duration)];
+  if (rec.reason) parts.push(statRow('السبب', rec.reason));
+  parts.push(statRow('رسايل و انت غايب', count ? String(count) : 'مفيش'));
+
+  const shown = queue.slice(-5);
+  for (const entry of shown) {
+    const where = entry.channelId ? `<#${entry.channelId}> ` : '';
+    const line = `**${entry.fromName || 'عضو'}** · ${where}${entry.content || ''}`.trim();
+    parts.push(detailRow(line));
   }
-  return embed;
+  if (count > shown.length) parts.push(detailRow(`و ${count - shown.length} كمان`));
+
+  const last = [...queue].reverse().find((entry) => entry.messageId && entry.channelId);
+  const actionRow = last
+    ? buttonRow([
+        new ButtonBuilder()
+          .setLabel('روح للرسالة')
+          .setStyle(ButtonStyle.Link)
+          .setURL(`https://discord.com/channels/${guild?.id || '@me'}/${last.channelId}/${last.messageId}`),
+      ])
+    : null;
+
+  return {
+    flags: 1 << 15, // MessageFlags.IsComponentsV2
+    components: [
+      card({
+        accent: 0x2b2d31,
+        title: 'نورت',
+        subtitle: mention || '',
+        parts,
+        actionRow,
+      }),
+    ],
+    allowedMentions: { parse: [] },
+  };
 }
 
 function avatarUrlOf(user) {
@@ -172,13 +217,13 @@ async function checkWelcomeBack(app, message) {
   const rec = getAfk(app, message.guild.id, message.author.id);
   if (!rec) return false;
   clearAfk(app, message.guild.id, message.author.id);
-  const embed = await welcomeBackEmbed(app, {
+  const payload = welcomeBackCard(app, {
     rec,
     guild: message.guild,
-    client: message.client || app.client,
     avatarUrl: avatarUrlOf(message.author),
+    mention: `<@${message.author.id}>`,
   });
-  await safeSend(message, embed);
+  await safeSendPayload(message, payload);
   return true;
 }
 
@@ -210,7 +255,13 @@ function displayNameOf(message, userId) {
   return userId;
 }
 
-const timesLine = (n) => `mentioned ${n} time${n === 1 ? '' : 's'}`;
+const timesLine = (n) => {
+  const count = Number(n) || 0;
+  if (count === 1) return 'منشن مرة واحدة';
+  if (count === 2) return 'منشن مرتين';
+  if (count >= 3 && count <= 10) return `منشن ${count} مرات`;
+  return `منشن ${count} مرة`;
+};
 
 // Every AFK person mentioned or replied to in this message is counted and
 // queued, and ALL of them go out in ONE combined notice (no spam).
@@ -236,6 +287,7 @@ async function notifyAfkMentions(app, message) {
     rec.mentions = (Number(rec.mentions) || 0) + 1;
     if (!Array.isArray(rec.queue)) rec.queue = [];
     rec.queue.push({
+      messageId: message.id,
       fromId: message.author.id,
       fromName: message.member?.displayName || message.author.username || message.author.id,
       channelId: message.channelId || message.channel?.id,
@@ -253,14 +305,18 @@ async function notifyAfkMentions(app, message) {
   let description;
   if (entries.length === 1) {
     const e = entries[0];
-    title = `${e.name} is AFK`;
-    description = `${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`;
+    title = `${e.name} مش هنا`;
+    description = [
+      `السبب · ${e.rec.reason || 'مش متظبط'}`,
+      `${timesLine(e.rec.mentions)}`,
+      `غايب من · ${forHowLong(e.rec)}`,
+    ].join('\n');
   } else {
-    title = `${entries.length} members are AFK`;
+    title = `${entries.length} أعضاء مش هنا`;
     description = entries
       .map(
         (e) =>
-          `• **${e.name}** — ${e.rec.reason || 'AFK'} · ${timesLine(e.rec.mentions)} · AFK for ${forHowLong(e.rec)}`,
+          `• **${e.name}** · ${e.rec.reason || 'مش متظبط'} · ${timesLine(e.rec.mentions)} · غايب من ${forHowLong(e.rec)}`,
       )
       .join('\n');
   }
@@ -284,13 +340,13 @@ async function handleVoiceState(app, oldState, newState) {
     const channel =
       app.client.channels.cache.get(channelId) || (await app.client.channels.fetch(channelId).catch(() => null));
     if (!channel?.send) return;
-    const embed = await welcomeBackEmbed(app, {
+    const payload = welcomeBackCard(app, {
       rec,
       guild,
-      client: app.client,
       avatarUrl: avatarUrlOf(member),
+      mention: `<@${member.id}>`,
     });
-    await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    await channel.send(payload);
   } catch (err) {
     warn('afk', 'voice welcome-back failed', err);
   }
@@ -305,6 +361,7 @@ module.exports = {
   setAfk,
   clearAfk,
   formatAfkDuration,
+  welcomeBackCard,
   parseAfkCommand,
   parseAfkFor,
   welcomeBackDescription,

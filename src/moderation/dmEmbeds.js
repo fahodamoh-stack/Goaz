@@ -3,7 +3,6 @@
 const { EmbedBuilder } = require('discord.js');
 const { warn } = require('../utils/errors');
 const { warningsOf } = require('./moderation');
-const { formatDuration } = require('../utils/time');
 
 const COLOR = 0x2b2d31;
 
@@ -59,55 +58,45 @@ async function sendModerationDm(app, { guild, member, user, kind, reason, total,
   const userId = (member && member.id) || (user && user.id) || null;
   if (!userId || !guild) return false;
   const server = guild.name || 'Glory';
-  const why = reason || 'No reason provided';
-  // Wording comes from /customize moderation.* (title + text per action).
-  const custom = (key, vars) => app.customize.render(guild.id, key, vars);
-  const text = (key, vars) => {
-    const rendered = custom(key, vars);
-    // A blank line left by an empty {duration} would look broken; drop those.
-    return String(rendered || '')
-      .split('\n')
-      .filter((line) => line.trim())
-      .join('\n');
-  };
-  const vars = { server, reason: why, user: `<@${userId}>`, duration: durationMs ? formatDuration(durationMs) : '' };
+  const why = reason || 'مش متظبط';
   let embed;
 
+  // House style: Arabic title, then one fact per line, no English label inside
+  // an Arabic sentence. Durations use the shared Arabic formatter.
+  const durationLine = durationMs ? `المدة · ${formatOpenFor(durationMs)}` : null;
   if (kind === 'warn') {
     const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, custom('moderation.warnTitle')).setDescription(
-      text('moderation.warnText', { ...vars, count }),
+    embed = styledEmbed(guild, 'إنذار').setDescription(
+      [`خدت إنذار في **${server}**`, `السبب · ${why}`, `إنذاراتك · ${count}`].join('\n'),
     );
   } else if (kind === 'kick') {
-    embed = styledEmbed(guild, custom('moderation.kickTitle')).setDescription(text('moderation.kickText', vars));
+    embed = styledEmbed(guild, 'طرد').setDescription([`اتطردت من **${server}**`, `السبب · ${why}`].join('\n'));
   } else if (kind === 'timeout') {
     const count = timeoutCount(app, guild.id, userId);
-    embed = styledEmbed(guild, custom('moderation.timeoutTitle')).setDescription(
-      text('moderation.timeoutText', { ...vars, count }),
-    );
-  } else if (kind === 'ban') {
-    embed = styledEmbed(guild, custom('moderation.banTitle')).setDescription(text('moderation.banText', vars));
-  } else if (kind === 'softban') {
-    embed = styledEmbed(guild, 'Softban').setDescription(
-      [
-        `You received a softban in **${server}**.`,
-        `**Reason:** ${why}`,
-        durationMs ? `**Duration:** ${formatDuration(durationMs)}` : null,
-      ]
+    embed = styledEmbed(guild, 'تايم أوت').setDescription(
+      [`خدت تايم أوت في **${server}**`, `السبب · ${why}`, durationLine, `مرات التايم أوت · ${count}`]
         .filter(Boolean)
         .join('\n'),
     );
+  } else if (kind === 'ban') {
+    embed = styledEmbed(guild, 'حظر').setDescription(
+      [`اتحظرت من **${server}**`, `السبب · ${why}`, durationLine].filter(Boolean).join('\n'),
+    );
+  } else if (kind === 'softban') {
+    embed = styledEmbed(guild, 'سوفت بان').setDescription(
+      [`اتعمل لك سوفت بان في **${server}**`, `السبب · ${why}`, durationLine].filter(Boolean).join('\n'),
+    );
   } else if (kind === 'unwarn') {
     const count = total !== undefined ? total : warningsOf(app, guild.id, userId).length;
-    embed = styledEmbed(guild, 'Warning Removed').setDescription(
-      `A warning was removed for you in **${server}**.\n**Your warnings:** ${count}`,
+    embed = styledEmbed(guild, 'شيل إنذار').setDescription(
+      [`اتشال إنذار منك في **${server}**`, `إنذاراتك · ${count}`].join('\n'),
     );
   } else if (kind === 'warnall') {
-    embed = styledEmbed(guild, 'Warnings Cleared').setDescription(`All your warnings in **${server}** were cleared.`);
+    embed = styledEmbed(guild, 'مسح الإنذارات').setDescription(`كل إنذاراتك في **${server}** اتشالت.`);
   } else if (kind === 'untimeout') {
-    embed = styledEmbed(guild, 'Timeout Removed').setDescription(`Your timeout in **${server}** was removed.`);
+    embed = styledEmbed(guild, 'شيل التايم أوت').setDescription(`التايم أوت بتاعك في **${server}** اتشال.`);
   } else if (kind === 'unban') {
-    embed = styledEmbed(guild, 'Unban').setDescription(`You were unbanned from **${server}**.`);
+    embed = styledEmbed(guild, 'فك الحظر').setDescription(`اتفك الحظر عنك في **${server}**.`);
   } else {
     return false;
   }
@@ -115,18 +104,12 @@ async function sendModerationDm(app, { guild, member, user, kind, reason, total,
 }
 
 // ----- ticket DMs -----
+// One duration formatter across the bot: Arabic units with their own plurals,
+// never "2 hour(s)" inside an Arabic message.
+const { arabicDuration } = require('../utils/arabicDuration');
+
 function formatOpenFor(ms) {
-  const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const d = Math.floor(totalSec / 86400);
-  const h = Math.floor((totalSec % 86400) / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  const parts = [];
-  if (d) parts.push(`${d} day(s)`);
-  if (h) parts.push(`${h} hour(s)`);
-  if (m) parts.push(`${m} minute(s)`);
-  if (s || !parts.length) parts.push(`${s} second(s)`);
-  return parts.join(', ');
+  return arabicDuration(ms);
 }
 
 function typeLabel(app, type) {
@@ -143,25 +126,25 @@ async function sendTicketDm(app, record, kind, { closedBy = null, components = n
 
   if (kind === 'opened') {
     embed = styledEmbed(guild, `Ticket #${num} Opened`)
-      .setDescription(`Your ticket in **${server}** is now open — the support team will reply in the ticket channel.`)
+      .setDescription([`تذكرتك في **${server}** اتفتحت.`, 'فريق الدعم هيرد جوه روم التذكرة.'].join('\n'))
       .addFields(
-        { name: 'Server', value: server },
-        { name: 'Type', value: type },
-        { name: 'Channel', value: `<#${record.channelId}>` },
-        { name: 'Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
+        { name: 'السيرفر', value: server },
+        { name: 'النوع', value: type },
+        { name: 'الروم', value: `<#${record.channelId}>` },
+        { name: 'اتفتحت', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
       )
       .setFooter({ text: 'You will be notified here when the ticket is closed' });
   } else {
     const closedAt = record.closedAt || Date.now();
     embed = styledEmbed(guild, `Ticket #${num} Closed`)
-      .setDescription(`Your ticket in **${server}** has been closed.`)
+      .setDescription(`تذكرتك في **${server}** اتقفلت.`)
       .addFields(
-        { name: 'Server', value: server },
-        { name: 'Type', value: type },
-        { name: 'Opened', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
-        { name: 'Closed', value: `<t:${Math.floor(closedAt / 1000)}:F>` },
-        { name: 'Closed By', value: closedBy ? `<@${closedBy}>` : 'System' },
-        { name: 'Open For', value: formatOpenFor(closedAt - record.createdAt) },
+        { name: 'السيرفر', value: server },
+        { name: 'النوع', value: type },
+        { name: 'اتفتحت', value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
+        { name: 'اتقفلت', value: `<t:${Math.floor(closedAt / 1000)}:F>` },
+        { name: 'قفلها', value: closedBy ? `<@${closedBy}>` : 'النظام' },
+        { name: 'مفتوحة من', value: formatOpenFor(closedAt - record.createdAt) },
       )
       .setFooter({ text: 'Thanks for reaching out' });
   }

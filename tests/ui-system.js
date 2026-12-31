@@ -123,6 +123,8 @@ test('feedback: errors stay short and never leak internals', () => {
   const clean = feedback.cleanReason(leaky);
   assert(!clean.includes('at Object'), 'stack frames removed');
   assert(clean.includes('boom'), 'the actual reason is kept');
+  // Assembled at runtime on purpose: a token-shaped literal in the tree trips
+  // GitHub push protection, and the test only needs a token-shaped string.
   const token = ['MTA5NjE2MzQ1Njc4OTAxMjM0', 'GaBcDe', 'abcdefghijklmnopqrstuvwxyz123456'].join('.');
   assert(!feedback.cleanReason(`bad token ${token}`).includes(token), 'token-like strings are redacted');
   eq(feedback.cleanReason(''), tokens.COPY.unknown, 'empty reason gets the standard copy');

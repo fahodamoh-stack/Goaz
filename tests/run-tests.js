@@ -30,7 +30,7 @@ const { recordJoin, recordLeave, recordMessage, sendDailyStats } = require('../s
 const roleImages = require('../src/systems/roleImages');
 const { findIds } = require('../src/systems/idMentions');
 const backup = require('../src/systems/backup');
-const { ACTIONS: TV_ACTIONS } = require('../src/systems/tempVoice');
+const { ACTIONS: TV_ACTIONS, VOICE_ACTIONS: TV_SETTINGS_ACTIONS } = require('../src/systems/tempVoice');
 
 const config = loadConfig(ROOT);
 const math = makeMath(config.levelSystem);
@@ -463,13 +463,15 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('temp voice panel: 18 actions, every action has its custom emoji in config', () => {
-  eq(TV_ACTIONS.length, 18, '15 reference buttons + TIME/EDIT/CLOSE');
-  eq(new Set(TV_ACTIONS.map((a) => a.action)).size, 18, 'actions are unique');
+test('temp voice panel: every control on both cards has its custom emoji in config', () => {
+  eq(TV_ACTIONS.length, 15, 'his 15 room controls');
+  eq(new Set(TV_ACTIONS.map((a) => a.action)).size, 15, 'actions are unique');
   for (const def of TV_ACTIONS)
     assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
+  for (const def of TV_SETTINGS_ACTIONS)
+    assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
   eq(TV_ACTIONS.find((a) => a.action === 'name').emojiKey, 'tvName');
-  eq(TV_ACTIONS.find((a) => a.action === 'close').emojiKey, 'tvClose');
+  eq(TV_SETTINGS_ACTIONS.find((a) => a.action === 'close').emojiKey, 'tvClose');
 });
 
 test('raw ID mentions: findIds strips mentions/URLs, dedupes, keeps order', () => {
@@ -782,7 +784,10 @@ test('level-up card: a text container with the member, level, tier and progress,
     `the member is named on the card: ${pills}`,
   );
   assert(pills.includes('10'), 'the level is a pill');
-  assert(pills.some((p) => String(p).includes('Yellow')), 'the tier is a pill');
+  assert(
+    pills.some((p) => String(p).includes('Yellow')),
+    'the tier is a pill',
+  );
   assert(json.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`), 'the level role is named');
   assert(json.includes('XP to level') || json.includes('باقي'), 'the progress caption is present');
   eq(payload.allowedMentions.users, [w.user.id]);
@@ -820,10 +825,7 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
   assert(cardMsgs.length >= 1, 'announcement fell back to the gif room');
   const fallbackJson = JSON.stringify(cardMsgs[0].payload.components.map((c) => c.toJSON()));
-  assert(
-    fallbackJson.includes(w.user.displayName || w.user.user.username),
-    'the announcement names the member',
-  );
+  assert(fallbackJson.includes(w.user.displayName || w.user.user.username), 'the announcement names the member');
   assert(fallbackJson.includes('Level'), 'the announcement carries the level row');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
@@ -863,11 +865,15 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
     (node.components || []).forEach(walkRank);
   };
   msg.components.map((c) => c.toJSON()).forEach(walkRank);
+  const rankJson = JSON.stringify(msg.components.map((c) => c.toJSON()));
   assert(
-    rankPills.includes(w.user.displayName || w.user.user.username),
-    `the rank card names the member in a pill: ${rankPills}`,
+    rankJson.includes(w.user.displayName || w.user.user.username),
+    `the rank card names the member: ${rankPills}`,
   );
-  assert(rankPills.includes(String(math.levelFromXp(rec.xp))), 'the level is a plain-number pill');
+  // The level comes from the XP formula and sits in the card subtitle, and the
+  // XP line carries the same numbers.
+  assert(rankJson.includes(`مستوى ${math.levelFromXp(rec.xp)}`), 'the level is the XP formula level');
+  assert(rankJson.includes('الخبرة'), 'the card carries the XP row');
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails (first progress read throws, the fallback
   // path's own read succeeds)
@@ -883,7 +889,11 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   assert(fb.fallback, 'the render failure takes the text fallback');
   const fbJson = JSON.stringify(fb.embeds[0].toJSON());
   assert(fbJson.includes('**الخبرة**'), 'the fallback writes the XP line');
-  eq((fb.files || []).map((f) => f.name), [], 'the fallback carries no image');
+  eq(
+    (fb.files || []).map((f) => f.name),
+    [],
+    'the fallback carries no image',
+  );
   fs.rmSync(dir, { recursive: true, force: true });
   w.cleanup();
 });
@@ -1201,34 +1211,66 @@ test('tickets panel: one button per type in order, staff hidden when off, no pic
   const w = createWorld();
   await w.loadEmojis();
 
-  const buttons = (payload) =>
-    payload.components[0].components.map((c) => {
-      const b = c.toJSON();
-      return [b.label, String(b.custom_id).replace('ticket:type:', ''), b.emoji?.id || null];
-    });
+  // The panel is a select menu now: one container with the title, the banner and
+  // a single select (id ticket:select). Options carry the English type labels
+  // with the bot's configured custom emojis.
+  const menuOf = (payload) => {
+    let menu = null;
+    const walk = (node) => {
+      const j = node.toJSON ? node.toJSON() : node;
+      if (j.type === 3) menu = j;
+      (j.components || []).forEach(walk);
+    };
+    payload.components.forEach(walk);
+    return menu;
+  };
+  const optionsOf = (payload) => {
+    const menu = menuOf(payload);
+    assert(menu, 'the panel carries a select menu');
+    eq(menu.custom_id, 'ticket:select', 'the select keeps the ticket:select id');
+    return menu.options.map((o) => [o.label, o.value, o.emoji?.id || null]);
+  };
 
-  // Staff applications are closed by default, so the Staff button is hidden.
+  // Staff applications are closed by default, so the Staff option is hidden.
   let payload = await w.app.tickets.panelPayload();
-  eq(buttons(payload), [
-    ['Support', 'support', '1579914677754929222'],
-    ['Female Verification', 'female_verification', '1579914521336610856'],
-    ['Partner', 'partner', '1579914656670162965'],
-  ], 'staff hidden when applications are closed');
+  eq(
+    optionsOf(payload),
+    [
+      ['Support', 'support', '1579914677754929222'],
+      ['Female Verification', 'female_verification', '1579914521336610856'],
+      ['Partner', 'partner', '1579914656670162965'],
+    ],
+    'staff hidden when applications are closed',
+  );
 
   w.app.store.setPath('settings.staffApplicationsOpen', true);
   payload = await w.app.tickets.panelPayload();
-  eq(buttons(payload), [
-    ['Support', 'support', '1579914677754929222'],
-    ['Staff', 'staff', '1579914612801937449'],
-    ['Female Verification', 'female_verification', '1579914521336610856'],
-    ['Partner', 'partner', '1579914656670162965'],
-  ], 'full panel order when staff is open');
+  eq(
+    optionsOf(payload),
+    [
+      ['Support', 'support', '1579914677754929222'],
+      ['Staff Application', 'staff', '1579914612801937449'],
+      ['Female Verification', 'female_verification', '1579914521336610856'],
+      ['Partner', 'partner', '1579914656670162965'],
+    ],
+    'full panel order when staff is open',
+  );
 
-  // Text panel: no picture, and the type names are spelled out in the body.
-  eq(payload.files, undefined, 'no picture on the text panel');
-  const embed = payload.embeds[0].toJSON();
-  eq(embed.title, 'التيكتس');
-  assert(embed.description.includes('Support') && embed.description.includes('Partner'), 'types listed');
+  // The strip: one container, one title line, then the buttons. No paragraph,
+  // no embeds, no picture.
+  // The panel now carries the owner's banner as a real file inside the card.
+  eq((payload.files || []).length, 1, 'one banner file on the panel');
+  eq(payload.files[0].name, 'glory-banner.jpg', 'the banner is the shipped asset');
+  eq(payload.embeds, undefined, 'the panel carries no embeds');
+  eq(payload.flags, 1 << 15, 'IsComponentsV2');
+  const strip = payload.components.map((c) => c.toJSON());
+  eq(strip.length, 1, 'one container');
+  eq(strip[0].type, 17, 'container');
+  const lines = strip[0].components.filter((c) => c.type === 10);
+  eq(lines.length, 1, 'exactly one title line');
+  eq(lines[0].content.trim().split('\n').length, 1, 'the title line is a single line');
+  assert(lines[0].content.includes('التيكتس'), 'the title line names the panel');
+  eq(strip[0].components.filter((c) => c.type === 12).length, 1, 'one banner gallery above the select');
   assert(!/999999999999999999/.test(JSON.stringify(payload)), 'no raw emoji id in the payload');
   w.cleanup();
 });
@@ -1288,7 +1330,11 @@ test('rank message: text container, XP caption, plain-number level pill, no atta
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq((payload.files || []).map((f) => f.name), [], 'no image attachment on the rank message');
+  eq(
+    (payload.files || []).map((f) => f.name),
+    [],
+    'no image attachment on the rank message',
+  );
   const json = JSON.stringify(payload.components[0].toJSON());
   assert(!json.includes('attachment://'), 'nothing points at an attachment');
   assert(json.includes('باقي'), 'caption writes the XP line with a plain format');

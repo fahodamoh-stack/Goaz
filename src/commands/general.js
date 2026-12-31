@@ -92,7 +92,7 @@ function guideText(app, registry, staff) {
   if (!staff) {
     for (const section of AR_SYSTEMS) lines.push(`**${section.heading}**\n${section.text}`, '');
   }
-  for (const category of commandGroups(app, registry, staff).keys()) {
+  for (const [category, _names] of commandGroups(app, registry, staff)) {
     const rows = [];
     for (const cmd of registry.list) {
       if (isStaffCommand(cmd) !== staff || cmd.category !== category) continue;
@@ -113,6 +113,8 @@ function detailText(app, cmd) {
   if (cmd.aliases?.length) lines.push(`**أسماء تانية:** ${cmd.aliases.join(' · ')}`);
   return lines.join('\n');
 }
+
+
 
 async function sendGuide(message, content) {
   // A string goes out as message text; an embed builder goes out as an embed,
@@ -351,19 +353,15 @@ const top = {
     if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
     const guildId = message.guild.id;
     const all = app.store.getPath(`levels.${guildId}`, {}) || {};
-    // The level comes from the record's XP (the same number /level and the rank
-    // card show), never from the message counter: counting messages re-derives
-    // a different level for anyone who was migrated to the XP curve.
-    const entries = Object.entries(all).map(([userId, rec]) => {
-      const stored = Number(rec.level);
-      const xp = Number(rec.xp) || 0;
-      return {
-        userId,
-        xp,
-        voiceMs: Number(rec.voiceMs) || 0,
-        level: Number.isFinite(stored) && stored > 0 ? stored : app.levels.math.levelFromXp(xp),
-      };
-    });
+    const entries = Object.entries(all).map(([userId, rec]) => ({
+      userId,
+      xp: Number(rec.xp) || 0,
+      voiceMs: Number(rec.voiceMs) || 0,
+      // The level shown is the XP level: a legacy record can hold thousands of
+      // counted messages and almost no XP, and the board must not disagree with
+      // the rank card.
+      level: app.levels.math.levelFromXp(Number(rec.xp) || 0),
+    }));
     const voiceRate = Number(app.settings.levelSystem.voiceXpPerMinute) || 0;
     const byText = entries.filter((e) => e.xp > 0).sort((a, b) => b.xp - a.xp);
     const byVoice = entries
@@ -371,18 +369,42 @@ const top = {
       .filter((e) => e.voicePoints > 0)
       .sort((a, b) => b.voicePoints - a.voicePoints);
 
+    // One field per ranked member (rank in the name, mention/level/xp in the
+    // value) so mixed Arabic/Latin lines never scramble in the embed layout.
+    const _section = (title, list, getPoints) => {
+      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title).setFooter({ text: 'Glory' });
+      if (!list.length) return embed.setDescription('—');
+      const fieldFor = (e, idx) => ({
+        name: `#${idx + 1}${e.userId === message.author.id ? ' (You)' : ''}`,
+        value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
+        inline: false,
+      });
+      list.slice(0, 5).forEach((e, i) => embed.addFields(fieldFor(e, i)));
+      const myIdx = list.findIndex((e) => e.userId === message.author.id);
+      if (myIdx >= 5) embed.addFields(fieldFor(list[myIdx], myIdx));
+      return embed;
+    };
+
     // Text boards, one embed per board. Every row has the same shape:
     // rank, name, level, points, so nothing can reorder and nothing repeats.
     const thousands = (n) => Number(n || 0).toLocaleString('en-US');
+    const { rankedRows } = require('../utils/ranking');
+    // Departed members are skipped and the numbering stays continuous, so a
+    // board never prints a placeholder name or a gap.
     const board = (title, list, getPoints) => {
       const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title);
-      if (!list.length) return embed.setDescription('—');
-      for (const [i, e] of list.slice(0, 10).entries()) {
-        const member = message.guild.members?.cache?.get(e.userId);
-        const name = member?.displayName || member?.user?.username || 'عضو';
+      const rows = rankedRows(list, {
+        nameOf: (e) => {
+          const member = message.guild.members?.cache?.get(e.userId);
+          return member?.displayName || member?.user?.username || null;
+        },
+        limit: 10,
+      });
+      if (!rows.length) return embed.setDescription('—');
+      for (const row of rows) {
         embed.addFields({
-          name: `#${i + 1}`,
-          value: `**${name}** · مستوى ${e.level} · خبرة ${thousands(getPoints(e))}`,
+          name: `#${row.rank}`,
+          value: `**${row.name}** · مستوى ${row.entry.level} · خبرة ${thousands(getPoints(row.entry))}`,
           inline: false,
         });
       }

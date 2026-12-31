@@ -311,15 +311,28 @@ async function buildRankMessage(app, member) {
     const { card, statRow, detailRow } = require('../ui/cardMessage');
     const { label } = require('../ui/fieldEmoji');
     const guild = member.guild;
+    // Facts, one per line with their emoji, then the progress line and the XP
+    // caption. The level always comes from the XP formula, never from a stored
+    // counter, and voice minutes come from the tracked voice time.
+    const { arabicDuration } = require('../utils/arabicDuration');
+    const messages = Number(rec.messages) || 0;
+    const voiceMs = Number(rec.voiceMs) || 0;
+    const voiceMinutes = Math.floor(voiceMs / 60000);
+    const coins = Number(app.coins?.balance?.(member.guild.id, member.id)) || 0;
+    const cells = 12;
+    const filled = Math.max(0, Math.min(cells, Math.round((Number(prog.pct) / 100) * cells)));
+    const bar = '▰'.repeat(filled) + '▱'.repeat(cells - filled);
+
     const container = card({
       accent: hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0),
-      title: 'رانك',
-      subtitle: 'كارت المستوى',
+      title: username,
+      subtitle: `${label(guild, 'level', 'مستوى')} ${prog.level} · ${tier.name || 'مش متظبط'}`,
       parts: [
-        statRow(label(guild, 'members', 'العضو'), username),
-        statRow(label(guild, 'level', 'المستوى'), `${prog.level}`),
-        statRow(label(guild, 'rank', 'الرتبة'), tier.name || 'مش متظبط'),
-        statRow('الخبرة', `${nf(prog.current)} / ${nf(prog.next)}`),
+        detailRow(bar),
+        statRow('الخبرة', `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`),
+        statRow(label(guild, 'balance', 'الكوينز'), nf(coins)),
+        statRow('الرسايل', nf(messages)),
+        statRow('الفويس', voiceMinutes ? `${nf(voiceMinutes)} دقيقة` : voiceMs ? arabicDuration(voiceMs) : '0 دقيقة'),
         detailRow(caption),
       ],
     });

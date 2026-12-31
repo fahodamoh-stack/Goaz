@@ -5,6 +5,7 @@ const { quick } = require('../utils/reply');
 const { botHasPerms } = require('../utils/permissions');
 const { fail, finish } = require('./helpers');
 const { NO_PERMISSION } = require('./constants');
+const { arabicDuration } = require('../utils/arabicDuration');
 const { sendLog, logEmbed } = require('../logs/logger');
 
 const cat = 'Channels';
@@ -184,9 +185,9 @@ const slow = {
       return fail(message, err, 'Slowmode');
     }
     await finish(ctx, {
-      text: seconds ? `Slowmode set to ${seconds}s in <#${channel.id}>` : `Slowmode disabled in <#${channel.id}>`,
+      text: seconds ? `اتظبط السلو مود على ${arabicDuration(seconds * 1000)} في <#${channel.id}>` : `اتشال السلو مود من <#${channel.id}>`,
       command: 'سلو',
-      reason: `${seconds}s`,
+      reason: arabicDuration(seconds * 1000),
     });
   },
 };

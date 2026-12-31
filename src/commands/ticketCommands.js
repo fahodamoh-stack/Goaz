@@ -299,4 +299,223 @@ const tstats = {
   },
 };
 
-module.exports = [tpriority, tnote, ttransfer, tlock, tunlock, tcategory, tblacklist, tstats];
+// The ticket card inside the channel carries no buttons any more, so the command
+// is the way to close one. Same rule as the old close button: the owner of the
+// ticket or a member of its support team, nothing else.
+const tclose = {
+  name: 'close',
+  aliases: ['قفل', 'اغلاق'],
+  category: cat,
+  description: 'Close the ticket in this channel.',
+  usage: 'close',
+  async run({ app, message }) {
+    const record = app.tickets.get(message.channel.id);
+    if (!record || record.status !== 'open') {
+      return quick(message, 'التذكرة دي مش مفتوحة.');
+    }
+    const who = { user: message.author, member: message.member };
+    if (!app.tickets.canCloseTicket(record, who)) {
+      return quick(message, "You don't have permission!");
+    }
+    const cfg = app.config.tickets;
+    const delay = cfg.deleteOnClose ? ` الروم هيتحذف بعد ${cfg.deleteDelaySeconds} ثانية.` : '';
+    await message.channel.send({ content: `قفلها <@${message.author.id}>.${delay}`, allowedMentions: { parse: [] } });
+    await app.tickets.performClose(record, message.author.id, message.channel);
+    return null;
+  },
+};
+
+// ---------- ticket actions that used to live on the card buttons ----------
+// The card inside a ticket has no components any more, so every action is a
+// command now. Same permission rules as the button handlers had: staff for
+// claim / add / remove / escalate, owner or staff for rename / transcript.
+const openRecord = (app, message) => {
+  const record = app.tickets.get(message.channel.id);
+  if (!record || record.status !== 'open') return null;
+  return record;
+};
+
+const tclaim = {
+  name: 'claim',
+  aliases: ['استلام'],
+  category: cat,
+  description: 'Claim the ticket in this channel.',
+  usage: 'claim',
+  async run({ app, message }) {
+    const record = openRecord(app, message);
+    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, 'الاستلام لفريق الدعم بس.');
+    if (record.claimedBy) return quick(message, `مستلمها <@${record.claimedBy}> بالفعل.`);
+    const now = Date.now();
+    record.claimedBy = message.author.id;
+    record.claimedAt = now;
+    record.updatedAt = now;
+    app.tickets.records.set(record.channelId, record);
+    stats.recordClaim(app, record, message.author.id);
+    await app.tickets.log('Claimed', record, message.author.id);
+    return okReply(app, message, 'استلمتها.', 'claim');
+  },
+};
+
+const tadd = {
+  name: 'add',
+  aliases: ['اضافة'],
+  category: cat,
+  description: 'Add a member to the ticket in this channel.',
+  usage: 'add @member',
+  async run({ app, message, args }) {
+    const record = openRecord(app, message);
+    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
+    const target = await resolveTarget(app, message, args).catch(() => null);
+    const member = target?.member || null;
+    if (!member || member.user?.bot) return quick(message, 'مش لاقي العضو.');
+    try {
+      await message.channel.permissionOverwrites.edit(member.id, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+      });
+    } catch {
+      return quick(message, 'مش قادر أضيف العضو ده، ناقصني صلاحية.');
+    }
+    const added = Array.isArray(record.added) ? record.added : [];
+    if (!added.includes(member.id)) added.push(member.id);
+    record.added = added;
+    record.updatedAt = Date.now();
+    app.tickets.records.set(record.channelId, record);
+    await app.tickets.log('Member Added', record, message.author.id, [{ name: 'Added', value: `<@${member.id}>` }]);
+    return okReply(app, message, `ضفت <@${member.id}> للتذكرة.`, 'add');
+  },
+};
+
+const tremove = {
+  name: 'remove',
+  aliases: ['ازالة'],
+  category: cat,
+  description: 'Remove a member from the ticket in this channel.',
+  usage: 'remove @member',
+  async run({ app, message, args }) {
+    const record = openRecord(app, message);
+    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
+    const target = await resolveTarget(app, message, args).catch(() => null);
+    const member = target?.member || null;
+    if (!member) return quick(message, 'مش لاقي العضو.');
+    if (member.id === record.userId) return quick(message, 'مش ممكن تشيل صاحب التذكرة.');
+    const added = Array.isArray(record.added) ? record.added : [];
+    if (!added.includes(member.id)) return quick(message, 'العضو ده مش مضاف للتذكرة.');
+    try {
+      await message.channel.permissionOverwrites.delete(member.id);
+    } catch {
+      return quick(message, 'مش قادر أشيل العضو ده، ناقصني صلاحية.');
+    }
+    record.added = added.filter((id) => id !== member.id);
+    record.updatedAt = Date.now();
+    app.tickets.records.set(record.channelId, record);
+    await app.tickets.log('Member Removed', record, message.author.id, [
+      { name: 'Removed', value: `<@${member.id}>` },
+    ]);
+    return okReply(app, message, `شلت <@${member.id}> من التذكرة.`, 'remove');
+  },
+};
+
+const tesc = {
+  name: 'escalate',
+  aliases: ['تصعيد'],
+  category: cat,
+  description: 'Escalate the support ticket in this channel.',
+  usage: 'escalate',
+  async run({ app, message }) {
+    const record = openRecord(app, message);
+    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (record.type !== 'support') return quick(message, 'التصعيد متاح لتذاكر الدعم بس.');
+    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
+    if (record.escalated) return quick(message, 'التذكرة مصعّدة بالفعل.');
+    const roleId = app.settings.role('escalation');
+    if (!app.tickets.roleExists(message.guild, roleId)) return quick(message, 'رول التصعيد مش متظبط في السيرفر.');
+    try {
+      await message.channel.permissionOverwrites.edit(roleId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+      });
+    } catch {
+      return quick(message, 'مش قادر أضيف رول التصعيد، ناقصني صلاحية.');
+    }
+    const now = Date.now();
+    record.escalated = true;
+    record.escalatedBy = message.author.id;
+    record.escalatedAt = now;
+    record.updatedAt = now;
+    app.tickets.records.set(record.channelId, record);
+    stats.recordEscalated(app, record);
+    await app.tickets.log('Escalated', record, message.author.id);
+    return okReply(app, message, 'اتصعّدت.', 'escalate');
+  },
+};
+
+const trename = {
+  name: 'rename',
+  aliases: ['تسمية'],
+  category: cat,
+  description: 'Rename the ticket channel.',
+  usage: 'rename new name',
+  async run({ app, message }) {
+    const record = openRecord(app, message);
+    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!app.tickets.canManageTicket(record, { user: message.author, member: message.member })) {
+      return quick(message, "You don't have permission!");
+    }
+    const name = String(message.content || '')
+      .trim()
+      .split(/\s+/)
+      .slice(1)
+      .join(' ')
+      .trim();
+    if (!name) return quick(message, 'اكتب الاسم الجديد بعد الأمر.');
+    const clean = name.replace(/\s+/g, '-').slice(0, 90);
+    try {
+      await message.channel.setName(clean);
+    } catch {
+      return quick(message, 'مش قادر أغير اسم الروم، ناقصني صلاحية.');
+    }
+    record.channelName = clean;
+    record.updatedAt = Date.now();
+    app.tickets.records.set(record.channelId, record);
+    await app.tickets.log('Renamed', record, message.author.id, [{ name: 'New name', value: clean }]);
+    return okReply(app, message, `اتسمت \`${clean}\`.`, 'rename');
+  },
+};
+
+const ttranscript = {
+  name: 'transcript',
+  aliases: ['نسخة'],
+  category: cat,
+  description: 'Export this ticket as a transcript.',
+  usage: 'transcript',
+  async run({ app, message }) {
+    const record = app.tickets.get(message.channel.id);
+    if (!record) return quick(message, 'دي مش تذكرة.');
+    if (!app.tickets.canManageTicket(record, { user: message.author, member: message.member })) {
+      return quick(message, "You don't have permission!");
+    }
+    let transcript;
+    try {
+      transcript = await app.tickets.generateTranscript(message.channel);
+    } catch {
+      return quick(message, 'مش قادر أطلع نسخة المحادثة.');
+    }
+    const { AttachmentBuilder } = require('discord.js');
+    await message.channel.send({
+      content: 'نسخة المحادثة:',
+      files: [
+        new AttachmentBuilder(Buffer.from(transcript.text, 'utf8'), { name: `transcript-${record.channelId}.txt` }),
+        new AttachmentBuilder(Buffer.from(transcript.html, 'utf8'), { name: `transcript-${record.channelId}.html` }),
+      ],
+    });
+    return null;
+  },
+};
+
+module.exports = [tpriority, tnote, ttransfer, tlock, tunlock, tcategory, tblacklist, tstats, tclose, tclaim, tadd, tremove, tesc, trename, ttranscript];

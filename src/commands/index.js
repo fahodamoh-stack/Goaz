@@ -88,7 +88,7 @@ function parseMessage(app, content, registry) {
 
 function hasAccess(app, member, cmd) {
   if (!member) return false;
-  if (cmd.access === 'owner') return isOwner(member);
+  if (cmd.access === 'owner') return isOwner(member, app);
   if (cmd.access === 'admin') return isAdmin(member, app);
   if (cmd.access === 'roleManager') return isRoleManager(member, app);
   if (cmd.access === 'levelManager') return isLevelManager(member, app);

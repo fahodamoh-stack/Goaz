@@ -32,9 +32,7 @@ class LevelUp {
     if (r.bonus) lines.push(`Bonus: <@&${s.role('levelPermanent')}>`);
     if (r.max) lines.push(`MAX: <@&${s.role('max')}>`);
     if (result.coins > 0) {
-      const customEmoji =
-        this.app.customize && guild ? await this.app.customize.emoji(guild.id, 'coins', guild).catch(() => '') : '';
-      const emoji = customEmoji || (await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild));
+      const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild);
       lines.push(`Coins: +${result.coins} ${emoji}`.trim());
     }
     return lines;
@@ -62,10 +60,12 @@ class LevelUp {
     const math = this.app.levels.math;
     const tier = math.statusTier(level);
     const rec = this.app.levels.user(guild.id, member.id);
-    // XP, not the message count: the ladder is xp-based.
-    const prog = math.progress(Number(rec?.xp) || 0);
+    const prog = math.progress(Number(rec?.messages) || 0);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
+    const _caption = prog.isMax
+      ? `${nf(prog.current)} / ${nf(prog.next)} · ${pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} · باقي ${nf(Math.max(0, prog.next - prog.current))} للفل ${prog.level + 1}`;
     const username = member.displayName || member.user?.username || 'Member';
 
     const rewards = await this.buildRewardLines({ guild, level, result });
@@ -113,20 +113,8 @@ class LevelUp {
 
     // First section: the banner line (text fallback when there is no banner
     // file) with the member's own avatar as the thumbnail beside it.
-    // His stored /customize text wins; the shipped lines are only the fallback.
-    const cz = this.app.customize;
-    const gid = guild?.id;
-    const vars = { user: `<@${member.id}>`, user_name: username, level };
-    const customHeading =
-      cz && gid && cz.isOverridden(gid, 'levels.heading') ? cz.render(gid, 'levels.heading', vars) : '';
-    const customSubtitle =
-      cz && gid && cz.isOverridden(gid, 'levels.subtitle') ? cz.render(gid, 'levels.subtitle', vars) : '';
-    const bannerText = new TextDisplayBuilder().setContent(
-      `${customHeading || '## LEVEL UP'}\n${customSubtitle || '### NEW LEVEL UNLOCKED'}`,
-    );
-    // The banner image replaces the heading only when he has not written his own
-    // heading: his stored text always shows, with or without the picture.
-    if (!banner || customHeading || customSubtitle) container.addTextDisplayComponents(bannerText);
+    const bannerText = new TextDisplayBuilder().setContent('## LEVEL UP\n### NEW LEVEL UNLOCKED');
+    if (!banner) container.addTextDisplayComponents(bannerText);
 
     // Name row. A section carries one accessory, so when his avatar is shown as
     // the thumbnail the name rides beside it as text; without an avatar the row

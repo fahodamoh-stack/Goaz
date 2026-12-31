@@ -48,4 +48,36 @@ test('permissions: plain, staff and superuser each open only their own gates', a
   w.cleanup();
 });
 
+test('permissions: every owner gate reads the configured superuser list, not the built-in fallback', async () => {
+  const w = await createWorld();
+  // A third superuser added in config.json: only the app-aware call sees it.
+  const customId = '300000000000005001';
+  w.config.superusers = [customId];
+  const custom = w.makeMember(customId, { name: 'custom', roleIds: [], perms: [] });
+  const { isOwner, isStaffManager, canModerate, canManageRole } = require('../src/utils/permissions');
+  const { hasAccess } = require('../src/commands');
+  const registry = new Registry();
+
+  eq(isOwner(custom, w.app), true, 'a configured superuser is the bot owner');
+  eq(hasAccess(w.app, custom, registry.get('sweep')), true, 'the owner-only command opens for them');
+  eq(isStaffManager(custom, w.app), true, 'the staff-manager gate passes the owner (isOwner gets app)');
+
+  // The hierarchy gate: an owner may act on someone ranked above them.
+  const higher = w.makeMember('300000000000005002', { name: 'higher', roleIds: ['700000000000000003'], perms: [] });
+  eq(canModerate(custom, higher, null, w.app).ok, true, 'the owner may moderate a higher-ranked member');
+
+  // Role management: an owner may touch a protected role.
+  const adminRole = {
+    id: w.config.roles.admin,
+    name: 'Admin',
+    position: 70,
+    managed: false,
+    guild: w.guild,
+    permissions: { bitfield: 0n },
+  };
+  eq(canManageRole(w.app, custom, adminRole, w.guild).ok, true, 'the owner may manage a protected role');
+  eq(canManageRole(w.app, higher, adminRole, w.guild).ok, false, 'a non-owner still cannot');
+  w.cleanup();
+});
+
 run('permission tier tests');

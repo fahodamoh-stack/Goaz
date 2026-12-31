@@ -35,7 +35,7 @@ const TYPES = Object.freeze({
   staff: Object.freeze({
     key: 'staff',
     configKey: 'staff',
-    labelFallback: 'Staff',
+    labelFallback: 'Staff Application',
     channelPrefix: 'staff',
     extendedControls: false,
     description: 'تقديم الاداره',
@@ -90,17 +90,51 @@ function hasType(type) {
   return Boolean(getType(type));
 }
 
-function typeLabel(app, type, guildId = null) {
+// Built-in Arabic names for the known ticket types. Used before the configured
+// name, so a panel never shows an English key just because the config has one.
+const AR_TYPE_NAMES = {
+  support: 'دعم فني',
+  female_verification: 'تأكيد البنات',
+  partner: 'شراكة',
+  staff: 'تقديم الإدارة',
+  question: 'استفسار',
+  complaint: 'شكوى',
+  boost: 'بوست',
+  report: 'بلاغ',
+};
+
+const ARABIC_RE = /[\u0600-\u06FF]/;
+
+// The type names the owner himself uses, in English, for the panel select and
+// the ticket card's type field. Everything else about those surfaces stays as
+// it was; only the type name is read from here.
+const TYPE_NAMES_EN = {
+  support: 'Support',
+  staff: 'Staff Application',
+  female_verification: 'Female Verification',
+  buy_bot: 'Buy Bot',
+  partner: 'Partner',
+  question: 'Question',
+  complaint: 'Complaint',
+  boost: 'Boost',
+  report: 'Report',
+};
+
+function typeNameEn(type) {
   const def = getType(type);
-  // /customize tickets.label.<type> wins; config.json stays the default source.
-  const gid = guildId || app.guildId;
-  const custom = def && app.customize && gid ? app.customize.get(gid, `tickets.label.${def.key}`) : '';
+  return TYPE_NAMES_EN[type] || (def && def.labelFallback) || String(type || '');
+}
+
+// Resolution order: his own Arabic label, then the built-in Arabic name for a
+// known key, then whatever he configured, then the key itself.
+function typeLabel(app, type) {
+  const def = getType(type);
   const opt = def ? app.config.ticketOptions?.[def.configKey] : null;
-  const fallback = (opt && opt.label) || (def && def.labelFallback) || String(type || 'Ticket');
-  if (!custom) return fallback;
-  // A customised label is only used when it was actually set by the admin, so
-  // the built-in default never shadows config.json labels.
-  return gid && app.customize.isOverridden(gid, `tickets.label.${def.key}`) ? custom : fallback;
+  const custom = opt?.labelAr || opt?.label_ar || (opt?.label && ARABIC_RE.test(opt.label) ? opt.label : null);
+  if (custom) return custom;
+  if (AR_TYPE_NAMES[type]) return AR_TYPE_NAMES[type];
+  const configured = (opt && opt.label) || app.config.ticketOptions?.[type]?.label || null;
+  return configured || (def && def.labelFallback) || String(type || 'تذكرة');
 }
 
 function channelPrefix(type) {
@@ -143,11 +177,13 @@ function panelTypeKeys() {
 }
 
 module.exports = {
+  AR_TYPE_NAMES,
   SUPPORT_TEAM_FALLBACK,
   TYPES,
   getType,
   hasType,
   typeLabel,
+  typeNameEn,
   channelPrefix,
   staffRoleFor,
   staffRolesFor,

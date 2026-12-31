@@ -160,7 +160,7 @@ function isShopManager(member, app) {
  * @returns {boolean}
  */
 function isStaffManager(member, app) {
-  return isOwner(member) || hasRole(member, app.config.permissions?.staffManagerRole);
+  return isOwner(member, app) || hasRole(member, app.config.permissions?.staffManagerRole);
 }
 
 /**
@@ -311,7 +311,7 @@ function canManageRole(app, moderator, role, guild) {
   if (g && bot && role.position >= topPosition(bot)) {
     return { ok: false, reason: `${role.name} is higher than or equal to my highest role.` };
   }
-  if (isOwner(moderator)) return { ok: true };
+  if (isOwner(moderator, app)) return { ok: true };
   if (isPrivilegedRole(role, app)) {
     return { ok: false, reason: `${role.name} is a protected role and cannot be changed through the bot.` };
   }
@@ -364,7 +364,7 @@ function canModerate(moderator, target, bot, app) {
   if (target.guild && target.guild.ownerId === target.id)
     return { ok: false, reason: 'You cannot act on the server owner.' };
   if (moderator.id === target.id) return { ok: false, reason: 'You cannot act on yourself.' };
-  if (!isOwner(moderator) && topPosition(moderator) <= topPosition(target)) {
+  if (!isOwner(moderator, app) && topPosition(moderator) <= topPosition(target)) {
     return { ok: false, reason: 'You cannot act on someone with a role equal to or higher than yours.' };
   }
   if (bot && topPosition(bot) <= topPosition(target)) {

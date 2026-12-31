@@ -167,21 +167,9 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     const hasSeen = Boolean(app.store.getPath(seenKey));
     const welcomeEmoji =
       (await resolveEmojiText(app.client, '1583899199588794388', member.guild)) || '<:e:1583899199588794388>';
-    // His stored /customize text wins; the shipped line is only the fallback.
-    const cz = app.customize;
-    const welcomeGuild = member?.guild || null;
-    const gid = welcomeGuild?.id || app.guildId;
-    const vars = {
-      user: mention,
-      user_name: member?.displayName || member?.user?.username || String(member?.id || ''),
-      server: welcomeGuild?.name || '',
-    };
-    const customChat = cz && gid && cz.isOverridden(gid, 'welcome.message') ? cz.render(gid, 'welcome.message', vars) : '';
-    const chatText = customChat
-      ? `${customChat} ${welcomeEmoji}`.trim()
-      : hasSeen
-        ? `Welcome back ${mention} ${welcomeEmoji}`
-        : `Welcome ${mention} ${welcomeEmoji}`;
+    // The chat-room follow-up speaks Arabic like the rest of the bot; the welcome
+    // card itself keeps his own wording.
+    const chatText = hasSeen ? `نورت ${mention} ${welcomeEmoji}` : `أهلاً ${mention} ${welcomeEmoji}`;
     app.store.setPath(seenKey, Date.now());
     try {
       if (typeof app.store.flush === 'function') app.store.flush();
@@ -191,9 +179,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
 
     const welcomeButtons = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setLabel(
-          cz && gid && cz.isOverridden(gid, 'welcome.roleButton') ? cz.render(gid, 'welcome.roleButton', vars) : 'Take your role',
-        )
+        .setLabel('Take your role')
         .setStyle(ButtonStyle.Link)
         .setURL('https://discord.com/channels/1539363168579747840/1560996831645798441'),
       new ButtonBuilder()
@@ -220,10 +206,8 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
     // Channel ids live in config.json so they can be swapped without code edits.
     const rulesId = app.config.channels.rules || '1539365749418762311';
     const chatId = app.config.channels.chat || '1560996836808855593';
-    const customGreeting =
-      cz && gid && cz.isOverridden(gid, 'welcome.greeting') ? cz.render(gid, 'welcome.greeting', vars) : '';
     const lines = [
-      customGreeting || `## Welcome ${mention} to GLORY!`,
+      `## Welcome ${mention} to GLORY!`,
       `### pls read the <#${rulesId}>`,
       `### talk with ppl here <#${chatId}>`,
     ];

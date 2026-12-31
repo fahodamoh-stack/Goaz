@@ -59,11 +59,61 @@ async function success(app, message) {
   }
 }
 
-// Neutral command completion card: concise title, clean outcome text, and
-// consistent metadata footer without celebratory noise or decorative clutter.
+// House style: a bold Arabic title, then the outcome as short lines. The
+// command key stays the fallback, so a new command never posts an empty title.
+const AR_TITLES = {
+  afk: 'الغياب',
+  color: 'اللون',
+  games: 'الألعاب',
+  lvl: 'المستوى',
+  top: 'الليدر بورد',
+  rank: 'الرانك',
+  shop: 'المتجر',
+  coins: 'المحفظة',
+  daily: 'الديلي',
+  ticket: 'التيكتس',
+  tickets: 'التيكتس',
+  warn: 'إنذار',
+  warns: 'الإنذارات',
+  ban: 'حظر',
+  unban: 'فك الحظر',
+  kick: 'طرد',
+  timeout: 'تايم أوت',
+  mute: 'كتم',
+  unmute: 'فك الكتم',
+  role: 'الرتب',
+  channel: 'الرومات',
+  welcome: 'الترحيب',
+  logs: 'السجلات',
+  rules: 'القوانين',
+  dash: 'لوحة التحكم',
+  panels: 'البانلات',
+  setprefix: 'البريفكس',
+  autorole: 'الرتب التلقائية',
+  embed: 'الإمبد',
+  say: 'رسالة',
+  nick: 'الاسم',
+  boost: 'البوست',
+  bost: 'البوست',
+  invite: 'الدعوات',
+  invites: 'الدعوات',
+  stats: 'الإحصائيات',
+  help: 'الأوامر',
+  info: 'الأوامر',
+  music: 'الميوزك',
+  m: 'الميوزك',
+};
+
+function titleFor(command) {
+  if (!command) return 'تم';
+  return AR_TITLES[String(command).toLowerCase()] || String(command);
+}
+
+// Neutral command completion card: concise Arabic title, clean outcome text,
+// and consistent metadata footer without celebratory noise.
 function resultEmbed(message, text, command) {
   const user = message.author || {};
-  const title = command ? truncateText(String(command), LIMITS.title) : 'Completed';
+  const title = truncateText(titleFor(command), LIMITS.title);
   const description = truncateText(String(text ?? '').trim() || 'Done.', LIMITS.description);
   const footerParts = ['Glory'];
   if (user.username) footerParts.push(user.username);
@@ -75,4 +125,4 @@ function resultEmbed(message, text, command) {
     .setTimestamp();
 }
 
-module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed };
+module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed, titleFor, AR_TITLES };

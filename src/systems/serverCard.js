@@ -3,6 +3,7 @@
 const { ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
 const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
 const { label } = require('../ui/fieldEmoji');
+const { formatStamp } = require('../utils/arabicTime');
 
 const NOT_SET = 'مش متظبط';
 const AVATAR_NOTE_AR =
@@ -38,7 +39,7 @@ function serPayload(app, guild, member) {
   const parts = [
     statRow(label(guild, 'members', 'الأعضاء'), numbers(members)),
     statRow(label(guild, 'boosts', 'البوستات'), `${numbers(boosts)} · مستوى ${level || 0}`),
-    statRow(label(guild, 'created', 'اتعمل في'), created ? new Date(created * 1000).toISOString().slice(0, 10) : NOT_SET),
+    statRow(label(guild, 'created', 'اتعمل في'), created ? formatStamp(created * 1000) : NOT_SET),
     statRow(label(guild, 'owner', 'المالك'), ownerId ? `<@${ownerId}>` : NOT_SET),
     detailRow(AVATAR_NOTE_AR),
   ];

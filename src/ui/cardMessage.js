@@ -11,6 +11,8 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   SeparatorBuilder,
   TextDisplayBuilder,
   SectionBuilder,
@@ -52,6 +54,13 @@ function divider() {
   return new SeparatorBuilder().setDivider(true).setSpacing(1);
 }
 
+// The banner of a card: the picture the owner sent, referenced by the name it
+// was uploaded under (`attachment://glory-banner.jpg`). Nothing is drawn and
+// nothing is fetched from a link.
+function banner(name) {
+  return new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${name}`));
+}
+
 // Assemble a card: accent colour, title block, then the parts in order.
 function card({ accent = 0x2b2d31, title, subtitle, intro, parts = [], actionRow = null }) {
   const container = new ContainerBuilder().setAccentColor(accent);
@@ -71,4 +80,4 @@ function buttonRow(buttons) {
   return new ActionRowBuilder().addComponents(...buttons);
 }
 
-module.exports = { pill, titleBlock, statRow, detailRow, divider, card, buttonRow };
+module.exports = { pill, titleBlock, statRow, detailRow, divider, card, buttonRow, banner };

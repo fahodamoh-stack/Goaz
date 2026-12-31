@@ -79,7 +79,7 @@ async function execute(app, interaction) {
       const userId = interaction.user?.id ? String(interaction.user.id) : '';
       const exempt =
         isProtectedOwnerId(userId) ||
-        isOwner(interaction.member) ||
+        isOwner(interaction.member, app) ||
         isAdmin(interaction.member, app) ||
         (userId !== '' && protectionSettings.whitelistIds(app).has(userId));
       const verdict = slashLimiterFor(app).check(interaction, { exempt });
@@ -130,7 +130,14 @@ async function execute(app, interaction) {
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);
     if (id.startsWith('tvtype')) return await app.tempVoice.handleTypeSelect(interaction);
     if (id.startsWith('tvsetup:')) return await handleSetupInteraction(app, interaction);
-    if (id.startsWith('tv:') || id.startsWith('tvmodal:') || id.startsWith('tvregion:'))
+    if (
+      id.startsWith('tv:') ||
+      id.startsWith('tvmodal:') ||
+      id.startsWith('tvregion:') ||
+      id.startsWith('tvbitrate:') ||
+      id.startsWith('tvpull:') ||
+      id.startsWith('tvroomtype:')
+    )
       return await app.tempVoice.handleInteraction(interaction);
     return null;
   } catch (err) {

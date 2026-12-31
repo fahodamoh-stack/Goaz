@@ -28,7 +28,7 @@ function roleAllowed(requester, app, guild, role) {
   if (app) return canManageRole(app, requester, role, g).ok;
   if (!role || role.managed || !g || role.id === g.id) return false;
   if (Number(role.position || 0) >= topPosition(botMember(g))) return false;
-  if (isOwner(requester)) return true;
+  if (isOwner(requester, app)) return true;
   if (isPrivilegedRole(role, null)) return false;
   return topPosition(requester) > Number(role.position || 0);
 }
@@ -126,7 +126,7 @@ async function toggleRole(app, { guild, moderator, target, role, mode = 'toggle'
   if (!allowed.ok) return allowed;
 
   const isSelf = moderator.id === target.id;
-  const owner = isOwner(moderator);
+  const owner = isOwner(moderator, app);
   if (!isSelf && target.guild && target.guild.ownerId === target.id) {
     return { ok: false, reason: "You cannot change the server owner's roles." };
   }

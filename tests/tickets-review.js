@@ -296,7 +296,7 @@ test('a configured emoji id is used as given; only an id that does not resolve i
   w.app.config.emojis.ticketSupport = '999999999999999999';
   payload = await w.app.tickets.panelPayload();
   const support = typeOf(payload, 'support');
-  eq(support.emoji, undefined, 'an unknown emoji id is omitted, never rendered raw');
+  eq(support.emoji?.name, '🎫', 'an unknown emoji id falls back to the type Unicode emoji, never the raw id');
   assert(!JSON.stringify(support).includes('999999999999999999'));
   assert(support.label, 'the button still carries its label');
   w.cleanup();

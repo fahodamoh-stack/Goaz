@@ -2,7 +2,6 @@
 
 const { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const {
-  hasRole,
   isAdmin,
   isOwner,
   isLevelManager,
@@ -17,7 +16,7 @@ const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
 const { claimBooster } = require('../systems/boost');
 const { makeMath } = require('../systems/levelMath');
 const roleImages = require('../systems/roleImages');
-const { ensureLogChannels, LOG_CHANNELS, staffRoleId } = require('../logs/logChannels');
+const { ensureLogChannels, LOG_CHANNELS, logRoomsGate, logRoomsRefusal } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const recoveryUi = require('../systems/recoveryUi');
 const autoEmoji = require('../systems/autoEmoji');
@@ -274,7 +273,6 @@ function definitions() {
         .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)),
     );
 
-
   const badwords = new SlashCommandBuilder()
     .setName('badwords')
     .setDescription('Manage filtered bad words (messages containing them are deleted)')
@@ -393,8 +391,9 @@ function definitions() {
     )
     .addSubcommand((s) => s.setName('list').setDescription('List the role images'));
 
-  // /logs — set up the split log rooms inside the logs category. Only the
-  // log-manager role (1561045275643215992) or the server owner may run it.
+  // /logs — set up the split log rooms inside the logs category. Server owner,
+  // an Administrator, the log-manager role (1561045275643215992) or the bot
+  // owner's account may run it; logRoomsGate explains a refusal check by check.
   const logs = new SlashCommandBuilder()
     .setName('logs')
     .setDescription('Create/refresh the split log rooms in the logs category')
@@ -404,6 +403,12 @@ function definitions() {
         .setDescription('Logs category (defaults to the configured one)')
         .setRequired(false)
         .addChannelTypes(ChannelType.GuildCategory),
+    )
+    .addBooleanOption((o) =>
+      o
+        .setName('cleanup')
+        .setDescription('Also delete the old split log rooms this bot made in that category')
+        .setRequired(false),
     );
 
   // /rec — the short legacy alias of /rc (same engine, latest good snapshot).
@@ -923,7 +928,7 @@ const confirmRow = recoveryUi.confirmRow;
 // Recovery is admin-only: the server owner, Administrator/ManageGuild, or the
 // configured admin role. Restoring is a structural, hard-to-undo action.
 function canRecover(member, app) {
-  return isOwner(member) || isAdmin(member, app);
+  return isOwner(member, app) || isAdmin(member, app);
 }
 
 // One confirmation line for /rc save and /rec save.
@@ -1270,7 +1275,7 @@ After: ${result.after}`,
   // /currency-merge — the in-Discord path to apply the wallet merge. Owner
   // only, and it asks for a button press before touching a single balance.
   async 'currency-merge'(app, i) {
-    if (!isOwner(i.member)) return reply(i, DENIED);
+    if (!isOwner(i.member, app)) return reply(i, DENIED);
     const bot777 = require('../bot777');
     const status = bot777.currencyMergeStatus(app);
     if (!status.ok) {
@@ -1478,16 +1483,17 @@ After: ${result.after}`,
   },
 
   // /logs — create (or reuse) the split log rooms in the logs category and
-  // point every log route at its room. Only the log-manager role
-  // (1561045275643215992) or the server owner.
+  // point every log route at its room. The gate is logRoomsGate: server owner,
+  // Administrator, the log-manager role, or the bot owner's account.
   async logs(app, i) {
-    const allowed = i.member?.id === i.guild.ownerId || hasRole(i.member, staffRoleId(app));
-    if (!allowed) return reply(i, DENIED);
+    const gate = logRoomsGate(i.member, app);
+    if (!gate.ok) return reply(i, logRoomsRefusal(i.member, gate));
     await i.deferReply({ flags: EPH });
     const category = typeof i.options.getChannel === 'function' ? i.options.getChannel('category') : null;
+    const cleanup = typeof i.options.getBoolean === 'function' ? i.options.getBoolean('cleanup') === true : false;
     let r;
     try {
-      r = await ensureLogChannels(app, i.guild, { categoryId: category?.id || null });
+      r = await ensureLogChannels(app, i.guild, { categoryId: category?.id || null, cleanup });
     } catch (err) {
       return i.editReply({ content: err.message || 'I could not set up the log rooms.' });
     }
@@ -1608,7 +1614,7 @@ After: ${result.after}`,
   // anti-raid kicks are automated, so the owner needs a way to see and stop
   // them without editing config.json and restarting.
   async protection(app, i) {
-    if (!isOwner(i.member) && !isProtectedOwnerId(i.user?.id)) return reply(i, DENIED);
+    if (!isOwner(i.member, app) && !isProtectedOwnerId(i.user?.id)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
     const features = ['antinuke', 'antiraid', 'antispam', 'slashratelimit'];
     if (sub === 'set') {
@@ -2344,7 +2350,7 @@ async function handleAdminConfirm(app, interaction) {
   }
 
   if (action === 'currency-merge') {
-    if (!isOwner(interaction.member)) {
+    if (!isOwner(interaction.member, app)) {
       await interaction.update({ content: DENIED, embeds: [], components: [] });
       return true;
     }
