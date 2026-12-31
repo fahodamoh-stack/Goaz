@@ -415,13 +415,13 @@ function definitions() {
     .addSubcommand((s) =>
       s
         .setName('purchase')
-        .setDescription('Get a checkout link for a plan')
+        .setDescription('Buy the bot or a Pro plan: the owner gets your request')
         .addStringOption((o) =>
           o
             .setName('plan')
-            .setDescription('Plan')
-            .setRequired(true)
-            .addChoices({ name: 'Plus', value: 'plus' }, { name: 'Pro', value: 'pro' }),
+            .setDescription('What you want (or leave it out to see both)')
+            .setRequired(false)
+            .addChoices({ name: 'Pro - $5 / month', value: 'pro' }, { name: 'The whole bot - $45 once', value: 'bot' }),
         ),
     )
     .addSubcommand((s) =>
@@ -429,11 +429,7 @@ function definitions() {
         .setName('generate')
         .setDescription('Owner: create licence keys')
         .addStringOption((o) =>
-          o
-            .setName('plan')
-            .setDescription('Plan')
-            .setRequired(true)
-            .addChoices({ name: 'Plus', value: 'plus' }, { name: 'Pro', value: 'pro' }),
+          o.setName('plan').setDescription('Plan').setRequired(true).addChoices({ name: 'Pro', value: 'pro' }),
         )
         .addIntegerOption((o) =>
           o.setName('days').setDescription('Term in days (defaults to the plan term)').setMinValue(1).setMaxValue(3650),

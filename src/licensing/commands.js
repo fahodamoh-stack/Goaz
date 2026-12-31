@@ -5,7 +5,7 @@
 // app.licensing (activate, deactivate, generate, revoke, extend, listKeys,
 // listServers), so this file only formats answers.
 
-const { MessageFlags } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
 const { isAdmin } = require('../utils/permissions');
 const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
 const { warn } = require('../utils/errors');
@@ -208,25 +208,25 @@ async function handleLicenseCommand(app, interaction) {
   }
 
   if (sub === 'purchase') {
-    const plan = interaction.options.getString('plan', true);
-    const result = await licensing.beginPurchase({ plan, guildId, actorId });
-    if (!result.ok) {
-      return reply(interaction, {
-        embeds: [
-          errorEmbed(
-            result.reason === 'no-provider'
-              ? 'No payment provider is connected to this bot yet. When one is added (the seam is `src/licensing/payments.js`), this command returns its checkout link.'
-              : REASONS[result.reason] || 'That purchase could not be started.',
-            'Not available yet',
-          ),
-        ],
-      });
+    // Buying is a conversation with the owner, not a checkout: the button sends
+    // him who asked, which server and which plan, and the buyer is told he will
+    // be contacted.
+    const chosen = interaction.options.getString('plan');
+    if (chosen && app.sales) {
+      return app.sales.handleBuyInteraction(app, interaction, chosen);
     }
-    return reply(interaction, {
-      embeds: [
-        infoEmbed(`Checkout: ${result.url}\nThe key is issued automatically once the payment is confirmed.`, 'Buy'),
-      ],
-    });
+    const lines = [
+      '**Pro** - $5 / month. Every module, server backups, 24/7 voice, and the bot brand mark removed.',
+      '',
+      '**The whole bot** - $45 once. Fully programmed, set up on your server, yours to keep.',
+      '',
+      'Press a button and the owner gets your Discord, your server and the plan you picked. He sends the licence key himself.',
+    ];
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('buy:pro').setLabel('Buy Pro - $5/month').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId('buy:bot').setLabel('Buy the whole bot - $45').setStyle(ButtonStyle.Secondary),
+    );
+    return reply(interaction, { embeds: [infoEmbed(lines.join('\n'), 'Buy Goaz')], components: [row] });
   }
 
   // Everything below is owner-only.

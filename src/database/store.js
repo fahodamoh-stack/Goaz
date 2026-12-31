@@ -46,6 +46,8 @@ function defaultData() {
     // Sold plans: licence keys and the one licence each server holds.
     licenseKeys: {},
     licenseGuilds: {},
+    // "I want to buy" requests waiting to reach the owner.
+    salesLeads: {},
     meta: { schemaVersion: SCHEMA_VERSION },
   };
 }

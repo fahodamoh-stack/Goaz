@@ -65,6 +65,7 @@ async function execute(app, interaction) {
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);
     if (id.startsWith('confirm:')) return await handleAdminConfirm(app, interaction);
     if (id.startsWith('shop:')) return await handleShopComponent(app, interaction);
+    if (id.startsWith('buy:')) return await app.sales.handleBuyInteraction(app, interaction, id.slice('buy:'.length));
     if (id.startsWith('help:')) return await handleHelpInteraction(app, interaction);
     if (id.startsWith('warnpanel:')) return await handleWarnPanelInteraction(app, interaction);
     if (id.startsWith('tvcreate')) return await app.tempVoice.handleCreate(interaction);

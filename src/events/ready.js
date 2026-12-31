@@ -43,6 +43,16 @@ async function execute(app) {
     }
   }
 
+  // Send any buy request that could not reach the owner last time.
+  try {
+    const queued = await app.sales.start();
+    if (queued.sent || queued.pending) {
+      console.log(`[sales] queued buy requests: sent ${queued.sent}, still waiting ${queued.pending}`);
+    }
+  } catch (err) {
+    warn('ready', 'flushing queued buy requests failed', err);
+  }
+
   try {
     client.user.setPresence({ activities: [{ name: config.activity, type: ActivityType.Watching }], status: 'online' });
   } catch (err) {

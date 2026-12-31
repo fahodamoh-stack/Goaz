@@ -92,6 +92,21 @@ declared in `src/branding/modules.js`, which names the feature each one needs.
 The gate fails open: if the licence code itself throws, the command runs and the
 problem is logged, because a bug in licensing must not take the bot down.
 
+## Buying: the request goes to the owner
+
+There is no checkout and no self-serve key. `/license purchase` shows the two
+offers (Pro at $5/month, the whole bot at $45 once) with a button each. Pressing
+one sends the owner a DM with who asked, which server and which plan, and tells
+the buyer he will contact them.
+
+If the owner is offline, has DMs closed, or the bot restarts, the request stays
+in the database (`salesLeads`) as pending and is retried at boot and every ten
+minutes until it lands. A buyer can ask once every ten minutes, so the owner's
+DMs cannot be flooded.
+
+`src/licensing/sales.js` owns this. A dashboard can read the same queue through
+`app.sales.list()`.
+
 ## The payment seam
 
 Nothing charges anybody today. `src/licensing/payments.js` defines what a
