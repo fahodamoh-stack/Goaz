@@ -2198,16 +2198,17 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
     ['add', 'edit', 'remove', 'list'],
     '/lvl subcommands',
   );
+  // By name, not by index: adding a command used to shift these silently.
   eq(
-    defs[1].options.map((o) => o.name),
+    byName('add').options.map((o) => o.name),
     ['coins', 'staff'],
   );
   eq(
-    defs[3].options.map((o) => o.name),
+    byName('emoji').options.map((o) => o.name),
     ['add', 'remove', 'reset', 'list'],
   );
   eq(
-    defs[4].options.map((o) => o.name),
+    byName('shop').options.map((o) => o.name),
     ['open', 'list', 'add', 'remove', 'price', 'change'],
   );
   const slash = async (name, member, options) => {
