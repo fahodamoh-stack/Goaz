@@ -344,7 +344,8 @@ test('stats card: the Needs a reason filter carries its own count and lists who 
   const reasonCard = view.buildStatsCard(w.app, { days: 7, filter: 'needsReason', now });
   eq(reasonCard.stats.total, 5);
   const body = reasonCard.embeds[0].data.fields[0].value;
-  assert(body.includes('محتاج سبب'), 'the body names the filter');
+  assert(reasonCard.embeds[0].data.title.includes('محتاج سبب'), 'the title names the filter');
+  assert(/وفاضل|بدون سبب/.test(body), 'the body counts them');
   assert(body.includes('100000000000000002') && body.includes('100000000000000003'), 'every moderator who did it');
   w.cleanup();
 });
@@ -410,6 +411,59 @@ test('stats card: the .modstats text command still renders the card with its fil
   const buttons = payload.components.flatMap((row) => row.toJSON().components);
   eq(buttons.length, view.FILTERS.length, 'the text command carries the same filters');
   eq(buttons.find((b) => b.custom_id === 'logstats:ban:30').style, 1, 'the requested filter is active');
+  w.cleanup();
+});
+
+test("stats card: every filter carries a real emoji id from the bot's own maps", () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const card = view.buildStatsCard(w.app, { days: 30, filter: 'all', now });
+  const buttons = buttonsOf(card);
+  eq(buttons.length, view.FILTERS.length);
+  for (const def of view.FILTERS) {
+    const button = buttonFor(card, def.key, 30);
+    const id = view.emojiIdFor(w.app, def);
+    assert(id, `${def.key} resolves an emoji id`);
+    assert(button.emoji && button.emoji.id === String(id), `${def.key} shows its emoji on the button`);
+  }
+  // Every id must come from the maps the bot already ships, never invented.
+  const { LOG_EMOJI_IDS } = require('../src/logs/logEmojis');
+  const shipped = new Set([...Object.values(LOG_EMOJI_IDS), ...Object.values(w.config.emojis)].map(String));
+  for (const def of view.FILTERS) assert(shipped.has(String(view.emojiIdFor(w.app, def))), `${def.key} id is shipped`);
+  w.cleanup();
+});
+
+test('stats card: a filter with no id falls back to plain text, not a fake emoji', () => {
+  const w = fresh();
+  const def = { ...view.FILTERS[2], emoji: 'notARealEmoji' };
+  eq(view.emojiIdFor(w.app, def), null, 'no id, no emoji');
+  const card = view.buildStatsCard(w.app, { days: 30, filter: 'ban', now: Date.now() });
+  assert(
+    buttonsOf(card).every((b) => b.label),
+    'labels always survive',
+  );
+  w.cleanup();
+});
+
+test('stats card: the body is a short summary - window and totals, compact pairs, no raw ids', () => {
+  const w = fresh();
+  const now = Date.now();
+  seedStats(w, now);
+  const card = view.buildStatsCard(w.app, { days: 30, filter: 'all', now });
+  const body = card.embeds[0].data.fields[0].value;
+  const lines = body.split('\n');
+  assert(lines[0].includes('30 يوم') && lines[0].includes('أكشن'), 'the window and the total on one short line');
+  assert(lines[1].includes('بدون سبب') && lines[1].includes('٪'), 'the reason side on the next line');
+  // Per-moderator lines are compact pairs, not the raw event names repeated.
+  assert(!body.includes('timeoutRemoved'), 'no raw event names in the body');
+  assert(!body.includes('warnRemoved'), 'no raw event names in the body');
+  assert(/باند \d/.test(body) || /تحذير \d/.test(body), 'counts are compact pairs');
+  const withoutMentions = body.replace(/<@!?\d+>/g, '').replace(/<t:\d+:R>/g, '');
+  assert(!/\b\d{15,25}\b/.test(withoutMentions), 'no raw snowflake ids outside mentions');
+  const reasonlessLines = lines.filter((l) => l.startsWith('<@'));
+  assert(reasonlessLines.length <= 3 + 12, 'the reasonless list is shortened');
+  assert(/وفاضل \d+/.test(body), 'the rest are counted, not listed');
   w.cleanup();
 });
 
