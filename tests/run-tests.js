@@ -1275,6 +1275,22 @@ test('tickets panel: one button per type in order, staff hidden when off, no pic
   w.cleanup();
 });
 
+test('slash payload: required options always come before optional ones', async () => {
+  const { validateCommandPayload, definitions } = require('../src/slash');
+  eq(validateCommandPayload(definitions()), [], 'the real payload is valid');
+  const broken = [
+    {
+      name: 'demo',
+      options: [
+        { name: 'sub', type: 1, options: [{ name: 'a', type: 3, required: false }, { name: 'b', type: 3, required: true }] },
+      ],
+    },
+  ];
+  const problems = validateCommandPayload(broken);
+  eq(problems.length, 1, 'one problem is reported');
+  assert(problems[0].includes('/demo/sub'), `the problem names the path: ${problems[0]}`);
+});
+
 test('color panel: V2 rows — accent container, emoji + role name (never a ping), count pill button', async () => {
   const w = createWorld();
   await w.loadEmojis();

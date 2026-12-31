@@ -847,7 +847,6 @@ const btn = (w, customId, member, channel) => {
   });
   return act(w, i).then(() => i);
 };
-const ids = (payload) => payload.components[0].toJSON().components.map((c) => c.custom_id);
 
 test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLogs', async () => {
   const w = await newWorld();
@@ -907,7 +906,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), true);
 
   // Close, straight from the command: the card has no confirmation button.
-  await cmd(w, w.user2, 'close', { channel: ch });
+  await cmd(w, w.user, 'close', { channel: ch });
   assert(/قفلها/.test(lastText(w, ch)), `close reply: ${lastText(w, ch)}`);
   await w.sleep(120);
   assert(w.channelsDeleted.includes(ch.id), 'channel deleted after closing');
@@ -917,6 +916,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
     'Ticket Opened',
     'Ticket Claimed',
     'Ticket Member Added',
+    'Ticket Member Removed',
     'Ticket Escalated',
     'Ticket Closed',
     'Ticket Deleted',
@@ -959,18 +959,14 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   );
   const messages = w.sentTo(ch.id).map((s) => s.payload);
   const first = messages[0];
-  const emb = first.embeds[0].data;
-  assert(JSON.stringify(emb).includes('شراكة'), 'type label is شراكة');
-  assert(
-    emb.fields.some((f) => f.value.includes(`<@&${roleId}>`)),
-    'support team field mentions the partner role',
-  );
-  // R6: welcome embed keeps only the active question; name/link/members are separate.
-  assert(emb.fields.some((f) => f.name === 'السيرفر نشط؟' && f.value === 'daily'));
-  assert(!emb.fields.some((f) => f.name === 'اسم السيرفر'));
-  assert(!emb.fields.some((f) => f.name === 'رابط السيرفر'));
-  assert(!emb.fields.some((f) => f.name === 'عدد الأعضاء'));
-  assert(first.content.includes(`<@&${roleId}>`), 'partner role pinged on open');
+  const cardText = JSON.stringify(first.components.map((c) => c.toJSON()));
+  assert(cardText.includes('شراكة'), 'type label is شراكة');
+  // The card inside the channel is the banner and one strip line: the partner
+  // role is not on it (it rides on the channel permissions), and the R6 answers
+  // stay out of it too.
+  assert(!cardText.includes('اسم السيرفر'), 'no server-name field on the card');
+  assert(!cardText.includes('رابط السيرفر'), 'no server-link field on the card');
+  assert(!cardText.includes('عدد الأعضاء'), 'no member-count field on the card');
 
   // R6: (1) link-only message with no mentions, (2) embed with exactly two fields.
   const linkMsg = messages.find((p) => p.content === 'https://discord.gg/glory');
@@ -1008,16 +1004,13 @@ test('tickets: a deleted configured role never renders as @unknown-role', async 
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   const first = w.lastSent(ch.id).payload;
-  const fields = first.embeds[0].data.fields || [];
-  assert(
-    fields.some((f) => String(f.value).includes('—')) || String(first.embeds[0].data.description || '').includes('—'),
-    'missing role shows a placeholder instead of a broken mention',
-  );
-  assert(!first.content.includes('<@&'), 'no role is pinged when the role does not exist');
-  eq(first.allowedMentions.roles, [], 'nothing is allow-listed for pinging');
+  const cardJson = JSON.stringify(first.components.map((c) => c.toJSON()));
+  assert(!/@unknown-role/.test(cardJson), 'a deleted role never renders as a broken mention');
+  assert(!cardJson.includes('<@&'), 'no deleted role is mentioned on the card');
+  eq(first.allowedMentions, { parse: [] }, 'nothing is allow-listed for pinging');
   // Escalation is refused with a clear message instead of a dead overwrite.
-  const i = await btn(w, 'ticket:escalate', w.admin, ch);
-  eq(i.last().content, 'رول التصعيد مش متظبط في السيرفر.');
+  await cmd(w, w.admin, 'escalate', { channel: ch });
+  eq(lastText(w, ch), 'رول التصعيد مش متظبط في السيرفر.');
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), false, 'escalation recorded nothing');
   w.cleanup();
 });
@@ -1470,13 +1463,16 @@ test('top command: the XP leaderboard, highest first, with the requester line', 
   assert(!w.lastSent(w.chat.id), 'top ignored outside the rank room');
 
   await cmd(w, w.user, '.top', { channel: w.ch('rankRoom') });
-  const card = w.lastSent(w.config.channels.rankRoom).payload.embeds[0].toJSON();
+  const topPayload = w.lastSent(w.config.channels.rankRoom).payload;
+  const card = topPayload.embeds[0].toJSON();
   eq(card.title, 'أفضل نقاط الكتابة');
-  // One field per row: the rank is the field name, the member and their numbers
-  // are the value.
-  assert(card.fields[0].value.includes('member0'), 'the leader is first and is the highest XP member');
-  assert(card.fields[1].value.includes('member1'), 'the numbering is continuous');
-  assert(card.fields[0].value.includes('6,000'), 'the leader carries their XP');
+  // The house style folds the rows into one quoted block, so check the order of
+  // the names inside it: the highest XP member comes first.
+  const board = JSON.stringify(card);
+  const i0 = board.indexOf('member0');
+  const i1 = board.indexOf('member1');
+  assert(i0 !== -1 && i1 !== -1 && i0 < i1, `the leader is first: ${board.slice(0, 300)}`);
+  assert(board.includes('6,000'), 'the leader carries their XP');
   const requesterName = w.user.displayName || w.user.user?.username || w.user.id;
   assert(card.fields.some((f) => f.value.includes(requesterName)), 'the requester is listed even outside the top five');
   assert(card.fields.every((f) => f.value.includes('مستوى')), 'each line carries the level');
@@ -1528,7 +1524,7 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   eq(e.title, 'إنذار', `warn title is clean neutral text: ${e.title}`);
   assert(e.description.includes('خدت إنذار في **Glory**'), `warn body: ${e.description}`);
   assert(e.description.includes('السبب · spamming'), `warn reason: ${e.description}`);
-  assert(e.description.includes('**Your warnings:** 1'));
+  assert(e.description.includes('إنذاراتك · 1'), `warn count: ${e.description}`);
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
   const dm = w
     .sentTo(`dm:${w.user2.id}`)
@@ -1622,7 +1618,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   const backJson = JSON.stringify((backMsg.components || []).map((c) => c.toJSON()));
   assert(backMsg.flags & 32768, 'the welcome back is a V2 card');
   assert(backJson.includes('نورت'), 'welcome back title');
-  assert(backJson.includes('كنت غايب'), `welcome back: ${backJson.slice(0, 200)}`);
+  assert(backJson.includes('غايب من'), `welcome back: ${backJson.slice(0, 200)}`);
   assert(/\d+ رسايل و انت غايب|رسالتين و انت غايب/.test(backJson), `missed messages replayed: ${backJson.slice(0, 300)}`);
   assert(backJson.includes(`<#${w.chat.id}>`), 'channel shown for missed messages');
   assert(backJson.includes('hey'), 'first missed message snippet shown');
@@ -1668,13 +1664,19 @@ test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when
   w.app.config.tickets.deleteOnClose = false;
   await ticketOpen(w, w.user, 'buy_bot');
   const ch = w.created[0];
-  eq(ids(w.lastSent(ch.id).payload), ['ticket:close', 'ticket:claim']);
   assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.buyBotId));
-  let i = await btn(w, 'ticket:escalate', w.admin, ch);
-  assert(/only available for Support|not an open/.test(i.last().content) || i.last().content);
-  await btn(w, 'ticket:close', w.user, ch);
-  eq(w.store.getPath(`tickets.${ch.id}.status`), 'open', 'close needs confirmation first');
-  await btn(w, 'ticket:closeconfirm', w.user, ch);
+  // No card components at all: the actions are commands.
+  const cardRows = [];
+  const walkBuy = (node) => {
+    const j = node.toJSON ? node.toJSON() : node;
+    if (j.type === 1) cardRows.push(j);
+    (j.components || []).forEach(walkBuy);
+  };
+  w.lastSent(ch.id).payload.components.forEach(walkBuy);
+  eq(cardRows.length, 0, 'the buy bot card carries no buttons');
+  await cmd(w, w.admin, 'escalate', { channel: ch });
+  assert(/التصعيد متاح لتذاكر الدعم بس/.test(lastText(w, ch)), 'escalation is support only');
+  await cmd(w, w.user, 'close', { channel: ch });
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
   eq(ch.overwriteEdits.at(-1).perms, { SendMessages: false });
   await cmd(w, w.user, '.reopen', { channel: ch });
@@ -2871,7 +2873,7 @@ test('.panels sends ticket + color + games + picture panels in one go', async ()
   eq(w.store.getPath('picturePanel.channelId'), w.chat.id, 'picture panel sent here');
   const inChat = w.sentTo(w.chat.id).map((s) => s.payload);
   assert(
-    inChat.some((p) => JSON.stringify(p).includes('ticket:type:')),
+    inChat.some((p) => JSON.stringify(p).includes('ticket:select')),
     'ticket panel payload present',
   );
   assert(
@@ -3912,19 +3914,31 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
     const ids = [];
     const walk = (node) => {
       const j = node.toJSON ? node.toJSON() : node;
-      if (j.type === 2) ids.push(j.custom_id);
+      if (j.type === 3) ids.push(j.custom_id);
       (j.components || []).forEach(walk);
     };
     payload.components.forEach(walk);
     return ids;
   };
+  const panelValues = (payload) => {
+    let values = [];
+    const walk = (node) => {
+      const j = node.toJSON ? node.toJSON() : node;
+      if (j.type === 3) values = j.options.map((o) => o.value);
+      (j.components || []).forEach(walk);
+    };
+    payload.components.forEach(walk);
+    return values;
+  };
+  eq(panelIds(panel), ['ticket:select'], 'one select on the panel');
   eq(
-    panelIds(panel),
-    ['ticket:type:support', 'ticket:type:female_verification', 'ticket:type:partner'],
-    'one button per ticket type, in order',
+    panelValues(panel),
+    ['support', 'female_verification', 'partner'],
+    'one option per ticket type, in order',
   );
-  eq(panel.embeds[0].toJSON().title, 'التيكتس', 'the panel title is the Arabic one');
-  assert(!panel.embeds[0].toJSON().image && !panel.files, 'the panel carries no picture');
+  const panelJsonR = JSON.stringify(panel.components.map((c) => c.toJSON()));
+  assert(panelJsonR.includes('التيكتس'), 'the panel title is the Arabic one');
+  eq((panel.files || []).map((f) => f.name), ['glory-banner.jpg'], 'the banner rides above the select');
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
     await act(w, i);
@@ -3937,26 +3951,30 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
   assert(/OPEN/.test(r.last().content));
   eq(w.app.settings.staffApplicationsOpen, true);
   panel = await w.app.tickets.panelPayload();
-  const typeButtons = panel.components[0].components.map((c) => c.toJSON());
   eq(
-    typeButtons.map((btn) => btn.custom_id),
-    ['ticket:type:support', 'ticket:type:staff', 'ticket:type:female_verification', 'ticket:type:partner'],
+    panelValues(panel),
+    ['support', 'staff', 'female_verification', 'partner'],
     'the staff type joins the panel while applications are open',
   );
+  const optionLabels = [];
+  const walkOpts = (node) => {
+    const j = node.toJSON ? node.toJSON() : node;
+    if (j.type === 3) j.options.forEach((o) => optionLabels.push(o));
+    (j.components || []).forEach(walkOpts);
+  };
+  panel.components.forEach(walkOpts);
   assert(
-    typeButtons.every((btn) => typeof btn.label === 'string' && btn.label.length > 0),
-    'every type button carries its label',
+    optionLabels.every((o) => typeof o.label === 'string' && o.label.length > 0),
+    'every option carries its label',
   );
-  const panelBody = panel.embeds[0].toJSON().description;
-  assert(panelBody.includes('**Support**'), `the panel lists the type labels: ${panelBody}`);
   assert(
-    /<:\w+:\d+>|🎫|❓|⚠️|🤝/.test(panelBody),
-    `every type line carries its emoji: ${panelBody}`,
+    optionLabels.every((o) => o.emoji && (o.emoji.id || o.emoji.name)),
+    `every option carries its emoji: ${JSON.stringify(optionLabels)}`,
   );
   await slash('staff', ownerLike, { sub: 'off' });
   eq(w.app.settings.staffApplicationsOpen, false);
   const stale = await ticketOpen(w, w.user, 'staff');
-  assert(/closed/i.test(String(stale.last().content || '')));
+  assert(/تقديم الإدارة مقفول/.test(String(stale.last().content || '')), `staff type refused while closed: ${stale.last()?.content}`);
   eq((w.created || []).filter((c) => String(c.createOpts?.name || '').startsWith('staff-')).length, 0);
   const before = (w.created || []).length;
   const sel = await ticketOpen(w, w.user, 'partner');

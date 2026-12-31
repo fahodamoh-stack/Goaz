@@ -716,11 +716,13 @@ function definitions() {
       s
         .setName('extend')
         .setDescription('Owner: add days to a licence')
-        .addStringOption((o) => o.setName('key').setDescription('Licence key'))
-        .addStringOption((o) => o.setName('server').setDescription('Or a server id'))
+        // Required options come first: Discord rejects a payload that puts a
+        // required option after an optional one (50035).
         .addIntegerOption((o) =>
           o.setName('days').setDescription('Days to add').setMinValue(1).setMaxValue(3650).setRequired(true),
-        ),
+        )
+        .addStringOption((o) => o.setName('key').setDescription('Licence key'))
+        .addStringOption((o) => o.setName('server').setDescription('Or a server id')),
     );
 
   // /brand - the customer's own customisation: name, colours, footer,
@@ -912,9 +914,38 @@ async function registerSlash(app, guild) {
   } catch (err) {
     console.warn(`[slash] could not merge music commands: ${err && err.message ? err.message : err}`);
   }
+  // Never hand Discord a payload it will reject: a required option placed after
+  // an optional one is a 50035 that leaves the whole registration dead. The
+  // validator walks every command, subcommand and group before we send anything.
+  const problems = validateCommandPayload(defs);
+  if (problems.length) {
+    for (const problem of problems) warn('slash', problem);
+    throw new Error(`slash payload invalid: ${problems.length} problem(s)`);
+  }
   await guild.commands.set(defs);
   console.log(`[slash] registered ${defs.length} commands in guild ${guild.id}`);
   return defs.length;
+}
+
+// Discord's ordering rule: within one options array, every required option must
+// come before any optional one. Checks the whole tree and returns readable
+// problems instead of letting the API reject the registration.
+function validateCommandPayload(defs = []) {
+  const problems = [];
+  const walk = (options, path) => {
+    let seenOptional = null;
+    (options || []).forEach((option, index) => {
+      if (!option.required) seenOptional = seenOptional || option.name;
+      else if (seenOptional) {
+        problems.push(`${path} option ${index} "${option.name}" is required but comes after optional "${seenOptional}"`);
+      }
+      if (Array.isArray(option.options)) walk(option.options, `${path}/${option.name}`);
+    });
+  };
+  defs.forEach((def) => {
+    if (Array.isArray(def.options)) walk(def.options, `/${def.name}`);
+  });
+  return problems;
 }
 
 const reply = (interaction, content) => interaction.reply({ content, flags: EPH, allowedMentions: { parse: [] } });
@@ -2494,6 +2525,7 @@ async function handleAutocomplete(app, interaction) {
 }
 
 module.exports = {
+  validateCommandPayload,
   definitions,
   registerSlash,
   handleSlash,

@@ -573,7 +573,9 @@ test('tempvoice panel: the room card is the house card — Arabic title block, o
 
   // One fact per line, in the value pill the rest of the build uses.
   for (const fact of ['الحد', 'القفل']) assert(json.includes(`**${fact}**`), `${fact} is a fact line`);
-  assert(json.includes('"custom_id":"card:noop"'), 'the facts use the house value pill');
+  // Pills carry a per-card unique id (Discord rejects duplicates in one message),
+  // so match the prefix rather than one exact id.
+  assert(/"custom_id":"card:noop:?\d*"/.test(json), 'the facts use the house value pill');
 
   // Both cards fit Discord's Components V2 budget.
   const roomCount = countComponents(panel.payload.components[0].toJSON());
@@ -1125,6 +1127,62 @@ test('tempvoice: CREATE VOICE is the only thing that moves anyone, and the secon
   i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
   await act(w, i);
   assert(i.last().content.includes('بالفعل'), 'already inside is reported, not repeated');
+  w.cleanup();
+});
+
+test('tempvoice: every overwrite states its type, and an uncached member still gets a room', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const before = (w.created || []).length;
+  const rec = await w.app.tempVoice.createForMember(w.guild, owner);
+  const room = (w.created || []).slice(before).find((ch) => ch.id === rec.channelId);
+  assert(room, 'the room is created');
+  const overwrites = room.createOpts.permissionOverwrites;
+  assert(overwrites.length > 0, 'the room carries overwrites');
+  for (const overwrite of overwrites) {
+    eq(typeof overwrite.type, 'number', `overwrite ${overwrite.id} states its type`);
+  }
+  eq(
+    overwrites.some((o) => o.id === w.guild.id && o.type === 0),
+    true,
+    '@everyone is a role overwrite',
+  );
+  eq(
+    overwrites.some((o) => o.id === owner.id && o.type === 1),
+    true,
+    'the owner is a member overwrite',
+  );
+
+  // A member the bot has never cached, and cannot even fetch: the create path
+  // must not throw, and the owner still gets their own overwrite.
+  const ghost = makeOwner(w, '100000000000000250', 'GhostOwner');
+  w.guild.members.cache.delete(ghost.id);
+  w.guild.members.fetch = async () => {
+    const err = new Error('Unknown Member');
+    err.code = 10007;
+    throw err;
+  };
+  const beforeGhost = (w.created || []).length;
+  const ghostRec = await w.app.tempVoice.createForMember(w.guild, ghost);
+  const ghostRoom = (w.created || []).slice(beforeGhost).find((ch) => ch.id === ghostRec.channelId);
+  assert(ghostRoom, 'the room is created for a member nobody has cached');
+  for (const overwrite of ghostRoom.createOpts.permissionOverwrites) {
+    eq(typeof overwrite.type, 'number', 'an uncached member overwrite still states its type');
+  }
+  eq(
+    ghostRoom.createOpts.permissionOverwrites.some((o) => o.id === ghost.id && o.type === 1),
+    true,
+    'the owner keeps access to the room built for them',
+  );
+
+  // Editing an overwrite for that member does not throw either.
+  const ok = await w.app.tempVoice.setOverwrite(ghostRoom, ghost.id, { Connect: true }, 'member');
+  eq(ok, true, 'the overwrite is written without a cached member');
+  eq(
+    ghostRoom.overwriteEdits.some((e) => e.id === ghost.id),
+    true,
+    'and it lands on the channel',
+  );
   w.cleanup();
 });
 

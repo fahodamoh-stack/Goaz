@@ -43,15 +43,74 @@ async function sendLog(app, key, payload, channelId = null) {
     warn('logs', `no channel configured for ${key}`);
     return null;
   }
+  const send = async (channel) => {
+    if (!channel || typeof channel.send !== 'function') return null;
+    return channel.send({ allowedMentions: { parse: [] }, ...payload });
+  };
   try {
     const channel = app.client.channels.cache.get(id) || (await app.client.channels.fetch(id));
     if (!channel || typeof channel.send !== 'function') {
       warn('logs', `channel ${id} for ${key} is not text-based`);
       return null;
     }
-    return await channel.send({ allowedMentions: { parse: [] }, ...payload });
+    return await send(channel);
   } catch (err) {
-    warn('logs', `failed to send ${key} log to ${id}`, err);
+    // A saved id whose channel was deleted must not fail every event: rebuild
+    // the route once, then send there. The warning is said once per route.
+    if (isUnknownChannel(err)) {
+      const healed = await healRoute(app, key, id);
+      if (healed) {
+        try {
+          const channel = app.client.channels.cache.get(healed) || (await app.client.channels.fetch(healed));
+          const sent = await send(channel);
+          if (sent) return sent;
+        } catch (retryErr) {
+          warnOnce(app, key, `log channel ${healed} for ${key} is unreachable`, retryErr);
+          return null;
+        }
+      }
+      warnOnce(app, key, `log channel ${id} for ${key} was deleted; rebuilt the room for it`, null);
+      return null;
+    }
+    warnOnce(app, key, `failed to send ${key} log to ${id}`, err);
+    return null;
+  }
+}
+
+const warned = new Set();
+
+function warnOnce(app, key, message, err) {
+  const token = `${key}:${message}`;
+  if (warned.has(token)) return;
+  warned.add(token);
+  warn('logs', message, err);
+}
+
+function isUnknownChannel(err) {
+  return Boolean(err && (err.code === 10003 || /Unknown Channel/i.test(String(err.message || ''))));
+}
+
+// Re-resolves a route whose channel is gone: run the room setup again (it only
+// creates what is missing and re-points the category at the live room) and read
+// the route back.
+async function healRoute(app, key, staleId) {
+  try {
+    const guild = app.client?.guilds?.cache?.get(app.guildId);
+    if (!guild) return null;
+    const { ensureLogChannels } = require('./logChannels');
+    await ensureLogChannels(app, guild);
+    const healed = app.settings.logChannel(key);
+    if (healed && healed !== staleId) return healed;
+    // The key is not one of the category rooms: fall back to a room of the same
+    // name anywhere in the guild before giving up.
+    const named = guild.channels.cache.find((ch) => ch.name === key && typeof ch.send === 'function');
+    if (named) {
+      app.store.setPath(`settings.logChannels.${key}`, named.id);
+      return named.id;
+    }
+    return null;
+  } catch (err) {
+    warn('logs', `could not rebuild the ${key} log route`, err);
     return null;
   }
 }

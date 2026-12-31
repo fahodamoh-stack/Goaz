@@ -19,6 +19,7 @@ const {
   ButtonStyle,
   ChannelType,
   ContainerBuilder,
+  OverwriteType,
   MessageFlags,
   SeparatorBuilder,
   TextDisplayBuilder,
@@ -135,10 +136,18 @@ async function runSetup(app, guild, { actorId = null } = {}) {
         parent: category?.id,
         label: `روم إنشاء ${type.label}`,
         find: { name, parentId: category?.id },
+        // Every overwrite states its type: without it discord.js resolves the
+        // target out of cache and throws when it is not there.
         permissionOverwrites: [
-          { id: guild.id, allow: ['ViewChannel', 'Connect'] },
+          { id: guild.id, type: OverwriteType.Role, allow: ['ViewChannel', 'Connect'] },
           ...(botId
-            ? [{ id: botId, allow: ['ViewChannel', 'Connect', 'ManageChannels', 'MoveMembers', 'Speak'] }]
+            ? [
+                {
+                  id: botId,
+                  type: OverwriteType.Member,
+                  allow: ['ViewChannel', 'Connect', 'ManageChannels', 'MoveMembers', 'Speak'],
+                },
+              ]
             : []),
         ],
       },
@@ -157,8 +166,10 @@ async function runSetup(app, guild, { actorId = null } = {}) {
       label: 'روم اللوحة',
       find: { name: PANEL_NAME, parentId: category?.id },
       permissionOverwrites: [
-        { id: guild.id, allow: ['ViewChannel'], deny: ['SendMessages'] },
-        ...(botId ? [{ id: botId, allow: ['ViewChannel', 'SendMessages', 'EmbedLinks'] }] : []),
+        { id: guild.id, type: OverwriteType.Role, allow: ['ViewChannel'], deny: ['SendMessages'] },
+        ...(botId
+          ? [{ id: botId, type: OverwriteType.Member, allow: ['ViewChannel', 'SendMessages', 'EmbedLinks'] }]
+          : []),
       ],
     },
     result,
@@ -175,8 +186,10 @@ async function runSetup(app, guild, { actorId = null } = {}) {
       label: 'روم السجل',
       find: { name: LOG_NAME, parentId: category?.id },
       permissionOverwrites: [
-        { id: guild.id, deny: ['ViewChannel', 'SendMessages'] },
-        ...(botId ? [{ id: botId, allow: ['ViewChannel', 'SendMessages', 'EmbedLinks'] }] : []),
+        { id: guild.id, type: OverwriteType.Role, deny: ['ViewChannel', 'SendMessages'] },
+        ...(botId
+          ? [{ id: botId, type: OverwriteType.Member, allow: ['ViewChannel', 'SendMessages', 'EmbedLinks'] }]
+          : []),
       ],
     },
     result,

@@ -464,7 +464,7 @@ class Tickets {
     return [row];
   }
 
-  async ticketMessage(record) {
+  async ticketMessage(record, { mentions = [] } = {}) {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const typeAr = this.typeLabel(record.type);
     const opened = formatStamp(record.createdAt);
@@ -475,6 +475,9 @@ class Tickets {
       `مقدم الطلب <@${record.userId}>`,
       `النوع ${typeAr}`,
       `اتفتحت ${opened}`,
+      // The opening pings ride inside the card: a components-v2 message cannot
+      // carry a content field, so the mentions are part of the strip line.
+      ...(mentions.length ? [mentions.join(' ')] : []),
     ].join('، ');
     const container = new ContainerBuilder()
       .setAccentColor(0x2b2d31)
@@ -855,8 +858,7 @@ class Tickets {
       const contentParts = [`<@${user.id}>`];
       for (const id of visibleRoleIds) contentParts.push(`<@&${id}>`);
       const welcome = await channel.send({
-        content: contentParts.join(' '),
-        ...(await this.ticketMessage(record)),
+        ...(await this.ticketMessage(record, { mentions: contentParts })),
         allowedMentions: { users: [user.id], roles: visibleRoleIds },
       });
       if (welcome?.id) {

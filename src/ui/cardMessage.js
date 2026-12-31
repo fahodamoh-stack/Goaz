@@ -18,10 +18,16 @@ const {
   SectionBuilder,
 } = require('discord.js');
 
+// Discord rejects a message that repeats a custom id, and a card has one pill
+// per fact, so every pill gets its own id. A per-process counter is enough:
+// uniqueness only has to hold inside one message.
+let pillSeq = 0;
+
 // A pill: a disabled button used as the value chip, exactly like the cards.
 function pill(value, { emoji } = {}) {
+  pillSeq += 1;
   const button = new ButtonBuilder()
-    .setCustomId('card:noop')
+    .setCustomId(`card:noop:${pillSeq}`)
     .setLabel(String(value))
     .setStyle(ButtonStyle.Secondary)
     .setDisabled(true);

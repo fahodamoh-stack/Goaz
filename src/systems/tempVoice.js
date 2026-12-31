@@ -5,6 +5,7 @@ const {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
+  OverwriteType,
   ButtonStyle,
   ChannelType,
   MessageFlags,
@@ -569,21 +570,33 @@ class TempVoice {
     const limit = clampLimit(memory.limit === undefined || memory.limit === null ? defaults.limit : memory.limit, 0);
     const locked = memory.locked === undefined ? Boolean(defaults.locked) : Boolean(memory.locked);
     const chatMode = normalizeChat(memory.chat || defaults.chat);
-    const overwrites = [
+    // Every overwrite carries an explicit type, so discord.js never has to look
+    // the target up in a cache it may not have (see overwriteFor).
+    const overwrites = [];
+    const addOverwrite = async (id, perms, kind) => {
+      const target = await this.overwriteFor(guild, id, kind);
+      if (target) overwrites.push({ ...target, ...perms });
+    };
+    await addOverwrite(
+      guild.id,
       {
-        id: guild.id,
         allow: ['ViewChannel', 'Speak', ...(locked ? [] : ['Connect'])],
         ...(locked ? { deny: ['Connect'] } : {}),
       },
-      { id: member.id, allow: ['ViewChannel', 'Connect', 'Speak', 'Stream'] },
-    ];
+      'role',
+    );
+    await addOverwrite(member.id, { allow: ['ViewChannel', 'Connect', 'Speak', 'Stream'] }, 'member');
     if (this.app.client.user?.id) {
-      overwrites.push({ id: this.app.client.user.id, allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] });
+      await addOverwrite(
+        this.app.client.user.id,
+        { allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] },
+        'member',
+      );
     }
     // Staff can always see and join a room, locked or not.
     for (const roleId of this.staffRoleIds()) {
       if (roleId === guild.id) continue;
-      overwrites.push({ id: roleId, allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] });
+      await addOverwrite(roleId, { allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] }, 'role');
     }
     // Every voice room lives in the VV category (1565806593726087300) only —
     // resolveVoiceCategory never lets a new room land anywhere else.
@@ -929,18 +942,24 @@ class TempVoice {
     const adminRole = this.app.config.roles?.admin;
     const roleExists = (id) => Boolean(id && guild.roles?.cache?.has?.(id));
     const edits = [
-      [guild.id, { ViewChannel: !hidden, SendMessages: false }],
+      [guild.id, { ViewChannel: !hidden, SendMessages: false }, 'role'],
       ...(roleExists(staffRole) && staffRole !== guild.id
-        ? [[staffRole, { ViewChannel: true, SendMessages: true }]]
+        ? [[staffRole, { ViewChannel: true, SendMessages: true }, 'role']]
         : []),
       ...(roleExists(adminRole) && adminRole !== guild.id && adminRole !== staffRole
-        ? [[adminRole, { ViewChannel: true, SendMessages: true }]]
+        ? [[adminRole, { ViewChannel: true, SendMessages: true }, 'role']]
         : []),
-      ...(this.app.client.user?.id ? [[this.app.client.user.id, { ViewChannel: true, SendMessages: true }]] : []),
+      ...(this.app.client.user?.id
+        ? [[this.app.client.user.id, { ViewChannel: true, SendMessages: true }, 'member']]
+        : []),
     ];
-    for (const [targetId, perms] of edits) {
+    for (const [targetId, perms, kind] of edits) {
+      // Same rule as everywhere else: the type is stated, so discord.js never
+      // resolves the target out of a cache that may not have it.
+      const target = await this.overwriteFor(guild, targetId, kind);
+      if (!target) continue;
       try {
-        await channel.permissionOverwrites.edit(targetId, perms);
+        await channel.permissionOverwrites.edit(target.id, perms, { type: target.type });
       } catch (err) {
         warn('tempVoice', `panel room overwrite for ${targetId} failed`, err);
       }
@@ -1229,19 +1248,34 @@ class TempVoice {
     if (!guild || !rec) return false;
     const mode = normalizeChat(rec.chatMode);
     const open = mode === 'open';
-    await this.setOverwrite(channel, guild.id, {
-      SendMessages: open ? null : false,
-      AddReactions: open ? null : false,
-      AttachFiles: open ? null : false,
-      ReadMessageHistory: mode === 'none' ? false : null,
-    });
+    await this.setOverwrite(
+      channel,
+      guild.id,
+      {
+        SendMessages: open ? null : false,
+        AddReactions: open ? null : false,
+        AttachFiles: open ? null : false,
+        ReadMessageHistory: mode === 'none' ? false : null,
+      },
+      'role',
+    );
     const keep = new Set([rec.ownerId, ...(rec.trusted || [])].filter(Boolean).map(String));
     for (const id of keep) {
-      await this.setOverwrite(channel, id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true });
+      await this.setOverwrite(
+        channel,
+        id,
+        { ViewChannel: true, ReadMessageHistory: true, SendMessages: true },
+        'member',
+      );
     }
     for (const roleId of this.staffRoleIds()) {
       if (roleId === guild.id) continue;
-      await this.setOverwrite(channel, roleId, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true });
+      await this.setOverwrite(
+        channel,
+        roleId,
+        { ViewChannel: true, ReadMessageHistory: true, SendMessages: true },
+        'role',
+      );
     }
     return true;
   }
@@ -1428,10 +1462,42 @@ class TempVoice {
     return guild.members.cache.get(id) || (await guild.members.fetch(id).catch(() => null));
   }
 
-  async setOverwrite(channel, targetId, perms) {
+  // A permission overwrite target discord.js can always resolve.
+  //
+  // discord.js looks an overwrite target up in cache unless its type is stated,
+  // and throws at the user when it is not there: "Supplied parameter is not a
+  // cached User or Role" while creating a channel, "User nor a Role" while
+  // editing one. That hits a member who joined while the bot was offline, the
+  // guild owner, or a role nobody fetched yet. So the target is looked up in
+  // cache, fetched once if it is missing, and the type is always passed on.
+  // A target that really is gone is skipped with a logged warning instead of
+  // throwing in the member's face.
+  async overwriteFor(guild, id, kind = 'member') {
+    const raw = String(id || '');
+    if (!raw || !guild) return null;
+    const isRole = kind === 'role' || raw === String(guild.id);
+    if (isRole) {
+      const role = guild.roles?.cache?.get?.(raw) || (await guild.roles?.fetch?.(raw).catch(() => null));
+      if (role || raw === String(guild.id)) return { id: raw, type: OverwriteType.Role };
+      warn('tempVoice', `overwrite skipped: role ${raw} is not in this server`);
+      return null;
+    }
+    const member = guild.members?.cache?.get?.(raw) || (await guild.members?.fetch?.(raw).catch(() => null));
+    if (!member) {
+      // An id with a type needs no cache at all, and skipping the owner's own
+      // overwrite would hand them a room they cannot enter. So the overwrite is
+      // still written, and the miss is only logged.
+      warn('tempVoice', `overwrite written for member ${raw} without a cached member`);
+    }
+    return { id: raw, type: OverwriteType.Member };
+  }
+
+  async setOverwrite(channel, targetId, perms, kind = 'member') {
     if (!channel || typeof channel.permissionOverwrites?.edit !== 'function') return false;
+    const target = await this.overwriteFor(channel.guild, targetId, kind);
+    if (!target) return false;
     try {
-      await channel.permissionOverwrites.edit(targetId, perms);
+      await channel.permissionOverwrites.edit(target.id, perms, { type: target.type });
       return true;
     } catch (err) {
       warn('tempVoice', `overwrite ${targetId} on ${channel.id} failed`, err);
@@ -1442,10 +1508,12 @@ class TempVoice {
   // The same overwrite write, but it says what Discord answered instead of
   // swallowing it: the panel must never claim a room was locked when the write
   // itself was refused.
-  async setOverwriteOrFail(channel, targetId, perms, action) {
+  async setOverwriteOrFail(channel, targetId, perms, action, kind = 'member') {
     if (!channel || typeof channel.permissionOverwrites?.edit !== 'function') return null;
+    const target = await this.overwriteFor(channel.guild, targetId, kind);
+    if (!target) return null;
     try {
-      await channel.permissionOverwrites.edit(targetId, perms);
+      await channel.permissionOverwrites.edit(target.id, perms, { type: target.type });
       return null;
     } catch (err) {
       warn('tempVoice', `overwrite ${targetId} on ${channel.id} failed`, err);
@@ -1462,6 +1530,7 @@ class TempVoice {
       channel.guild.id,
       { Connect: locked ? false : null },
       'privacy',
+      'role',
     );
     if (failure) return failure;
     rec.locked = locked;
@@ -1475,6 +1544,7 @@ class TempVoice {
       channel.guild.id,
       { ViewChannel: hidden ? false : null },
       'hide',
+      'role',
     );
     if (failure) return failure;
     rec.hidden = hidden;
@@ -1944,7 +2014,7 @@ class TempVoice {
           }
           rec.locked = true;
           this.saveRecord(rec);
-          await this.setOverwrite(channel, guild.id, { Connect: false });
+          await this.setOverwrite(channel, guild.id, { Connect: false }, 'role');
           await this.refreshRoomPanel(channel, rec);
           await roomLog('lock', 'إغلاق الروم وفصل الأعضاء');
           return ephem(
@@ -2066,13 +2136,13 @@ class TempVoice {
             // still disconnect them because blocked is checked first.
             rec.blocked = (rec.blocked || []).filter((id) => id !== target.id);
             this.saveRecord(rec);
-            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true });
+            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true }, 'member');
             return ephem(interaction, `<@${target.id}> is now **trusted** in this channel.`);
           }
           if (action === 'untrust') {
             rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
             this.saveRecord(rec);
-            await this.setOverwrite(channel, target.id, { ViewChannel: null, Connect: null });
+            await this.setOverwrite(channel, target.id, { ViewChannel: null, Connect: null }, 'member');
             return ephem(interaction, `<@${target.id}> is no longer trusted.`);
           }
           if (action === 'invite') {
@@ -2095,7 +2165,7 @@ class TempVoice {
             rec.blocked = [...new Set([...(rec.blocked || []), target.id])];
             rec.trusted = (rec.trusted || []).filter((id) => id !== target.id);
             this.saveRecord(rec);
-            await this.setOverwrite(channel, target.id, { Connect: false });
+            await this.setOverwrite(channel, target.id, { Connect: false }, 'member');
             if (this.memberChannelId(target) === channelId && typeof target.voice?.disconnect === 'function') {
               await target.voice.disconnect('Blocked from this temporary voice channel').catch(() => {});
             }
@@ -2105,7 +2175,7 @@ class TempVoice {
           if (action === 'unblock') {
             rec.blocked = (rec.blocked || []).filter((id) => id !== target.id);
             this.saveRecord(rec);
-            await this.setOverwrite(channel, target.id, { Connect: null });
+            await this.setOverwrite(channel, target.id, { Connect: null }, 'member');
             return ephem(interaction, `<@${target.id}> is no longer blocked.`);
           }
           // transfer — serialized with claim/delete and re-validated inside the lock.
@@ -2123,7 +2193,7 @@ class TempVoice {
             if (oldOwner !== target.id && !trusted.includes(oldOwner)) trusted.push(oldOwner);
             fresh.trusted = trusted;
             this.saveRecord(fresh);
-            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true, Speak: true });
+            await this.setOverwrite(channel, target.id, { ViewChannel: true, Connect: true, Speak: true }, 'member');
             await this.refreshRoomPanel(channel, fresh);
             return ephem(interaction, `<@${target.id}> is now the channel owner.`);
           });
