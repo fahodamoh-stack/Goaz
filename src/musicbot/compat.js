@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { buildConfig, LOOP_MODES } = require('./config');
+const { normalizeQuality } = require('./music/quality');
 
 function buildMusicConfig(rootDir, env = process.env) {
   // Reuse musicbot defaults/env, but anchor paths to the main bot's data dir.
@@ -29,6 +30,7 @@ class JsonSettingsStore {
       panelMessageId: null,
       autoLeave: this.config.autoLeave,
       djRoleId: null,
+      quality: normalizeQuality(this.config.audioQuality),
     };
   }
 
@@ -51,6 +53,7 @@ class JsonSettingsStore {
             autoLeave:
               row.autoLeave === undefined || row.autoLeave === null ? defaults.autoLeave : Boolean(row.autoLeave),
             djRoleId: row.djRoleId || null,
+            quality: normalizeQuality(row.quality || this.config.audioQuality),
           }
         : defaults;
     this.cache.set(guildId, settings);
@@ -76,6 +79,10 @@ class JsonSettingsStore {
 
   setPanel(guildId, channelId, messageId) {
     return this.save(guildId, { panelChannelId: channelId, panelMessageId: messageId });
+  }
+
+  setQuality(guildId, quality) {
+    return this.save(guildId, { quality: normalizeQuality(quality) });
   }
 
   setAutoLeave(guildId, autoLeave) {

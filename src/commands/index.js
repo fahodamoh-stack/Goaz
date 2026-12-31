@@ -14,6 +14,7 @@ function loadAll() {
     ...require('./roleCommands'),
     ...require('./admin'),
     ...require('./ticketCommands'),
+    require('../musicbot/textCommands').musicHelp,
   ];
 }
 

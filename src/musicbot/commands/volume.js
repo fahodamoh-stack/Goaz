@@ -6,6 +6,10 @@ const { respond } = require('../utils/respond');
 const { successEmbed, infoEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
 
+// The hard ceiling the slash option allows; the server's own cap (config
+// maxVolume) is applied at run time and may be lower.
+const HARD_MAX = 200;
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('volume')
@@ -13,9 +17,9 @@ module.exports = {
     .addIntegerOption((option) =>
       option
         .setName('amount')
-        .setDescription('Volume percent (0 - maximum)')
+        .setDescription('Volume percent (0 - server cap)')
         .setMinValue(0)
-        .setMaxValue(200)
+        .setMaxValue(HARD_MAX)
         .setRequired(false),
     ),
   cooldownMs: 800,
@@ -26,14 +30,14 @@ module.exports = {
 
     if (amount === null || amount === undefined) {
       await respond(interaction, {
-        embeds: [infoEmbed(`Volume is **${player.volume}%** (max ${config.maxVolume}%).`)],
+        embeds: [infoEmbed(`Volume is **${player.volume}%** (cap ${config.maxVolume}%).`)],
       });
       return;
     }
 
     requireSameVoiceChannel(interaction, player);
     if (amount > config.maxVolume) {
-      throw new UserError(`The maximum volume on this bot is ${config.maxVolume}%.`, { code: 'ABOVE_MAX' });
+      throw new UserError(`The volume cap on this bot is ${config.maxVolume}%.`, { code: 'ABOVE_MAX' });
     }
     const applied = await player.setVolume(amount);
     await respond(interaction, { embeds: [successEmbed(`Volume set to **${applied}%**.`)] });

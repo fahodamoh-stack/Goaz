@@ -1,6 +1,7 @@
 'use strict';
 
 const { LOOP_MODES } = require('../config');
+const { normalizeQuality } = require('../music/quality');
 
 /**
  * Per-guild settings in SQLite. Never stores the token or any secret.
@@ -36,6 +37,7 @@ class SettingsStore {
       panelMessageId: null,
       autoLeave: this.config.autoLeave,
       djRoleId: null,
+      quality: normalizeQuality(this.config.audioQuality),
     };
   }
 
@@ -49,6 +51,7 @@ class SettingsStore {
       panelMessageId: row.panel_message_id || null,
       autoLeave: row.auto_leave === null || row.auto_leave === undefined ? defaults.autoLeave : Boolean(row.auto_leave),
       djRoleId: row.dj_role_id || null,
+      quality: normalizeQuality(row.quality || this.config.audioQuality),
     };
   }
 
@@ -89,6 +92,21 @@ class SettingsStore {
 
   setPanel(guildId, channelId, messageId) {
     return this.save(guildId, { panelChannelId: channelId, panelMessageId: messageId });
+  }
+
+  setQuality(guildId, quality) {
+    const next = normalizeQuality(quality);
+    // The quality column is added by openDatabase's migration; older files
+    // without it keep the default instead of failing a write.
+    try {
+      this.db.prepare('UPDATE guild_settings SET quality = ? WHERE guild_id = ?').run(next, guildId);
+    } catch (_) {
+      /* column missing: cache only */
+    }
+    const current = this.get(guildId);
+    const merged = { ...current, quality: next };
+    this.cache.set(guildId, merged);
+    return merged;
   }
 
   setAutoLeave(guildId, autoLeave) {

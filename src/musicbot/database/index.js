@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS guild_settings (
   panel_message_id TEXT,
   auto_leave INTEGER,
   dj_role_id TEXT,
+  quality TEXT,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_guild_settings_updated ON guild_settings (updated_at);
@@ -24,6 +25,11 @@ function openDatabase({ file, logger }) {
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
   db.exec(SCHEMA);
+  // Older databases predate the quality column; add it in place.
+  const columns = db.prepare('PRAGMA table_info(guild_settings)').all();
+  if (!columns.some((column) => column.name === 'quality')) {
+    db.exec('ALTER TABLE guild_settings ADD COLUMN quality TEXT');
+  }
   if (logger) logger.info('database ready', { file });
   return db;
 }

@@ -2,6 +2,7 @@
 
 const { createAudioPlayer, AudioPlayerStatus, NoSubscriberBehavior } = require('@discordjs/voice');
 const { Queue } = require('./queue');
+const { normalizeQuality, qualityLabel, isHd, toggleHd } = require('./quality');
 const { UserError, describeError } = require('../utils/errors');
 const em = require('../emojis');
 
@@ -32,7 +33,18 @@ const FRY_FFMPEG_ARGS = [
  * fight over the same player.
  */
 class GuildPlayer {
-  constructor({ guildId, config, logger, engine, voice, panel, settings, lock, createPlayer = createAudioPlayer }) {
+  constructor({
+    guildId,
+    config,
+    logger,
+    engine,
+    voice,
+    panel,
+    settings,
+    lock,
+    bots = null,
+    createPlayer = createAudioPlayer,
+  }) {
     this.guildId = guildId;
     this.config = config;
     this.logger = logger;
@@ -47,6 +59,16 @@ class GuildPlayer {
       loopMode: settings.loopMode ?? config.defaultLoopMode,
     });
     this.volume = settings.volume ?? config.defaultVolume;
+    // Quality: the configured tier, plus the per-guild HD toggle on top.
+    this.baseQuality = normalizeQuality(config.audioQuality);
+    this.quality = normalizeQuality(settings.quality ?? this.baseQuality);
+    // Where the current stream started (a seek restarts the stream at an
+    // offset, so the position is offset + how long this stream has played).
+    this.positionOffsetMs = 0;
+    // The music bot account serving this guild, from the pool (null = the
+    // main bot client, which is what a single-bot setup always uses).
+    this.bot = null;
+    this.bots = bots;
     this.fry = false;
     this.volumeBeforeFry = null;
     this.failedTrackKey = null;
@@ -94,7 +116,11 @@ class GuildPlayer {
 
   get elapsedMs() {
     const resource = this.audioPlayer.state.resource || (this.resourceHandle && this.resourceHandle.resource);
-    return resource && Number.isFinite(resource.playbackDuration) ? resource.playbackDuration : 0;
+    const played = resource && Number.isFinite(resource.playbackDuration) ? resource.playbackDuration : 0;
+    const total = this.positionOffsetMs + played;
+    const duration = this.current ? this.current.durationMs : 0;
+    if (duration > 0) return Math.min(total, duration);
+    return Math.max(0, total);
   }
 
   snapshot() {
@@ -103,13 +129,21 @@ class GuildPlayer {
       status: this.status,
       current: this.current,
       elapsedMs: this.elapsedMs,
+      positionMs: this.elapsedMs,
       volume: this.volume,
+      maxVolume: this.config.maxVolume,
       loopMode: this.queue.loopMode,
       queue: this.queue.upcoming,
       queueSize: this.queue.size,
       connectedChannelId: this.connection ? this.connection.joinConfig.channelId : null,
       destroyed: this.destroyed,
       loading: this.loading || null,
+      quality: this.quality,
+      qualityLabel: qualityLabel(this.quality),
+      hd: isHd(this.quality),
+      seekStepSeconds: this.config.seekStepSeconds ?? 10,
+      botId: this.bot ? this.bot.id : null,
+      botLabel: this.bot ? this.bot.label : this.config.primaryBotLabel || 'Main bot',
     };
   }
 
@@ -266,9 +300,23 @@ class GuildPlayer {
     });
   }
 
+  /**
+   * The music bot account for this guild. Without a pool (single-bot setups and
+   * the unit tests) there is nothing to pick: the main client does the work.
+   */
+  ensureBot() {
+    if (!this.bots) return null;
+    if (this.bot && this.bots.isUsable(this.bot, this.guildId)) return this.bot;
+    const assigned = this.bots.acquire(this.guildId);
+    if (!assigned) throw this.bots.explainUnavailable(this.guildId);
+    this.bot = assigned;
+    return assigned;
+  }
+
   async connect(channel) {
     this.voiceChannel = channel || this.voiceChannel;
-    this.connection = await this.voice.join(channel);
+    const bot = this.ensureBot();
+    this.connection = await this.voice.join(channel, { bot });
     if (this.connection) this.connection.subscribe(this.audioPlayer);
     return this.connection;
   }
@@ -314,7 +362,9 @@ class GuildPlayer {
     try {
       if (playing) {
         const status =
-          this.status === 'paused' ? `?? ${name}`.slice(0, 500) : `${em.e('musicStatus')} ${name}`.slice(0, 500);
+          this.status === 'paused'
+            ? `${em.e('musicPause')} ${name}`.slice(0, 500)
+            : `${em.e('musicStatus')} ${name}`.slice(0, 500);
         await channel.setStatus(status);
       } else {
         await channel.setStatus('');
@@ -325,7 +375,7 @@ class GuildPlayer {
   }
 
   /** Start a specific track right now (assumes lock held or caller owns flow). */
-  async startTrack(track, { loadingMode = 'play' } = {}) {
+  async startTrack(track, { loadingMode = 'play', seekMs = 0 } = {}) {
     if (this.destroyed) return false;
     this.cancelAutoLeave();
     this.loading = loadingMode;
@@ -333,11 +383,20 @@ class GuildPlayer {
     this.queue.setCurrent(track);
     this.refreshPanel();
 
+    const startAt = Math.max(0, Math.round(Number(seekMs) || 0));
+    this.positionOffsetMs = startAt;
+
     try {
-      const handle = await this.engine.createResource(track, this.fry ? { ffmpegArgs: FRY_FFMPEG_ARGS } : undefined);
+      const handle = await this.engine.createResource(track, {
+        ...(this.fry ? { ffmpegArgs: FRY_FFMPEG_ARGS } : {}),
+        quality: this.quality,
+        seekMs: startAt,
+      });
       this.cleanupResource();
       this.resourceHandle = handle;
-      if (handle.resource.volume && typeof handle.resource.volume.setVolume === 'function') {
+      if (typeof handle.setVolume === 'function') {
+        handle.setVolume(this.fry ? 100 : this.volume);
+      } else if (handle.resource.volume && typeof handle.resource.volume.setVolume === 'function') {
         handle.resource.volume.setVolume(this.fry ? 1 : this.volume / 100);
       }
       this.queue.setCurrent(track);
@@ -523,7 +582,9 @@ class GuildPlayer {
     return this.lock.run(this.guildId, async () => {
       const clamped = Math.max(0, Math.min(this.config.maxVolume, Math.round(value)));
       this.volume = clamped;
-      if (this.resourceHandle && this.resourceHandle.resource.volume) {
+      if (this.resourceHandle && typeof this.resourceHandle.setVolume === 'function') {
+        this.resourceHandle.setVolume(clamped);
+      } else if (this.resourceHandle && this.resourceHandle.resource.volume) {
         this.resourceHandle.resource.volume.setVolume(clamped / 100);
       }
       if (this.settings) this.settings.setVolume(this.guildId, clamped);
@@ -556,6 +617,68 @@ class GuildPlayer {
       }
       return this.fry;
     });
+  }
+
+  /**
+   * Restart the current track at `ms`. A seek is a short re-resolve of the
+   * stream from that point, so the elapsed time keeps counting from the offset.
+   */
+  async restartAt(ms, { loadingMode = 'play' } = {}) {
+    const track = this.current;
+    if (!track) throw new UserError('Nothing is playing right now.', { code: 'NOT_PLAYING' });
+    const applied = this.clampPosition(ms, track);
+    this.loading = loadingMode;
+    this.refreshPanel({ immediate: true });
+    this.cleanupResource();
+    this.stopPlayerSilently();
+    await this.startTrack(track, { loadingMode, seekMs: applied });
+    return applied;
+  }
+
+  clampPosition(ms, track = this.current) {
+    const duration = track ? track.durationMs : 0;
+    const value = Math.max(0, Math.round(Number(ms) || 0));
+    if (duration <= 0) return value;
+    // Leave a second of audio so seeking to the end does not end the track instantly.
+    return Math.min(value, Math.max(0, duration - 1000));
+  }
+
+  async seekTo(ms) {
+    return this.lock.run(this.guildId, async () => {
+      if (!this.current) throw new UserError('Nothing is playing to seek in.', { code: 'NOTHING_TO_SEEK' });
+      return await this.restartAt(ms, { loadingMode: 'seek' });
+    });
+  }
+
+  async seekBy(deltaMs) {
+    return this.lock.run(this.guildId, async () => {
+      if (!this.current) throw new UserError('Nothing is playing to seek in.', { code: 'NOTHING_TO_SEEK' });
+      return await this.restartAt(this.elapsedMs + (Number(deltaMs) || 0), { loadingMode: 'seek' });
+    });
+  }
+
+  /** Switch quality and keep the position, so HD is audible right where you are. */
+  async setQuality(quality, { restart = true } = {}) {
+    return this.lock.run(this.guildId, async () => {
+      const next = normalizeQuality(quality);
+      if (next === this.quality) return this.quality;
+      this.quality = next;
+      if (this.settings && typeof this.settings.setQuality === 'function') {
+        this.settings.setQuality(this.guildId, next);
+      }
+      if (restart && this.current && (this.status === 'playing' || this.status === 'paused')) {
+        await this.restartAt(this.elapsedMs, { loadingMode: 'play' });
+      } else {
+        this.refreshPanel();
+      }
+      return this.quality;
+    });
+  }
+
+  async toggleHd() {
+    const next = toggleHd(this.quality, this.baseQuality);
+    await this.setQuality(next);
+    return isHd(this.quality);
   }
 
   async setLoop(mode) {
@@ -723,7 +846,11 @@ class GuildPlayer {
     if (this.panel && typeof this.panel.cleanupPanelMessage === 'function') {
       await this.panel.cleanupPanelMessage(this).catch(() => {});
     }
-    if (leave) this.voice.destroy(this.guildId);
+    if (leave) this.voice.destroy(this.guildId, this.bot ? this.bot.id : null);
+    if (this.bot && this.bots) {
+      this.bots.release(this.guildId, this.bot.id);
+      this.bot = null;
+    }
     if (this.settings && this.textChannelId) {
       this.settings.setPanel(this.guildId, this.textChannelId, this.panelMessageId);
     }

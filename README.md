@@ -69,7 +69,24 @@ The music system is mounted on the main client (`src/musicbot/system.js`) and sh
 
 - Slash commands: `/play` (song or playlist URL), `/queue`, `/nowplaying`, `/pause`, `/resume`, `/skip`,
   `/previous`, `/stop`, `/leave`, `/clear`, `/loop`, `/repeat`, `/shuffle`, `/move`, `/remove`, `/jump`,
-  `/volume`, `/panel`, `/help`, `/artist` and `/playlist`.
+  `/seek`, `/volume`, `/panel`, `/help`, `/artist` and `/playlist`. `.m` (prefix, aliases `music`, `اغاني`,
+  `موسيقى`) shows the same help in chat.
+- Panel: one Components V2 card per server with five control rows (transport, volume, seek/queue edits,
+  info/like/replay/fry/HD) and a jump menu. The card never leaves the channel when a track ends; it drops to
+  the idle state instead, and it is deleted only when the bot leaves voice.
+- Queue: numbered across pages (8 per page), the current track marked, requester and length on every line,
+  and the jump menu follows the page it belongs to.
+- Audio quality: `audioQuality` in the music config (`standard` 64 kbps, `high` 96 kbps, `hd` 128 kbps -
+  Discord's ceiling). The stream is Opus-encoded by the bot so the bitrate is real, and the **HD** button
+  switches a server to the highest tier and keeps the current position. Volume is capped by `maxVolume`
+  (default 150%, hard ceiling 200%) and applied in the audio pipeline, so it never clips into distortion.
+- Seek: `/seek 1:23` or the panel's `-10s` / `+10s`. A seek re-resolves the stream from that point
+  (`yt-dlp --download-sections`) and the elapsed time keeps counting from the offset.
+- Several music bots: `musicBots` in the music config (or `MUSIC_BOT_TOKENS`) takes a list of
+  `{ id, label, token }` entries. Each one logs in as its own account, a server is handed to whichever
+  account is free, and a play request is refused with a plain "all music bots are busy" when none is -
+  never queued forever. One account failing to log in leaves the others working; the panel shows which
+  account is playing.
 - `/playlist` subcommands: `create`, `list`, `view [page]`, `add` (song search, track URL or playlist URL),
   `remove`, `clear`, `rename`, `delete`, `play` and `share <public:true|false>`. Each user may keep up to
   25 playlists of up to 500 tracks each. Names are unique per owner (case-insensitive), tracks with the same
@@ -93,6 +110,8 @@ Never commit `.env`; copy `.env.example` and fill values there.
 - `GLORY_UPDATE_BRANCH`, `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_REPO`: updater policy
   (see below). `GLORY_UPDATE_COMMIT` pins a commit; `GLORY_UPDATE_SHA256` pins the exact zipball digest.
 - `MUSIC_VOICE_CHANNEL_ID`: optional fixed music voice channel.
+- `MUSIC_BOT_TOKENS`: extra music bot tokens, comma or space separated (each logs in as its own account).
+- `AUDIO_QUALITY`: `standard`, `high` (default) or `hd`, unless the music config sets `audioQuality`.
 - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`: optional Spotify metadata credentials.
 - `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
 - `GLORY_VOICE_ONLY=1`, `GLORY_VOICE_CHANNEL_ID`: voice-only worker mode for extra copies.

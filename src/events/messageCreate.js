@@ -78,7 +78,7 @@ async function handleTextPlay(app, message, query) {
     if (statusMsg?.edit) await statusMsg.edit({ content: `✅ شغال: **${track.title}**` }).catch(() => {});
     return true;
   } catch (err) {
-    const msg = err instanceof UserError ? err.userMessage : 'حصل خطأ وأنا بشغل الأغنية.';
+    const msg = err instanceof UserError ? err.message : 'حصل خطأ وأنا بشغل الأغنية.';
     if (statusMsg?.edit) await statusMsg.edit({ content: `❌ ${msg}` }).catch(() => {});
     else await message.channel.send({ content: `❌ ${msg}` }).catch(() => {});
     return true;

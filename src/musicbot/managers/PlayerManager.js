@@ -6,13 +6,14 @@ const { describeError } = require('../utils/errors');
 
 /** One player per guild, created on demand, destroyed when empty. */
 class PlayerManager {
-  constructor({ config, logger, engine, voice, panel, settings, createPlayer }) {
+  constructor({ config, logger, engine, voice, panel, settings, bots = null, createPlayer }) {
     this.config = config;
     this.logger = logger;
     this.engine = engine;
     this.voice = voice;
     this.panel = panel;
     this.settings = settings;
+    this.bots = bots;
     this.players = new Map();
     this.lock = new KeyedLock();
     this.createPlayer = createPlayer;
@@ -39,6 +40,7 @@ class PlayerManager {
       panel: this.panel,
       settings: this.settings,
       lock: this.lock,
+      bots: this.bots,
       ...(this.createPlayer ? { createPlayer: this.createPlayer } : {}),
     });
 

@@ -5,6 +5,7 @@ const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
 const { UserError } = require('../../utils/errors');
 const { cleanTmpDir, pickTmpDir } = require('../../ensureYtDlp');
+const { formatSelector } = require('../quality');
 const path = require('node:path');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
@@ -46,6 +47,15 @@ function detectSourceName(url, entry = {}) {
   if (u.includes('youtube.com') || u.includes('youtu.be')) return 'youtube';
   if (u.startsWith('http')) return 'link';
   return 'youtube';
+}
+
+/** Milliseconds -> H:MM:SS for yt-dlp's --download-sections. */
+function formatTimestamp(ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 function entryToTrack(entry, requester = {}) {
@@ -559,7 +569,10 @@ class YouTubeSource extends AudioSource {
     return found;
   }
 
-  async createStream(track, { timeoutMs = this.config.streamTimeoutMs, ffmpegArgs: customFfmpegArgs } = {}) {
+  async createStream(
+    track,
+    { timeoutMs = this.config.streamTimeoutMs, ffmpegArgs: customFfmpegArgs, seekMs = 0, quality } = {},
+  ) {
     if (track && track.source === 'spotify') {
       const playable = await this._resolveSpotifyPlayable(track, { id: track.requesterId, name: track.requesterName });
       track.url = playable.url;
@@ -570,9 +583,18 @@ class YouTubeSource extends AudioSource {
         via: track.source,
         url: track.url,
       });
-      return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs });
+      return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs, seekMs, quality });
     }
-    const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url];
+
+    const selector = formatSelector(quality);
+    const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-vn', '-f', selector.format];
+    if (selector.sort) ytdlpArgs.push('-S', selector.sort);
+    if (seekMs > 0) {
+      // yt-dlp downloads only the section we ask for, so a seek costs a short
+      // re-resolve instead of pulling the whole track again.
+      ytdlpArgs.push('--download-sections', `*${formatTimestamp(seekMs)}-inf`);
+    }
+    ytdlpArgs.push('-o', '-', track.url);
 
     const ffmpegArgs = Array.isArray(customFfmpegArgs) && customFfmpegArgs.length ? customFfmpegArgs : FFMPEG_ARGS;
 
@@ -659,4 +681,4 @@ class YouTubeSource extends AudioSource {
   }
 }
 
-module.exports = { YouTubeSource, entryToTrack, pickThumbnail, YOUTUBE_URL, FFMPEG_ARGS };
+module.exports = { YouTubeSource, entryToTrack, pickThumbnail, formatTimestamp, YOUTUBE_URL, FFMPEG_ARGS };

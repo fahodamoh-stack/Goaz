@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -10,6 +12,7 @@ const {
   SeparatorBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
+  AttachmentBuilder,
   MessageFlags,
 } = require('discord.js');
 const { formatDuration, progressBar, truncate, loopLabel, statusLabel } = require('../utils/format');
@@ -21,11 +24,21 @@ const em = require('../emojis');
 const PANEL_DEBOUNCE_MS = 700;
 const MAX_SELECT_OPTIONS = 25;
 
+// Discord allows 40 components in a Components V2 message and 5 action rows.
+// The card is built to stay under both, with room to spare.
+const MAX_ACTION_ROWS = 5;
+const MAX_COMPONENTS = 40;
+
 const STATUS_LABELS = {
   playing: 'Playing',
   paused: 'Paused',
   idle: 'Idle',
 };
+
+const ASSETS_DIR = path.resolve(__dirname, '..', '..', '..', 'assets');
+const IDLE_GIF = path.join(ASSETS_DIR, 'music-idle.gif');
+const LOADING_GIF = path.join(ASSETS_DIR, 'music-loading.gif');
+const SKIP_GIF = path.join(ASSETS_DIR, 'music-skip.gif');
 
 function button(id, label, style = ButtonStyle.Secondary, options = {}) {
   const built = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
@@ -35,32 +48,32 @@ function button(id, label, style = ButtonStyle.Secondary, options = {}) {
 }
 
 function emojiFor(key) {
-  const v = em.btn(key);
-  return v || undefined;
+  return em.btn(key) || undefined;
 }
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { AttachmentBuilder } = require('discord.js');
-
-const ASSETS_DIR = path.resolve(__dirname, '..', '..', '..', 'assets');
-const IDLE_GIF = path.join(ASSETS_DIR, 'music-idle.gif');
-const LOADING_GIF = path.join(ASSETS_DIR, 'music-loading.gif');
-const SKIP_GIF = path.join(ASSETS_DIR, 'music-skip.gif');
-
 function pickImage(snapshot) {
-  const loading = snapshot.loading; // 'play' | 'skip' | null
+  const loading = snapshot.loading; // 'play' | 'skip' | 'seek' | null
   if (loading === 'skip') return { file: SKIP_GIF, name: 'music-skip.gif' };
-  if (loading === 'play') return { file: LOADING_GIF, name: 'music-loading.gif' };
+  if (loading === 'play' || loading === 'seek') return { file: LOADING_GIF, name: 'music-loading.gif' };
   const track = snapshot.current;
-  if (track && snapshot.status !== 'idle') {
-    if (track.thumbnail) return { url: track.thumbnail };
-  }
-  // idle / stopped / finished
+  if (track && snapshot.status !== 'idle' && track.thumbnail) return { url: track.thumbnail };
   return { file: IDLE_GIF, name: 'music-idle.gif' };
 }
 
-/** Builds the music panel payload (Components V2 card: image + buttons inside one container). */
+function loadingLine(loading, track) {
+  const title = track ? truncate(track.title, 90) : 'Loading…';
+  if (loading === 'skip') return `**${title}**\nSkipping…`;
+  if (loading === 'seek') return `**${title}**\nSeeking…`;
+  return `**${title}**\nLoading track…`;
+}
+
+/**
+ * Builds the music panel payload: one Components V2 card holding the track,
+ * the progress, who is playing and every control.
+ *
+ * Layout is phone-first: short button labels, at most five rows, the state
+ * (volume, loop, quality, bot) on one compact line instead of a wall of text.
+ */
 function buildPanel(gp, config) {
   const snapshot =
     typeof gp?.snapshot === 'function'
@@ -78,9 +91,15 @@ function buildPanel(gp, config) {
         };
   const track = snapshot.current;
   const loading = snapshot.loading || null;
-  const elapsed = snapshot.elapsedMs || 0;
+  const elapsed = snapshot.elapsedMs || snapshot.positionMs || 0;
   const total = track ? track.durationMs : 0;
   const fryOn = Boolean(gp && gp.fry);
+  const seekStep = Number(snapshot.seekStepSeconds) || config.seekStepSeconds || 10;
+  const maxVolume = snapshot.maxVolume ?? config.maxVolume ?? 150;
+  const volume = snapshot.volume ?? config.defaultVolume ?? 70;
+  const qualityLabelText = snapshot.qualityLabel || 'High';
+  const hdOn = Boolean(snapshot.hd);
+  const botLabel = snapshot.botLabel || config.primaryBotLabel || 'Main bot';
 
   const files = [];
   const img = pickImage(snapshot);
@@ -94,47 +113,51 @@ function buildPanel(gp, config) {
 
   const container = new ContainerBuilder().setAccentColor(colorFromHex(config.embedColor, BRAND_COLOR));
 
-  // Header / title
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${config.panel?.title || 'Music Panel'}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${config.panel?.title || 'Music'}`));
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
 
-  // Track info
-  if (loading === 'play') {
-    const title = track ? truncate(track.title, 100) : 'Loading…';
-    const req = track
-      ? track.requesterId
-        ? `<@${track.requesterId}>`
-        : truncate(track.requesterName || 'Unknown', 40)
-      : null;
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${title}**\nLoading track…${req ? `\n\n**Requested by:** ${req}` : ''}`),
-    );
-  } else if (loading === 'skip') {
-    const title = track ? truncate(track.title, 100) : 'Skipping…';
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${title}**\nSkipping track…`));
+  // Track + progress
+  if (loading) {
+    const requester = track && track.requesterId ? `\n\n**Requested by:** <@${track.requesterId}>` : '';
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(loadingLine(loading, track) + requester));
   } else if (track && snapshot.status !== 'idle') {
-    const bar = config.panel?.showProgressBar ? `${progressBar(elapsed, total)}\n` : '';
-    const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 40);
+    const bar = config.panel?.showProgressBar === false ? '' : `${progressBar(elapsed, total)}\n`;
     const totalLabel = track.isLive ? 'LIVE' : formatDuration(total);
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `**${sourceEmoji(track)}${truncate(track.title, 100)}**\n${bar}\`${formatDuration(elapsed)} / ${totalLabel}\`\n\n**Requested by:** ${requester}`,
-      ),
-    );
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `**Artist:** ${truncate(track.artist || 'Unknown', 40)}\n**Status:** ${STATUS_LABELS[snapshot.status] || statusLabel(snapshot.status)}\n**Queue:** ${snapshot.queueSize} track${snapshot.queueSize === 1 ? '' : 's'} • **Volume:** ${snapshot.volume}% • **Loop:** ${loopLabel(snapshot.loopMode)}${fryOn ? ' • **Fry:** ON' : ''}`,
+        `**${sourceEmoji(track)}${truncate(track.title, 90)}**\n${bar}\`${formatDuration(elapsed)} / ${totalLabel}\``,
       ),
     );
   } else {
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `**No track playing**\nUse \`/play\` to start playback.\n\n**Status:** ${STATUS_LABELS.idle}\n**Queue:** ${snapshot.queueSize || 0} track${(snapshot.queueSize || 0) === 1 ? '' : 's'} • **Volume:** ${snapshot.volume ?? config.defaultVolume ?? 70}%`,
-      ),
+      new TextDisplayBuilder().setContent(`**No track playing**\nUse \`/play\` to start playback.`),
     );
   }
 
-  // Big image inside the same card
+  // One compact state line: requester, artist, volume, loop, quality, bot.
+  const stateBits = [];
+  if (track && !loading) {
+    const requester = track.requesterId ? `<@${track.requesterId}>` : truncate(track.requesterName || 'Unknown', 24);
+    stateBits.push(`**Requested by:** ${requester}`);
+    if (track.artist) stateBits.push(`**Artist:** ${truncate(track.artist, 30)}`);
+  }
+  const controlBits = [
+    `**Volume:** ${volume}%`,
+    `**Loop:** ${loopLabel(snapshot.loopMode)}`,
+    `**Quality:** ${qualityLabelText}`,
+    `**Bot:** ${truncate(botLabel, 24)}`,
+    `**Queue:** ${snapshot.queueSize || 0}`,
+  ];
+  // "Playing" is obvious from the Pause button; only spell out other states.
+  if (track && snapshot.status !== 'idle' && snapshot.status !== 'playing')
+    controlBits.push(`**Status:** ${STATUS_LABELS[snapshot.status] || statusLabel(snapshot.status)}`);
+  if (fryOn) controlBits.push('**Fry:** On');
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(
+      [...(stateBits.length ? [stateBits.join(' • ')] : []), controlBits.join(' • ')].join('\n'),
+    ),
+  );
+
   if (imageUrl) {
     container.addMediaGalleryComponents(
       new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(imageUrl)),
@@ -147,49 +170,52 @@ function buildPanel(gp, config) {
   const noTrack = !track || snapshot.status === 'idle';
   const hasPrevious = typeof gp?.queue?.hasPrevious === 'function' ? gp.queue.hasPrevious() : false;
   const busy = Boolean(loading);
+  const canSeek = !noTrack && !busy && !(track && track.isLive);
 
+  // Row 1: transport
   const rowOne = new ActionRowBuilder().addComponents(
-    button('panel:previous', 'Previous', ButtonStyle.Secondary, {
+    button('panel:previous', 'Prev', ButtonStyle.Secondary, {
       disabled: !hasPrevious || busy,
+      emoji: emojiFor('musicPlay'),
     }),
     button('panel:pause', isPaused ? 'Resume' : 'Pause', ButtonStyle.Primary, {
       disabled: noTrack || busy,
       emoji: emojiFor(isPaused ? 'musicResume' : 'musicPause'),
     }),
-    button('panel:skip', 'Skip', ButtonStyle.Secondary, { disabled: noTrack || busy, emoji: emojiFor('musicSkip') }),
+    button('panel:skip', 'Skip', ButtonStyle.Secondary, {
+      disabled: noTrack || busy,
+      emoji: emojiFor('musicSkip'),
+    }),
     button('panel:stop', 'Stop', ButtonStyle.Danger, { disabled: noTrack || busy, emoji: emojiFor('musicStop') }),
     button('panel:queue', 'Queue', ButtonStyle.Secondary, { emoji: emojiFor('musicQueue') }),
   );
 
+  // Row 2: volume + loop
   const rowTwo = new ActionRowBuilder().addComponents(
     button('panel:voldown', 'Vol -', ButtonStyle.Secondary, {
-      disabled: (snapshot.volume ?? 0) <= 0,
+      disabled: volume <= 0,
       emoji: emojiFor('musicVolume'),
+    }),
+    button('panel:volreset', `${volume}%`, ButtonStyle.Secondary, {
+      disabled: volume === (config.defaultVolume ?? 70),
     }),
     button('panel:volup', 'Vol +', ButtonStyle.Secondary, {
-      disabled: (snapshot.volume ?? 0) >= (config.maxVolume ?? 200),
+      disabled: volume >= maxVolume,
       emoji: emojiFor('musicVolume'),
     }),
-    button(
-      'panel:looptrack',
-      snapshot.loopMode === 'track' ? 'Loop Track: On' : 'Loop Track',
-      snapshot.loopMode === 'track' ? ButtonStyle.Primary : ButtonStyle.Secondary,
-      { emoji: emojiFor('musicLoop') },
-    ),
-    button(
-      'panel:loopqueue',
-      snapshot.loopMode === 'queue' ? 'Loop Queue: On' : 'Loop Queue',
-      snapshot.loopMode === 'queue' ? ButtonStyle.Primary : ButtonStyle.Secondary,
-      { emoji: emojiFor('musicPlaylist') },
-    ),
+    button('panel:looptrack', 'Loop', snapshot.loopMode === 'off' ? ButtonStyle.Secondary : ButtonStyle.Primary, {
+      emoji: emojiFor('musicLoop'),
+    }),
     button('panel:shuffle', 'Shuffle', ButtonStyle.Secondary, {
       disabled: (snapshot.queueSize || 0) < 2 || busy,
       emoji: emojiFor('musicShuffle'),
     }),
   );
 
+  // Row 3: seek + queue edits
   const rowThree = new ActionRowBuilder().addComponents(
-    button('panel:nowplaying', 'Now Playing', ButtonStyle.Secondary, { emoji: emojiFor('nowPlaying') }),
+    button('panel:seekback', `-${seekStep}s`, ButtonStyle.Secondary, { disabled: !canSeek }),
+    button('panel:seekfwd', `+${seekStep}s`, ButtonStyle.Secondary, { disabled: !canSeek }),
     button('panel:remove', 'Remove', ButtonStyle.Secondary, {
       disabled: (snapshot.queueSize || 0) === 0 || busy,
     }),
@@ -198,28 +224,35 @@ function buildPanel(gp, config) {
       emoji: emojiFor('logDelete'),
     }),
     button('panel:leave', 'Leave', ButtonStyle.Danger, {
-      disabled: !snapshot.connectedChannelId && !busy,
+      disabled: !snapshot.connectedChannelId,
       emoji: emojiFor('logLeave'),
+    }),
+  );
+
+  // Row 4: info, likes, replay, fry, HD
+  const rowFour = new ActionRowBuilder().addComponents(
+    button('panel:nowplaying', 'Info', ButtonStyle.Secondary, { emoji: emojiFor('nowPlaying') }),
+    button('panel:like', 'Like', ButtonStyle.Secondary, {
+      disabled: !track || busy,
+      emoji: emojiFor('heartFilled'),
+    }),
+    button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy }),
+    button('panel:fry', 'Fry', fryOn ? ButtonStyle.Danger : ButtonStyle.Secondary, { disabled: busy }),
+    button('panel:hd', hdOn ? 'HD On' : 'HD', hdOn ? ButtonStyle.Primary : ButtonStyle.Secondary, {
+      disabled: busy,
     }),
   );
 
   container.addActionRowComponents(rowOne);
   container.addActionRowComponents(rowTwo);
   container.addActionRowComponents(rowThree);
-
-  const rowFour = new ActionRowBuilder().addComponents(
-    button('panel:like', 'Like', ButtonStyle.Secondary, { disabled: !track || busy, emoji: emojiFor('heartFilled') }),
-    button('panel:replay', 'Replay', ButtonStyle.Secondary, { disabled: !track || busy }),
-    button('panel:fry', fryOn ? 'Fry: On' : 'Fry', fryOn ? ButtonStyle.Danger : ButtonStyle.Secondary, {
-      disabled: busy,
-    }),
-  );
   container.addActionRowComponents(rowFour);
 
+  // Row 5: jump to a track
   if (snapshot.queueSize > 0 && !busy) {
     const options = snapshot.queue.slice(0, MAX_SELECT_OPTIONS).map((item, index) => ({
       label: truncate(item.title, 90) || `Track ${index + 1}`,
-      description: `${item.isLive ? 'LIVE' : formatDuration(item.durationMs)}${item.artist ? ` • ${truncate(item.artist, 40)}` : ''}`,
+      description: `${formatDuration(item.durationMs)}${item.artist ? ` • ${truncate(item.artist, 40)}` : ''}`,
       value: String(index),
     }));
     const select = new StringSelectMenuBuilder()
@@ -229,13 +262,32 @@ function buildPanel(gp, config) {
     container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
   }
 
-  container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${config.panel?.footer || 'Glory'}`));
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`-# ${config.panel?.footer || 'Glory'} • ${botLabel}`),
+  );
 
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
   if (files.length) payload.files = files;
   return payload;
 }
+
+/** Counts every component in a payload, nested ones included. */
+function countComponents(components) {
+  let total = 0;
+  for (const component of components || []) {
+    total += 1;
+    const data = typeof component.toJSON === 'function' ? component.toJSON() : component;
+    if (data && Array.isArray(data.components)) total += countComponents(data.components);
+  }
+  return total;
+}
+
+/** The layout limits the card must respect; exported so tests can hold it to them. */
+const PANEL_LIMITS = {
+  maxActionRows: MAX_ACTION_ROWS,
+  maxComponents: MAX_COMPONENTS,
+  maxSelectOptions: MAX_SELECT_OPTIONS,
+};
 
 /** Sends and edits the single panel message per guild. */
 class PanelManager {
@@ -382,4 +434,4 @@ class PanelManager {
   }
 }
 
-module.exports = { PanelManager, buildPanel, PANEL_DEBOUNCE_MS };
+module.exports = { PanelManager, buildPanel, countComponents, PANEL_LIMITS, PANEL_DEBOUNCE_MS };

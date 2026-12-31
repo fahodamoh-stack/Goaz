@@ -21,11 +21,10 @@ module.exports = {
 
     const track = snapshot.current;
     const totalLabel = track.isLive ? 'LIVE' : formatDuration(track.durationMs);
+    const elapsedLabel = track.isLive ? 'LIVE' : formatDuration(snapshot.elapsedMs);
     const embed = baseEmbed()
       .setTitle(`${sourceEmoji(track)}${truncate(track.title, 100)}`)
-      .setDescription(
-        `${progressBar(snapshot.elapsedMs, track.durationMs)}\n\`${formatDuration(snapshot.elapsedMs)} / ${totalLabel}\``,
-      )
+      .setDescription(`${progressBar(snapshot.elapsedMs, track.durationMs)}\n\`${elapsedLabel} / ${totalLabel}\``)
       .addFields(
         { name: 'Artist', value: truncate(track.artist || 'Unknown', 40), inline: true },
         { name: 'Requested by', value: truncate(track.requesterName || 'Unknown', 40), inline: true },
@@ -33,6 +32,8 @@ module.exports = {
         { name: 'Volume', value: `${snapshot.volume}%`, inline: true },
         { name: 'Loop', value: loopLabel(snapshot.loopMode), inline: true },
         { name: 'Queue', value: `${snapshot.queueSize}`, inline: true },
+        { name: 'Quality', value: snapshot.qualityLabel, inline: true },
+        { name: 'Music bot', value: truncate(snapshot.botLabel, 40), inline: true },
       );
 
     if (track.thumbnail) embed.setThumbnail(track.thumbnail);

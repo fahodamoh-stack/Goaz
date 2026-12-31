@@ -1,6 +1,6 @@
 {
   "defaultVolume": 70,
-  "maxVolume": 200,
+  "maxVolume": 150,
   "emptyChannelTimeout": 60,
   "queueLimit": 100,
   "searchResultsLimit": 5,
@@ -18,5 +18,10 @@
     "showThumbnail": true,
     "showProgressBar": true,
     "footer": "Glory"
-  }
+  },
+  "volumeStep": 10,
+  "seekStepSeconds": 10,
+  "audioQuality": "high",
+  "musicBots": [],
+  "primaryBotLabel": "Main bot"
 }

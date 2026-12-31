@@ -4,7 +4,30 @@ const { requireSameVoiceChannel, requireUserVoice } = require('../utils/guards')
 const { respond } = require('../utils/respond');
 const { infoEmbed, successEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
-const { truncate, formatDuration, statusLabel } = require('../utils/format');
+const { truncate, formatDuration, statusLabel, loopLabel } = require('../utils/format');
+const { buildQueueView } = require('../utils/queueView');
+const { qualityLabel } = require('../music/quality');
+
+// Every button that changes playback needs the user in the player's channel.
+const VOICE_ACTIONS = new Set([
+  'previous',
+  'pause',
+  'skip',
+  'stop',
+  'voldown',
+  'volup',
+  'volreset',
+  'looptrack',
+  'shuffle',
+  'remove',
+  'clear',
+  'leave',
+  'fry',
+  'replay',
+  'seekback',
+  'seekfwd',
+  'hd',
+]);
 
 /** Every button on the music panel. */
 module.exports = {
@@ -19,28 +42,14 @@ module.exports = {
       player = services.players.getOrCreate(interaction.guildId, { textChannelId: interaction.channelId });
     }
 
-    // Voice-required actions need the user in the same voice channel.
-    const voiceActions = new Set([
-      'previous',
-      'pause',
-      'skip',
-      'stop',
-      'voldown',
-      'volup',
-      'looptrack',
-      'loopqueue',
-      'shuffle',
-      'remove',
-      'clear',
-      'leave',
-      'fry',
-      'replay',
-    ]);
-    if (voiceActions.has(action)) {
+    if (VOICE_ACTIONS.has(action)) {
       // If no active voice connection yet, only require user to be in a voice channel.
       if (player.connection) requireSameVoiceChannel(interaction, player);
       else requireUserVoice(interaction);
     }
+
+    const step = Number(services.config.volumeStep) || 10;
+    const seekStepMs = (Number(services.config.seekStepSeconds) || 10) * 1000;
 
     switch (action) {
       case 'previous': {
@@ -83,34 +92,27 @@ module.exports = {
         return;
       }
       case 'queue': {
-        const snapshot = player.snapshot();
-        const lines = snapshot.queue
-          .slice(0, 15)
-          .map(
-            (track, index) => `**${index + 1}.** ${truncate(track.title, 60)} \`${formatDuration(track.durationMs)}\``,
-          );
+        const view = buildQueueView(player.snapshot());
         await respond(
           interaction,
-          {
-            embeds: [
-              infoEmbed(
-                lines.length > 0 ? lines.join('\n') : 'The queue is empty.',
-                `Queue • ${snapshot.queueSize} upcoming`,
-              ),
-            ],
-          },
+          { embeds: [infoEmbed(view.description, 'Queue').setFooter({ text: view.footer })] },
           { ephemeral: true },
         );
         return;
       }
       case 'voldown': {
-        const applied = await player.setVolume(player.volume - 10);
+        const applied = await player.setVolume(player.volume - step);
         await respond(interaction, { embeds: [successEmbed(`Volume **${applied}%**.`)] }, { ephemeral: true });
         return;
       }
       case 'volup': {
-        const applied = await player.setVolume(player.volume + 10);
+        const applied = await player.setVolume(player.volume + step);
         await respond(interaction, { embeds: [successEmbed(`Volume **${applied}%**.`)] }, { ephemeral: true });
+        return;
+      }
+      case 'volreset': {
+        const applied = await player.setVolume(services.config.defaultVolume);
+        await respond(interaction, { embeds: [successEmbed(`Volume back to **${applied}%**.`)] }, { ephemeral: true });
         return;
       }
       case 'fry': {
@@ -123,20 +125,49 @@ module.exports = {
         return;
       }
       case 'looptrack': {
-        const mode = player.queue.loopMode === 'track' ? 'off' : 'track';
-        await player.setLoop(mode);
-        await respond(interaction, { embeds: [successEmbed(`Loop: **${mode}**.`)] }, { ephemeral: true });
-        return;
-      }
-      case 'loopqueue': {
-        const mode = player.queue.loopMode === 'queue' ? 'off' : 'queue';
-        await player.setLoop(mode);
-        await respond(interaction, { embeds: [successEmbed(`Loop: **${mode}**.`)] }, { ephemeral: true });
+        // One button cycles off -> track -> queue -> off.
+        const mode = await player.cycleLoop();
+        await respond(interaction, { embeds: [successEmbed(`Loop: **${loopLabel(mode)}**.`)] }, { ephemeral: true });
         return;
       }
       case 'shuffle': {
         const count = await player.shuffle();
         await respond(interaction, { embeds: [successEmbed(`Shuffled **${count}** tracks.`)] }, { ephemeral: true });
+        return;
+      }
+      case 'seekback': {
+        const applied = await player.seekBy(-seekStepMs);
+        await respond(
+          interaction,
+          { embeds: [successEmbed(`Jumped back to \`${formatDuration(applied)}\`.`)] },
+          { ephemeral: true },
+        );
+        return;
+      }
+      case 'seekfwd': {
+        const applied = await player.seekBy(seekStepMs);
+        await respond(
+          interaction,
+          { embeds: [successEmbed(`Jumped forward to \`${formatDuration(applied)}\`.`)] },
+          { ephemeral: true },
+        );
+        return;
+      }
+      case 'hd': {
+        const on = await player.toggleHd();
+        await respond(
+          interaction,
+          {
+            embeds: [
+              successEmbed(
+                on
+                  ? `HD on: **${qualityLabel(player.quality)}**, highest bitrate the stream allows.`
+                  : `HD off: back to **${qualityLabel(player.quality)}**.`,
+              ),
+            ],
+          },
+          { ephemeral: true },
+        );
         return;
       }
       case 'nowplaying': {
@@ -151,7 +182,7 @@ module.exports = {
           {
             embeds: [
               infoEmbed(
-                `**${truncate(snapshot.current.title, 80)}**\n${truncate(snapshot.current.artist || 'Unknown', 50)} • \`${dur}\` • ${statusLabel(snapshot.status)} • Requested by ${truncate(snapshot.current.requesterName || 'Unknown', 40)}`,
+                `**${truncate(snapshot.current.title, 80)}**\n${truncate(snapshot.current.artist || 'Unknown', 50)} • \`${formatDuration(snapshot.elapsedMs)} / ${dur}\` • ${statusLabel(snapshot.status)} • Requested by ${truncate(snapshot.current.requesterName || 'Unknown', 40)}\nQuality: **${snapshot.qualityLabel}** • Bot: **${snapshot.botLabel}**`,
                 'Now Playing',
               ),
             ],
@@ -192,23 +223,22 @@ module.exports = {
           return;
         }
         const store = services.store || services.settings?.store || null;
-        if (store) {
-          const key = `musicLikes.${interaction.user.id}`;
-          const list = Array.isArray(store.getPath(key, [])) ? store.getPath(key, []) : [];
-          const item = {
-            title: track.title,
-            url: track.url || track.uri || null,
-            artist: track.artist || track.author || null,
-            savedAt: Date.now(),
-          };
-          if (!list.some((x) => x && x.url && x.url === item.url)) {
-            list.unshift(item);
-            store.setPath(key, list.slice(0, 25));
-            try {
-              if (typeof store.flush === 'function') store.flush();
-            } catch {
-              /* flush is best-effort; store debounces the write */
-            }
+        if (!store) throw new UserError('Likes are not available right now.', { code: 'NO_STORE' });
+        const key = `musicLikes.${interaction.user.id}`;
+        const list = Array.isArray(store.getPath(key, [])) ? store.getPath(key, []) : [];
+        const item = {
+          title: track.title,
+          url: track.url || track.uri || null,
+          artist: track.artist || track.author || null,
+          savedAt: Date.now(),
+        };
+        if (!list.some((x) => x && x.url && x.url === item.url)) {
+          list.unshift(item);
+          store.setPath(key, list.slice(0, 25));
+          try {
+            if (typeof store.flush === 'function') store.flush();
+          } catch {
+            /* flush is best-effort; store debounces the write */
           }
         }
         await respond(

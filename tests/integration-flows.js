@@ -111,6 +111,7 @@ test('text command registry: every command, alias and access rule', async () => 
     'bost',
     'top',
     'i',
+    'm',
   ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
@@ -124,6 +125,7 @@ test('text command registry: every command, alias and access rule', async () => 
     p: ['picture'],
     lvl: ['lv2'],
     joinvc: ['join'],
+    m: ['music', 'اغاني', 'موسيقى'],
   };
   for (const [name, list] of Object.entries(aliases)) {
     for (const a of list) eq(r.get(a).name, name);
@@ -3125,8 +3127,8 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.client.presence.activities[0].type, 3);
   eq(
     w.slashDefs.length,
-    43,
-    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 21 music commands',
+    44,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 22 music commands',
   );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);
