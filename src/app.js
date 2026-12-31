@@ -15,6 +15,7 @@ const { Tickets } = require('./tickets/tickets');
 const { ReactionRoles } = require('./reactionRoles/reactionRoles');
 const { GamesPanel } = require('./systems/gamesPanel');
 const Games = require('./games');
+const GamesAr = require('./games/ar');
 const { TempVoice } = require('./systems/tempVoice');
 const { PicturePanel } = require('./systems/picturePanel');
 const { VoiceManager } = require('./voice/voice');
@@ -75,6 +76,8 @@ function createApp({
   app.reactionRoles = new ReactionRoles(app);
   app.gamesPanel = new GamesPanel(app);
   app.games = new Games(app);
+  // Arabic ! games (group + solo races) with their own channel lock and points.
+  app.gamesAr = new GamesAr(app);
   app.tempVoice = new TempVoice(app);
   app.picturePanel = new PicturePanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);

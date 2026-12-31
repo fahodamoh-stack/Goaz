@@ -82,6 +82,7 @@ async function shutdown(app, client, reason = 'shutdown', options = {}) {
       }
       try {
         app.games?.clearTimers?.();
+        app.gamesAr?.clearTimers?.();
       } catch (_) {
         /* best effort */
       }

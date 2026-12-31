@@ -60,6 +60,7 @@ async function execute(app, interaction) {
     if (id.startsWith('ticket:')) return await app.tickets.handleInteraction(interaction);
     if (id.startsWith('color:')) return await app.reactionRoles.handleToggle(interaction);
     if (id.startsWith('games:')) return await app.gamesPanel.handleToggle(interaction);
+    if (id.startsWith('ga:')) return await app.gamesAr.handleComponent(interaction);
     if (id.startsWith('g:')) return await app.games.handleComponent(interaction);
     if (id.startsWith('picture:')) return await app.picturePanel.handleToggle(interaction);
     if (/^role(select|page|close|indicator)/.test(id)) return await roleMenu.handleInteraction(app, interaction);

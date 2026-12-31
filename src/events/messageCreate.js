@@ -132,6 +132,7 @@ async function execute(app, message) {
     if (handled) return;
   }
 
+  if (await app.gamesAr.handleText(message)) return; // ! games (Arabic group + solo races)
   if (await bot777.handleMessage(message, app)) return; // 777 prefix commands (separate system)
   if (await handleCommand(app, message)) return; // handled commands earn no XP
 
