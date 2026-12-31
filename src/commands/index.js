@@ -1,7 +1,7 @@
 'use strict';
 
 const { quick } = require('../utils/reply');
-const { isAdmin, isRoleManager, isLevelManager, botHasPerms } = require('../utils/permissions');
+const { isAdmin, isRoleManager, isLevelManager, isSuperuserOrOwner, botHasPerms } = require('../utils/permissions');
 const { describeError, warn } = require('../utils/errors');
 
 const NO_PERMISSION = "You don't have permission!";
@@ -14,6 +14,7 @@ function loadAll() {
     ...require('./roleCommands'),
     ...require('./admin'),
     ...require('./ticketCommands'),
+    ...require('./dashboardCommand'),
   ];
 }
 
@@ -85,6 +86,7 @@ function hasAccess(app, member, cmd) {
   if (cmd.access === 'admin') return isAdmin(member, app);
   if (cmd.access === 'roleManager') return isRoleManager(member, app);
   if (cmd.access === 'levelManager') return isLevelManager(member, app);
+  if (cmd.access === 'superuser') return isSuperuserOrOwner(app, member);
   if (cmd.userPerm) return isAdmin(member, app) || member.permissions.has(cmd.userPerm);
   return true;
 }

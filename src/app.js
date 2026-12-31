@@ -20,6 +20,7 @@ const { PicturePanel } = require('./systems/picturePanel');
 const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
 const { createMusicSystem } = require('./musicbot/system');
+const { Dashboard } = require('./systems/dashboard');
 
 // SSRF-safe default downloader (protocol/port/hostname/DNS/redirect checks,
 // pinned address, timeout and size cap). Tests inject a stub fetchBuffer.
@@ -79,6 +80,9 @@ function createApp({
   app.picturePanel = new PicturePanel(app);
   app.voice = voiceLib ? new VoiceManager(app, voiceLib) : new VoiceManager(app);
   app.registry = new Registry();
+  // Settings hub: applies any dashboard overrides saved earlier, then serves
+  // the panels. Built after the systems it reads (shop, settings, music).
+  app.dashboard = new Dashboard(app);
   // Integrated music system (separate commands, uses main bot client + data store)
   try {
     app.music = createMusicSystem(app);

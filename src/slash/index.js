@@ -17,6 +17,7 @@ const {
   isLevelManager,
   isShopManager,
   isStaffManager,
+  isSuperuserOrOwner,
   canSelfAssignRole,
 } = require('../utils/permissions');
 const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
@@ -35,6 +36,8 @@ const {
   changeAllowed,
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
+const { setAvatar, setUsername, setNickname } = require('../systems/botIdentity');
+const { serPayload } = require('../systems/serverCard');
 const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
 
 const EPH = MessageFlags.Ephemeral;
@@ -393,9 +396,37 @@ function definitions() {
     .addSubcommand((s) => s.setName('rewards').setDescription('View your daily, work, and XP reward status'))
     .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top coin holders in this server'));
 
+  const avatar = new SlashCommandBuilder()
+    .setName('avatar')
+    .setDescription('Change the bot avatar (superusers only)')
+    .addAttachmentOption((o) =>
+      o.setName('image').setDescription('Image file (png, jpg, gif or webp)').setRequired(false),
+    )
+    .addStringOption((o) => o.setName('url').setDescription('Or an image link').setRequired(false));
+
+  const username = new SlashCommandBuilder()
+    .setName('username')
+    .setDescription('Change the bot username (superusers only)')
+    .addStringOption((o) =>
+      o.setName('name').setDescription('New username').setRequired(true).setMinLength(2).setMaxLength(32),
+    );
+
+  const ser = new SlashCommandBuilder().setName('ser').setDescription('Show this server identity card');
+
+  const nickname = new SlashCommandBuilder()
+    .setName('nickname')
+    .setDescription('Set the bot nickname in this server (superusers only)')
+    .addStringOption((o) =>
+      o.setName('name').setDescription('New nickname; leave it empty to clear').setRequired(false).setMaxLength(32),
+    );
+
   return [
     vc,
     add,
+    avatar,
+    username,
+    nickname,
+    ser,
     level,
     emoji,
     shop,
@@ -478,6 +509,53 @@ const formatWait = (ms) => {
 };
 
 const handlers = {
+  // Bot identity: superusers only. Discord rate-limits these hard, so a
+  // refusal is reported in plain words (see systems/botIdentity).
+  async avatar(app, i) {
+    if (!isSuperuserOrOwner(app, i.member)) return reply(i, DENIED);
+    const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
+    const url = typeof i.options.getString === 'function' ? i.options.getString('url') : null;
+    if (!attachment && !url) return reply(i, 'Attach an image or give an image link.');
+    await i.deferReply({ flags: EPH });
+    let buffer = null;
+    if (attachment) buffer = await app.fetchBuffer(attachment.url).catch(() => null);
+    const result = await setAvatar(app, buffer ? { buffer } : { url });
+    if (!result.ok) return i.editReply({ content: result.reason, allowedMentions: { parse: [] } });
+    return i.editReply({
+      embeds: [
+        successEmbed(
+          `Avatar updated.
+Before: ${result.before}
+After: ${result.after}`,
+          'Bot avatar',
+        ),
+      ],
+      allowedMentions: { parse: [] },
+    });
+  },
+
+  async username(app, i) {
+    if (!isSuperuserOrOwner(app, i.member)) return reply(i, DENIED);
+    const name = typeof i.options.getString === 'function' ? i.options.getString('name') : null;
+    const result = await setUsername(app, name);
+    if (!result.ok) return reply(i, result.reason);
+    return reply(i, result.message);
+  },
+
+  // Server identity card (systems/serverCard.js).
+  async ser(app, i) {
+    if (!i.guild) return reply(i, 'This works inside a server only.');
+    return i.reply(serPayload(app, i.guild, i.member));
+  },
+
+  async nickname(app, i) {
+    if (!isSuperuserOrOwner(app, i.member)) return reply(i, DENIED);
+    const name = typeof i.options.getString === 'function' ? i.options.getString('name') : '';
+    const result = await setNickname(app, i.guild, name);
+    if (!result.ok) return reply(i, result.reason);
+    return reply(i, result.message);
+  },
+
   async coins(app, i) {
     const guildId = i.guildId || i.guild?.id;
     if (!guildId) return i.reply({ embeds: [errorEmbed('This command can only be used in a server.')], flags: EPH });

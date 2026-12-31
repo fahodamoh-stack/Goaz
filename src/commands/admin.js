@@ -22,6 +22,7 @@ const channelFromToken = (guild, token) => {
 const reopen = {
   name: 'reopen',
   category: 'Tickets',
+  audience: 'staff',
   description: 'Reopen a closed ticket (run inside the ticket channel).',
   usage: 'reopen',
   cooldown: 'setup',

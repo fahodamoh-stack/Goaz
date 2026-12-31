@@ -2,16 +2,15 @@
 
 const { quick, adminReply, success, resultEmbed } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
-const { canModerate, botMember } = require('../utils/permissions');
+const { canModerate, botMember, isSuperuserId } = require('../utils/permissions');
 const { logModeration } = require('../moderation/moderation');
 const { describeError, warn } = require('../utils/errors');
 
 const TARGET_HELP = 'Mention a member, reply to their message, or give an ID / name.';
-const PROTECTED_OWNER_ID = '1093503191951347783';
-const PROTECTED_OWNER_REPLY = 'دا اسد السجون يبنفاجره <@1093503191951347783>';
+const PROTECTED_OWNER_REPLY = 'الحساب دا محمي، مفيش حاجة بتتعمل عليه من البوت.';
 
-function isProtectedOwner(id) {
-  return String(id || '') === PROTECTED_OWNER_ID;
+function isProtectedOwner(app, id) {
+  return isSuperuserId(app, id);
 }
 
 async function needTarget({ app, message, args }, { requireMember = false } = {}) {
@@ -20,7 +19,7 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
     await quick(message, TARGET_HELP);
     return null;
   }
-  if (isProtectedOwner(t.id)) {
+  if (isProtectedOwner(app, t.id)) {
     await quick(message, PROTECTED_OWNER_REPLY);
     return null;
   }
@@ -32,13 +31,13 @@ async function needTarget({ app, message, args }, { requireMember = false } = {}
 }
 
 // Hierarchy guard. Returns true when allowed; otherwise replies with the reason.
-async function guardHierarchy({ message }, target) {
-  if (target && isProtectedOwner(target.id || target.user?.id)) {
+async function guardHierarchy({ app, message }, target) {
+  if (target && isProtectedOwner(app, target.id || target.user?.id)) {
     await quick(message, PROTECTED_OWNER_REPLY);
     return false;
   }
   if (!target.member) return true;
-  const check = canModerate(message.member, target.member, botMember(message.guild));
+  const check = canModerate(message.member, target.member, botMember(message.guild), app);
   if (!check.ok) {
     await quick(message, check.reason);
     return false;
@@ -73,4 +72,4 @@ async function finish(ctx, { text, target, command, reason, log = true, extra, q
   await success(app, message);
 }
 
-module.exports = { needTarget, guardHierarchy, fail, finish, TARGET_HELP, PROTECTED_OWNER_ID, isProtectedOwner };
+module.exports = { needTarget, guardHierarchy, fail, finish, TARGET_HELP, isProtectedOwner };

@@ -43,6 +43,12 @@ class Settings {
     return this.store.getPath(`settings.logChannels.${key}`) || this.config.channels[key] || null;
   }
 
+  // Per-category log switch (dashboard). Unset means on, so existing setups
+  // keep logging exactly as before.
+  logEnabled(key) {
+    return this.store.getPath(`settings.logEnabled.${key}`) !== false;
+  }
+
   welcomeChannel(key) {
     return this.store.getPath(`settings.welcomeChannels.${key}`) || this.config.channels[key] || null;
   }
