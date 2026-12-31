@@ -503,5 +503,24 @@
       "profile": "",
       "paginated": ""
     }
+  },
+  "licensing": {
+    "enabled": true,
+    "homeGuildIds": [],
+    "ownerIds": ["1093503191951347783", "1551340851047702528"],
+    "plans": {
+      "free": {
+        "priceLabel": "Free"
+      },
+      "pro": {
+        "priceLabel": "$5 / month",
+        "termDays": 30,
+        "graceDays": 3,
+        "maxServers": 3
+      }
+    },
+    "payments": {
+      "provider": null
+    }
   }
 }

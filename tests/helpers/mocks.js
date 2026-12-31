@@ -56,6 +56,9 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     config.rankCard = { ...config.rankCard, width: 500, height: 260 };
   }
   config.tickets = { ...config.tickets, deleteDelaySeconds: 0.01 };
+  // The test world stands in for the bot owner's own server, so it runs on the
+  // owner plan (every feature open, no licence key).
+  config.licensing = { ...(config.licensing || {}), homeGuildIds: [GUILD_ID] };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glory-test-'));
   const dbPath = path.join(dir, 'milan-db.json');
   const badwordsFile = path.join(dir, 'badwords.json');

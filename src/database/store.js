@@ -43,6 +43,9 @@ function defaultData() {
     roleImages: {},
     tempVoice: {},
     invites: {},
+    // Sold plans: licence keys and the one licence each server holds.
+    licenseKeys: {},
+    licenseGuilds: {},
     meta: { schemaVersion: SCHEMA_VERSION },
   };
 }

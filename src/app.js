@@ -19,6 +19,7 @@ const { TempVoice } = require('./systems/tempVoice');
 const { PicturePanel } = require('./systems/picturePanel');
 const { VoiceManager } = require('./voice/voice');
 const { Registry } = require('./commands');
+const { Licensing } = require('./licensing/licensing');
 const { createMusicSystem } = require('./musicbot/system');
 
 // SSRF-safe default downloader (protocol/port/hostname/DNS/redirect checks,
@@ -64,6 +65,8 @@ function createApp({
   app.assets = new Assets(config, rootDir);
   app.cooldowns = new Cooldowns();
   app.componentLimiter = new ComponentRateLimiter(ComponentRateLimiter.optionsFromEnv());
+  // Plans, licence keys and the feature gate. Every sold feature asks this.
+  app.licensing = new Licensing(app);
   app.fetchBuffer = fetchBuffer || defaultFetchBuffer;
   app.ignoreDeleted = new Set();
   app.coins = new Coins(store);

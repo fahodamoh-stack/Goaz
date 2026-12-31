@@ -26,6 +26,8 @@ const roleImages = require('../systems/roleImages');
 const { ensureLogChannels, LOG_CHANNELS, staffRoleId } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const autoEmoji = require('../systems/autoEmoji');
+const { requireFeature } = require('../licensing/gate');
+const { handleLicenseCommand } = require('../licensing/commands');
 const {
   listBadWords,
   addBadWords,
@@ -393,6 +395,74 @@ function definitions() {
     .addSubcommand((s) => s.setName('rewards').setDescription('View your daily, work, and XP reward status'))
     .addSubcommand((s) => s.setName('leaderboard').setDescription('Show top coin holders in this server'));
 
+  // /license - the plan this server is on, activating a key, and the owner's
+  // key tools. Sold features are refused through licensing/gate.js, never by
+  // checking a plan here.
+  const license = new SlashCommandBuilder()
+    .setName('license')
+    .setDescription('Plan, licence key and paid features for this server')
+    .addSubcommand((s) => s.setName('status').setDescription('Show this server plan, expiry and what is locked'))
+    .addSubcommand((s) => s.setName('plans').setDescription('Show the plans and what each one includes'))
+    .addSubcommand((s) =>
+      s
+        .setName('activate')
+        .setDescription('Activate a licence key on this server')
+        .addStringOption((o) => o.setName('key').setDescription('Licence key').setRequired(true)),
+    )
+    .addSubcommand((s) =>
+      s.setName('deactivate').setDescription('Release this server key so it can be used on another server'),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('purchase')
+        .setDescription('Get a checkout link for a plan')
+        .addStringOption((o) =>
+          o
+            .setName('plan')
+            .setDescription('Plan')
+            .setRequired(true)
+            .addChoices({ name: 'Plus', value: 'plus' }, { name: 'Pro', value: 'pro' }),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('generate')
+        .setDescription('Owner: create licence keys')
+        .addStringOption((o) =>
+          o
+            .setName('plan')
+            .setDescription('Plan')
+            .setRequired(true)
+            .addChoices({ name: 'Plus', value: 'plus' }, { name: 'Pro', value: 'pro' }),
+        )
+        .addIntegerOption((o) =>
+          o.setName('days').setDescription('Term in days (defaults to the plan term)').setMinValue(1).setMaxValue(3650),
+        )
+        .addIntegerOption((o) =>
+          o.setName('count').setDescription('How many keys (default 1)').setMinValue(1).setMaxValue(25),
+        )
+        .addStringOption((o) => o.setName('note').setDescription('Note for yourself: customer, order number')),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('revoke')
+        .setDescription('Owner: revoke a key and every server using it')
+        .addStringOption((o) => o.setName('key').setDescription('Licence key').setRequired(true))
+        .addStringOption((o) => o.setName('reason').setDescription('Why it is being revoked')),
+    )
+    .addSubcommand((s) => s.setName('list').setDescription('Owner: list licence keys'))
+    .addSubcommand((s) => s.setName('servers').setDescription('Owner: list servers, their plan and expiry'))
+    .addSubcommand((s) =>
+      s
+        .setName('extend')
+        .setDescription('Owner: add days to a licence')
+        .addStringOption((o) => o.setName('key').setDescription('Licence key'))
+        .addStringOption((o) => o.setName('server').setDescription('Or a server id'))
+        .addIntegerOption((o) =>
+          o.setName('days').setDescription('Days to add').setMinValue(1).setMaxValue(3650).setRequired(true),
+        ),
+    );
+
   return [
     vc,
     add,
@@ -416,6 +486,7 @@ function definitions() {
     coins,
     staff,
     currencyMerge,
+    license,
   ].map((b) => b.toJSON());
 }
 
@@ -656,14 +727,20 @@ const handlers = {
   },
   async games(app, i) {
     if (!app.games) return reply(i, 'Games are not available.');
+    if (!(await requireFeature(app, i, 'games'))) return;
     return app.games.handleSlash(i);
   },
   async vc(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
+    if (!(await requireFeature(app, i, 'voice247'))) return;
     await i.deferReply({ flags: EPH });
     const ch = i.options.getChannel('channel', true);
     const ok = await app.voice.join(ch.id, { persist: true });
     return i.editReply({ content: ok ? `Joined <#${ch.id}>.` : 'I could not join that voice channel.' });
+  },
+
+  async license(app, i) {
+    return handleLicenseCommand(app, i);
   },
 
   async add(app, i) {
@@ -904,6 +981,7 @@ const handlers = {
   async rec(app, i) {
     const allowed = i.member?.id === i.guild.ownerId || hasRole(i.member, staffRoleId(app));
     if (!allowed) return reply(i, DENIED);
+    if (!(await requireFeature(app, i, 'backups'))) return;
     const sub = i.options.getSubcommand(true);
     if (sub === 'save') {
       const snap = backup.takeSnapshot(app, i.guild);
