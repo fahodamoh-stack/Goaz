@@ -211,53 +211,41 @@ test('duration parsing: s/sec/ثانية m/min/دقيقة h/ساعة d/يوم', 
   eq(takeDuration(['10']), { ms: null, consumed: 0 }, 'bare number alone is not a duration by default (softban-safe)');
 });
 
-test('level math (Hard curve): milestones, requiredMessages, inverse, progress', () => {
-  const table = { 1: 100, 10: 1500, 25: 5000, 50: 14000, 75: 30000, 100: 55000, 101: 75000 };
-  for (const [lv, req] of Object.entries(table)) eq(math.requiredMessages(Number(lv)), req, `level ${lv}`);
-  eq(math.requiredMessages(0), 0);
-  eq(math.requiredMessages(500), 75000);
+test('level math (one XP curve): formula, inverse, progress and speed scaling', () => {
+  const { createCurve } = require('../src/systems/xpCurve');
+  const curve = createCurve(config.levelSystem);
+  eq(config.levelSystem.curve.scale, 25);
+  // xp for level L = scale × L × (L + 1) / speed
+  eq(
+    [0, 1, 2, 10, 50, 100, 101].map((lv) => math.xpForLevel(lv)),
+    [0, 50, 150, 2750, 63750, 252500, 257550],
+  );
   for (let lv = 1; lv <= 101; lv += 1) {
-    eq(math.levelFromMessages(math.requiredMessages(lv)), lv, `inverse ${lv}`);
-    assert(math.requiredMessages(lv) > math.requiredMessages(lv - 1), `strictly increasing at ${lv}`);
+    assert(math.xpForLevel(lv) > math.xpForLevel(lv - 1), `strictly increasing at ${lv}`);
+    eq(math.levelFromXp(math.xpForLevel(lv)), lv, `inverse ${lv}`);
+    eq(math.levelFromXp(math.xpForLevel(lv) - 1), lv - 1, `one xp short of ${lv}`);
   }
-  // Hard mode: the curve is far steeper than the old easy one (level 100 used
-  // to need 2400 messages, level 1 used to need 17).
-  assert(math.requiredMessages(100) >= 50000, 'level 100 is a long grind, not a weekend');
-  assert(math.requiredMessages(1) >= 50, 'level 1 is not free');
-  assert(math.requiredMessages(10) > 10 * math.requiredMessages(1), 'the early curve accelerates');
-  // /xp speed: one number scales the whole curve (2 = twice as fast).
+  eq(math.levelFromXp(0), 0);
+  eq(math.levelFromXp(999999999), math.maxLevel, 'the top of the ladder is capped');
+  eq(math.xpForLevel(500), math.xpForLevel(math.maxLevel), 'no level above maxLevel');
+  // progress counts inside the current level, so caption and percent agree
+  const p = math.progress(100);
+  eq([p.level, p.current, p.next, p.pct, p.isMax], [1, 50, 100, 50, false]);
+  eq(math.progress(0), { level: 0, xp: 0, current: 0, next: 50, pct: 0, isMax: false });
+  const top = math.progress(math.xpForLevel(math.maxLevel));
+  eq([top.level, top.isMax, top.pct], [math.maxLevel, true, 100]);
+  eq(math.xpToNext(math.xpForLevel(math.maxLevel)), 0);
+  // /xp speed scales the whole curve (2 = twice as fast)
   const fast = makeMath({ ...config.levelSystem, xpSpeed: 2 });
-  eq(fast.requiredMessages(1), 50, '2x speed halves level 1');
-  eq(fast.requiredMessages(100), 27500, '2x speed halves level 100');
-  eq(fast.levelFromMessages(50), 1, 'inverse still holds at 2x');
-  eq(fast.xpSpeed, 2);
-  const slow = makeMath({ ...config.levelSystem, xpSpeed: 0.5 });
-  eq(slow.requiredMessages(1), 200, '0.5x speed doubles level 1');
-  eq(makeMath({ ...config.levelSystem, xpSpeed: 999 }).requiredMessages(1), 10, 'speed is clamped to 10x');
-  eq(makeMath({ ...config.levelSystem, xpSpeed: 0 }).requiredMessages(1), 100, 'invalid speed falls back to 1x');
-  eq(math.levelFromMessages(99), 0);
-  eq(math.levelFromMessages(100), 1);
-  eq(math.levelFromMessages(999999), 101);
-  const p = math.progress(150);
-  eq(
-    [p.level, p.next],
-    [1, math.requiredMessages(2) - math.requiredMessages(1)],
-    'next counts inside the current level',
-  );
-  assert(p.pct >= 0 && p.pct <= 100);
-  eq(
-    [p.current, p.pct],
-    [50, Math.floor((50 / (math.requiredMessages(2) - math.requiredMessages(1))) * 100)],
-    'current/pct agree with each other',
-  );
-  const edge = math.progress(100); // exactly level 1
-  eq(
-    [edge.current, edge.next, edge.pct],
-    [0, math.requiredMessages(2) - math.requiredMessages(1), 0],
-    'level-up caption starts at 0 / 156 · 0%, never 100 / 256 · 0%',
-  );
-  eq(math.progress(999999).pct, 100);
-  eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 100, pct: 0, isMax: false });
+  eq([fast.xpForLevel(1), fast.xpForLevel(100), fast.levelFromXp(25)], [25, 126250, 1]);
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 0.5 }).xpForLevel(1), 100);
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 999 }).xpForLevel(1), 5, 'speed is clamped to 10x');
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 0 }).xpForLevel(1), 50, 'invalid speed falls back to 1x');
+  // message helpers are derived from the curve at the current text rate
+  eq(math.requiredMessages(1), Math.ceil(50 / config.levelSystem.textXpPerMessage));
+  eq(math.levelFromMessages(math.requiredMessages(1)), 1);
+  eq(math.requiredMessages(0), 0);
+  eq(curve.maxLevel, config.levelSystem.maxLevel);
 });
 
 test('rewards, status tiers and bar bands follow the decided boundaries', () => {
@@ -590,7 +578,7 @@ test('emoji resolve: cache <- application <- guild <- raw id; text never prints 
   w.cleanup();
 });
 
-test('text XP (Hard mode): real messages only, +1 message, +3 XP, 2s cooldown; level comes from messages; rewards not repeated after restart', async () => {
+test('text XP: real messages only, +1 message, +3 XP, 2s cooldown, level from XP; rewards not repeated after restart', async () => {
   const w = createWorld();
   const { levels } = w.app;
   const m = w.say(w.user, w.chat, 'hello there');
@@ -600,10 +588,10 @@ test('text XP (Hard mode): real messages only, +1 message, +3 XP, 2s cooldown; l
   eq(levels.user(w.guild.id, w.user.id).xp, 3);
   await levels.handleText(m, t0 + 1000);
   eq(levels.user(w.guild.id, w.user.id).messages, 1, 'cooldown blocks');
-  // Hard curve: level 1 needs 100 counted messages now.
-  for (let i = 1; i <= 99; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
+  // Level 1 costs 50 XP on the default curve = 17 counted messages at 3 XP.
+  for (let i = 1; i <= 16; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
   const rec = levels.user(w.guild.id, w.user.id);
-  eq([rec.messages, rec.level], [100, 1]);
+  eq([rec.messages, rec.level, rec.xp], [17, 1, 51]);
   eq(rec.rewardsGiven, ['level:1']);
   eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
   assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'level 1 role granted');
@@ -662,7 +650,7 @@ test('level rewards: roles (highest kept), permanent at >=10, MAX at 100, status
   const roles = w.config.levelSystem.levelRoles;
   const grant = async (level) => {
     const rec = levels.user(w.guild.id, w.user.id);
-    rec.messages = levels.math.requiredMessages(level);
+    rec.xp = levels.math.xpForLevel(level);
     return levels.applyLevelRewards(w.guild, w.user);
   };
   await grant(1);
@@ -689,13 +677,13 @@ test('level rewards: a failed higher-role grant never strips lower level roles',
   const { levels } = w.app;
   const roles = w.config.levelSystem.levelRoles;
   let rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(1);
+  rec.xp = levels.math.xpForLevel(1);
   await levels.applyLevelRewards(w.guild, w.user);
   assert(w.user.roles.cache.has(roles['1']), 'level 1 role held');
   // The level 10 role becomes unavailable (deleted / above the bot / protected).
   w.guild.roles.cache.delete(roles['10']);
   rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(10);
+  rec.xp = levels.math.xpForLevel(10);
   const r = await levels.applyLevelRewards(w.guild, w.user);
   eq(r.level, 10);
   eq(r.rewards.levelRole, null, 'higher role was not granted');
@@ -718,65 +706,95 @@ test('level rewards: a failed higher-role grant never strips lower level roles',
   w.cleanup();
 });
 
-test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async () => {
+test('voice sessions: join/leave/move, voiceMs, and XP only while not alone', async () => {
   const w = createWorld();
   const { levels } = w.app;
   const st = (member, channelId) => ({ member, guild: w.guild, channelId });
   const t0 = 5_000_000;
+
+  // Alone: time is tracked but earns nothing.
   levels.handleVoiceState(st(w.user, null), st(w.user, 'a'), t0);
-  levels.handleVoiceState(st(w.user, 'a'), st(w.user, 'b'), t0 + 150_000); // move keeps tracking
-  levels.handleVoiceState(st(w.user, 'b'), st(w.user, null), t0 + 200_000);
-  const rec = levels.user(w.guild.id, w.user.id);
-  eq(rec.voiceMs, 200_000);
-  eq(levels.voiceMinutes(rec), 3);
-  eq(rec.xp, 3 * w.config.levelSystem.voiceXpPerMinute);
+  levels.handleVoiceState(st(w.user, 'a'), st(w.user, null), t0 + 200_000);
+  const alone = levels.user(w.guild.id, w.user.id);
+  eq([alone.voiceMs, levels.voiceMinutes(alone), alone.xp], [200_000, 3, 0]);
+
+  // With company: only the shared time is credited and paid per whole minute.
+  levels.handleVoiceState(st(w.user, null), st(w.user, 'a'), t0);
+  levels.handleVoiceState(st(w.user2, null), st(w.user2, 'a'), t0 + 1_000);
+  levels.handleVoiceState(st(w.user, 'a'), st(w.user, null), t0 + 180_000);
+  const paid = levels.user(w.guild.id, w.user.id);
+  eq(paid.xp, 2 * w.config.levelSystem.voiceXpPerMinute, '179 shared seconds pay two minutes');
+  eq(paid.voiceCreditedMs, 120_000, 'credited time is whole minutes only');
+  assert(levels.user(w.guild.id, w.user2.id).voiceMs > 0, 'the other member is tracked too');
+
+  // A session shorter than the minimum earns nothing even with company.
+  levels.handleVoiceState(st(w.user, null), st(w.user, 'b'), t0);
+  levels.handleVoiceState(st(w.user2, null), st(w.user2, 'b'), t0 + 10_000);
+  levels.handleVoiceState(st(w.user, 'b'), st(w.user, null), t0 + 20_000);
+  eq(levels.user(w.guild.id, w.user.id).xp, paid.xp, 'a 20s session pays nothing');
+
+  // Bots are ignored, and flushing an open session keeps it open.
+  const before = levels.sessions.size;
   levels.handleVoiceState(st(w.bot, null), st(w.bot, 'a'), t0);
-  eq(levels.sessions.size, 0, 'bots are ignored');
-  levels.voiceJoin(w.guild.id, w.user2.id, t0);
-  levels.flushVoice(t0 + 61_000);
-  eq(levels.user(w.guild.id, w.user2.id).voiceMs, 61_000);
+  eq(levels.sessions.size, before, 'bots are ignored');
+  levels.voiceJoin(w.guild.id, w.user.id, t0, 'a');
+  levels.flushVoice(t0 + 61_000, true);
+  assert(levels.sessions.has(`${w.guild.id}:${w.user.id}`), 'keepOpen leaves the session running');
+  levels.flushVoice(t0 + 122_000);
+  eq(levels.sessions.has(`${w.guild.id}:${w.user.id}`), false, 'a plain flush closes it');
   w.cleanup();
 });
 
-test('level-up announcement: one Components V2 card (greeting + avatar + level block + caption + role image + name, no bar) + Add *photo* at 10', async () => {
+test('level-up card: lowercase bold title, one quoted body, no footer', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
-  // Give the leveling member a mapped role so the card picks its image.
-  const mappedId = Object.keys(w.config.roleImages.roles)[0];
-  const mappedRole = w.guild.roles.cache.get(mappedId) || { id: mappedId, name: 'MappedRole', position: 80 };
-  w.guild.roles.cache.set(mappedId, mappedRole);
-  w.user.roles.cache.set(mappedId, mappedRole);
   const rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(10);
+  rec.xp = levels.math.xpForLevel(10);
   await levels.applyLevelRewards(w.guild, w.user);
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
-  eq(cardMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
-  const first = cardMsgs[0].payload;
-  assert(!first.files.some((f) => f.name.endsWith('.gif')), 'no animated gif on the card anymore');
-  assert(!first.files.some((f) => /^bar\.\d\.png$/.test(f.name)), 'the bar image is gone from the level-up card');
-  assert(['png', 'jpeg'].includes(detectImageType(first.files[0].attachment)), 'the role image asset is a real image');
-  assert(first.flags & 32768, 'the announcement is a Components V2 message');
-  assert(!first.embeds || !first.embeds.length, 'no classic embed');
-  assert(!first.content, 'the mention lives inside the card, not in content');
-  const json = JSON.stringify(first.components[0].toJSON());
-  assert(!json.includes('attachment://bar.'), 'no bar media in the progress part');
-  eq(first.files.length, 1, 'only the highest mapped role image attached (no bar)');
-  eq(first.files[0].name, 'role-image.png', 'role image attached with its real extension');
-  assert(json.includes('attachment://role-image.png'), 'role image gallery sits in the card');
-  assert(json.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
-  assert(json.includes('reached level **10**'), 'the greeting states the new level');
-  assert(json.includes('tier · **Yellow**'), 'the status tier line');
-  assert(json.includes('https://cdn.test/avatar.png'), "the member's avatar sits on the right of the greeting");
-  eq((json.match(/"type":\s*14/g) || []).length, 3, 'three dividers separate welcome | level | progress');
-  assert(!json.includes('levelup:noop:'), 'no buttons — the card is read-only');
-  assert(json.includes('to level 11'), `xp caption: ${json}`);
-  const username = w.user.displayName || w.user.user?.username || 'Member';
+  eq(cardMsgs.length, 2, 'one level-up card + Add *photo* in the level room');
+  const payload = cardMsgs[0].payload;
+  assert(!(payload.flags & 32768), 'a plain house card, not a Components V2 container');
+  const data = payload.embeds[0].toJSON();
+  eq(data.title, '**level up**', 'lowercase bold title');
+  eq(data.fields.length, 1, 'one quoted body');
+  eq(data.fields[0].name, '\u200b');
   assert(
-    json.indexOf('attachment://role-image.png') < json.lastIndexOf(username),
-    'the member name is the last line, under the bottom image',
+    data.fields[0].value.split('\n').every((line) => line === '>' || line.startsWith('> ')),
+    'every body line is quoted',
   );
+  assert(!data.footer, 'no footer');
+  assert(!data.timestamp, 'no timestamp');
+  const body = data.fields[0].value;
+  assert(body.includes('reached level **10**'), body);
+  assert(body.includes(`<@${w.user.id}>`), 'mentions the member');
+  assert(
+    body.includes('**rewards**') && body.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`),
+    'rewards section',
+  );
+  assert(body.includes('**progress**') && body.includes('to level 11'), 'progress section');
+  eq(payload.allowedMentions.users, [w.user.id]);
   eq(cardMsgs[1].payload.content, 'Add *photo*');
+  w.cleanup();
+});
+
+test('level-up: two levels in one award make one card, pay both rewards and grant the highest role', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const { levels } = w.app;
+  const rec = levels.user(w.guild.id, w.user.id);
+  rec.xp = levels.math.xpForLevel(2) + 5; // crosses levels 1 and 2 in one award
+  const r = await levels.applyLevelRewards(w.guild, w.user);
+  eq([r.prev, r.level, r.levels], [0, 2, 2]);
+  eq(r.coins, 200, 'level 1 + level 2 rewards, each paid once');
+  eq(w.app.coins.balance(w.guild.id, w.user.id), 200);
+  assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'the highest ladder role for level 2');
+  const cards = w.sentTo(w.config.channels.levelUpGif);
+  eq(cards.length, 1, 'one card for both levels');
+  const body = cards[0].payload.embeds[0].toJSON().fields[0].value;
+  assert(body.includes('reached level **2** (up from 0)'), body);
+  assert(body.includes('+200'), 'the card shows both coin rewards');
   w.cleanup();
 });
 
@@ -786,13 +804,11 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   w.app.config.channels.levelUpEmbed = '999999999999999999';
   const { levels } = w.app;
   const rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(1);
+  rec.xp = levels.math.xpForLevel(1);
   await levels.applyLevelRewards(w.guild, w.user);
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
-  const card = cardMsgs.find((m) => m.payload.flags & 32768);
-  assert(card, 'announcement fell back to the gif room');
-  assert(card.payload.flags & 32768, 'still a Components V2 card');
-  assert(JSON.stringify(card.payload.components[0].toJSON()).includes(`<@${w.user.id}>`), 'mentions only the member');
+  assert(cardMsgs.length >= 1, 'announcement fell back to the gif room');
+  eq(cardMsgs[0].payload.embeds[0].toJSON().title, '**level up**');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
 });
@@ -816,11 +832,11 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   eq([missing.source, missing.fill, missing.track], ['fallback', [11, 144, 253], [43, 43, 43]]);
 
   const rec = w.app.levels.user(w.guild.id, w.user.id);
-  rec.messages = 140;
+  rec.xp = math.xpForLevel(1) + 30;
   w.app.coins.add(w.guild.id, w.user.id, 77);
   const card = await renderRankCard(w.app, w.user);
   eq(detectImageType(card.buffer), 'png', 'rank card renders a static png (no gif)');
-  eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
+  eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromXp(rec.xp)]);
   const msg = await buildRankMessage(w.app, w.user);
   assert(!msg.files.some((f) => f.name === 'rank-banner.png'), 'banner image removed from rank');
   assert(!msg.embeds, 'cv2 message has no classic embeds');
@@ -1107,34 +1123,37 @@ test('auto emoji: add/remove/list/reset and message matching', async () => {
   w.cleanup();
 });
 
-test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blocked, refund on grant failure', async () => {
+test('shop: seeded catalogue, buy deducts then grants, stock/limit, refund on grant failure', async () => {
   const w = createWorld();
   const { shop, coins } = w.app;
-  eq(shop.items().length, 5);
-  eq(shop.items()[0], { roleId: '1566541164138594324', price: 5000 });
   const g = w.guild.id;
+  const items = shop.items();
+  eq(items.length, 5);
+  eq(items[0].id, '1566541164138594324');
+  eq([items[0].kind, items[0].price, items[0].category], ['role', 5000, 'roles']);
+  eq(shop.categories().length, 1, 'legacy rows land in one section');
   eq((await shop.buy(w.guild, w.user, '1566541164138594324')).ok, false);
   coins.add(g, w.user.id, 6000);
   const ok = await shop.buy(w.guild, w.user, '1566541164138594324');
   eq([ok.ok, ok.balance], [true, 1000]);
   assert(w.user.roles.cache.has('1566541164138594324'));
   eq(w.store.getPath(`inventories.${g}.${w.user.id}`), ['1566541164138594324']);
+  eq(shop.inventory(g, w.user.id).length, 1, 'the item is in the inventory');
   const dup = await shop.buy(w.guild, w.user, '1566541164138594324');
-  assert(!dup.ok && /already/.test(dup.reason));
+  assert(!dup.ok && /already own/.test(dup.reason));
   eq(coins.balance(g, w.user.id), 1000);
+  // A failed grant refunds the wallet in full.
   coins.add(g, w.user2.id, 10000);
   w.roleFail.add('1565079697614704752');
   const bad = await shop.buy(w.guild, w.user2, '1565079697614704752');
   eq([bad.ok, bad.refunded, coins.balance(g, w.user2.id)], [false, true, 10000]);
+  // Admin path: add, price, remove.
   assert(shop.add('900000000000000099', 7) && !shop.add('900000000000000099', 7));
   assert(shop.setPrice('900000000000000099', 9) && shop.find('900000000000000099').price === 9);
   assert(shop.remove('900000000000000099'));
   eq(coins.remove(g, w.user.id, 99999), { removed: 1000, balance: 0 });
-  const w2 = shop.panelPayload;
-  assert(typeof w2 === 'function');
   const panel = await shop.panelPayload(w.guild);
-  eq(panel.embeds[0].data.title, 'Shop');
-  assert(!panel.embeds[0].data.description, 'panel carries no item list, just the Shop button below');
+  eq(panel.embeds[0].toJSON().title, '**shop**');
   eq(panel.components[0].components[0].data.custom_id, 'shop:open');
 
   // A double-click on Buy must never charge twice.
@@ -2613,7 +2632,7 @@ test('config validation: optional IDs, nested sections and non-object input are 
       },
       /ticketOptions\.partner\.mentionRoleId/,
     ],
-    [{ levelSystem: { ...config.levelSystem, milestones: [[1, 'x']] } }, /levelSystem\.milestones\[0\]/],
+    [{ levelSystem: { ...config.levelSystem, curve: { scale: -1 } } }, /levelSystem\.curve\.scale/],
     [
       {
         levelSystem: {

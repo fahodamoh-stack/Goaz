@@ -463,6 +463,65 @@ function houseEmbed({ title, description, items = [], color = null, footer = nul
 }
 
 /**
+ * Build the owner's card shape from scratch: a lowercase bold title, one quoted
+ * body, and no footer. Sections render as a lowercase bold heading followed by
+ * their lines, with one blank quoted line between sections. Long bodies throw
+ * EmbedLimitError instead of being truncated.
+ */
+function cardEmbed({ title = '', body = null, sections = [], color = null, thumbnail = null, image = null } = {}) {
+  const th = getTheme();
+  const embed = new EmbedBuilder().setColor(parseColor(color, th.colors.info));
+  const heading = String(title || '')
+    .trim()
+    .toLowerCase();
+  if (heading) {
+    if (heading.length + 4 > LIMITS.title) {
+      throw new EmbedLimitError(`card title is ${heading.length} chars; Discord allows ${LIMITS.title} including **`);
+    }
+    embed.setTitle(`**${heading}**`);
+  }
+
+  const lines = [];
+  const pushText = (value) => {
+    if (value == null) return;
+    for (const line of String(value).split('\n')) lines.push(line);
+  };
+  pushText(body);
+  for (const raw of sections || []) {
+    if (!raw) continue;
+    const section = typeof raw === 'string' ? { lines: [raw] } : raw;
+    const block = [];
+    if (section.heading) block.push(`**${String(section.heading).trim().toLowerCase()}**`);
+    const content = section.lines ?? section.text ?? section.body;
+    if (Array.isArray(content)) {
+      for (const line of content) for (const piece of String(line).split('\n')) block.push(piece);
+    } else if (content != null) {
+      for (const piece of String(content).split('\n')) block.push(piece);
+    }
+    if (!block.length) continue;
+    if (lines.length) lines.push('');
+    lines.push(...block);
+  }
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+
+  if (lines.length) {
+    const quoted = quoteLines([lines.join('\n')]);
+    if (quoted && quoted.length > LIMITS.fieldValue) {
+      throw new EmbedLimitError(`card body is ${quoted.length} chars; Discord allows ${LIMITS.fieldValue}`);
+    }
+    if (quoted) embed.addFields({ name: ZERO_WIDTH, value: quoted });
+  }
+  if (thumbnail) embed.setThumbnail(String(thumbnail));
+  if (image) embed.setImage(String(image));
+  return embed;
+}
+
+/** Ready-to-send payload for one card. */
+function cardPayload(spec = {}) {
+  return { embeds: [cardEmbed(spec)], allowedMentions: { parse: [] } };
+}
+
+/**
  * Make the house style the default for every EmbedBuilder in the process:
  * discord.js serializes embeds through toJSON() right before sending (channel
  * send, replies, interactions, edits, DMs, webhooks), so folding the fields
@@ -530,6 +589,8 @@ installEmbedStyle();
 module.exports = {
   quoteLines,
   houseEmbed,
+  cardEmbed,
+  cardPayload,
   applyHouseStyle,
   applyHouseStyleToData,
   installEmbedStyle,

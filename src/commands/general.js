@@ -2,6 +2,7 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
+const { cardEmbed } = require('../utils/embedStyle');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { claimBooster } = require('../systems/boost');
 const { countFor, realCountFor } = require('../systems/invites');
@@ -192,54 +193,32 @@ const boost = {
   },
 };
 
-// .top: text XP and voice XP leaderboards (reference layout), with the
-// requester's own highlighted line when they fall outside the top five.
+// .top: the XP leaderboard (one card, house style). Rank-room only, like رانك,
+// and the requester's own line is added when they fall outside the top ten.
 const top = {
   name: 'top',
   category: 'Levels',
-  description: 'Show the text and voice XP leaderboards.',
+  description: 'Show the XP leaderboard.',
   usage: 'top',
   async run({ app, message }) {
-    // Leaderboards are rank-room only (silently ignored elsewhere, like رانك).
     if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
     const guildId = message.guild.id;
-    const all = app.store.getPath(`levels.${guildId}`, {}) || {};
-    const entries = Object.entries(all).map(([userId, rec]) => ({
-      userId,
-      xp: Number(rec.xp) || 0,
-      voiceMs: Number(rec.voiceMs) || 0,
-      level: app.levels.math.levelFromMessages(Number(rec.messages) || 0),
-    }));
-    const voiceRate = Number(app.settings.levelSystem.voiceXpPerMinute) || 0;
-    const byText = entries.filter((e) => e.xp > 0).sort((a, b) => b.xp - a.xp);
-    const byVoice = entries
-      .map((e) => ({ ...e, voicePoints: Math.floor(e.voiceMs / 60000) * voiceRate }))
-      .filter((e) => e.voicePoints > 0)
-      .sort((a, b) => b.voicePoints - a.voicePoints);
-
-    // One field per ranked member (rank in the name, mention/level/xp in the
-    // value) so mixed Arabic/Latin lines never scramble in the embed layout.
-    const section = (title, list, getPoints) => {
-      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title).setFooter({ text: 'Glory' });
-      if (!list.length) return embed.setDescription('—');
-      const fieldFor = (e, idx) => ({
-        name: `#${idx + 1}${e.userId === message.author.id ? ' (You)' : ''}`,
-        value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
-        inline: false,
-      });
-      list.slice(0, 5).forEach((e, i) => embed.addFields(fieldFor(e, i)));
-      const myIdx = list.findIndex((e) => e.userId === message.author.id);
-      if (myIdx >= 5) embed.addFields(fieldFor(list[myIdx], myIdx));
-      return embed;
-    };
-
-    const sent = await message.channel.send({
-      embeds: [
-        section('أفضل نقاط الكتابة', byText, (e) => e.xp),
-        section('أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
-      ],
-      allowedMentions: { parse: [] },
-    });
+    const list = app.levels.leaderboard(guildId, 10);
+    const nf = (n) => Number(n).toLocaleString('en-US');
+    const lineFor = (entry, index) =>
+      `**#${index + 1}** <@${entry.userId}> · level **${entry.level}** · ${nf(entry.xp)} xp`;
+    const lines = list.map((entry, index) => lineFor(entry, index));
+    if (!lines.length) lines.push('nobody has earned xp yet.');
+    const myIndex = list.findIndex((entry) => entry.userId === message.author.id);
+    if (myIndex < 0) {
+      const mine = app.levels.leaderboard(guildId, 100).findIndex((entry) => entry.userId === message.author.id);
+      if (mine >= 0) {
+        const entry = app.levels.leaderboard(guildId, 100)[mine];
+        lines.push('', lineFor(entry, mine));
+      }
+    }
+    const embed = cardEmbed({ title: 'leaderboard', body: lines.join('\n') });
+    const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     if (sent) scheduleDelete(sent, timings.admin);
     await success(app, message);
   },

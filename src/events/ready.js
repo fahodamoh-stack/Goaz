@@ -136,6 +136,9 @@ async function execute(app) {
     app.tickets.restoreExpiryTimers();
     app.tickets.restoreDeleteTimers();
     app.levels.seedVoice(client);
+    // Restart safety: re-apply the level role ladder for every stored level, so
+    // a restart (or a manual role edit while the bot was down) self-heals.
+    await step('level roles reconcile', () => app.levels.reconcileGuild(guild));
     await step('forum catch-up', () => catchUpForumThanks(app));
     // Split log rooms in the logs category (idempotent: missing ones only).
     await step('log rooms setup', () => ensureLogChannels(app, guild));

@@ -83,15 +83,15 @@ async function handleThreadCreate(app, thread) {
     // Post reward: 5000 coins every post, and raise the poster to at least level 10.
     app.coins.add(guild.id, ownerId, 5000);
     const rec = app.levels.user(guild.id, ownerId);
-    const beforeLevel = app.levels.math.levelFromMessages(rec.messages || 0);
+    const beforeLevel = app.levels.math.levelFromXp(rec.xp || 0);
     let finalLevel = beforeLevel;
     let raisedTo10 = false;
     let levelResult = null;
     if (beforeLevel < 10) {
-      rec.messages = Math.max(rec.messages || 0, app.levels.math.requiredMessages(10));
+      rec.xp = Math.max(Number(rec.xp) || 0, app.levels.math.xpForLevel(10));
       app.levels.save(guild.id, ownerId, rec);
       if (member) levelResult = await app.levels.applyLevelRewards(guild, member);
-      finalLevel = levelResult?.level ?? app.levels.math.levelFromMessages(rec.messages);
+      finalLevel = levelResult?.level ?? app.levels.math.levelFromXp(rec.xp);
       raisedTo10 = finalLevel >= 10;
     }
 

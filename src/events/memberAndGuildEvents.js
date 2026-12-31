@@ -34,6 +34,13 @@ async function onMemberAdd(app, member) {
   } catch (err) {
     warn('ownerProtection', 'restore on join failed', err);
   }
+  // A member who left and rejoins gets their earned level roles back from the
+  // stored level (the role ladder is otherwise only synced on level change).
+  try {
+    await app.levels.reconcileMember(member);
+  } catch (err) {
+    warn('levels', 'level role restore on join failed', err);
+  }
   let inviterId = null;
   try {
     const joined = await recordJoinDetails(app, member);

@@ -112,7 +112,7 @@ async function renderRankCard(app, member) {
   const frames = Number(app.config.rankCard.gifFrames) || 14;
   const guildId = member.guild.id;
   const rec = app.levels.user(guildId, member.id);
-  const prog = app.levels.math.progress(rec.messages);
+  const prog = app.levels.math.progress(rec.xp);
   const tier = app.levels.math.statusTier(prog.level);
   const band = app.levels.math.barBand(prog.pct);
   const color = tier.color;
@@ -308,7 +308,7 @@ async function buildRankMessage(app, member) {
   const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id] } };
   try {
     const rec = app.levels.user(member.guild.id, member.id);
-    const prog = app.levels.math.progress(rec.messages);
+    const prog = app.levels.math.progress(rec.xp);
     const tier = app.levels.math.statusTier(prog.level);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const username = member.user?.username || member.displayName || member.id;
@@ -370,7 +370,7 @@ async function buildRankMessage(app, member) {
   } catch (err) {
     warn('rank', 'rank-card render failed, using bar fallback', err);
     const rec = app.levels.user(member.guild.id, member.id);
-    const prog = app.levels.math.progress(rec.messages);
+    const prog = app.levels.math.progress(rec.xp);
     const band = app.levels.math.barBand(prog.pct);
     const data = app.assets.readImage(band.file);
     const embed = new EmbedBuilder().setColor(

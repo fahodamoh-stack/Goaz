@@ -111,6 +111,9 @@ test('text command registry: every command, alias and access rule', async () => 
     'bost',
     'top',
     'i',
+    'level',
+    'xp',
+    'shop',
   ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
@@ -1395,41 +1398,29 @@ test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the re
   w.cleanup();
 });
 
-test('top command: text and voice leaderboards like the reference, with requester line', async () => {
+test('top command: the XP leaderboard, highest first, with the requester line', async () => {
   const w = await newWorld();
-  const setRec = (uid, msgs, xp, voiceMs) => {
+  const setRec = (uid, xp) => {
     const r = w.app.levels.user(w.guild.id, uid);
-    r.messages = msgs;
     r.xp = xp;
-    r.voiceMs = voiceMs;
     w.app.levels.save(w.guild.id, uid, r);
   };
   const others = [...Array(6)].map((_, i) => `20000000000000000${i}`);
-  others.forEach((id, i) => setRec(id, 100 * (i + 1), 1000 * (6 - i), (6 - i) * 3600000));
-  setRec(w.user.id, 50, 500, 1800000);
+  others.forEach((id, i) => setRec(id, 6000 - i * 500));
+  setRec(w.user.id, 500);
 
   // Rank-room only: ignored silently in a normal channel.
   await cmd(w, w.user, '.top');
   assert(!w.lastSent(w.chat.id), 'top ignored outside the rank room');
 
   await cmd(w, w.user, '.top', { channel: w.ch('rankRoom') });
-  const embeds = w.lastSent(w.config.channels.rankRoom).payload.embeds;
-  eq(embeds.length, 2);
-  assert(embeds[0].data.title.includes('أفضل نقاط الكتابة'));
-  const textFields = embeds[0].data.fields;
-  assert(
-    textFields[0].name.includes('#1') && textFields[0].value.includes(`<@${others[0]}>`),
-    'text leader first field',
-  );
-  assert(textFields[0].value.includes('خبرة: 6000'), 'leader xp shown in the field');
-  const selfText = textFields.at(-1);
-  assert(selfText.name.includes('#7') && selfText.value.includes(`<@${w.user.id}>`), 'requester field beyond top five');
-  assert(embeds[1].data.title.includes('أفضل نقاط الصوت'));
-  const voiceFields = embeds[1].data.fields;
-  assert(
-    voiceFields.at(-1).name.includes('#7') && voiceFields.at(-1).value.includes(`<@${w.user.id}>`),
-    'voice requester field',
-  );
+  const card = w.lastSent(w.config.channels.rankRoom).payload.embeds[0].toJSON();
+  eq(card.title, '**leaderboard**');
+  const body = card.fields[0].value;
+  assert(body.includes(`<@${others[0]}>`) && body.includes('6,000 xp'), 'the leader is first');
+  assert(body.indexOf(others[0]) < body.indexOf(others[1]), 'highest XP first');
+  assert(body.includes(`<@${w.user.id}>`), 'the requester is listed even outside the top ten');
+  assert(body.includes('level **'), 'each line carries the level');
   w.cleanup();
 });
 
@@ -2168,7 +2159,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   );
   eq(
     defs[4].options.map((o) => o.name),
-    ['open', 'list', 'add', 'remove', 'price', 'change'],
+    ['browse', 'inventory', 'open', 'list', 'add', 'edit', 'restock', 'remove', 'price', 'change'],
   );
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
@@ -2196,7 +2187,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
 
   await slash('level', w.admin, { sub: 'add', user: w.user2.user, amount: 5 });
   const rec = w.app.levels.user(g, w.user2.id);
-  eq([rec.level, rec.messages], [5, w.app.levels.math.requiredMessages(5)]);
+  eq([rec.level, rec.xp], [5, w.app.levels.math.xpForLevel(5)]);
   assert(w.user2.roles.cache.has(w.config.levelSystem.levelRoles['1']));
   eq(w.app.coins.balance(g, w.user2.id), 5 + 500);
   await slash('level', w.user, { sub: 'add', user: w.user2.user, amount: 5 });
@@ -2248,7 +2239,10 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   i = await slash('shop', w.user, { sub: 'open' });
   eq(i.last().content, "You don't have permission!");
   i = await slash('shop', w.user, { sub: 'list' });
-  assert(i.last().content.includes('1. <@&1566541164138594324> — **5000**'));
+  assert(
+    i.last().content.includes('1. **Shop 1** — **5000**') && i.last().content.includes('1566541164138594324'),
+    'list shows the name, the price and the item id',
+  );
 
   const open = w.interaction('button', {
     customId: 'shop:open',
@@ -2258,20 +2252,31 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   });
   await act(w, open);
   eq(open.last().flags, 64);
-  // Buy browser: one item per page (cheapest first in the mocks), flipping pages, then Buy.
-  assert(open.last().embeds[0].data.description.includes('**5000**'), 'first shop page shows the cheapest item');
-  const shopButtons = open.last().components[0].toJSON().components;
-  const buyBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:buy:'));
-  const nextBtn = shopButtons.find((c) => String(c.custom_id).startsWith('shop:page:next:'));
-  assert(buyBtn && nextBtn, 'buy and next buttons present');
-  const paged = w.interaction('button', {
-    customId: nextBtn.custom_id,
+  // Browse: the section card lists every item, then an item card carries Buy.
+  const browse = open.last();
+  eq(browse.flags, 64);
+  const sectionCard = browse.embeds[0].toJSON();
+  eq(sectionCard.title, '**roles**');
+  assert(sectionCard.fields[0].value.includes('**Shop 1** · 5,000 coins'), sectionCard.fields[0].value);
+  const picker = browse.components.find((row) => row.toJSON().components[0].custom_id === 'shop:pick');
+  assert(picker, 'the section carries an item picker');
+  const picked = w.interaction('select', {
+    customId: 'shop:pick',
+    values: ['1566541164138594324'],
     user: w.user.user,
     member: w.user,
     message: panel.message,
   });
-  await act(w, paged);
-  assert(paged.last().embeds[0].data.description.includes('**10000**'), 'next page shows the next item');
+  await act(w, picked);
+  const itemCard = picked.last().embeds[0].toJSON();
+  eq(itemCard.title, '**shop 1**', 'the house style lowercases the title');
+  assert(itemCard.fields[0].value.includes('**price** · 5,000 coins'), itemCard.fields[0].value);
+  const buyBtn = picked
+    .last()
+    .components[0].toJSON()
+    .components.find((c) => c.custom_id.startsWith('shop:buy:'));
+  assert(buyBtn, 'the item card carries the buy button');
+
   w.app.coins.add(g, w.user.id, 5000);
   const buy = w.interaction('button', {
     customId: buyBtn.custom_id,
@@ -2280,7 +2285,8 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
     message: panel.message,
   });
   await act(w, buy);
-  assert(/Purchased/.test(buy.last().content) && w.user.roles.cache.has('1566541164138594324'));
+  eq(buy.last().embeds[0].toJSON().title, '**purchased**');
+  assert(w.user.roles.cache.has('1566541164138594324'), 'the role was granted');
   const buy2 = w.interaction('button', {
     customId: buyBtn.custom_id,
     user: w.user.user,
@@ -2288,7 +2294,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
     message: panel.message,
   });
   await act(w, buy2);
-  assert(/already own/.test(buy2.last().content));
+  assert(/already own/.test(buy2.last().embeds[0].toJSON().fields[0].value), 'a second buy is refused');
 
   w.user2.premiumSince = new Date(); // real booster
   i = await slash('bost', w.user2, {});
@@ -2320,7 +2326,8 @@ test('/xp controls XP+level speed, /lvl manages role images (level managers only
   assert(i.last().content.includes('Text XP per message: **5**'), 'update reply shows the new text XP');
   eq(w.store.getPath('settings.levelSystem.xpSpeed'), 2);
   eq(w.store.getPath('settings.levelSystem.textXpPerMessage'), 5);
-  eq(w.app.levels.math.requiredMessages(1), 50, 'the rebuilt curve applies the new speed immediately');
+  eq(w.app.levels.math.xpForLevel(1), 25, 'the rebuilt curve applies the new speed immediately');
+  eq(w.app.levels.math.requiredMessages(1), 5, 'messages needed follow the new rate and speed');
 
   // /lvl: add with the default image, edit with an upload, remove, list.
   const plain = w.guild.roles.cache.get('700000000000000004');

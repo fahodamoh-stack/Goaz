@@ -35,7 +35,8 @@ const {
   changeAllowed,
 } = require('../systems/badwords');
 const { isIgnorableDiscordError, warn } = require('../utils/errors');
-const { infoEmbed, successEmbed, errorEmbed, warningEmbed } = require('../utils/embedStyle');
+const { infoEmbed, successEmbed, errorEmbed, warningEmbed, cardEmbed } = require('../utils/embedStyle');
+const { levelCard } = require('../commands/levelCommands');
 
 const EPH = MessageFlags.Ephemeral;
 const DENIED = "You don't have permission!";
@@ -92,16 +93,46 @@ function definitions() {
 
   const level = new SlashCommandBuilder()
     .setName('level')
-    .setDescription('Manage levels')
+    .setDescription('Levels: your card, the leaderboard, and the admin path')
+    .addSubcommand((s) =>
+      s
+        .setName('me')
+        .setDescription('Your level and progress')
+        .addUserOption((o) => o.setName('user').setDescription('Another member').setRequired(false)),
+    )
+    .addSubcommand((s) => s.setName('top').setDescription('The XP leaderboard'))
+    .addSubcommand((s) =>
+      s
+        .setName('grant')
+        .setDescription('Grant XP to a member')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
+        .addIntegerOption((o) => o.setName('amount').setDescription('XP to grant').setMinValue(1).setRequired(true)),
+    )
     .addSubcommand((s) =>
       s
         .setName('add')
-        .setDescription('Raise a member level')
+        .setDescription('Raise a member by levels')
         .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
         .addIntegerOption((o) =>
           o.setName('amount').setDescription('Levels to add').setMinValue(1).setMaxValue(100).setRequired(true),
         ),
-    );
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('adjust')
+        .setDescription('Put a member exactly on a level')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true))
+        .addIntegerOption((o) =>
+          o.setName('level').setDescription('Target level').setMinValue(0).setMaxValue(1000).setRequired(true),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('reset')
+        .setDescription('Reset one member: XP, level and level roles')
+        .addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)),
+    )
+    .addSubcommand((s) => s.setName('sync').setDescription('Re-apply the level roles for everyone'));
 
   const emoji = new SlashCommandBuilder()
     .setName('emoji')
@@ -125,15 +156,22 @@ function definitions() {
 
   const shop = new SlashCommandBuilder()
     .setName('shop')
-    .setDescription('Role shop')
+    .setDescription('The shop: browse, buy, your inventory, and the admin path')
+    .addSubcommand((s) => s.setName('browse').setDescription('Browse the shop by section'))
+    .addSubcommand((s) => s.setName('inventory').setDescription('Everything you own'))
     .addSubcommand((s) => s.setName('open').setDescription('Send the shop panel here'))
-    .addSubcommand((s) => s.setName('list').setDescription('List shop items'))
+    .addSubcommand((s) => s.setName('list').setDescription('List every shop item'))
     .addSubcommand((s) =>
       s
         .setName('add')
-        .setDescription('Add a role to the shop')
-        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
-        .addIntegerOption((o) => o.setName('price').setDescription('Price').setMinValue(0).setRequired(true))
+        .setDescription('Add an item')
+        .addStringOption((o) => o.setName('name').setDescription('Item name').setRequired(true))
+        .addIntegerOption((o) => o.setName('price').setDescription('Price in coins').setMinValue(0).setRequired(true))
+        .addRoleOption((o) => o.setName('role').setDescription('Role to grant (omit for a consumable)'))
+        .addStringOption((o) => o.setName('category').setDescription('Section key, e.g. roles or extras'))
+        .addIntegerOption((o) => o.setName('stock').setDescription('Stock (omit for unlimited)').setMinValue(0))
+        .addIntegerOption((o) => o.setName('limit').setDescription('Per-member purchase limit').setMinValue(1))
+        .addStringOption((o) => o.setName('description').setDescription('One short line about the item'))
         .addAttachmentOption((o) =>
           o.setName('image').setDescription('Item image (saved to assets) or gif (link only)').setRequired(false),
         )
@@ -141,14 +179,34 @@ function definitions() {
     )
     .addSubcommand((s) =>
       s
+        .setName('edit')
+        .setDescription('Change an item')
+        .addStringOption((o) => o.setName('item').setDescription('Item id or name').setRequired(true))
+        .addIntegerOption((o) => o.setName('price').setDescription('New price').setMinValue(0))
+        .addIntegerOption((o) => o.setName('stock').setDescription('New stock (0 = sold out)').setMinValue(0))
+        .addIntegerOption((o) => o.setName('limit').setDescription('New per-member limit').setMinValue(1))
+        .addStringOption((o) => o.setName('category').setDescription('New section key'))
+        .addStringOption((o) => o.setName('name').setDescription('New display name')),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('restock')
+        .setDescription('Add stock to an item')
+        .addStringOption((o) => o.setName('item').setDescription('Item id or name').setRequired(true))
+        .addIntegerOption((o) =>
+          o.setName('amount').setDescription('How many to add').setMinValue(1).setRequired(true),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
         .setName('remove')
-        .setDescription('Remove a role from the shop')
-        .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true)),
+        .setDescription('Remove an item')
+        .addStringOption((o) => o.setName('item').setDescription('Item id or name').setRequired(true)),
     )
     .addSubcommand((s) =>
       s
         .setName('price')
-        .setDescription('Change a price')
+        .setDescription('Change a role item price')
         .addRoleOption((o) => o.setName('role').setDescription('Role').setRequired(true))
         .addIntegerOption((o) => o.setName('price').setDescription('New price').setMinValue(0).setRequired(true)),
     )
@@ -744,15 +802,58 @@ const handlers = {
   },
 
   async level(app, i) {
+    const sub = i.options.getSubcommand(true);
+    const nf = (n) => Number(n || 0).toLocaleString('en-US');
+    if (sub === 'me') {
+      const picked = (typeof i.options.getUser === 'function' && i.options.getUser('user')) || i.user;
+      const member = await i.guild.members.fetch(picked.id).catch(() => null);
+      if (!member) return reply(i, 'Member not found.');
+      return i.reply({ embeds: [levelCard(app, i.guild, member)], flags: EPH, allowedMentions: { parse: [] } });
+    }
+    if (sub === 'top') {
+      const list = app.levels.leaderboard(i.guild.id, 10);
+      const lines = list.length
+        ? list.map((e, idx) => `**#${idx + 1}** <@${e.userId}> · level **${e.level}** · ${nf(e.xp)} xp`)
+        : ['nobody has earned xp yet.'];
+      return i.reply({
+        embeds: [cardEmbed({ title: 'leaderboard', body: lines.join('\n') })],
+        flags: EPH,
+        allowedMentions: { parse: [] },
+      });
+    }
     if (!isLevelManager(i.member, app)) return reply(i, DENIED);
+    if (sub === 'sync') {
+      const r = await app.levels.reconcileGuild(i.guild);
+      return reply(
+        i,
+        `checked **${r.checked}** member(s): granted **${r.granted}**, removed **${r.removed}** stale role(s), skipped **${r.skipped}** offline.`,
+      );
+    }
     const user = i.options.getUser('user', true);
-    const amount = i.options.getInteger('amount', true);
-    if (amount < 1 || amount > 100) return reply(i, 'The amount must be between 1 and 100.');
-    await i.deferReply({ flags: EPH });
     const member = await i.guild.members.fetch(user.id).catch(() => null);
-    if (!member) return i.editReply({ content: 'Member not found.' });
-    const r = await app.levels.addLevels(i.guild, member, amount);
-    return i.editReply({ content: `<@${user.id}> is now level **${r.level}**.`, allowedMentions: { parse: [] } });
+    if (!member) return reply(i, 'Member not found.');
+    if (sub === 'reset') {
+      const r = await app.levels.resetMember(i.guild, member);
+      return reply(i, `reset <@${member.id}> (was level **${r.level}**) and took back ${r.removed.length} role(s).`);
+    }
+    if (sub === 'add') {
+      const amount = i.options.getInteger('amount', true);
+      if (amount < 1 || amount > 100) return reply(i, 'The amount must be between 1 and 100.');
+      const r = await app.levels.addLevels(i.guild, member, amount);
+      return reply(i, `<@${member.id}> is now level **${r.level}**.`);
+    }
+    if (sub === 'grant') {
+      const amount = i.options.getInteger('amount', true);
+      if (amount < 1) return reply(i, 'The amount must be at least 1.');
+      const r = await app.levels.adjustXp(i.guild, member, amount);
+      return reply(i, `<@${member.id}> is now level **${r.level}** with **${nf(r.xp)}** xp.`);
+    }
+    if (sub === 'adjust') {
+      const target = i.options.getInteger('level', true);
+      const r = await app.levels.setLevel(i.guild, member, target);
+      return reply(i, `<@${member.id}> is now level **${r.level}**.`);
+    }
+    return reply(i, 'Unknown level action.');
   },
 
   // /xp [speed] [text_xp] [voice_xp] [cooldown] — show current values, or
@@ -1168,46 +1269,121 @@ const handlers = {
   async shop(app, i) {
     const sub = i.options.getSubcommand(true);
     const shop = app.shop;
+    const member = i.member || (await i.guild.members.fetch(i.user.id).catch(() => null));
+    if (!member) return reply(i, 'Member not found.');
+
+    if (sub === 'browse') {
+      return i.reply({ ...shop.categoryPayload(i.guild, member, shop.featuredCategory()), flags: EPH });
+    }
+    if (sub === 'inventory') {
+      return i.reply({ ...shop.inventoryPayload(i.guild, member), flags: EPH });
+    }
     if (sub === 'list') {
       const items = shop.items();
       return reply(
         i,
         items.length
-          ? items.map((it, n) => `${n + 1}. <@&${it.roleId}> — **${it.price}**`).join('\n')
+          ? items
+              .map(
+                (it, n) =>
+                  `${n + 1}. **${shop.nameOf(it, i.guild)}** — **${it.price}** · ${shop.availabilityLine(it)} · \`${it.id}\``,
+              )
+              .join('\n')
           : 'The shop is empty.',
       );
     }
     if (!isShopManager(i.member, app)) return reply(i, DENIED);
+
     if (sub === 'open') {
       const sent = await i.channel.send(await shop.panelPayload(i.guild));
       app.store.setPath('messages.shopPanel', sent.id);
       app.store.setPath('messages.shopPanelChannel', i.channel.id);
       return reply(i, 'Shop panel sent.');
     }
-    const role = i.options.getRole('role', true);
+
+    // The item can be named (id or name) or picked as a role (older callers).
+    const itemArg = () => {
+      const named = typeof i.options.getString === 'function' ? i.options.getString('item') : null;
+      if (named) return shop.resolve(named);
+      const picked = typeof i.options.getRole === 'function' ? i.options.getRole('role') : null;
+      return picked ? shop.find(picked.id) : null;
+    };
+
+    const readImage = async (target) => {
+      const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
+      const imageUrl = typeof i.options.getString === 'function' ? i.options.getString('image_url') : null;
+      if (attachment) return shop.saveItemMedia(attachment, target);
+      if (imageUrl) return shop.mediaFromUrl(imageUrl, target);
+      return null;
+    };
+
     if (sub === 'add') {
-      const roleCheck = canSelfAssignRole(app, i.guild, role);
-      if (!roleCheck.ok) return reply(i, roleCheck.reason);
+      const role = typeof i.options.getRole === 'function' ? i.options.getRole('role') : null;
       const price = i.options.getInteger('price', true);
-      let media = null;
+      let media;
       try {
-        const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
-        const imageUrl = typeof i.options.getString === 'function' ? i.options.getString('image_url') : null;
-        if (attachment) media = await shop.saveItemMedia(attachment, role.id);
-        else if (imageUrl) media = await shop.mediaFromUrl(imageUrl, role.id);
+        media = await readImage(role?.id || shop.slugify(i.options.getString('name', true)));
       } catch (err) {
-        warn('shop', `could not save item image for ${role.id}`, err);
+        warn('shop', 'could not save item image', err);
         return reply(i, 'I could not save that image; the item was not added.');
       }
+      if (role) {
+        const roleCheck = canSelfAssignRole(app, i.guild, role);
+        if (!roleCheck.ok) return reply(i, roleCheck.reason);
+      }
+      const result = shop.addItem({
+        name: i.options.getString('name', true),
+        kind: role ? 'role' : 'consumable',
+        roleId: role?.id || null,
+        price,
+        category: i.options.getString('category') || null,
+        stock: i.options.getInteger('stock'),
+        limit: i.options.getInteger('limit'),
+        description: i.options.getString('description') || null,
+        media,
+      });
+      if (!result.ok) return reply(i, result.reason);
       return reply(
         i,
-        shop.add(role.id, price, media)
-          ? `Added <@&${role.id}> for **${price}**.`
-          : 'That role is already in the shop.',
+        `Added **${shop.nameOf(result.item, i.guild)}** for **${result.item.price}** in \`${result.item.category}\`.`,
       );
     }
-    if (sub === 'remove')
-      return reply(i, shop.remove(role.id) ? `Removed <@&${role.id}>.` : 'That role is not in the shop.');
+
+    if (sub === 'edit') {
+      const item = itemArg();
+      if (!item) return reply(i, 'Item not found.');
+      const changes = {};
+      const price = i.options.getInteger('price');
+      const stock = i.options.getInteger('stock');
+      const limit = i.options.getInteger('limit');
+      const category = i.options.getString('category');
+      const name = i.options.getString('name');
+      if (price !== null && price !== undefined) changes.price = price;
+      if (stock !== null && stock !== undefined) changes.stock = stock;
+      if (limit !== null && limit !== undefined) changes.limit = limit;
+      if (category) changes.category = category;
+      if (name) changes.name = name;
+      if (!Object.keys(changes).length) return reply(i, 'Give at least one field to change.');
+      const updated = shop.updateItem(item.id, changes);
+      if (!updated) return reply(i, 'Could not update that item.');
+      return reply(i, `Updated **${shop.nameOf(updated, i.guild)}** · ${shop.availabilityLine(updated)}.`);
+    }
+
+    if (sub === 'restock') {
+      const item = itemArg();
+      if (!item) return reply(i, 'Item not found.');
+      const updated = shop.restock(item.id, i.options.getInteger('amount', true));
+      if (!updated) return reply(i, 'Could not restock that item.');
+      return reply(i, `**${shop.nameOf(updated, i.guild)}** now has ${updated.stock} in stock.`);
+    }
+
+    if (sub === 'remove') {
+      const item = itemArg();
+      if (!item) return reply(i, 'Item not found.');
+      return reply(i, shop.removeItem(item.id) ? `Removed **${shop.nameOf(item, i.guild)}**.` : 'Item not found.');
+    }
+
+    const role = i.options.getRole('role', true);
     if (sub === 'price') {
       const price = i.options.getInteger('price', true);
       return reply(
@@ -1217,30 +1393,27 @@ const handlers = {
     }
     if (sub === 'change') {
       const price = i.options.getInteger('price');
-      const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
-      const imageUrl = typeof i.options.getString === 'function' ? i.options.getString('image_url') : null;
-      if (price === null || price === undefined) {
-        if (!attachment && !imageUrl) return reply(i, 'Give a new price, an image, or an image URL to change.');
-      }
-      let media = null;
+      let media;
       try {
-        if (attachment) media = await shop.saveItemMedia(attachment, role.id);
-        else if (imageUrl) media = await shop.mediaFromUrl(imageUrl, role.id);
+        media = await readImage(role.id);
       } catch (err) {
         warn('shop', `could not save item image for ${role.id}`, err);
         return reply(i, 'I could not save that image; nothing was changed.');
       }
+      if ((price === null || price === undefined) && !media) {
+        return reply(i, 'Give a new price, an image, or an image URL to change.');
+      }
       const changes = {};
       if (price !== null && price !== undefined) changes.price = price;
       if (media) changes.media = media;
-      const updated = shop.update(role.id, changes);
+      const updated = shop.updateItem(role.id, changes);
       if (!updated) return reply(i, 'That role is not in the shop.');
       const done = [];
       if (changes.price !== undefined) done.push(`price **${changes.price}**`);
       if (media) done.push(media.kind === 'url' ? 'gif link' : 'image');
       return reply(i, `Updated <@&${role.id}>: ${done.join(' + ')}.`);
     }
-    return null;
+    return reply(i, `Unknown shop action: ${sub}.`);
   },
 };
 
@@ -1264,44 +1437,123 @@ async function handleSlash(app, interaction) {
 
 // Shop buttons (component interactions): paged buy browser + legacy select kept for old panels.
 async function handleShopComponent(app, interaction) {
+  const shop = app.shop;
   const memberOf = async () =>
     interaction.member || (await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
+  const id = interaction.customId || '';
 
-  if (interaction.isButton?.() && interaction.customId === 'shop:open') {
+  // Panel button: open the browse card.
+  if (interaction.isButton?.() && id === 'shop:open') {
     const member = await memberOf();
     await interaction.reply({
-      ...(await app.shop.pagePayload(interaction.guild, member, app.shop.featuredIndex(interaction.guild))),
+      ...shop.categoryPayload(interaction.guild, member, shop.featuredCategory()),
       flags: 64,
     });
     return true;
   }
-  if (interaction.isButton?.() && interaction.customId.startsWith('shop:page:')) {
-    const [, , dir, pageText] = interaction.customId.split(':');
+
+  // Inventory button: everything the member owns.
+  if (interaction.isButton?.() && id === 'shop:inv') {
+    const member = await memberOf();
+    await interaction.reply({ ...shop.inventoryPayload(interaction.guild, member), flags: 64 });
+    return true;
+  }
+
+  // Section picker.
+  if (interaction.isStringSelectMenu?.() && id === 'shop:cat') {
+    const member = await memberOf();
+    await interaction.update(shop.categoryPayload(interaction.guild, member, interaction.values[0]));
+    return true;
+  }
+
+  // Item picker: show the item's card with the buy button.
+  if (interaction.isStringSelectMenu?.() && id === 'shop:pick') {
+    const member = await memberOf();
+    await interaction.update(shop.itemPayload(interaction.guild, member, interaction.values[0]));
+    return true;
+  }
+
+  // Back to the item's section.
+  if (interaction.isButton?.() && id.startsWith('shop:back:')) {
+    const member = await memberOf();
+    const section = id.slice('shop:back:'.length);
+    await interaction.update(shop.categoryPayload(interaction.guild, member, section));
+    return true;
+  }
+
+  // Buy.
+  if (interaction.isButton?.() && id.startsWith('shop:buy:')) {
+    const itemId = id.slice('shop:buy:'.length);
+    const member = await memberOf();
+    const r = member ? await shop.buy(interaction.guild, member, itemId) : { ok: false, reason: 'Member not found.' };
+    if (!r.ok) {
+      await interaction.update({
+        embeds: [cardEmbed({ title: 'shop', body: r.reason })],
+        allowedMentions: { parse: [] },
+      });
+      return true;
+    }
+    const name = shop.nameOf(r.item, interaction.guild);
+    const line =
+      r.kind === 'role'
+        ? `you now hold <@&${r.item.roleId}>.`
+        : `it is in your inventory (${r.qty}). open it from the Inventory button.`;
+    await interaction.update({
+      embeds: [
+        cardEmbed({
+          title: 'purchased',
+          body: [
+            `**${name}** for ${Number(r.price).toLocaleString('en-US')} coins`,
+            line,
+            `**wallet** · ${Number(r.balance).toLocaleString('en-US')} coins`,
+          ].join('\n'),
+        }),
+      ],
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+
+  // Open a consumable from the inventory.
+  if (interaction.isStringSelectMenu?.() && id === 'shop:use') {
+    const member = await memberOf();
+    const result = member
+      ? await shop.useItem(interaction.guild, member, interaction.values[0])
+      : { ok: false, reason: 'Member not found.' };
+    const body = result.ok
+      ? result.kind === 'role'
+        ? `you hold <@&${result.item.roleId}> again.`
+        : `you opened **${shop.nameOf(result.item, interaction.guild)}**${
+            result.coins ? ` and got **${Number(result.coins).toLocaleString('en-US')}** coins` : ''
+          }. ${result.qty} left.`
+      : result.reason;
+    await interaction.update({
+      embeds: [cardEmbed({ title: 'inventory', body })],
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  }
+
+  // Legacy: page browsing and the old buy-by-select menu.
+  if (interaction.isButton?.() && id.startsWith('shop:page:')) {
+    const [, , dir, pageText] = id.split(':');
     const page = Number(pageText) || 0;
-    const total = Math.max(1, app.shop.items().length);
+    const total = Math.max(1, shop.categories().length);
     const next = dir === 'prev' ? (page - 1 + total) % total : (page + 1) % total;
     const member = await memberOf();
-    await interaction.update(await app.shop.pagePayload(interaction.guild, member, next));
+    await interaction.update(await shop.pagePayload(interaction.guild, member, next));
     return true;
   }
-  if (interaction.isButton?.() && interaction.customId.startsWith('shop:buy:')) {
-    const roleId = interaction.customId.slice('shop:buy:'.length);
-    const member = await memberOf();
-    const r = member
-      ? await app.shop.buy(interaction.guild, member, roleId)
-      : { ok: false, reason: 'Member not found.' };
-    const text = r.ok ? `Purchased <@&${roleId}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
-    await interaction.update({ content: text, allowedMentions: { parse: [] } });
-    return true;
-  }
-  if (interaction.isStringSelectMenu?.() && interaction.customId === 'shop:select') {
+  if (interaction.isStringSelectMenu?.() && id === 'shop:select') {
     const member = await memberOf();
     if (!member) {
       await interaction.update({ content: 'Member not found.', components: [], allowedMentions: { parse: [] } });
       return true;
     }
-    const r = await app.shop.buy(interaction.guild, member, interaction.values[0]);
-    const text = r.ok ? `Purchased <@&${interaction.values[0]}> for **${r.price}**. Balance: ${r.balance}` : r.reason;
+    const r = await shop.buy(interaction.guild, member, interaction.values[0]);
+    const text = r.ok
+      ? `Purchased **${shop.nameOf(r.item, interaction.guild)}** for **${r.price}**. Balance: ${r.balance}`
+      : r.reason;
     await interaction.update({ content: text, components: [], allowedMentions: { parse: [] } });
     return true;
   }

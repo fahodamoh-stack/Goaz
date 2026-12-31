@@ -329,10 +329,11 @@ function validateConfig(config) {
   if (config.levelSystem !== undefined && !isObject(config.levelSystem)) {
     problems.push('levelSystem must be an object');
   }
-  const milestoneValue = isObject(config.levelSystem) ? config.levelSystem.milestones : undefined;
-  const milestoneCount =
-    Array.isArray(milestoneValue) || typeof milestoneValue === 'string' ? milestoneValue.length : 0;
-  if (!milestoneCount) problems.push('levelSystem.milestones is missing');
+  // One XP curve: levelSystem.curve.scale drives xp = scale × L × (L + 1).
+  const curveValue = isObject(config.levelSystem) ? config.levelSystem.curve : undefined;
+  if (!isObject(curveValue) || !isNumber(curveValue.scale) || curveValue.scale <= 0) {
+    problems.push('levelSystem.curve.scale must be a positive number');
+  }
   if (isObject(config.levelSystem)) {
     const ls = config.levelSystem;
     checkBooleans('levelSystem', ls, ['enabled', 'voiceXpEnabled']);
@@ -340,6 +341,9 @@ function validateConfig(config) {
       'textXpPerMessage',
       'textCooldownSeconds',
       'voiceXpPerMinute',
+      'voiceMinSessionSeconds',
+      'voiceXpCooldownSeconds',
+      'xpSpeed',
       'maxLevel',
       'permanentRoleLevel',
       'maxRoleLevel',
@@ -347,22 +351,6 @@ function validateConfig(config) {
     if (ls.xpRules !== undefined) {
       if (!isObject(ls.xpRules)) problems.push('levelSystem.xpRules must be an object');
       else checkNumbers('levelSystem.xpRules', ls.xpRules, ['minChars', 'dailyMessageCap']);
-    }
-    if (ls.milestones !== undefined) {
-      if (!Array.isArray(ls.milestones)) {
-        problems.push('levelSystem.milestones must be an array');
-      } else {
-        ls.milestones.forEach((pair, i) => {
-          const ok =
-            Array.isArray(pair) &&
-            pair.length === 2 &&
-            isNumber(pair[0]) &&
-            isNumber(pair[1]) &&
-            pair[0] >= 0 &&
-            pair[1] >= 0;
-          if (!ok) problems.push(`levelSystem.milestones[${i}] must be [level, xp]`);
-        });
-      }
     }
     if (ls.levelRoles !== undefined) {
       if (!isObject(ls.levelRoles)) problems.push('levelSystem.levelRoles must be an object');

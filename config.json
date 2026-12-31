@@ -295,6 +295,11 @@
       "1565025879644446760": 15000,
       "1565025877761196205": 20000,
       "1565025873067909211": 25000
+    },
+    "categories": {
+      "roles": "roles",
+      "extras": "extras",
+      "consumables": "consumables"
     }
   },
   "permissions": {
@@ -326,15 +331,12 @@
     "voiceXpEnabled": true,
     "voiceXpPerMinute": 1,
     "maxLevel": 101,
-    "milestones": [
-      [1, 100],
-      [10, 1500],
-      [25, 5000],
-      [50, 14000],
-      [75, 30000],
-      [100, 55000],
-      [101, 75000]
-    ],
+    "curve": {
+      "scale": 25
+    },
+    "xpSpeed": 1,
+    "voiceMinSessionSeconds": 60,
+    "voiceXpCooldownSeconds": 60,
     "levelRoles": {
       "1": "1564951443696255167",
       "10": "1564951504442490913",
