@@ -143,6 +143,12 @@ async function execute(app) {
     try {
       const seeded = app.antiNuke ? app.antiNuke.seed(guild) : { channels: 0, roles: 0 };
       console.log(`[antiNuke] snapshots: ${seeded.channels} channel(s), ${seeded.roles} role(s)`);
+      // Without View Audit Log Discord sends no audit entries and anti-nuke
+      // can never see who did what: say it out loud instead of failing quiet.
+      const me = guild.members?.me;
+      if (me && !me.permissions?.has?.('ViewAuditLog')) {
+        console.warn('[antiNuke] the bot lacks View Audit Log: anti-nuke cannot see executors until it is granted');
+      }
     } catch (err) {
       warn('antiNuke', 'snapshot seed failed', err);
     }
