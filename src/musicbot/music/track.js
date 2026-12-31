@@ -15,6 +15,8 @@ class Track {
     requesterId = null,
     requesterName = null,
     isLive = false,
+    localPath = null,
+    upload = null,
   }) {
     this.uid = randomUUID();
     this.id = id || url;
@@ -27,6 +29,9 @@ class Track {
     this.requesterId = requesterId;
     this.requesterName = requesterName;
     this.isLive = Boolean(isLive);
+    // Uploaded files live on disk; `upload` keeps what ffmpeg told us about them.
+    this.localPath = localPath || null;
+    this.upload = upload || null;
   }
 
   get durationMs() {
@@ -48,6 +53,8 @@ class Track {
       url: this.url,
       source: this.source,
       isLive: this.isLive,
+      localPath: this.localPath,
+      upload: this.upload,
     };
   }
 

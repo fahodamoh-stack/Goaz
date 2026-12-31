@@ -80,6 +80,81 @@ const removeRole = roleCommand({
   usage: 'شيل <member> [role]',
 });
 
+// .rr — reaction-role panels, same manager access as the other role commands.
+// Subcommands: (none) send a panel here, add <role> <emoji>, remove <role>,
+// list, delete [messageId], refresh, single (one role at a time).
+const rr = {
+  name: 'rr',
+  aliases: ['reactionroles', 'reaction-role'],
+  category: cat,
+  description: 'Reaction-role panels: react to get a role, un-react to lose it.',
+  usage: 'rr [add <role> <emoji> | remove <role> | list | delete [messageId] | refresh | single]',
+  access: 'roleManager',
+  cooldown: 'setup',
+  async run(ctx) {
+    const { app, message, args } = ctx;
+    const panels = app.rolePanels;
+    if (!panels) return quick(message, 'Reaction-role panels are not available.');
+    const action = String(args[0] || '').toLowerCase();
+    const reply = (text) => adminReply(message, { embeds: [resultEmbed(message, text, 'roles')] });
+
+    if (!action || action === 'single' || action === 'multi') {
+      const res = await panels.create({
+        channel: message.channel,
+        mode: action === 'single' ? 'single' : 'multi',
+      });
+      if (!res.ok) return quick(message, res.reason);
+      return reply(`بانل الرتب اتبعت هنا. ضيف رولات بـ \`rr add <role> <emoji>\`.`);
+    }
+
+    if (action === 'list') {
+      const list = panels.panels();
+      if (!list.length) return reply('مفيش بانلات رتب دلوقتي. اعمل واحد بـ `rr`.');
+      return reply(
+        list
+          .map((p, n) => {
+            const entries = p.entries.length ? p.entries.map((e) => `${e.emojiId} <@&${e.roleId}>`).join(', ') : 'فاضي';
+            const where = p.missing ? ' — الرسالة اتمسحت' : '';
+            return `**${n + 1}.** ${p.title} • <#${p.channelId}> • \`${p.messageId}\` • ${p.mode}${where}\n${entries}`;
+          })
+          .join('\n\n'),
+      );
+    }
+
+    if (action === 'refresh') {
+      const res = await panels.refreshAll();
+      return reply(`حدثت ${res.updated}/${res.total} بانل.`);
+    }
+
+    if (action === 'delete') {
+      const res = await panels.removePanel(args[1]);
+      return quick(message, res.ok ? 'اتمسح البانل و رسالته.' : res.reason);
+    }
+
+    const rest = args.slice(1);
+    if (action === 'add') {
+      if (rest.length < 2) return quick(message, 'Usage: `rr add <role> <emoji>`');
+      const role = resolveRole(message.guild, rest.slice(0, -1));
+      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      const res = await panels.addEntry(undefined, role.id, rest[rest.length - 1]);
+      if (!res.ok) return quick(message, res.reason);
+      return reply(`ضفت ${rest[rest.length - 1]} → <@&${role.id}> و البانل اتحدث.`);
+    }
+
+    if (action === 'remove') {
+      const role = resolveRole(message.guild, rest);
+      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      const res = await panels.removeEntry(undefined, role.id);
+      return quick(message, res.ok ? `شيلت <@&${role.id}> من البانل.` : res.reason);
+    }
+
+    return quick(
+      message,
+      'Usage: `rr [add <role> <emoji> | remove <role> | list | delete [messageId] | refresh | single]`',
+    );
+  },
+};
+
 const nick = {
   name: 'nick',
   aliases: ['nickname', 'نك'],
@@ -109,5 +184,5 @@ const nick = {
   },
 };
 
-module.exports = [role, removeRole, nick];
+module.exports = [role, removeRole, nick, rr];
 module.exports.resolveRole = resolveRole;

@@ -3,15 +3,30 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveFfmpeg } = require('../ffmpeg');
+const { normalizeQuality } = require('../music/quality');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const CONFIG_DIR = path.join(ROOT, 'config');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const EXAMPLE_FILE = path.join(CONFIG_DIR, 'config.example.json');
 
+// Discord's Opus encoder cannot go above 128 kbps, and 200% gain on a loud
+// master clips hard. 150% is loud without wrecking the sound.
+const HARD_MAX_VOLUME = 200;
+
 const DEFAULTS = {
   defaultVolume: 70,
-  maxVolume: 200,
+  maxVolume: 150,
+  volumeStep: 10,
+  seekStepSeconds: 10,
+  audioQuality: 'high',
+  // Uploaded audio files: how big, how long they may sit on disk, how long a
+  // download may take before we give up.
+  maxUploadMb: 50,
+  uploadTtlMinutes: 180,
+  uploadTimeoutMs: 60000,
+  musicBots: [],
+  primaryBotLabel: 'Main bot',
   emptyChannelTimeout: 60,
   queueLimit: 1000,
   searchResultsLimit: 5,
@@ -73,6 +88,35 @@ function toBool(value, fallback) {
   return fallback;
 }
 
+/**
+ * Music bot accounts. Each entry is { id?, label?, token }. Adding or removing
+ * one is a config edit only - no code change. Entries without a token are
+ * ignored, and a token that matches the main bot is dropped so the same
+ * account never logs in twice.
+ */
+function parseMusicBots(value, envTokens = '') {
+  const list = [];
+  const push = (entry) => {
+    if (!entry) return;
+    const raw = typeof entry === 'string' ? { token: entry } : entry;
+    const token = String(raw.token || '').trim();
+    if (!token) return;
+    const position = list.length + 1;
+    list.push({
+      id: String(raw.id || `music-${position}`).trim() || `music-${position}`,
+      label: String(raw.label || `Music ${position}`).trim() || `Music ${position}`,
+      token,
+    });
+  };
+  if (Array.isArray(value)) value.forEach((entry) => push(entry));
+  const extra = String(envTokens || '')
+    .split(/[,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  extra.forEach((token) => push({ token }));
+  return list;
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -114,6 +158,17 @@ function buildConfig(env = process.env, fileConfig = {}) {
       : isHexColor(fileConfig.embedColor)
         ? fileConfig.embedColor
         : DEFAULTS.embedColor,
+    volumeStep: clamp(toInt(fileConfig.volumeStep, DEFAULTS.volumeStep), 1, 50),
+    maxUploadMb: clamp(toInt(fileConfig.maxUploadMb, DEFAULTS.maxUploadMb), 1, 200),
+    uploadTtlMinutes: clamp(toInt(fileConfig.uploadTtlMinutes, DEFAULTS.uploadTtlMinutes), 1, 1440),
+    uploadTimeoutMs: clamp(toInt(fileConfig.uploadTimeoutMs, DEFAULTS.uploadTimeoutMs), 5000, 300000),
+    seekStepSeconds: clamp(toInt(fileConfig.seekStepSeconds, DEFAULTS.seekStepSeconds), 1, 600),
+    audioQuality: normalizeQuality(env.AUDIO_QUALITY || fileConfig.audioQuality),
+    musicBots: parseMusicBots(fileConfig.musicBots, env.MUSIC_BOT_TOKENS),
+    primaryBotLabel:
+      typeof fileConfig.primaryBotLabel === 'string' && fileConfig.primaryBotLabel.trim()
+        ? fileConfig.primaryBotLabel.trim()
+        : DEFAULTS.primaryBotLabel,
     cooldownMs: toInt(fileConfig.cooldownMs, DEFAULTS.cooldownMs),
     searchTimeoutMs: toInt(fileConfig.searchTimeoutMs, DEFAULTS.searchTimeoutMs),
     streamTimeoutMs: toInt(fileConfig.streamTimeoutMs, DEFAULTS.streamTimeoutMs),
@@ -127,7 +182,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
   };
 
   // Validation keeps a bad config from crashing the bot at runtime.
-  merged.maxVolume = clamp(merged.maxVolume, 1, 200);
+  merged.maxVolume = clamp(merged.maxVolume, 1, HARD_MAX_VOLUME);
   merged.defaultVolume = clamp(merged.defaultVolume, 0, merged.maxVolume);
   merged.queueLimit = clamp(merged.queueLimit, 1, 5000);
   merged.searchResultsLimit = clamp(merged.searchResultsLimit, 1, 10);
@@ -140,6 +195,8 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.streamTimeoutMs = clamp(merged.streamTimeoutMs, 5000, 120000);
 
   merged.token = env.DISCORD_TOKEN || '';
+  // The main bot is the primary music bot; never log the same account twice.
+  merged.musicBots = merged.musicBots.filter((bot) => bot.token !== merged.token);
   merged.clientId = env.CLIENT_ID || '';
   merged.guildId = env.GUILD_ID || '';
   merged.fixedVoiceChannelId =
@@ -155,6 +212,7 @@ function buildConfig(env = process.env, fileConfig = {}) {
   merged.logsDir = path.join(ROOT, 'logs');
   merged.databaseDir = path.join(ROOT, 'database');
   merged.databaseFile = path.join(ROOT, 'database', 'settings.sqlite');
+  merged.uploadsDir = path.join(merged.databaseDir, 'uploads');
 
   return merged;
 }
@@ -167,7 +225,9 @@ const config = buildConfig(process.env, fileConfig);
 module.exports = {
   config,
   buildConfig,
+  parseMusicBots,
   DEFAULTS,
+  HARD_MAX_VOLUME,
   LOOP_MODES,
   CONFIG_FILE,
   CONFIG_DIR,

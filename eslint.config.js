@@ -42,4 +42,10 @@ module.exports = [
       'no-empty': ['error', { allowEmptyCatch: false }],
     },
   },
+  // The web dashboard's front end runs in the browser.
+  {
+    files: ['web/app.js'],
+    languageOptions: { globals: { ...globals.browser } },
+  },
 ];
+

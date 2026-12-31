@@ -4,8 +4,10 @@
 // application emoji IDs; `name` is kept in sync with Discord so both embed
 // text and button emoji payloads render correctly.
 const EMOJIS = {
-  musicStatus: { name: 'musicStatus', id: '1579914578043863161', fallback: '🎵' },
-  musicNotes: { name: 'musicNotes', id: '1579914656670162965', fallback: '🎶' },
+  // The names must match the application emoji names exactly; a mismatch
+  // renders the literal ":musicStatus:" text in some clients.
+  musicStatus: { name: '45625vinylrecord', id: '1579914578043863161', fallback: '🎵' },
+  musicNotes: { name: '76145musicnotes', id: '1579914656670162965', fallback: '🎶' },
   srcYouTubeMusic: { name: 'srcYouTubeMusic', id: '1581576478204895294', fallback: '🎵' },
   srcYouTube: { name: 'srcYouTube', id: '1581576475319209984', fallback: '▶️' },
   srcSpotify: { name: 'srcSpotify', id: '1581576473104482374', fallback: '🟢' },

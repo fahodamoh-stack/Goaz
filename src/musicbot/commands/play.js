@@ -5,6 +5,7 @@ const { requireUserVoice, requireBotVoicePermissions } = require('../utils/guard
 const { infoEmbed, successEmbed } = require('../utils/embeds');
 const { UserError } = require('../utils/errors');
 const { formatDuration, truncate } = require('../utils/format');
+const { queueUpload, describeUpload } = require('../music/uploadPlay');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -19,6 +20,12 @@ module.exports = {
         .setDescription('Playlist/album URL to enqueue fully')
         .setRequired(false)
         .setMaxLength(500),
+    )
+    .addAttachmentOption((option) =>
+      option
+        .setName('file')
+        .setDescription('An audio file to play (mp3, m4a, wav, flac, ogg, opus, webm…)')
+        .setRequired(false),
     ),
   cooldownMs: 1500,
 
@@ -26,8 +33,14 @@ module.exports = {
     const { config, engine, players, searchSessions, logger } = services;
     const playlistInput = interaction.options.getString('playlist');
     const queryInput = interaction.options.getString('query');
+    const fileInput =
+      typeof interaction.options.getAttachment === 'function' ? interaction.options.getAttachment('file') : null;
     const query = String(playlistInput || queryInput || '').trim();
-    if (!query) throw new UserError('Provide a song name/link or a playlist URL.', { code: 'EMPTY_QUERY' });
+    if (!query && !fileInput) {
+      throw new UserError('Provide a song name/link, a playlist URL, or attach an audio file.', {
+        code: 'EMPTY_QUERY',
+      });
+    }
 
     let channel;
     try {
@@ -49,6 +62,24 @@ module.exports = {
     }
 
     const requester = { id: interaction.user.id, name: interaction.user.username };
+
+    // An uploaded file: same pipeline as a search result, played from disk.
+    if (fileInput) {
+      const track = await queueUpload({
+        services,
+        guildId: interaction.guildId,
+        channel,
+        textChannelId: interaction.channelId,
+        attachment: fileInput,
+        requester,
+      });
+      await interaction.editReply({
+        embeds: [successEmbed(`Added **${truncate(track.title, 80)}** — ${describeUpload(track)}.`, 'Added to queue')],
+      });
+      logger.info('play upload', { guildId: interaction.guildId, title: track.title, upload: track.upload });
+      return;
+    }
+
     const player = players.getOrCreate(interaction.guildId, { textChannelId: interaction.channelId });
     const isUrl = Boolean(engine.registry.forUrl(query));
 

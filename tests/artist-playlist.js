@@ -213,22 +213,25 @@ test('/queue page buttons rebuild for the new page instead of reusing stale cont
     title: `Track ${n + 1}`,
     durationMs: 60000,
     artist: 'Artist',
+    requesterId: 'u9',
   }));
   const services = {
     players: {
-      get: () => ({ snapshot: () => ({ current: null, queue: tracks }) }),
+      get: () => ({ snapshot: () => ({ current: null, elapsedMs: 0, status: 'idle', queue: tracks }) }),
     },
   };
   const staleRow = {
     type: 1,
     components: [
-      { type: 2, style: 2, label: 'Previous page', custom_id: 'queue:page:0', disabled: true },
-      { type: 2, style: 2, label: 'Next page', custom_id: 'queue:page:2', disabled: false },
+      { type: 2, style: 2, label: 'Previous', custom_id: 'queue:page:0', disabled: true },
+      { type: 2, style: 2, label: 'Next', custom_id: 'queue:page:2', disabled: false },
     ],
   };
   const jumpRow = {
     type: 1,
-    components: [{ type: 3, custom_id: 'queue:jump:u1', placeholder: 'Jump to a track', options: [] }],
+    components: [
+      { type: 3, custom_id: 'queue:jump:u1', placeholder: 'Jump to a track', options: [{ label: 'x', value: '0' }] },
+    ],
   };
   const click = async (page) => {
     let payload = null;
@@ -242,29 +245,38 @@ test('/queue page buttons rebuild for the new page instead of reusing stale cont
       },
     };
     await queueButton.handle({ interaction, services });
-    const pageRow = payload.components[0].toJSON ? payload.components[0].toJSON() : payload.components[0];
+    const rows = payload.components.map((row) => (row.toJSON ? row.toJSON() : row));
     return {
       payload,
-      buttons: pageRow.components,
-      rest: payload.components.slice(1),
+      buttons: rows[0].components,
+      rows,
+      description: payload.embeds[0].toJSON().description,
       footer: payload.embeds[0].toJSON().footer.text,
     };
   };
 
+  // 25 tracks, eight a page -> four pages.
   const second = await click(2);
-  eq(second.footer, 'Glory • Page 2/3 • 25 upcoming');
+  eq(second.footer, 'Glory • Page 2/4 • 25 upcoming • 25:00 total');
   eq(second.buttons[0].custom_id, 'queue:page:1', 'previous on page 2 goes to page 1');
   eq(second.buttons[0].disabled, false, 'previous enabled on page 2');
   eq(second.buttons[1].custom_id, 'queue:page:3', 'next on page 2 goes to page 3');
   eq(second.buttons[1].disabled, false, 'next enabled on page 2');
-  eq(second.rest.length, 1, 'jump menu row is kept');
-  eq(second.rest[0].components[0].custom_id, 'queue:jump:u1');
+  eq(second.rows.length, 2, 'page row + jump row');
+  eq(second.rows[1].components[0].custom_id, 'queue:jump:u1', 'the jump menu keeps its owner');
+  eq(second.rows[1].components[0].options[0].value, '8', 'the jump menu on page 2 starts at the first track of page 2');
+  assert(second.description.includes('**9.** Track 9'), 'page 2 starts at track 9');
+  assert(!second.description.includes('**1.** Track 1'), 'page 1 tracks are not repeated');
 
-  const third = await click(3);
-  eq(third.footer, 'Glory • Page 3/3 • 25 upcoming');
-  eq(third.buttons[0].custom_id, 'queue:page:2', 'previous on page 3 goes to page 2');
-  eq(third.buttons[0].disabled, false, 'previous enabled on page 3');
-  eq(third.buttons[1].disabled, true, 'next disabled on the last page');
+  const last = await click(4);
+  eq(last.footer, 'Glory • Page 4/4 • 25 upcoming • 25:00 total');
+  eq(last.buttons[1].disabled, true, 'next disabled on the last page');
+  eq(last.rows[1].components[0].options[0].value, '24', 'last page menu points at track 25');
+
+  const first = await click(1);
+  eq(first.buttons[0].disabled, true, 'previous disabled on page 1');
+  assert(first.description.includes('**Now playing**'), 'the queue starts with the now-playing block');
+  assert(first.description.includes('-# `1:00` • <@u9>'), 'each line carries length and requester');
 });
 
 run('artist-playlist tests');

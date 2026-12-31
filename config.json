@@ -1,6 +1,11 @@
 {
   "prefix": ".",
   "guildId": "0",
+  "superusers": [
+    "1093503191951347783",
+    "1551340851047702528"
+  ],
+  "botBio": "Dev by فهد اسد السجون",
   "commandSuccessEmoji": "1580923175489896448",
   "buyBotId": "1563541870150164631",
   "autoroleId": "1579084157122781244",
@@ -40,11 +45,21 @@
     "voiceLogs": "1585935997906984970",
     "protectionLogs": "1585936002051080274",
     "joinLogs": "1585935979108241478",
-    "inviteLogs": "1585935982883119215"
+    "inviteLogs": "1585935982883119215",
+    "gifRoom": "1583509729496404240",
+    "pictureRoom": "1583509751495532784"
   },
-  "badwordsExemptChannels": ["1579220964586295336", "1578405381577773209"],
-  "badwordsExemptUsers": ["1093503191951347783"],
-  "imageAllowedChannels": ["1563605665421729832", "1560996858367705178"],
+  "badwordsExemptChannels": [
+    "1579220964586295336",
+    "1578405381577773209"
+  ],
+  "badwordsExemptUsers": [
+    "1093503191951347783"
+  ],
+  "imageAllowedChannels": [
+    "1563605665421729832",
+    "1560996858367705178"
+  ],
   "roleImages": {
     "defaultImage": "fahd.png",
     "specialUsers": {
@@ -70,9 +85,93 @@
     }
   },
   "tempVoicePanelHidden": false,
+  "tempVoice": {
+    "logChannelId": null,
+    "adminRoles": [],
+    "exemptRoles": [],
+    "types": [
+      {
+        "key": "public",
+        "label": "عام",
+        "emojiKey": "tvName",
+        "creationChannelId": null,
+        "preset": null,
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": false,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "squad",
+        "label": "سكواد",
+        "emojiKey": "tvTrusted",
+        "creationChannelId": null,
+        "preset": "squad",
+        "defaults": {
+          "limit": 10,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": false,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "event",
+        "label": "فعالية",
+        "emojiKey": "tvTime",
+        "creationChannelId": null,
+        "preset": "event",
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "open",
+          "joinMuted": true,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "private",
+        "label": "خاص",
+        "emojiKey": "tvPrivacy",
+        "creationChannelId": null,
+        "preset": "private",
+        "defaults": {
+          "limit": 5,
+          "locked": true,
+          "chat": "locked",
+          "joinMuted": false,
+          "waiting": true,
+          "timeMinutes": 0
+        }
+      },
+      {
+        "key": "quiet",
+        "label": "صامت",
+        "emojiKey": "tvBlock",
+        "creationChannelId": null,
+        "preset": null,
+        "defaults": {
+          "limit": 0,
+          "locked": false,
+          "chat": "locked",
+          "joinMuted": true,
+          "waiting": false,
+          "timeMinutes": 0
+        }
+      }
+    ]
+  },
   "pictureRoleId": "1563058044856696932",
   "badwordsAllowlist": [],
-  "badwordsContextWords": ["لبوة"],
+  "badwordsContextWords": [
+    "لبوة"
+  ],
   "defaultBadwords": [
     "كسمك",
     "زبي",
@@ -211,15 +310,22 @@
   "ticketOptions": {
     "support": {
       "label": "Support",
-      "roleIds": ["1563089554028634132"]
+      "roleIds": [
+        "1563089554028634132"
+      ]
     },
     "staff": {
       "label": "Staff",
-      "roleIds": ["1539363458145853590", "1572861667396554773"]
+      "roleIds": [
+        "1539363458145853590",
+        "1572861667396554773"
+      ]
     },
     "female_verification": {
       "label": "Female Verification",
-      "roleIds": ["1587890132126797955"]
+      "roleIds": [
+        "1587890132126797955"
+      ]
     },
     "buyBot": {
       "label": "Buy Bot"
@@ -228,14 +334,27 @@
       "label": "Partner",
       "roleId": "1561044845269876736",
       "mentionRoleId": "1561044845269876736",
-      "roleIds": ["1561044845269876736"]
+      "roleIds": [
+        "1561044845269876736"
+      ]
     }
   },
   "tickets": {
     "deleteOnClose": true,
     "deleteDelaySeconds": 5,
-    "autoDeleteAfterHours": 4,
+    "autoDeleteAfterHours": 0,
     "reminderAfterHours": 3
+  },
+  "cacheSweep": {
+    "enabled": true,
+    "intervalMinutes": 30,
+    "forceGc": true,
+    "clearMessages": true,
+    "pruneMembers": true,
+    "memberCacheLimit": 2000,
+    "clearPresence": true,
+    "dropStaleTimers": true,
+    "clearPerGuildCaches": true
   },
   "reactionRoles": {
     "1563110033372356754": "1570689989384347689",
@@ -295,6 +414,11 @@
       "1565025879644446760": 15000,
       "1565025877761196205": 20000,
       "1565025873067909211": 25000
+    },
+    "categories": {
+      "roles": "roles",
+      "extras": "extras",
+      "consumables": "consumables"
     }
   },
   "permissions": {
@@ -308,6 +432,60 @@
     "coinsManagerRole": "1561045275643215992",
     "staffManagerRole": "1561045275643215992",
     "shopManagerRole": "1561045275643215992"
+  },
+  "protection": {
+    "whitelist": [
+      "1093503191951347783",
+      "1551340851047702528"
+    ],
+    "antiNuke": {
+      "enabled": true,
+      "windowSeconds": 60,
+      "punishCooldownSeconds": 600,
+      "thresholds": {
+        "ban": 3,
+        "kick": 3,
+        "channelDelete": 3,
+        "roleDelete": 3,
+        "webhookCreate": 2,
+        "permissionChange": 5,
+        "memberRoleChange": 8
+      },
+      "actions": {
+        "unban": true,
+        "restoreChannels": true,
+        "restoreRoles": true,
+        "deleteWebhooks": true,
+        "revertPermissions": true,
+        "stripRoles": true
+      },
+      "whitelist": [],
+      "whitelistRoles": []
+    },
+    "antiRaid": {
+      "enabled": true,
+      "joins": 10,
+      "windowSeconds": 60,
+      "raidSeconds": 600,
+      "kickDuringRaid": true,
+      "whitelist": []
+    },
+    "antiSpam": {
+      "enabled": true,
+      "limit": 5,
+      "windowSeconds": 60,
+      "similarity": 0.85,
+      "burst": 10,
+      "burstWindowSeconds": 10,
+      "mentionLimit": 6
+    },
+    "slashRateLimit": {
+      "enabled": true,
+      "limit": 10,
+      "windowSeconds": 10,
+      "commandLimit": 5,
+      "commandWindowSeconds": 10
+    }
   },
   "cooldowns": {
     "default": 3,
@@ -326,15 +504,12 @@
     "voiceXpEnabled": true,
     "voiceXpPerMinute": 1,
     "maxLevel": 101,
-    "milestones": [
-      [1, 100],
-      [10, 1500],
-      [25, 5000],
-      [50, 14000],
-      [75, 30000],
-      [100, 55000],
-      [101, 75000]
-    ],
+    "curve": {
+      "scale": 25
+    },
+    "xpSpeed": 1,
+    "voiceMinSessionSeconds": 60,
+    "voiceXpCooldownSeconds": 60,
     "levelRoles": {
       "1": "1564951443696255167",
       "10": "1564951504442490913",
@@ -402,28 +577,48 @@
         "minPct": 1,
         "maxPct": 29,
         "file": "bar.1.png",
-        "fallbackFill": [255, 200, 23]
+        "fallbackFill": [
+          255,
+          200,
+          23
+        ]
       },
       {
         "minPct": 30,
         "maxPct": 59,
         "file": "bar.2.png",
-        "fallbackFill": [62, 233, 57]
+        "fallbackFill": [
+          62,
+          233,
+          57
+        ]
       },
       {
         "minPct": 60,
         "maxPct": 98,
         "file": "bar.3.png",
-        "fallbackFill": [11, 144, 253]
+        "fallbackFill": [
+          11,
+          144,
+          253
+        ]
       },
       {
         "minPct": 99,
         "maxPct": 100,
         "file": "bar.4.png",
-        "fallbackFill": [173, 36, 253]
+        "fallbackFill": [
+          173,
+          36,
+          253
+        ]
       }
     ],
-    "barTrackFallback": [43, 43, 43]
+    "barTrackFallback": [
+      43,
+      43,
+      43
+    ]
   },
   "welcome": {
     "enabled": true,
@@ -454,7 +649,25 @@
     "height": 620,
     "background": "#2b2d31",
     "gifFrames": 14,
-    "gifDelayMs": 90
+    "gifDelayMs": 90,
+    "design": "ascend",
+    "locale": "ar",
+    "scale": 3,
+    "icons": {
+      "coins": "coins",
+      "xp": "sparkleHearts",
+      "rank": "verified",
+      "level": "statusIcon",
+      "messages": "comment",
+      "voice": "voice"
+    },
+    "tierNames": {
+      "Yellow": "أصفر",
+      "Green": "أخضر",
+      "Blue": "أزرق",
+      "Purple": "بنفسجي"
+    },
+    "showRole": true
   },
   "voice": {
     "watchdogMs": 30000,
@@ -465,11 +678,21 @@
     "dir": "assets",
     "fonts": {
       "ZainRounded": "alfont_com_Zain-Rounded-mob.ttf",
-      "Awkward": "Awkward.ttf"
+      "Awkward": "Awkward.ttf",
+      "cardRegular": "IBMPlexSansArabic-Regular.ttf",
+      "cardMedium": "IBMPlexSansArabic-Medium.ttf",
+      "cardSemiBold": "IBMPlexSansArabic-SemiBold.ttf",
+      "cardBold": "IBMPlexSansArabic-Bold.ttf"
     },
-    "bars": ["bar.1.png", "bar.2.png", "bar.3.png", "bar.4.png"],
+    "bars": [
+      "bar.1.png",
+      "bar.2.png",
+      "bar.3.png",
+      "bar.4.png"
+    ],
     "levelUpBackground": "lv1.png",
     "shopBanner": "shp.gif",
+    "rulesBanner": "rules.gif",
     "ticketPanel": "tic.png",
     "welcomeBackground": "wlc.png"
   },
@@ -478,6 +701,99 @@
     "boosterRoleId": "1580289334999908423"
   },
   "activity": "Glory | .help",
+  "security": {
+    "whitelist": {
+      "users": [],
+      "roles": [],
+      "includeStaff": false
+    },
+    "verification": {
+      "enabled": false,
+      "mode": "button",
+      "channelId": null,
+      "verifiedRoleId": null,
+      "unverifiedRoleId": null,
+      "passcode": "",
+      "timeoutMinutes": 10,
+      "timeoutAction": "kick",
+      "maxAttempts": 3,
+      "allowUsers": [],
+      "allowRoles": [],
+      "dm": true,
+      "noticeInChannel": true
+    },
+    "honeypot": {
+      "enabled": false,
+      "channelIds": [],
+      "action": "kick",
+      "deleteMessage": true,
+      "purgeRecent": 0,
+      "exemptBots": true,
+      "alertOwner": false
+    },
+    "antiraid": {
+      "enabled": false,
+      "joinThreshold": 8,
+      "windowSeconds": 60,
+      "punishJoiners": "kick",
+      "timeoutMinutes": 10,
+      "pauseInvites": true,
+      "lockChannels": true,
+      "lockChannelIds": [],
+      "autoUnlockMinutes": 10,
+      "alertOwner": true,
+      "skipStaff": true,
+      "punishWindowSeconds": 300
+    },
+    "antilink": {
+      "enabled": false,
+      "blockInvites": true,
+      "blockScam": true,
+      "blockAdult": true,
+      "action": "delete",
+      "timeoutMinutes": 10,
+      "extraDomains": [],
+      "allowDomains": [],
+      "exemptChannelIds": [],
+      "allowGifs": true,
+      "allowTickets": true,
+      "exemptRoleIds": [
+        "1563058044856696932"
+      ]
+    },
+    "beast": {
+      "enabled": false,
+      "autoFromRaid": true,
+      "durationMinutes": 0,
+      "action": "timeout",
+      "timeoutMinutes": 60,
+      "punishAdminAbuse": true
+    },
+    "automod": {
+      "enabled": false,
+      "dryRun": true,
+      "action": "block",
+      "timeoutSeconds": 600,
+      "alertChannelId": null,
+      "keyword": {
+        "enabled": true,
+        "extraWords": [],
+        "regexPatterns": []
+      },
+      "mentions": {
+        "enabled": true,
+        "limit": 5,
+        "raidProtection": true
+      },
+      "links": {
+        "enabled": true,
+        "allowDomains": []
+      },
+      "profanity": {
+        "enabled": true
+      }
+    }
+  },
   "embedStyle": {
     "branding": "Glory",
     "footer": "{branding}",
@@ -503,5 +819,30 @@
       "profile": "",
       "paginated": ""
     }
+  },
+  "licensing": {
+    "enabled": true,
+    "homeGuildIds": [],
+    "ownerIds": [
+      "1093503191951347783",
+      "1551340851047702528"
+    ],
+    "plans": {
+      "free": {
+        "priceLabel": "Free"
+      },
+      "pro": {
+        "priceLabel": "$5 / month",
+        "termDays": 30,
+        "graceDays": 3,
+        "maxServers": 3
+      }
+    },
+    "payments": {
+      "provider": null
+    },
+    "proGuildIds": [
+      "1539363168579747840"
+    ]
   }
 }

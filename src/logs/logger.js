@@ -2,8 +2,12 @@
 
 const { EmbedBuilder } = require('discord.js');
 const { warn } = require('../utils/errors');
+const { quoteLines } = require('../utils/embedStyle');
 
-const ROUTE_KEYS = [
+// Legacy per-type routes (kept: tickets, protection, bad words and the /logs
+// keys still use them) plus the eight logging categories. Every log line -
+// old route or new category - leaves through sendLog below.
+const LEGACY_KEYS = [
   'logs',
   'moderationLogs',
   'deletedMessages',
@@ -17,17 +21,24 @@ const ROUTE_KEYS = [
   'channelLogs',
   'voiceLogs',
   'protectionLogs',
+  'securityLogs',
   'bulkDeleteLogs',
   'leaveLog',
 ];
 
-// Every log goes to exactly one configured channel (DB override -> config.json).
-async function sendLog(app, key, payload) {
+const CATEGORY_KEYS = ['members', 'messages', 'voice', 'actions', 'channels', 'server', 'roles', 'mod'];
+
+const ROUTE_KEYS = [...LEGACY_KEYS, ...CATEGORY_KEYS];
+
+// Every log goes to exactly one channel: an explicit channel (the category the
+// dispatcher resolved) -> DB override -> config.json.
+async function sendLog(app, key, payload, channelId = null) {
   if (!ROUTE_KEYS.includes(key)) {
     warn('logs', `unknown log route "${key}"`);
     return null;
   }
-  const id = app.settings.logChannel(key);
+  if (app.settings.logEnabled && !app.settings.logEnabled(key)) return null;
+  const id = channelId || app.settings.logChannel(key);
   if (!id) {
     warn('logs', `no channel configured for ${key}`);
     return null;
@@ -64,9 +75,8 @@ function logEmbed(title, fields, color = 0x2b2d31, guild = null) {
     .filter((f) => f && f.value !== undefined && f.value !== null && String(f.value).length)
     .slice(0, 25)
     .map((f) => ({ name: String(f.name).slice(0, 256), value: String(f.value).slice(0, 1024), inline: false }));
-  if (clean.length)
-    embed.addFields({ name: '\u200b', value: require('../utils/embedStyle').quoteLines(clean) || '\u200b' });
+  if (clean.length) embed.addFields({ name: '\u200b', value: quoteLines(clean) || '\u200b' });
   return embed;
 }
 
-module.exports = { sendLog, logEmbed, ROUTE_KEYS };
+module.exports = { sendLog, logEmbed, ROUTE_KEYS, LEGACY_KEYS, CATEGORY_KEYS };

@@ -2,14 +2,50 @@
 
 const { PermissionFlagsBits } = require('discord.js');
 
-const PROTECTED_OWNER_ID = '1093503191951347783';
+// The two people who own the bot. They pass every gate, cannot be moderated or
+// stripped through the bot, and are the only accounts that can open the
+// dashboard. config.json -> "superusers" is the list the rest of the bot reads;
+// these defaults only apply when that list is missing or empty.
+const SUPERUSER_IDS = Object.freeze(['1093503191951347783', '1551340851047702528']);
+const PROTECTED_OWNER_ID = SUPERUSER_IDS[0];
+
+/**
+ * @param {unknown} app
+ * @returns {string[]}
+ */
+function superuserIds(app) {
+  const configured = app && app.config && Array.isArray(app.config.superusers) ? app.config.superusers : [];
+  const list = configured.map((id) => String(id || '').trim()).filter(Boolean);
+  return list.length ? [...new Set(list)] : [...SUPERUSER_IDS];
+}
+
+/**
+ * @param {unknown} app
+ * @param {unknown} id
+ * @returns {boolean}
+ */
+function isSuperuserId(app, id) {
+  const value = String(id || '');
+  return Boolean(value) && superuserIds(app).includes(value);
+}
+
+/**
+ * Accepts a member or a raw id.
+ * @param {unknown} app
+ * @param {GuildMember | string | null | undefined} memberOrId
+ * @returns {boolean}
+ */
+function isSuperuser(app, memberOrId) {
+  const id = typeof memberOrId === 'string' ? memberOrId : memberOrId?.id || memberOrId?.user?.id;
+  return isSuperuserId(app, id);
+}
 
 /**
  * @param {unknown} id
  * @returns {boolean}
  */
 function isProtectedOwnerId(id) {
-  return String(id || '') === PROTECTED_OWNER_ID;
+  return SUPERUSER_IDS.includes(String(id || ''));
 }
 
 /**
@@ -62,7 +98,7 @@ function hasAnyRole(member, ids) {
  */
 function isAdmin(member, app) {
   if (!member) return false;
-  if (isProtectedOwnerId(member.id)) return true;
+  if (isSuperuserId(app, member.id)) return true;
   if (member.permissions?.has('Administrator') || member.permissions?.has('ManageGuild')) return true;
   return hasRole(member, app.settings.role('admin'));
 }
@@ -71,9 +107,21 @@ function isAdmin(member, app) {
  * @param {GuildMember | null | undefined} member
  * @returns {boolean}
  */
-function isOwner(member) {
+function isOwner(member, app) {
   if (!member) return false;
-  if (isProtectedOwnerId(member.id)) return true;
+  if (isSuperuserId(app, member.id)) return true;
+  return Boolean(member.guild && member.guild.ownerId === member.id);
+}
+
+// The dashboard gate: only the superusers and the guild owner may open it.
+/**
+ * @param {unknown} app
+ * @param {GuildMember | null | undefined} member
+ * @returns {boolean}
+ */
+function isSuperuserOrOwner(app, member) {
+  if (!member) return false;
+  if (isSuperuser(app, member)) return true;
   return Boolean(member.guild && member.guild.ownerId === member.id);
 }
 
@@ -161,6 +209,10 @@ function topPosition(member) {
 
 // Any role carrying one of these permissions is "privileged": handing it out
 // through bot commands or self-service panels would be a privilege escalation.
+// Moderation powers count too: a self-assigned ManageMessages role unlocks the
+// bot's own ManageMessages-gated commands (bot-styled .embed posts, purge) and
+// lets the holder delete other members' messages, and Move/Mute/Deafen give
+// control over other members' voice, so those bits are included as well.
 const PRIVILEGED_ROLE_BITS =
   PermissionFlagsBits.Administrator |
   PermissionFlagsBits.KickMembers |
@@ -172,6 +224,14 @@ const PRIVILEGED_ROLE_BITS =
   PermissionFlagsBits.ManageNicknames |
   PermissionFlagsBits.ManageEmojisAndStickers |
   PermissionFlagsBits.ManageEvents |
+  PermissionFlagsBits.ManageMessages |
+  PermissionFlagsBits.ManageThreads |
+  PermissionFlagsBits.CreatePublicThreads |
+  PermissionFlagsBits.CreatePrivateThreads |
+  PermissionFlagsBits.ViewAuditLog |
+  PermissionFlagsBits.MoveMembers |
+  PermissionFlagsBits.MuteMembers |
+  PermissionFlagsBits.DeafenMembers |
   PermissionFlagsBits.MentionEveryone |
   PermissionFlagsBits.ModerateMembers;
 
@@ -296,9 +356,9 @@ function canSelfAssignRole(app, guild, role) {
  * @param {GuildMember | null | undefined} [bot]
  * @returns {PermissionCheck}
  */
-function canModerate(moderator, target, bot) {
+function canModerate(moderator, target, bot, app) {
   if (!target) return { ok: true };
-  if (isProtectedOwnerId(target.id || target.user?.id)) {
+  if (isSuperuserId(app, target.id || target.user?.id) && !isSuperuserId(app, moderator?.id)) {
     return { ok: false, reason: 'دا اسد السجون يبنفاجره <@1093503191951347783>' };
   }
   if (target.guild && target.guild.ownerId === target.id)
@@ -334,5 +394,10 @@ module.exports = {
   topPosition,
   PRIVILEGED_ROLE_BITS,
   isProtectedOwnerId,
+  isSuperuser,
+  isSuperuserId,
+  isSuperuserOrOwner,
+  superuserIds,
   PROTECTED_OWNER_ID,
+  SUPERUSER_IDS,
 };

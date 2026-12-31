@@ -17,6 +17,20 @@ const {
 } = require('discord.js');
 const { warn } = require('../utils/errors');
 const { resolveVoiceCategory } = require('./voiceCategory');
+const {
+  CHAT_MODES,
+  DEFAULT_ROOM_NAME,
+  chatLabel,
+  clampLimit,
+  normalizeChat,
+  defaultType,
+  types,
+  typeByKey,
+  typeForCreatorChannel,
+} = require('./tempVoiceTypes');
+const tvLog = require('./tempVoiceLog');
+const tvStats = require('./tempVoiceStats');
+const tvSetup = require('./tempVoiceSetup');
 
 // Temporary voice channels ("TempVoice"):
 // - Joining the creator voice channel (config.channels.tempVoiceCreator)
@@ -56,6 +70,30 @@ const ACTIONS = [
   { action: 'close', label: 'CLOSE', emojiKey: 'tvClose' },
 ];
 
+// Second card in every room: the voice controls the spec asks for (mute and
+// deafen everyone with one press, the same press to undo it, who may speak,
+// join-muted, clear chat). Every button reuses an existing tv emoji — no new
+// emojis are ever added, and the 18-button control card keeps its own mapping.
+const VOICE_ACTIONS = [
+  { action: 'muteall', label: 'كتم الجميع', emojiKey: 'tvBlock' },
+  { action: 'unmuteall', label: 'إلغاء الكتم', emojiKey: 'tvUnblock' },
+  { action: 'speakers', label: 'المتحدثون', emojiKey: 'tvTrusted' },
+  { action: 'clearspeakers', label: 'مسح المتحدثين', emojiKey: 'tvUntrust' },
+  { action: 'joinmuted', label: 'دخول مكتوم', emojiKey: 'tvWaiting' },
+  { action: 'clearchat', label: 'مسح الشات', emojiKey: 'tvDelete' },
+];
+
+// Arabic ### headings, kept in one constant so the wording stays a one-line
+// change (the panel style the owner asked for).
+const PANEL_TEXT = {
+  room: '### الروم',
+  controls: '### التحكم',
+  voice: '### الصوت',
+  chat: '### الشات',
+  lobby: '### الرومات',
+  lobbyHow: '### طريقة الإنشاء',
+};
+
 const OWNER_ONLY = new Set(['delete', 'transfer', 'close']);
 const MODAL_ACTIONS = new Set([
   'name',
@@ -69,6 +107,7 @@ const MODAL_ACTIONS = new Set([
   'unblock',
   'transfer',
   'edit',
+  'speakers',
 ]);
 
 const REGIONS = [
@@ -180,11 +219,26 @@ class TempVoice {
     const channelId = channel?.id;
     if (!channelId) return false;
     const rec = this.getRecord(channelId);
-    if (!rec) return false;
-    this.clearTimer(channelId);
-    await this.removeWaitingRoom(rec, 'Temp voice room deleted');
-    this.deleteRecord(channelId);
-    return true;
+    if (rec) {
+      this.clearTimer(channelId);
+      tvStats.endSessionsForRoom(this.app, channelId);
+      await this.removeWaitingRoom(rec, 'Temp voice room deleted');
+      this.logEvent('delete', {
+        member: this.memberOf(rec.guildId, rec.ownerId),
+        roomName: rec.name,
+        roomId: channelId,
+        detail: 'تم حذف الروم من ديسكورد',
+      });
+      this.deleteRecord(channelId);
+    }
+    // A setup channel (category, creation room, panel room or log room) may be
+    // what just disappeared: warn staff and offer the restore button.
+    const guild = channel.guild || this.app.client.guilds.cache.get(channel.guildId || '') || null;
+    if (guild) {
+      const missing = await tvSetup.checkHealth(this.app, guild).catch(() => []);
+      if (missing.length) await tvSetup.warnMissing(this.app, guild, missing).catch(() => false);
+    }
+    return Boolean(rec);
   }
 
   // Re-arms TIME expiries after a restart (and deletes already-expired rooms).
@@ -211,14 +265,16 @@ class TempVoice {
           restored += 1;
         }
       }
-      // Ensure music panel exists in existing temp voice rooms (best-effort).
-      if (!rec.musicPanelMessageId) {
+      // Ensure the voice card and the music panel exist in existing temp voice
+      // rooms (best-effort): a restart never leaves a room without its controls.
+      if (!rec.voicePanelMessageId || !rec.musicPanelMessageId) {
         try {
           const guild = this.app.client.guilds.cache.get(rec.guildId);
           const channel = guild ? await this.fetchChannel(guild, rec.channelId) : null;
-          if (channel) await this.postMusicPanel(channel, null);
+          if (channel && !rec.voicePanelMessageId) await this.refreshVoicePanel(channel, rec);
+          if (channel && !rec.musicPanelMessageId) await this.postMusicPanel(channel, null);
         } catch (err) {
-          warn('tempVoice', `restore music panel failed for ${rec.channelId}`, err);
+          warn('tempVoice', `restore room panels failed for ${rec.channelId}`, err);
         }
       }
     }
@@ -249,6 +305,15 @@ class TempVoice {
         const channel = await this.fetchChannel(guild, channelId).catch(() => null);
         if (channel && typeof channel.delete === 'function') await channel.delete(reason).catch(() => {});
       }
+      if (rec) {
+        tvStats.endSessionsForRoom(this.app, channelId);
+        this.logEvent('delete', {
+          member: this.memberOf(rec.guildId, rec.ownerId),
+          roomName: rec.name,
+          roomId: channelId,
+          detail: reason,
+        });
+      }
       this.deleteRecord(channelId);
       return true;
     });
@@ -262,18 +327,48 @@ class TempVoice {
   //     the lobby just sends members into a dead end.
   //   - Room variant (posted in the temp room's own chat): the 18 emoji
   //     buttons in rows of five stacked under each other.
+  // The Components V2 control cards:
+  //   - Lobby variant (posted once in the panel text channel): the room-type
+  //     select menu (each type with its own creation room and defaults) plus a
+  //     CREATE VOICE button and a 3-step how-to. The 18 control buttons are NOT
+  //     shown here — they only work inside a real room, so showing them in the
+  //     lobby just sends members into a dead end.
+  //   - Room variant (posted in the temp room's own chat): the 18 emoji
+  //     buttons in rows of five stacked under each other.
+  // Headings are Arabic ### lines (see PANEL_TEXT).
   async buildPanel(channelId = null, { lobby = false } = {}) {
     const files = [];
     const container = new ContainerBuilder().setAccentColor(0x2b2d31);
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        lobby
-          ? '# TempVoice\n**Get your own room in 3 steps**\n**1.** Join any voice channel\n**2.** Press **Create Voice** below\n**3.** Your room is created in this category with its control panel in chat'
-          : `# TempVoice Controls\nYour room: <#${channelId}>\nOnly the owner (or trusted members) can use these controls.`,
-      ),
-    );
-    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
     if (lobby) {
+      const typeList = types(this.app);
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          [
+            PANEL_TEXT.lobby,
+            '**كل نوع روم له قناته وافتراضاته:** الصلاحيات، الحد، الشات، والدخول المكتوم.',
+            PANEL_TEXT.lobbyHow,
+            '**1.** ادخل أي روم صوتي\n**2.** اختر نوع الروم من القائمة (أو اضغط **CREATE VOICE**)\n**3.** رومك يفتح بصلاحياتك ولوحة تحكمه في الشات',
+          ].join('\n'),
+        ),
+      );
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+      if (typeList.length) {
+        const select = new StringSelectMenuBuilder().setCustomId('tvtype').setPlaceholder('نوع الروم');
+        for (const type of typeList) {
+          const option = new StringSelectMenuOptionBuilder()
+            .setLabel(type.label)
+            .setValue(type.key)
+            .setDescription(
+              `الحد ${type.defaults.limit || 'بلا'} · الشات ${chatLabel(type.defaults.chat)}${
+                type.defaults.locked ? ' · مقفل' : ''
+              }`.slice(0, 100),
+            );
+          const emojiId = this.app.config.emojis?.[type.emojiKey];
+          if (emojiId) option.setEmoji({ id: emojiId });
+          select.addOptions(option);
+        }
+        container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
+      }
       const createBtn = new ButtonBuilder()
         .setCustomId('tvcreate')
         .setLabel('CREATE VOICE')
@@ -285,6 +380,21 @@ class TempVoice {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Glory'));
       return { flags: MessageFlags.IsComponentsV2, components: [container], files };
     }
+    const rec = this.getRecord(channelId) || {};
+    const type = typeByKey(this.app, rec.typeKey);
+    const owner = rec.ownerId ? ` · <@${rec.ownerId}>` : '';
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          PANEL_TEXT.room,
+          `**<#${channelId}>**${owner}`,
+          `**النوع:** ${type ? type.label : 'عام'} · **الشات:** ${chatLabel(rec.chatMode)} · **الحد:** ${rec.limit || 'بلا'}`,
+          PANEL_TEXT.controls,
+          'المالك والأعضاء الموثوقون فقط يتحكمون بهذا الروم.',
+        ].join('\n'),
+      ),
+    );
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
     for (let i = 0; i < ACTIONS.length; i += 5) {
       const row = new ActionRowBuilder();
       for (const def of ACTIONS.slice(i, i + 5)) {
@@ -303,16 +413,67 @@ class TempVoice {
     return { flags: MessageFlags.IsComponentsV2, components: [container], files };
   }
 
-  async createForMember(guild, member) {
-    // Every temp room carries the stylized Glory name (owner can rename it
-    // later with the NAME / EDIT controls).
-    const name = '੭୧-𝙜֟𝗹𑄝ִ𝗼𝗿𝘆๋'.slice(0, 100);
+  // Second card in a room: voice and chat controls. Kept on its own message so
+  // the control card above keeps its original 18 buttons and emoji mapping.
+  buildVoicePanel(channelId) {
+    const rec = this.getRecord(channelId) || {};
+    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
+    const speakers = (rec.speakers || []).length;
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          PANEL_TEXT.voice,
+          `**الجميع مكتوم:** ${rec.allMuted ? 'نعم' : 'لا'} · **دخول مكتوم:** ${rec.joinMuted ? 'نعم' : 'لا'} · **المتحدثون:** ${speakers || 'الكل'}`,
+          PANEL_TEXT.chat,
+          `**حالة الشات:** ${chatLabel(rec.chatMode)}`,
+        ].join('\n'),
+      ),
+    );
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+    for (let i = 0; i < VOICE_ACTIONS.length; i += 5) {
+      const row = new ActionRowBuilder();
+      for (const def of VOICE_ACTIONS.slice(i, i + 5)) {
+        const btn = new ButtonBuilder()
+          .setCustomId(`tv:${def.action}:${channelId}`)
+          .setLabel(def.label)
+          .setStyle(ButtonStyle.Secondary);
+        const emojiId = this.app.config.emojis?.[def.emojiKey];
+        if (emojiId) btn.setEmoji({ id: emojiId });
+        row.addComponents(btn);
+      }
+      container.addActionRowComponents(row);
+    }
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(1));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Glory'));
+    return { flags: MessageFlags.IsComponentsV2, components: [container] };
+  }
+
+  // Creates a personal room for `member`. The room type decides the defaults
+  // (name, limit, lock, chat mode, join-muted, waiting room); the owner's
+  // remembered choices from their previous room win over those defaults.
+  async createForMember(guild, member, { typeKey = null } = {}) {
+    const type = typeByKey(this.app, typeKey) || defaultType(this.app);
+    const defaults = (type && type.defaults) || {};
+    const memory = this.ownerMemory(member.id) || {};
+    const name = String(memory.name || defaults.name || DEFAULT_ROOM_NAME).slice(0, 100);
+    const limit = clampLimit(memory.limit === undefined || memory.limit === null ? defaults.limit : memory.limit, 0);
+    const locked = memory.locked === undefined ? Boolean(defaults.locked) : Boolean(memory.locked);
+    const chatMode = normalizeChat(memory.chat || defaults.chat);
     const overwrites = [
-      { id: guild.id, allow: ['ViewChannel', 'Connect', 'Speak'] },
+      {
+        id: guild.id,
+        allow: ['ViewChannel', 'Speak', ...(locked ? [] : ['Connect'])],
+        ...(locked ? { deny: ['Connect'] } : {}),
+      },
       { id: member.id, allow: ['ViewChannel', 'Connect', 'Speak', 'Stream'] },
     ];
     if (this.app.client.user?.id) {
       overwrites.push({ id: this.app.client.user.id, allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] });
+    }
+    // Staff can always see and join a room, locked or not.
+    for (const roleId of this.staffRoleIds()) {
+      if (roleId === guild.id) continue;
+      overwrites.push({ id: roleId, allow: ['ViewChannel', 'Connect', 'Speak', 'ManageChannels'] });
     }
     // Every voice room lives in the VV category (1565806593726087300) only —
     // resolveVoiceCategory never lets a new room land anywhere else.
@@ -321,6 +482,7 @@ class TempVoice {
       name,
       type: ChannelType.GuildVoice,
       ...(parentId ? { parent: parentId } : {}),
+      ...(limit ? { userLimit: limit } : {}),
       permissionOverwrites: overwrites,
       reason: 'Temporary voice channel (TempVoice)',
     });
@@ -328,15 +490,24 @@ class TempVoice {
       channelId: channel.id,
       guildId: guild.id,
       ownerId: member.id,
+      typeKey: type ? type.key : null,
+      name,
+      limit,
       createdAt: Date.now(),
-      locked: false,
-      chatLocked: false,
+      locked,
+      chatMode,
+      chatLocked: chatMode !== 'open',
       waiting: false,
       waitingRoomId: null,
+      joinMuted: Boolean(defaults.joinMuted),
+      allMuted: false,
+      allDeafened: false,
+      speakers: [],
       trusted: [],
       blocked: [],
       expiresAt: null,
       panelMessageId: null,
+      voicePanelMessageId: null,
     };
     this.saveRecord(rec);
     try {
@@ -345,6 +516,13 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not move ${member.id} into ${channel.id}`, err);
     }
+    if (chatMode !== 'open') await this.applyChatMode(channel, rec).catch(() => {});
+    if (defaults.waiting) await this.enableWaitingRoom(rec, channel).catch(() => {});
+    if (Number(defaults.timeMinutes) > 0) {
+      rec.expiresAt = Date.now() + Number(defaults.timeMinutes) * 60000;
+      this.saveRecord(rec);
+      this.scheduleExpiry(rec);
+    }
     try {
       const panel = await channel.send(await this.buildPanel(channel.id));
       rec.panelMessageId = panel?.id || null;
@@ -352,10 +530,19 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
+    await this.refreshVoicePanel(channel, rec).catch((err) => warn('tempVoice', 'voice panel post failed', err));
     // Post the music panel in the temp voice room (requested).
     await this.postMusicPanel(channel, member).catch((err) => warn('tempVoice', 'music panel post failed', err));
     // Exactly one panel per room: sweep anything else we posted there.
     await this.enforceRoomPanels(channel).catch((err) => warn('tempVoice', 'panel sweep failed', err));
+    this.rememberOwner(rec);
+    tvStats.recordRoomOpen(this.app, { ownerId: member.id, name: member.displayName });
+    this.logEvent('create', {
+      member,
+      roomName: name,
+      roomId: channel.id,
+      detail: `النوع: ${type ? type.label : 'عام'} · الحد: ${limit || 'بلا'} · الشات: ${chatLabel(chatMode)}`,
+    });
     return rec;
   }
 
@@ -380,15 +567,24 @@ class TempVoice {
       channelId: channel.id,
       guildId: guild.id,
       ownerId,
+      typeKey: null,
+      name: channel.name || null,
+      limit: Number(channel.userLimit) || 0,
       createdAt: Date.now(),
       locked: false,
+      chatMode: 'open',
       chatLocked: false,
       waiting: false,
       waitingRoomId: null,
+      joinMuted: false,
+      allMuted: false,
+      allDeafened: false,
+      speakers: [],
       trusted: [],
       blocked: [],
       expiresAt: null,
       panelMessageId: null,
+      voicePanelMessageId: null,
     };
   }
 
@@ -410,6 +606,7 @@ class TempVoice {
       rec.panelMessageId = panel?.id || null;
       this.saveRecord(rec);
     }
+    await this.refreshVoicePanel(channel, rec).catch(() => {});
     await this.enforceRoomPanels(channel).catch(() => {});
     return panel;
   }
@@ -423,6 +620,7 @@ class TempVoice {
       const rec = this.getRecord(channel.id);
       if (rec?.panelMessageId) keep.add(String(rec.panelMessageId));
       if (rec?.musicPanelMessageId) keep.add(String(rec.musicPanelMessageId));
+      if (rec?.voicePanelMessageId) keep.add(String(rec.voicePanelMessageId));
       const me = this.app.client.user?.id;
       const msgs = await channel.messages.fetch({ limit: 50 });
       for (const msg of msgs.values()) {
@@ -492,23 +690,24 @@ class TempVoice {
     return msg;
   }
 
-  // CREATE VOICE button on the lobby panel: the clicker must be sitting in
-  // any voice channel; they get their own temp room (with panel) regardless
-  // of which voice channel they clicked from.
-  async handleCreate(interaction) {
+  // CREATE VOICE button (or a room-type pick from the lobby select menu): the
+  // clicker must be sitting in a voice channel; they get their own room of the
+  // chosen type, with that type's defaults and their own remembered choices.
+  async handleCreate(interaction, { typeKey = null } = {}) {
     const guild = interaction.guild;
     const userId = interaction.user?.id;
     if (!guild || !userId) return ephem(interaction, 'This panel is no longer available.');
-    const member = interaction.member || null;
+    const member = interaction.member || this.memberOf(guild.id, userId);
+    const type = typeByKey(this.app, typeKey) || defaultType(this.app);
+    const owned = await this.findOwnedRoom(guild, userId);
+    if (owned) {
+      return ephem(
+        interaction,
+        `You already have a room: <#${owned.channelId}>. Its buttons are posted in that channel's chat — press **DELETE** there if you want a fresh one.`,
+      );
+    }
     for (const rec of Object.values(this.table().all())) {
       if (!rec || rec.guildId !== guild.id || rec.ownerId !== userId) continue;
-      const existing = await this.fetchChannel(guild, rec.channelId).catch(() => null);
-      if (existing) {
-        return ephem(
-          interaction,
-          `You already have a room: <#${rec.channelId}>. Its buttons are posted in that channel's chat — press **DELETE** there if you want a fresh one.`,
-        );
-      }
       // Stale record whose channel is gone: clean it up and let the owner make a new room.
       await this.removeWaitingRoom(rec, 'Temp voice room no longer exists');
       this.deleteRecord(rec.channelId);
@@ -518,7 +717,7 @@ class TempVoice {
     }
     let rec;
     try {
-      rec = await this.createForMember(guild, member);
+      rec = await this.createForMember(guild, member, { typeKey: type ? type.key : null });
     } catch (err) {
       warn('tempVoice', 'CREATE VOICE failed', err);
       return ephem(
@@ -528,8 +727,27 @@ class TempVoice {
     }
     return ephem(
       interaction,
-      `Done! Your room <#${rec.channelId}> is ready and you have been moved into it — open its text chat to use the controls.`,
+      `Done! Your room <#${rec.channelId}> (${type ? type.label : 'عام'}) is ready and you have been moved into it — open its text chat to use the controls.`,
     );
+  }
+
+  // The lobby's room-type select menu: picking a type creates that kind of room.
+  async handleTypeSelect(interaction) {
+    const key = interaction.values?.[0];
+    const type = typeByKey(this.app, key);
+    if (!type) return ephem(interaction, 'نوع الروم غير معروف.');
+    return this.handleCreate(interaction, { typeKey: type.key });
+  }
+
+  // A member's live room, if they still own one.
+  async findOwnedRoom(guild, ownerId) {
+    if (!guild || !ownerId) return null;
+    for (const rec of Object.values(this.table().all())) {
+      if (!rec || rec.guildId !== guild.id || rec.ownerId !== ownerId) continue;
+      const channel = await this.fetchChannel(guild, rec.channelId).catch(() => null);
+      if (channel) return rec;
+    }
+    return null;
   }
 
   // Panel room visibility while the owner is still editing the setup:
@@ -695,13 +913,20 @@ class TempVoice {
     const fromId = oldState?.channelId || null;
     const toId = newState?.channelId || null;
     if (fromId === toId) return;
-    const creatorId = this.creatorId();
 
-    // Leaving a temp room: the owner's departure takes the whole suite with
-    // them (room + waiting room + record), and an empty room still goes too.
+    // Leaving a temp room: close the stats session, then the owner's departure
+    // takes the whole suite with them (room + waiting room + record), and an
+    // empty room still goes too.
     if (fromId) {
       const oldRec = this.getRecord(fromId);
       if (oldRec && oldRec.guildId === guild.id) {
+        tvStats.endSession(this.app, { memberId: member.id });
+        this.logEvent('leave', {
+          member,
+          roomName: oldRec.name,
+          roomId: fromId,
+          detail: 'خرج من الروم',
+        });
         // Stepping into the suite's own waiting room is not a departure.
         const ownerLeft = oldRec.ownerId === member.id && (!toId || toId !== oldRec.waitingRoomId);
         const channel = this.channelOf(guild, fromId);
@@ -716,13 +941,25 @@ class TempVoice {
       }
     }
 
-    // Entering the creator room -> spin up a personal temp room.
-    if (creatorId && toId === creatorId && fromId !== creatorId) {
-      await this.createForMember(guild, member).catch((err) => warn('tempVoice', 'create failed', err));
+    // Entering one of the creation rooms -> spin up a personal room of that type.
+    const joinType = typeForCreatorChannel(this.app, toId);
+    if (joinType && fromId !== toId) {
+      const owned = await this.findOwnedRoom(guild, member.id);
+      if (owned) {
+        // They already have a room: put them back in it instead of a second one.
+        const channel = await this.fetchChannel(guild, owned.channelId).catch(() => null);
+        if (channel && typeof member.voice?.setChannel === 'function') {
+          await member.voice.setChannel(channel).catch(() => {});
+        }
+        return;
+      }
+      await this.createForMember(guild, member, { typeKey: joinType.key }).catch((err) =>
+        warn('tempVoice', 'create failed', err),
+      );
       return;
     }
 
-    // Blocked / waiting-room handling for temp rooms.
+    // Blocked / waiting-room / voice-rule handling for temp rooms.
     const joinedRec = toId ? this.getRecord(toId) : null;
     if (joinedRec && joinedRec.guildId === guild.id) {
       const isOwner = joinedRec.ownerId === member.id;
@@ -739,6 +976,15 @@ class TempVoice {
           return;
         }
       }
+      // Join-muted, mute-all and the speaker allowlist apply on entry.
+      await this.applyJoinVoiceState(joinedRec, member);
+      tvStats.startSession(this.app, { memberId: member.id, roomId: toId, name: member.displayName });
+      this.logEvent('join', {
+        member,
+        roomName: joinedRec.name,
+        roomId: toId,
+        detail: 'دخل الروم',
+      });
       // Ensure music panel exists in this temp voice room.
       if (!joinedRec.musicPanelMessageId) {
         const ch = this.channelOf(guild, toId) || (await this.fetchChannel(guild, toId));
@@ -747,10 +993,278 @@ class TempVoice {
     }
   }
 
+  // ----- roles, owner memory and voice rules -----
+
+  // Roles that may control any room even when it is locked.
+  staffRoleIds() {
+    const cfg = this.app.config || {};
+    const ids = new Set();
+    const admin = cfg.roles && cfg.roles.admin;
+    if (admin) ids.add(String(admin));
+    for (const id of (cfg.permissions && cfg.permissions.roleManagerRoles) || []) if (id) ids.add(String(id));
+    for (const key of ['staffManagerRole', 'coinsManagerRole', 'shopManagerRole']) {
+      const id = cfg.permissions && cfg.permissions[key];
+      if (id) ids.add(String(id));
+    }
+    const extra = cfg.tempVoice && cfg.tempVoice.adminRoles;
+    if (Array.isArray(extra)) for (const id of extra) if (id) ids.add(String(id));
+    return [...ids];
+  }
+
+  // Roles that are never muted by mute-all / join-muted.
+  exemptRoleIds() {
+    const extra = (this.app.config.tempVoice && this.app.config.tempVoice.exemptRoles) || [];
+    const ids = new Set(this.staffRoleIds());
+    if (Array.isArray(extra)) for (const id of extra) if (id) ids.add(String(id));
+    return [...ids];
+  }
+
+  isStaff(member) {
+    if (!member) return false;
+    if (member.guild && member.guild.ownerId && member.guild.ownerId === member.id) return true;
+    try {
+      if (member.permissions?.has?.('Administrator') || member.permissions?.has?.('ManageChannels')) return true;
+    } catch (_) {
+      /* permissions unreadable — fall through to the role check */
+    }
+    return this.staffRoleIds().some((id) => member.roles?.cache?.has?.(id));
+  }
+
+  isExempt(member) {
+    if (!member) return false;
+    if (this.isStaff(member)) return true;
+    return this.exemptRoleIds().some((id) => member.roles?.cache?.has?.(id));
+  }
+
+  memberOf(guildId, userId) {
+    const guild = this.app.client.guilds.cache.get(String(guildId));
+    return guild?.members?.cache?.get?.(String(userId)) || null;
+  }
+
+  // The owner's remembered choices from their last room: name, limit, lock and
+  // chat mode. Their next room opens the way they left the previous one.
+  ownerMemory(ownerId) {
+    if (!ownerId) return null;
+    const memory = this.app.store.collection('tempVoiceOwners').get(String(ownerId));
+    return memory && typeof memory === 'object' ? memory : null;
+  }
+
+  rememberOwner(rec) {
+    if (!rec || !rec.ownerId) return null;
+    const entry = {
+      name: rec.name || null,
+      limit: Number(rec.limit) || 0,
+      locked: Boolean(rec.locked),
+      chat: normalizeChat(rec.chatMode),
+      typeKey: rec.typeKey || null,
+      updatedAt: Date.now(),
+    };
+    this.app.store.collection('tempVoiceOwners').set(String(rec.ownerId), entry);
+    return entry;
+  }
+
+  logEvent(key, entry) {
+    return tvLog.logEvent(this.app, key, entry);
+  }
+
+  // Applies a chat mode (open / locked / none) to the room's text chat.
+  // Discord cannot remove a voice channel's built-in text chat, so "none" means
+  // members can neither read nor write it while the owner, trusted members and
+  // staff keep access — otherwise the control panel itself would disappear.
+  async applyChatMode(channel, rec) {
+    const guild = channel && channel.guild;
+    if (!guild || !rec) return false;
+    const mode = normalizeChat(rec.chatMode);
+    const open = mode === 'open';
+    await this.setOverwrite(channel, guild.id, {
+      SendMessages: open ? null : false,
+      AddReactions: open ? null : false,
+      AttachFiles: open ? null : false,
+      ReadMessageHistory: mode === 'none' ? false : null,
+    });
+    const keep = new Set([rec.ownerId, ...(rec.trusted || [])].filter(Boolean).map(String));
+    for (const id of keep) {
+      await this.setOverwrite(channel, id, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true });
+    }
+    for (const roleId of this.staffRoleIds()) {
+      if (roleId === guild.id) continue;
+      await this.setOverwrite(channel, roleId, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true });
+    }
+    return true;
+  }
+
+  // Server-mutes / deafens one member (falls back to the state fields when the
+  // mock or an old gateway payload has no setter).
+  async setMemberVoice(member, { mute, deaf }) {
+    const voice = member && member.voice;
+    if (!voice) return false;
+    let ok = false;
+    try {
+      if (mute !== undefined) {
+        if (typeof voice.setMute === 'function') await voice.setMute(mute, 'TempVoice');
+        else voice.serverMute = mute;
+        ok = true;
+      }
+      if (deaf !== undefined) {
+        if (typeof voice.setDeaf === 'function') await voice.setDeaf(deaf, 'TempVoice');
+        else voice.serverDeaf = deaf;
+        ok = true;
+      }
+    } catch (err) {
+      warn('tempVoice', `could not change the voice state of ${member.id}`, err);
+      return false;
+    }
+    return ok;
+  }
+
+  roomMembers(channel) {
+    return channel && channel.members && channel.members.values ? [...channel.members.values()] : [];
+  }
+
+  // Mute and deafen everyone in one press — the same press undoes it. Staff,
+  // exempt roles and the owner's chosen speakers are left alone.
+  async setEveryoneMuted(rec, channel, { muted }) {
+    let changed = 0;
+    for (const member of this.roomMembers(channel)) {
+      if (!member || !member.id) continue;
+      if (String(member.id) === String(this.app.client.user?.id)) continue;
+      if (this.isExempt(member)) continue;
+      if (muted && (rec.speakers || []).includes(member.id)) continue;
+      if (await this.setMemberVoice(member, { mute: muted, deaf: muted })) changed += 1;
+    }
+    rec.allMuted = Boolean(muted);
+    rec.allDeafened = Boolean(muted);
+    this.saveRecord(rec);
+    return changed;
+  }
+
+  // Who may speak: everyone else in the room is server-muted. An empty list
+  // means the whole room may speak again (unless mute-all is on).
+  async applySpeakers(rec, channel) {
+    const allowed = new Set((rec.speakers || []).map(String));
+    for (const member of this.roomMembers(channel)) {
+      if (!member || !member.id) continue;
+      if (String(member.id) === String(this.app.client.user?.id)) continue;
+      if (this.isExempt(member)) continue;
+      const maySpeak = allowed.size === 0 ? !rec.allMuted : allowed.has(String(member.id));
+      await this.setMemberVoice(member, { mute: !maySpeak });
+    }
+    this.saveRecord(rec);
+    return allowed.size;
+  }
+
+  // The room's voice rules applied to one member who just joined.
+  async applyJoinVoiceState(rec, member) {
+    if (!rec || !member || this.isExempt(member)) return;
+    const isOwner = rec.ownerId === member.id;
+    const isTrusted = (rec.trusted || []).includes(member.id);
+    const isSpeaker = (rec.speakers || []).includes(member.id);
+    const hasSpeakers = (rec.speakers || []).length > 0;
+    if (rec.allMuted && !isSpeaker) {
+      await this.setMemberVoice(member, { mute: true, deaf: true });
+      return;
+    }
+    if (hasSpeakers && !isSpeaker && !isOwner && !isTrusted) {
+      await this.setMemberVoice(member, { mute: true });
+      return;
+    }
+    if (rec.joinMuted && !isOwner && !isTrusted && !isSpeaker) {
+      await this.setMemberVoice(member, { mute: true });
+    }
+  }
+
+  // Posts (or refreshes) the room's second card: voice + chat controls.
+  async refreshVoicePanel(channel, rec = null) {
+    const record = rec || this.getRecord(channel && channel.id);
+    if (!record || !channel || typeof channel.send !== 'function') return null;
+    const payload = this.buildVoicePanel(record.channelId);
+    if (record.voicePanelMessageId && typeof channel.messages?.fetch === 'function') {
+      const existing = await channel.messages.fetch(String(record.voicePanelMessageId)).catch(() => null);
+      if (existing && typeof existing.edit === 'function') {
+        delete payload.flags; // an update must not re-set flags on a V2 message
+        await existing.edit(payload).catch((err) => warn('tempVoice', 'voice panel refresh failed', err));
+        return existing;
+      }
+    }
+    const msg = await channel.send(payload).catch((err) => {
+      warn('tempVoice', 'voice panel post failed', err);
+      return null;
+    });
+    if (msg && msg.id) {
+      record.voicePanelMessageId = msg.id;
+      this.saveRecord(record);
+    }
+    return msg;
+  }
+
+  // Waiting room creation, shared by the WAITING button and by a room type whose
+  // defaults park newcomers outside until the owner invites them in.
+  async enableWaitingRoom(rec, channel) {
+    const guild = channel && channel.guild;
+    if (!guild || !rec) return null;
+    // Waiting rooms sit in the same VV category as every other voice room.
+    const parentId = (await resolveVoiceCategory(this.app, guild)) || channel.parentId || null;
+    const waiting = await guild.channels.create({
+      name: `${channel.name} waiting`.slice(0, 100),
+      type: ChannelType.GuildVoice,
+      ...(parentId ? { parent: parentId } : {}),
+      reason: 'TempVoice waiting room',
+    });
+    rec.waiting = true;
+    rec.waitingRoomId = waiting.id;
+    this.saveRecord(rec);
+    return waiting;
+  }
+
+  // Clears the room chat without touching our own panels.
+  async clearChat(channel, rec) {
+    if (!channel || typeof channel.messages?.fetch !== 'function') return 0;
+    const keep = new Set(
+      [rec && rec.panelMessageId, rec && rec.voicePanelMessageId, rec && rec.musicPanelMessageId]
+        .filter(Boolean)
+        .map(String),
+    );
+    const fetched = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (!fetched) return 0;
+    const targets = [...fetched.values()].filter((msg) => !msg.deleted && !keep.has(String(msg.id)));
+    if (targets.length === 0) return 0;
+    if (typeof channel.bulkDelete === 'function') {
+      const removed = await channel.bulkDelete(targets).catch(() => null);
+      if (removed) return targets.length;
+    }
+    let removed = 0;
+    for (const msg of targets) {
+      if (
+        await msg
+          .delete()
+          .then(() => true)
+          .catch(() => false)
+      )
+        removed += 1;
+    }
+    return removed;
+  }
+
+  // Re-applies the stored setup channel ids after a restart and warns about any
+  // setup channel that disappeared while the bot was offline.
+  async applyStoredSetup() {
+    tvSetup.applyStored(this.app);
+    const guild = this.app.client.guilds.cache.first?.() || null;
+    if (!guild) return [];
+    const missing = await tvSetup.checkHealth(this.app, guild).catch(() => []);
+    if (missing.length) await tvSetup.warnMissing(this.app, guild, missing).catch(() => false);
+    return missing;
+  }
+
   // ----- panel interactions -----
 
-  canControl(rec, userId) {
-    return rec.ownerId === userId || (rec.trusted || []).includes(userId);
+  // Owner and trusted members control a room; staff roles control any room,
+  // locked or not.
+  canControl(rec, userId, member = null) {
+    if (!rec) return false;
+    if (rec.ownerId === userId) return true;
+    if ((rec.trusted || []).includes(userId)) return true;
+    return this.isStaff(member || this.memberOf(rec.guildId, userId));
   }
 
   async targetMember(guild, raw) {
@@ -878,9 +1392,11 @@ class TempVoice {
     }
     const channel = await this.fetchChannel(guild, channelId);
     if (!channel) return ephem(interaction, 'This temporary voice channel no longer exists.');
+    const actor = interaction.member || this.memberOf(guild.id, userId);
+    const staff = this.isStaff(actor);
 
     if (isRegion) {
-      if (!this.canControl(rec, userId))
+      if (!staff && !this.canControl(rec, userId, actor))
         return ephem(interaction, 'Only the channel owner (or trusted members) can change the region.');
       const value = interaction.values?.[0];
       if (!value) return true;
@@ -926,10 +1442,12 @@ class TempVoice {
       });
     }
 
-    if (!this.canControl(rec, userId)) {
+    // Staff control any room, locked or not; everyone else needs to be the
+    // owner or trusted in it.
+    if (!staff && !this.canControl(rec, userId, actor)) {
       return ephem(interaction, 'Only the channel owner (or trusted members) can use these buttons.');
     }
-    if (OWNER_ONLY.has(action) && rec.ownerId !== userId) {
+    if (OWNER_ONLY.has(action) && rec.ownerId !== userId && !staff) {
       return ephem(interaction, 'Only the channel owner can do that.');
     }
 
@@ -938,21 +1456,28 @@ class TempVoice {
       return true;
     }
 
+    const roomLog = (key, detail, member = actor) =>
+      this.logEvent(key, { member, roomName: rec.name, roomId: channelId, detail });
+
     switch (action) {
       case 'privacy': {
         rec.locked = !rec.locked;
         this.saveRecord(rec);
         await this.setOverwrite(channel, guild.id, { Connect: rec.locked ? false : null });
+        this.rememberOwner(rec);
+        await roomLog('lock', rec.locked ? 'قفل الروم' : 'فتح الروم');
         return ephem(interaction, rec.locked ? 'Channel is now **private** (locked).' : 'Channel is now **public**.');
       }
       case 'chat': {
-        rec.chatLocked = !rec.chatLocked;
+        const next = CHAT_MODES[(CHAT_MODES.indexOf(normalizeChat(rec.chatMode)) + 1) % CHAT_MODES.length];
+        rec.chatMode = next;
+        rec.chatLocked = next !== 'open';
         this.saveRecord(rec);
-        await this.setOverwrite(channel, guild.id, { SendMessages: rec.chatLocked ? false : null });
-        return ephem(
-          interaction,
-          rec.chatLocked ? 'Text chat is now **locked** for everyone else.' : 'Text chat is open again.',
-        );
+        await this.applyChatMode(channel, rec);
+        await this.refreshVoicePanel(channel, rec);
+        this.rememberOwner(rec);
+        await roomLog('chat', `حالة الشات: ${chatLabel(next)}`);
+        return ephem(interaction, `حالة الشات الآن: **${chatLabel(next)}**.`);
       }
       case 'waiting': {
         if (rec.waiting) {
@@ -967,17 +1492,7 @@ class TempVoice {
           }
           return ephem(interaction, 'Waiting room is **off** — people join the channel directly.');
         }
-        // Waiting rooms sit in the same VV category as every other voice room.
-        const waitParent = (await resolveVoiceCategory(this.app, guild)) || channel.parentId || null;
-        const waiting = await guild.channels.create({
-          name: `${channel.name} waiting`.slice(0, 100),
-          type: ChannelType.GuildVoice,
-          ...(waitParent ? { parent: waitParent } : {}),
-          reason: 'TempVoice waiting room',
-        });
-        rec.waiting = true;
-        rec.waitingRoomId = waiting.id;
-        this.saveRecord(rec);
+        const waiting = await this.enableWaitingRoom(rec, channel);
         return ephem(
           interaction,
           `Waiting room is **on**: <#${waiting.id}>. Untrusted members wait there until you INVITE them in.`,
@@ -996,13 +1511,54 @@ class TempVoice {
           allowedMentions: { parse: [] },
         });
       }
+      case 'muteall':
+      case 'unmuteall': {
+        const muted = action === 'muteall';
+        const changed = await this.setEveryoneMuted(rec, channel, { muted });
+        await this.refreshVoicePanel(channel, rec);
+        await roomLog('voice', muted ? `كتم وإسكات الجميع (${changed} عضو)` : `إلغاء الكتم عن الجميع (${changed} عضو)`);
+        return ephem(
+          interaction,
+          muted
+            ? `تم كتم وإسكات **${changed}** عضو. نفس الزر يلغي الكتم.`
+            : `تم إلغاء الكتم والإسكات عن **${changed}** عضو.`,
+        );
+      }
+      case 'speakers':
+        await this.showModal(interaction, 'speakers', channelId);
+        return true;
+      case 'clearspeakers': {
+        rec.speakers = [];
+        this.saveRecord(rec);
+        await this.applySpeakers(rec, channel);
+        await this.refreshVoicePanel(channel, rec);
+        await roomLog('voice', 'مسح قائمة المتحدثين');
+        return ephem(interaction, 'تم مسح قائمة المتحدثين — الجميع يقدر يتكلم.');
+      }
+      case 'joinmuted': {
+        rec.joinMuted = !rec.joinMuted;
+        this.saveRecord(rec);
+        await this.refreshVoicePanel(channel, rec);
+        await roomLog('voice', rec.joinMuted ? 'تفعيل الدخول المكتوم' : 'إيقاف الدخول المكتوم');
+        return ephem(
+          interaction,
+          rec.joinMuted
+            ? 'الدخول المكتوم **مفعل**: كل من يدخل يُكتم تلقائيًا (عدا الرتب المستثناة).'
+            : 'الدخول المكتوم **متوقف**.',
+        );
+      }
+      case 'clearchat': {
+        const removed = await this.clearChat(channel, rec);
+        await roomLog('chat', `مسح ${removed} رسالة من الشات`);
+        return ephem(interaction, `تم مسح **${removed}** رسالة من شات الروم.`);
+      }
       case 'delete': {
         await ephem(interaction, 'Deleting this temporary voice channel…');
         await this.deleteChannel(guild.id, channelId, `Deleted by owner ${userId} (TempVoice)`);
         return true;
       }
       case 'close': {
-        const members = channel.members?.values ? [...channel.members.values()] : [];
+        const members = this.roomMembers(channel);
         for (const m of members) {
           if (m.id !== rec.ownerId && typeof m.voice?.disconnect === 'function') {
             await m.voice.disconnect('Channel closed by the owner (TempVoice)').catch(() => {});
@@ -1011,6 +1567,7 @@ class TempVoice {
         rec.locked = true;
         this.saveRecord(rec);
         await this.setOverwrite(channel, guild.id, { Connect: false });
+        await roomLog('lock', 'إغلاق الروم وفصل الأعضاء');
         return ephem(
           interaction,
           'Channel **closed**: everyone else was disconnected and the room is locked. Use PRIVACY to reopen.',
@@ -1026,33 +1583,50 @@ class TempVoice {
     const userId = interaction.user.id;
     const field = (name) =>
       (interaction.fields?.getTextInputValue ? interaction.fields.getTextInputValue(name) : '') || '';
+    const actor = interaction.member || this.memberOf(guild.id, userId);
+    const staff = this.isStaff(actor);
     const insufficient = () =>
       ephem(interaction, 'Only the channel owner (or trusted members) can change these settings.');
     if (action === 'claim') return ephem(interaction, 'Use the CLAIM button.');
-    if (!this.canControl(rec, userId)) return insufficient();
-    if (OWNER_ONLY.has(action) && rec.ownerId !== userId)
+    if (!staff && !this.canControl(rec, userId, actor)) return insufficient();
+    if (OWNER_ONLY.has(action) && rec.ownerId !== userId && !staff)
       return ephem(interaction, 'Only the channel owner can do that.');
 
     const channelId = rec.channelId;
+    const roomLog = (key, detail, member = actor) =>
+      this.logEvent(key, { member, roomName: rec.name, roomId: channelId, detail });
     try {
       switch (action) {
         case 'name': {
           const name = field('value').trim().slice(0, 100);
           if (!name) return ephem(interaction, 'Give the channel a name.');
           await this.renameChannel(channel, name);
+          rec.name = name;
+          this.saveRecord(rec);
+          this.rememberOwner(rec);
+          await roomLog('rename', `الاسم الجديد: ${name}`);
           return ephem(interaction, `Channel renamed to **${name}**.`);
         }
         case 'edit': {
           const name = field('name').trim();
           const limitText = field('limit').trim();
           if (!name && !limitText) return ephem(interaction, 'Nothing to change — fill name and/or limit.');
-          if (name) await this.renameChannel(channel, name.slice(0, 100));
+          if (name) {
+            await this.renameChannel(channel, name.slice(0, 100));
+            rec.name = name.slice(0, 100);
+            this.saveRecord(rec);
+            await roomLog('rename', `الاسم الجديد: ${rec.name}`);
+          }
           if (limitText) {
             const limit = Number(limitText);
             if (!Number.isInteger(limit) || limit < 0 || limit > 99)
               return ephem(interaction, 'Limit must be a number between 0 and 99.');
             await this.setUserLimit(channel, limit);
+            rec.limit = limit;
+            this.saveRecord(rec);
+            await roomLog('limit', limit === 0 ? 'إلغاء الحد' : `الحد الجديد: ${limit}`);
           }
+          this.rememberOwner(rec);
           return ephem(interaction, 'Channel updated.');
         }
         case 'limit': {
@@ -1060,6 +1634,10 @@ class TempVoice {
           if (!Number.isInteger(limit) || limit < 0 || limit > 99)
             return ephem(interaction, 'Limit must be a number between 0 and 99 (0 = no limit).');
           await this.setUserLimit(channel, limit);
+          rec.limit = limit;
+          this.saveRecord(rec);
+          this.rememberOwner(rec);
+          await roomLog('limit', limit === 0 ? 'إلغاء الحد' : `الحد الجديد: ${limit}`);
           return ephem(interaction, limit === 0 ? 'User limit removed.' : `User limit set to **${limit}**.`);
         }
         case 'time': {
@@ -1072,6 +1650,19 @@ class TempVoice {
           return ephem(
             interaction,
             minutes === 0 ? 'Auto-delete timer is **off**.' : `This room will be deleted in **${minutes} minute(s)**.`,
+          );
+        }
+        case 'speakers': {
+          const target = await this.targetMember(guild, field('value'));
+          if (!target) return ephem(interaction, 'I could not find that member. Give a user ID or @mention.');
+          rec.speakers = [...new Set([...(rec.speakers || []), target.id])];
+          this.saveRecord(rec);
+          await this.applySpeakers(rec, channel);
+          await this.refreshVoicePanel(channel, rec);
+          await roomLog('voice', 'أضيف إلى قائمة المتحدثين', target);
+          return ephem(
+            interaction,
+            `<@${target.id}> يقدر يتكلم الآن، وباقي أعضاء الروم مكتومين. **مسح المتحدثين** يرجّع الكلام للجميع.`,
           );
         }
         case 'trusted':
@@ -1111,6 +1702,7 @@ class TempVoice {
               return ephem(interaction, `<@${target.id}> is not in this channel.`);
             if (typeof target.voice?.disconnect === 'function')
               await target.voice.disconnect(`Kicked by ${userId} (TempVoice)`);
+            await roomLog('kick', 'تم طرده من الروم', target);
             return ephem(interaction, `<@${target.id}> was disconnected.`);
           }
           if (action === 'block') {
@@ -1121,6 +1713,7 @@ class TempVoice {
             if (this.memberChannelId(target) === channelId && typeof target.voice?.disconnect === 'function') {
               await target.voice.disconnect('Blocked from this temporary voice channel').catch(() => {});
             }
+            await roomLog('block', 'تم حظره من الروم', target);
             return ephem(interaction, `<@${target.id}> is now **blocked** from this channel.`);
           }
           if (action === 'unblock') {
@@ -1134,7 +1727,7 @@ class TempVoice {
             const fresh = this.getRecord(channelId);
             if (!fresh || fresh.guildId !== guild.id)
               return ephem(interaction, 'This temporary voice channel no longer exists.');
-            if (fresh.ownerId !== userId) return ephem(interaction, 'Only the channel owner can do that.');
+            if (fresh.ownerId !== userId && !staff) return ephem(interaction, 'Only the channel owner can do that.');
             if (!(await this.memberInChannel(guild, target.id, channelId, target))) {
               return ephem(interaction, `<@${target.id}> must be in this channel to receive ownership.`);
             }
@@ -1158,4 +1751,4 @@ class TempVoice {
   }
 }
 
-module.exports = { TempVoice, ACTIONS, COLLECTION };
+module.exports = { TempVoice, ACTIONS, VOICE_ACTIONS, PANEL_TEXT, COLLECTION };

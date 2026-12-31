@@ -310,6 +310,7 @@ class GameEngine {
     const p = `games.stats.${guildId}.${userId}`;
     const cur = this.app.store.getPath(p, {}) || {};
     const next = {
+      ...cur, // keep keys other systems added (e.g. the ! games points/streak)
       gamesPlayed: (Number(cur.gamesPlayed) || 0) + (Number(delta.gamesPlayed) || 0),
       wins: (Number(cur.wins) || 0) + (Number(delta.wins) || 0),
       losses: (Number(cur.losses) || 0) + (Number(delta.losses) || 0),
@@ -1021,6 +1022,10 @@ module.exports = class Games {
     const pickv = String(extra[0] || '');
     if (!['rock', 'paper', 'scissors'].includes(pickv))
       return interaction.reply({ content: 'Invalid pick.', flags: EPH });
+    // Only the two players may pick. Without this any member who can see the
+    // game message could write a pick into the session and drive its updates.
+    if (!Array.isArray(session.players) || !session.players.includes(interaction.user.id))
+      return interaction.reply({ content: 'This match is not yours to play.', flags: EPH });
     session.state.picks[interaction.user.id] = pickv;
     this.engine.put(session);
     const [p1, p2] = session.players;

@@ -101,6 +101,28 @@ async function onMusicReady(app) {
   } catch (error) {
     logger.debug('panel cleanup on boot failed', { error: describeError(error) });
   }
+  // Bring up every configured music account. One failed login leaves the
+  // others working; the pool records why each account is not usable.
+  try {
+    services.bots.setPrimaryClient(app.client);
+    const started = await services.bots.start();
+    const ready = started.filter((bot) => bot.status === 'ready').length;
+    const failed = started.filter((bot) => bot.status === 'failed').length;
+    if (failed) {
+      logger.warn('some music bots did not log in', { ready, failed });
+    } else {
+      logger.info('music bots ready', { ready });
+    }
+  } catch (error) {
+    logger.error('music bot pool failed to start', { error: describeError(error) });
+  }
+  // Uploaded files that survived a restart are cleaned up by age.
+  try {
+    const swept = services.uploads.sweep();
+    if (swept) logger.info('stale uploads removed on boot', { removed: swept });
+  } catch (error) {
+    logger.debug('upload sweep failed', { error: describeError(error) });
+  }
   // Ensure yt-dlp exists on hosts that don't have it preinstalled.
   try {
     const { ensureYtDlp } = require('./ensureYtDlp');
@@ -155,6 +177,11 @@ async function shutdownMusic(app) {
   if (!music) return;
   try {
     await music.services.players.destroyAll();
+  } catch {
+    /* best-effort shutdown */
+  }
+  try {
+    await music.services.bots.destroy();
   } catch {
     /* best-effort shutdown */
   }

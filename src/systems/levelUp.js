@@ -1,21 +1,12 @@
 'use strict';
 
 const {
-  AttachmentBuilder,
-  ContainerBuilder,
   EmbedBuilder,
-  MediaGalleryBuilder,
-  MediaGalleryItemBuilder,
   MessageFlags,
-  SectionBuilder,
-  SeparatorBuilder,
-  TextDisplayBuilder,
-  ThumbnailBuilder,
 } = require('discord.js');
 const { createCanvas, hexToRgb } = require('../utils/draw');
 const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
-const roleImages = require('./roleImages');
 
 class LevelUp {
   constructor(app) {
@@ -41,7 +32,9 @@ class LevelUp {
     if (r.bonus) lines.push(`Bonus: <@&${s.role('levelPermanent')}>`);
     if (r.max) lines.push(`MAX: <@&${s.role('max')}>`);
     if (result.coins > 0) {
-      const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild);
+      const customEmoji =
+        this.app.customize && guild ? await this.app.customize.emoji(guild.id, 'coins', guild).catch(() => '') : '';
+      const emoji = customEmoji || (await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild));
       lines.push(`Coins: +${result.coins} ${emoji}`.trim());
     }
     return lines;
@@ -69,68 +62,105 @@ class LevelUp {
     const math = this.app.levels.math;
     const tier = math.statusTier(level);
     const rec = this.app.levels.user(guild.id, member.id);
-    const prog = math.progress(Number(rec?.messages) || 0);
+    // XP, not the message count: the ladder is xp-based.
+    const prog = math.progress(Number(rec?.xp) || 0);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
-    const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${pct}%`;
     const username = member.displayName || member.user?.username || 'Member';
 
     const rewards = await this.buildRewardLines({ guild, level, result });
+
+    // The card he sent, rebuilt as Components V2: the banner block with the
+    // member's own avatar beside it, then Name / Level / Tier rows with their
+    // values on the far side, the progress line, and the XP caption at the
+    // bottom. Nothing is drawn; the bar is block glyphs in a text line.
+    const {
+      AttachmentBuilder,
+      ContainerBuilder,
+      MediaGalleryBuilder,
+      MediaGalleryItemBuilder,
+      SectionBuilder,
+      TextDisplayBuilder,
+      ThumbnailBuilder,
+    } = require('discord.js');
+    const { statRow, divider } = require('../ui/cardMessage');
 
     const avatarUrl =
       (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
       (typeof member.user?.displayAvatarURL === 'function' && member.user.displayAvatarURL({ size: 256 })) ||
       null;
 
-    const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
     const container = new ContainerBuilder().setAccentColor(0x2b2d31);
     const files = [];
 
-    // Part 1 — welcome: the greeting with the member's avatar on the right.
-    const welcome = new TextDisplayBuilder().setContent(
-      [`## Level up, ${username}!`, `### <@${member.id}> reached level **${level}**`].join('\n'),
+    // The banner: one static file from assets/, his art, never generated and
+    // never rendered per member. When the file is missing the card falls back
+    // to the text banner so nothing breaks.
+    const bannerName = this.app.config?.assets?.levelUpBanner || 'levelup.gif';
+    let banner;
+    try {
+      banner = this.app.assets?.readImage?.(bannerName) || null;
+    } catch (_) {
+      banner = null;
+    }
+
+    if (banner) {
+      files.push(new AttachmentBuilder(banner.buffer, { name: bannerName }));
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${bannerName}`)),
+      );
+    }
+
+    // First section: the banner line (text fallback when there is no banner
+    // file) with the member's own avatar as the thumbnail beside it.
+    // His stored /customize text wins; the shipped lines are only the fallback.
+    const cz = this.app.customize;
+    const gid = guild?.id;
+    const vars = { user: `<@${member.id}>`, user_name: username, level };
+    const customHeading =
+      cz && gid && cz.isOverridden(gid, 'levels.heading') ? cz.render(gid, 'levels.heading', vars) : '';
+    const customSubtitle =
+      cz && gid && cz.isOverridden(gid, 'levels.subtitle') ? cz.render(gid, 'levels.subtitle', vars) : '';
+    const bannerText = new TextDisplayBuilder().setContent(
+      `${customHeading || '## LEVEL UP'}\n${customSubtitle || '### NEW LEVEL UNLOCKED'}`,
     );
+    // The banner image replaces the heading only when he has not written his own
+    // heading: his stored text always shows, with or without the picture.
+    if (!banner || customHeading || customSubtitle) container.addTextDisplayComponents(bannerText);
+
+    // Name row. A section carries one accessory, so when his avatar is shown as
+    // the thumbnail the name rides beside it as text; without an avatar the row
+    // keeps its value pill.
     if (avatarUrl) {
       container.addSectionComponents(
         new SectionBuilder()
-          .addTextDisplayComponents(welcome)
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Name**\n@${username}`))
           .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false)),
       );
     } else {
-      container.addTextDisplayComponents(welcome);
+      container.addSectionComponents(statRow('Name', `@${username}`));
     }
 
-    // Part 2 — level: status tier + the rewards this level granted.
-    container
-      .addSeparatorComponents(sep())
-      .addTextDisplayComponents(
-        new TextDisplayBuilder().setContent([`tier · **${tier.name}**`, ...rewards].join('\n')),
-      );
-
-    // Part 3 — progress: caption only (the bar image was removed on request).
-    container.addSeparatorComponents(sep());
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${pct}%**\n${caption}`));
-
-    // Bottom image — the member's highest-role image (the special-person
-    // image wins), the same pick as the rank card — then the member's name
-    // as the final line, right under that image.
-    const pick = roleImages.pickRoleImage(this.app, member);
-    if (pick) {
-      const data = this.app.assets.readImage(pick.file);
-      if (data) {
-        const ext = (pick.file.split('.').pop() || 'png').toLowerCase();
-        const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
-        files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
-        container
-          .addSeparatorComponents(sep())
-          .addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)),
-          );
-      }
+    const rows = [statRow('Level', `${level}`), statRow('Tier', `○ ${tier.name || 'مش متظبط'}`)];
+    for (const row of rows) {
+      container.addSeparatorComponents(divider());
+      container.addSectionComponents(row);
     }
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(username));
+
+    // Progress line: twelve cells, filled to the member's percentage.
+    const cells = 12;
+    const filled = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
+    const bar = '▰'.repeat(filled) + '▱'.repeat(cells - filled);
+    container.addSeparatorComponents(divider());
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(bar));
+
+    const xpLine = prog.isMax
+      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${pct}%`;
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${xpLine}`));
+    if (rewards.length) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${rewards.join(' · ')}`));
+    }
 
     return {
       flags: MessageFlags.IsComponentsV2,

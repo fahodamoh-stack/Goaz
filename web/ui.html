@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="__THEME__">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>فهد اسد السجون · Goaz dashboard</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">ف</span>
+        <div class="brand-text">
+          <div class="brand-name" dir="rtl" lang="ar">فهد اسد السجون</div>
+          <div class="brand-sub">Goaz dashboard</div>
+        </div>
+      </div>
+      <div class="who">
+        <label class="theme-pick">
+          <span>Theme</span>
+          <select id="theme" aria-label="Dashboard theme"></select>
+        </label>
+        <span id="who">signed in</span>
+        <a href="/logout">Sign out</a>
+      </div>
+    </header>
+    <main class="layout">
+      <nav class="sidebar" id="sections" aria-label="Sections"></nav>
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h1 id="title">Dashboard</h1>
+            <p class="muted" id="blurb">Loading…</p>
+          </div>
+          <input id="search" type="search" placeholder="Search settings" autocomplete="off" />
+        </div>
+        <p class="note">
+          Changes are written to <code>config.json</code> and apply the next time the bot starts. Values changed from
+          <code>.dash</code> in Discord show a badge and win until you reset them there.
+        </p>
+        <div id="rows" class="rows"></div>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

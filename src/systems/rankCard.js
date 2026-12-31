@@ -1,17 +1,8 @@
 'use strict';
 
 const {
-  AttachmentBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ContainerBuilder,
   EmbedBuilder,
-  MediaGalleryBuilder,
-  MediaGalleryItemBuilder,
   MessageFlags,
-  SectionBuilder,
-  SeparatorBuilder,
-  TextDisplayBuilder,
 } = require('discord.js');
 const {
   createCanvas,
@@ -112,7 +103,7 @@ async function renderRankCard(app, member) {
   const frames = Number(app.config.rankCard.gifFrames) || 14;
   const guildId = member.guild.id;
   const rec = app.levels.user(guildId, member.id);
-  const prog = app.levels.math.progress(rec.messages);
+  const prog = app.levels.math.progress(rec.xp);
   const tier = app.levels.math.statusTier(prog.level);
   const band = app.levels.math.barBand(prog.pct);
   const color = tier.color;
@@ -248,8 +239,8 @@ async function renderRankCard(app, member) {
     ctx.fillStyle = '#b5bac1';
     ctx.font = fontOf(22, 'to level');
     const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
+      ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} · باقي ${nf(Math.max(0, prog.next - prog.current))} للفل ${prog.level + 1}`;
     ctx.fillText(caption, L.left, L.smallTextY);
 
     // Rewards you earned: lifetime level coins + current level role in its own color.
@@ -308,58 +299,31 @@ async function buildRankMessage(app, member) {
   const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id] } };
   try {
     const rec = app.levels.user(member.guild.id, member.id);
-    const prog = app.levels.math.progress(rec.messages);
+    const prog = app.levels.math.progress(rec.xp);
     const tier = app.levels.math.statusTier(prog.level);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const username = member.user?.username || member.displayName || member.id;
-    const pillButton = (customId, label, emojiId) => {
-      const b = new ButtonBuilder()
-        .setCustomId(customId)
-        .setLabel(label)
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true);
-      if (emojiId) b.setEmoji({ id: emojiId });
-      return b;
-    };
-    const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(1);
-    const row = (text, accessory) =>
-      new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
-        .setButtonAccessory(accessory);
     const caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} XP to level ${prog.level + 1} · ${prog.pct}%`;
-    const container = new ContainerBuilder().setAccentColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0));
-
-    // Highest-role image at the top (special-person image wins). Skipped
-    // silently when the picked file is missing or not a valid image.
-    const files = [];
-    const pick = roleImages.pickRoleImage(app, member);
-    if (pick) {
-      const data = app.assets.readImage(pick.file);
-      if (data) {
-        const ext = (pick.file.split('.').pop() || 'png').toLowerCase();
-        const fileName = `role-image.${ext === 'jpeg' ? 'jpg' : ext}`;
-        files.push(new AttachmentBuilder(data.buffer, { name: fileName }));
-        container.addMediaGalleryComponents(
-          new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`)),
-        );
-      }
-    }
-
-    // Stat sections; a divider precedes each (except a leading one when
-    // there is no role image above).
-    const sections = [
-      row(`**Name**\n<@${member.id}>`, pillButton('rank:noop:name', username, app.config.emojis?.member)),
-      // Plain normal number in the level pill (owner asked: just the number).
-      row('**Level**', pillButton('rank:noop:level', `${prog.level}`)),
-      row('**Tier**', pillButton('rank:noop:tier', `○ ${tier.name}`)),
-      row(caption, pillButton('rank:noop:pct', `☆ ${prog.pct}%`)),
-    ];
-    sections.forEach((section, idx) => {
-      if (idx > 0 || files.length) container.addSeparatorComponents(sep());
-      container.addSectionComponents(section);
+      ? `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`
+      : `${nf(prog.current)} / ${nf(prog.next)} · باقي ${nf(Math.max(0, prog.next - prog.current))} للفل ${prog.level + 1}`;
+    // Card shape in Components V2: title block, one row per fact with the
+    // value in a pill, then the XP line. No image anywhere.
+    const { card, statRow, detailRow } = require('../ui/cardMessage');
+    const { label } = require('../ui/fieldEmoji');
+    const guild = member.guild;
+    const container = card({
+      accent: hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0),
+      title: 'رانك',
+      subtitle: 'كارت المستوى',
+      parts: [
+        statRow(label(guild, 'members', 'العضو'), username),
+        statRow(label(guild, 'level', 'المستوى'), `${prog.level}`),
+        statRow(label(guild, 'rank', 'الرتبة'), tier.name || 'مش متظبط'),
+        statRow('الخبرة', `${nf(prog.current)} / ${nf(prog.next)}`),
+        detailRow(caption),
+      ],
     });
+    const files = [];
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
@@ -370,20 +334,20 @@ async function buildRankMessage(app, member) {
   } catch (err) {
     warn('rank', 'rank-card render failed, using bar fallback', err);
     const rec = app.levels.user(member.guild.id, member.id);
-    const prog = app.levels.math.progress(rec.messages);
-    const band = app.levels.math.barBand(prog.pct);
-    const data = app.assets.readImage(band.file);
-    const embed = new EmbedBuilder().setColor(
-      hexToRgb(app.levels.math.statusTier(prog.level).color).reduce((a, c) => a * 256 + c, 0),
-    );
-    if (!data) return { ...mention, embeds: [embed], fallback: true };
-    embed.setImage(`attachment://${band.file}`);
-    return {
-      ...mention,
-      embeds: [embed],
-      files: [new AttachmentBuilder(data.buffer, { name: band.file })],
-      fallback: true,
-    };
+    // Text fallback: no bar image, no attachment. The same numbers, in fields.
+    const prog = app.levels.math.progress(rec.xp);
+    const tier = app.levels.math.statusTier(prog.level);
+    const nf = (n) => Number(n).toLocaleString('en-US');
+    const embed = new EmbedBuilder()
+      .setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
+      .setTitle('رانك')
+      .addFields(
+        { name: 'العضو', value: `<@${member.id}>`, inline: false },
+        { name: 'المستوى', value: String(prog.level), inline: true },
+        { name: 'الرتبة', value: tier.name || 'مش متظبط', inline: true },
+        { name: 'الخبرة', value: `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`, inline: false },
+      );
+    return { ...mention, embeds: [embed], fallback: true };
   }
 }
 

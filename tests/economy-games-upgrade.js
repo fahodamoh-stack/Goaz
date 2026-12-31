@@ -147,21 +147,25 @@ test('/coins slash subcommands: balance, daily, work, transfer, inventory, rewar
 
     const bal0 = await runSub('balance');
     eq(bal0.embeds[0].toJSON().color, 0x2b2d31);
-    assert(bal0.embeds[0].toJSON().description.includes('**0** coins'));
+    eq(bal0.embeds[0].toJSON().title, 'المحفظة', 'the wallet card is the Arabic one');
+    assert(
+      bal0.embeds[0].toJSON().fields[0].value.includes('0 كوين'),
+      bal0.embeds[0].toJSON().fields[0].value,
+    );
 
     const d = await runSub('daily');
-    eq(d.embeds[0].toJSON().title, 'Daily Reward');
+    eq(d.embeds[0].toJSON().title, 'daily reward', 'house lowercase title');
     const dAgain = await runSub('daily');
-    eq(dAgain.embeds[0].toJSON().title, 'Daily Cooldown');
+    eq(dAgain.embeds[0].toJSON().title, 'daily cooldown');
 
     const wk = await runSub('work');
-    eq(wk.embeds[0].toJSON().title, 'Work Completed');
+    eq(wk.embeds[0].toJSON().title, 'work completed');
 
     const trBad = await runSub('transfer', { user: w.user.user, amount: 10 });
-    eq(trBad.embeds[0].toJSON().title, 'Error');
+    eq(trBad.embeds[0].toJSON().title, 'error');
 
     const trOk = await runSub('transfer', { user: w.user2.user, amount: 50 });
-    eq(trOk.embeds[0].toJSON().title, 'Transfer Completed');
+    eq(trOk.embeds[0].toJSON().title, 'transfer completed');
     eq(w.app.coins.balance(w.guild.id, w.user2.id), 50);
 
     w.app.store.setPath(`inventories.${w.guild.id}.${w.user.id}`, ['1566541164138594324']);
@@ -169,7 +173,7 @@ test('/coins slash subcommands: balance, daily, work, transfer, inventory, rewar
     assert(inv.embeds[0].toJSON().description.includes('<@&1566541164138594324>'));
 
     const rw = await runSub('rewards');
-    eq(rw.embeds[0].toJSON().title, 'Rewards');
+    eq(rw.embeds[0].toJSON().title, 'rewards');
     // infoEmbed renders the sections as one blockquoted field, so assert on
     // the content rather than the field count.
     const rwText = JSON.stringify(rw.embeds[0].toJSON());
@@ -177,7 +181,7 @@ test('/coins slash subcommands: balance, daily, work, transfer, inventory, rewar
     assert(rwText.includes('XP Progress') && rwText.includes('Activity'), 'XP sections present');
 
     const lb = await runSub('leaderboard');
-    eq(lb.embeds[0].toJSON().title, 'Coins Leaderboard');
+    eq(lb.embeds[0].toJSON().title, 'coins leaderboard');
     assert(lb.embeds[0].toJSON().description.includes(`<@${w.user2.id}>`));
   } finally {
     w.cleanup();
@@ -210,7 +214,7 @@ test('games: trivia, guess the number, and empty leaderboard safety', async () =
       fetchReply: async () => ({ id: 'msg-trivia-1' }),
     };
     await w.app.games.startGame(triviaInteraction, 'trivia', { difficulty: 'easy' });
-    eq(started.embeds[0].toJSON().title, 'Trivia');
+    eq(started.embeds[0].toJSON().title, 'trivia', 'house lowercase title');
     const triviaSession = [...w.app.games.engine.sessions.values()].at(-1);
     const rightIdx = triviaSession.state.choices.findIndex((c) => c === triviaSession.state.answer);
     assert(rightIdx >= 0, 'trivia answer is among choices');
@@ -243,7 +247,7 @@ test('games: trivia, guess the number, and empty leaderboard safety', async () =
       'guess',
       { difficulty: 'easy' },
     );
-    eq(guessStart.embeds[0].toJSON().title, 'Guess the Number');
+    eq(guessStart.embeds[0].toJSON().title, 'guess the number');
     const guessSession = [...w.app.games.engine.sessions.values()].at(-1);
     const guessRightIdx = guessSession.state.choices.findIndex((c) => c === guessSession.state.target);
     assert(guessRightIdx >= 0, 'target is selectable');

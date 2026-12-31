@@ -69,7 +69,30 @@ The music system is mounted on the main client (`src/musicbot/system.js`) and sh
 
 - Slash commands: `/play` (song or playlist URL), `/queue`, `/nowplaying`, `/pause`, `/resume`, `/skip`,
   `/previous`, `/stop`, `/leave`, `/clear`, `/loop`, `/repeat`, `/shuffle`, `/move`, `/remove`, `/jump`,
-  `/volume`, `/panel`, `/help`, `/artist` and `/playlist`.
+  `/seek`, `/volume`, `/panel`, `/help`, `/artist` and `/playlist`. `.m` (prefix, aliases `music`, `اغاني`,
+  `موسيقى`) shows the same help in chat.
+- Panel: one Components V2 card per server with five control rows (transport, volume, seek/queue edits,
+  info/like/replay/fry/HD) and a jump menu. The card never leaves the channel when a track ends; it drops to
+  the idle state instead, and it is deleted only when the bot leaves voice.
+- Queue: numbered across pages (8 per page), the current track marked, requester and length on every line,
+  and the jump menu follows the page it belongs to.
+- Audio quality: `audioQuality` in the music config (`standard` 64 kbps, `high` 96 kbps, `hd` 128 kbps -
+  Discord's ceiling). The stream is Opus-encoded by the bot so the bitrate is real, and the **HD** button
+  switches a server to the highest tier and keeps the current position. Volume is capped by `maxVolume`
+  (default 150%, hard ceiling 200%) and applied in the audio pipeline, so it never clips into distortion.
+- Uploaded audio: `/play file:` with an attachment, or just post an audio file in the chat (up to 3 per
+  message). The file is downloaded to `data/uploads` (cap `maxUploadMb`, default 50 MB), probed with ffmpeg
+  for codec and duration, and played from disk through the same pipeline as a search result - panel, queue,
+  seek and volume all work on it. Files that ffmpeg cannot decode are refused with a plain message, files are
+  deleted when the player goes away, and anything older than `uploadTtlMinutes` (default 180) is swept at boot
+  and during playback.
+- Seek: `/seek 1:23` or the panel's `-10s` / `+10s`. A seek re-resolves the stream from that point
+  (`yt-dlp --download-sections`) and the elapsed time keeps counting from the offset.
+- Several music bots: `musicBots` in the music config (or `MUSIC_BOT_TOKENS`) takes a list of
+  `{ id, label, token }` entries. Each one logs in as its own account, a server is handed to whichever
+  account is free, and a play request is refused with a plain "all music bots are busy" when none is -
+  never queued forever. One account failing to log in leaves the others working; the panel shows which
+  account is playing.
 - `/playlist` subcommands: `create`, `list`, `view [page]`, `add` (song search, track URL or playlist URL),
   `remove`, `clear`, `rename`, `delete`, `play` and `share <public:true|false>`. Each user may keep up to
   25 playlists of up to 500 tracks each. Names are unique per owner (case-insensitive), tracks with the same
@@ -90,30 +113,56 @@ Never commit `.env`; copy `.env.example` and fill values there.
 
 - `GLORY_BOT_TOKEN` (or `DISCORD_TOKEN`): required bot token.
 - `GLORY_AUTO_UPDATE=0`: disables the `start.js` self-updater.
-- `GLORY_UPDATE_BRANCH`, `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_REPO`: updater policy
-  (see below). `GLORY_UPDATE_COMMIT` pins a commit; `GLORY_UPDATE_SHA256` pins the exact zipball digest.
+- `GLORY_UPDATE_COMMIT`, `GLORY_UPDATE_SHA256`, `GLORY_UPDATE_MODE`, `GLORY_UPDATE_REPO`: updater policy
+  (see below). Pinned by default: `GLORY_UPDATE_COMMIT` names the only commit that may run,
+  `GLORY_UPDATE_SHA256` the only archive, and `GLORY_UPDATE_MODE=latest` is the explicit opt-out.
 - `MUSIC_VOICE_CHANNEL_ID`: optional fixed music voice channel.
+- `MUSIC_BOT_TOKENS`: extra music bot tokens, comma or space separated (each logs in as its own account).
+- `AUDIO_QUALITY`: `standard`, `high` (default) or `hd`, unless the music config sets `audioQuality`.
+- `maxUploadMb` (default 50), `uploadTtlMinutes` (default 180), `uploadTimeoutMs` (default 60000): limits for
+  uploaded audio files.
 - `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`: optional Spotify metadata credentials.
 - `PLAYLIST_MAX_PER_USER` (default 25), `PLAYLIST_MAX_TRACKS` (default 500): saved-playlist limits.
 - `GLORY_VOICE_ONLY=1`, `GLORY_VOICE_CHANNEL_ID`: voice-only worker mode for extra copies.
 - `GLORY_DATA_FILE`, `GLORY_BADWORDS_FILE`, `OWNER_ID`: optional data file overrides and 777 owner/admin checks.
 - `GLORY_COMPONENT_RATE_LIMIT` (default 10), `GLORY_COMPONENT_RATE_WINDOW_MS` (default 5000),
   `GLORY_COMPONENT_ACTION_LIMIT` (default 8), `GLORY_COMPONENT_ACTION_WINDOW_MS` (default 2000):
-  per-user and per-namespace limits for button/select/modal interactions (slash commands are unaffected).
+  per-user and per-namespace limits for button/select/modal interactions.
+- `GLORY_SLASH_RATE_LIMIT` (default 10), `GLORY_SLASH_RATE_WINDOW_MS` (default 10000),
+  `GLORY_SLASH_COMMAND_LIMIT` (default 5), `GLORY_SLASH_COMMAND_WINDOW_MS` (default 10000):
+  per-member and per-member+command limits for slash commands. The owner and server admins are exempt.
 - `GLORY_777_DB_PATH`: overrides the 777 SQLite file path (default `data/777.db`; set a temp path before
   running tests or staging copies).
 - `GLORY_DISABLE_DATA_BACKUP=1`: disables the hourly 777 SQLite snapshots in `data/backups/`.
+- `GLORY_EXPOSE_GC=1`: restarts `start.js` once with `--expose-gc` so the periodic cache sweep can force a
+  garbage collection (off by default; the sweep works without it).
 
 ## Updater & deployment security
 
-`start.js` downloads a GitHub zipball on every start and applies it after path validation, size limits,
-staging, `node --check` validation and a rollback copy. Any failure keeps the current working tree. To pin
-trust, set `GLORY_UPDATE_COMMIT` and, when you can pre-compute it, `GLORY_UPDATE_SHA256` for the downloaded
-zip; a digest mismatch aborts before any file is staged. The updater still trusts the configured GitHub
-repository/ref by default (no release signature verification), and it does not run `npm install`, so
-dependency changes need a manual `npm install`/redeploy. **On this branch (`goaz/phase-3-games`), the default
-`GLORY_UPDATE_BRANCH=main` points at an older divergent tree**; set the branch explicitly or disable/pin
-updates before deploying. Updating from an untrusted repository or moving branch is unsafe.
+`start.js` is **pinned by default**: it reads `data/.update-pin.json` (or `GLORY_UPDATE_COMMIT` /
+`GLORY_UPDATE_SHA256`) and only ever runs that exact commit, checked against the archive digest. With no pin
+it downloads nothing at all and boots the code already on disk, so a compromised GitHub account can change a
+branch but cannot run code on the host.
+
+With no pin the bot logs one plain line at boot - `updates are disabled until a commit is pinned (this is
+normal, not an error). To allow the current main to run: node scripts/pin-update.js --ref main` - and boots
+the code on disk. Nothing is downloaded and nothing looks broken.
+
+Approve a commit deliberately:
+
+```bash
+node scripts/pin-update.js --ref main     # resolves main, records the commit + archive SHA-256
+node scripts/pin-update.js --ref <sha>    # pin an exact commit
+node scripts/pin-update.js --print        # show what would be pinned, write nothing
+```
+
+Or hand-write `data/.update-pin.json` as `{"commit": "<40-char sha>", "sha256": "<64 hex, optional>"}`.
+A pin is re-checked on every boot; a hash mismatch aborts before any file is staged. `data/` is never
+overwritten by an update, so the pin survives.
+
+`GLORY_UPDATE_MODE=latest` restores the old "pull whatever the branch says" behaviour and logs a warning on
+every boot; do not use it on a host you care about. The updater does not run `npm install`, so dependency
+changes still need a manual `npm install`/redeploy.
 
 ## Hosting disk hygiene
 
@@ -138,6 +187,50 @@ every writable area bounded on its own:
   `npm cache clean --force` on the host (npm's `~/.npm` cache can be tens of MB on the same quota), delete
   any uploaded zip/archive after extracting, never copy Windows `node_modules`, and prefer `node index.js`
   (or `GLORY_AUTO_UPDATE=0`) so `start.js` does not stage/rollback a copy of the code tree on every boot.
+
+## Memory hygiene (periodic cache sweep)
+
+On a small host the process grows over time even when nothing leaks: discord.js keeps message, member and
+presence caches, decoded avatars and asset images stay decoded, rate-limit windows and music search sessions
+accumulate, and timers outlive the game/ticket/room they were made for. `src/systems/cacheSweeper.js` frees
+that on an interval and on demand.
+
+Configure it in `config.json`:
+
+```json
+"cacheSweep": {
+  "enabled": true,
+  "intervalMinutes": 30,
+  "forceGc": true,
+  "clearMessages": true,
+  "pruneMembers": true,
+  "memberCacheLimit": 2000,
+  "clearPresence": true,
+  "dropStaleTimers": true,
+  "clearPerGuildCaches": true
+}
+```
+
+Each sweep drops cached messages, prunes the member cache past `memberCacheLimit` (never below 100), clears
+presences and orphaned users, drops timers whose game/ticket/room no longer exists, and clears decoded image
+caches, cooldown windows and expired music sessions. It logs one line:
+
+```
+[cache-sweep] reason=periodic duration=14ms freed messages=210 members=1840 presences=760 users=95 timers=3 caches=6 heap 214.3MB -> 188.1MB (-26.2MB) skipped games=1 tickets=2 rooms=1 gc=on
+```
+
+Two rules hold on every sweep:
+
+- **Nothing persistent is touched.** The store is only read to learn which sessions are alive; no key is
+  written or deleted, so levels, coins, tickets, temp-voice records and settings survive a sweep.
+- **Live sessions are never interrupted.** Channels and users belonging to a running game, an open ticket or
+  an existing temp voice room are skipped, and their timers are kept. Closed tickets that still have a channel
+  keep their delete timer too.
+
+The owner can force a sweep with `.sweep` (aliases `.cachesweep`, `.clearcache`). Garbage collection runs only
+when the runtime exposes `global.gc`: start the bot with `node --expose-gc start.js`, set
+`NODE_OPTIONS=--expose-gc`, or set `GLORY_EXPOSE_GC=1` and let `start.js` restart itself with the flag. Without
+it the sweep skips collection silently and the log line says `gc=off`.
 
 ## Stability & security hardening
 
@@ -168,6 +261,71 @@ every writable area bounded on its own:
 - Tests: `tests/security-hardening.js` and `tests/bot777-atomicity.js` cover these guarantees without network
   access or writes to the real `data/777.db` (the 777 suites point `GLORY_777_DB_PATH` at a temp folder).
   Restore drills against production data are still not part of automated tests.
+
+## Protection
+
+Four systems, all switched in `config.json` under `protection` and all toggled at runtime with
+`/protection set <feature> on|off` (server owner only). Overrides and the runtime whitelist live in the
+database, so they survive a restart.
+
+| System           | What it stops                                                                                                           | Defaults                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Anti-nuke        | a burst of bans, kicks, channel deletes, role deletes, webhook creates or permission changes by one executor            | 3 per action per 60s, 2 for webhooks      |
+| Anti-raid        | a join wave: 10 joins in 60s flips raid mode and kicks every join until it expires                                      | 10 joins / 60s, 10 minutes                |
+| Anti-spam        | the same or a near-copy message repeated, alternating copies, copies spread over channels, message bursts, mention spam | 5 copies / 60s, 11 msgs / 10s, 6 mentions |
+| Slash rate limit | slash-command spam, per member and per member+command, with a spoken "wait Ns" refusal                                  | 10 / 10s, 5 per command / 10s             |
+
+Anti-nuke needs the bot to hold **View Audit Log**, and it undoes what Discord lets it undo: bans are lifted,
+deleted channels and roles are recreated from the live snapshot (name, type, parent, position, topic, nsfw,
+slow mode, permission overwrites; guild-level powers are stripped from restored overwrites), new webhooks are
+deleted, and role permission edits are put back. The executor's roles are pulled, and a bot executor that
+keeps its power through a managed role is kicked. Every breach writes one embed to `protectionLogs` and one
+console line.
+
+Exempt from all of it: the server owner, the protected owner id, the bot itself, and anyone on the whitelist.
+The whitelist is config first: `protection.whitelist` is the one list that covers every system (it ships with
+the owner's two trusted people, `1093503191951347783` and `1551340851047702528`), and
+`protection.antiNuke.whitelist` / `protection.antiRaid.whitelist` add to it per system.
+`/protection whitelist add <member>` adds to the runtime list without touching config.json.
+**Other bots and any staff who do bulk operations must be whitelisted**, or anti-nuke will stop them too.
+
+`/protection status` shows what is on, who is whitelisted and whether raid mode is active.
+## Server recovery (`.rc` / `/rc`, short form `/rec`)
+
+One recovery engine, `src/systems/backup.js`, with three doors: `.rc` (text), `/rc` (slash) and `/rec` (the
+short alias that keeps the old save/restore shape). All three read and write the same snapshot store.
+
+- **Automatic snapshots every 30 minutes** (`GLORY_SNAPSHOT_INTERVAL_MINUTES`, 1-1440), plus a debounced one
+  after role/channel changes, and one recorded at boot. The periodic pass captures synchronously from cache,
+  writes its file in the background and never overlaps itself, so a slow disk cannot stall the bot.
+- **What is captured:** roles (name, colour, position, hoist, mentionable, permissions), channels (category,
+  name, type, position, overwrites, topic, slowmode, nsfw) and every member's roles plus their coins and level
+  record (members who left but still hold data are kept too).
+- **Storage:** the rolling index lives in `backups.<guildId>.history`; each snapshot body is one file under
+  `data/snapshots/<guildId>/`. Keeping bodies out of `data/milan-db.json` means a snapshot never makes an
+  unrelated save rewrite megabytes. Retention keeps the newest 24 snapshots plus one per hour for a day,
+  capped at 48; dropped files are deleted. Budget roughly 1 MB per snapshot per 5000 members (a 5000-member
+  server at full retention is ~47 MB under `data/snapshots/`), and the store itself grows by ~25 KB.
+- **A nuke is not a restore target:** a snapshot whose role or channel count drops by 3+ and 20%+ is recorded
+  (and logged to the protection room) but never becomes `current`, so the last good structure stays one
+  command away.
+- **Restore** (`/rc restore [snapshot] [scope] [item] [exact]`) shows the diff first and only runs after the
+  requester presses the confirmation button (single-use token, 10 min TTL). It recreates what was deleted,
+  matches a missing item by name before creating a duplicate, edits changed fields back (including positions
+  and slowmode), and never touches @everyone, admin roles or managed roles. Extra roles are kept unless
+  `exact` is given; channels are never deleted, because a channel holds messages a snapshot cannot bring back.
+  A pre-restore snapshot and a `pre-rec` data-file backup are written first, so `.rc restore pre` undoes the
+  restore itself. Every restore is logged to the protection room with who ran it.
+- **Scope:** everything, roles only, channels only, members only, or one role/channel/member by ID. A bulk
+  member restore only adds missing roles back and never touches coins or levels; restoring one member's roles,
+  coins and level is the explicit per-member path (`item:<userId>`).
+- **Rate limits:** every mutating call goes through a bounded retry that honours `retry_after`, and writes are
+  paced, so a 429 slows a restore down instead of aborting it half way.
+- **Who can run it:** admin only (server owner, Administrator/ManageGuild, or the configured admin role). The
+  log-manager role alone no longer restores.
+- Tests: `tests/backup-recovery.js` (capture, history, restart, pruning, anomaly, preview, selective and exact
+  restore, name matching, member restore, rate-limit retry, `.rc` command surface) plus the `/rc` and `/rec`
+  integration test. No live Discord in tests: every API call is a fake guild object.
 
 ## Embed style
 
@@ -225,4 +383,97 @@ and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `A
 ## Notes
 
 - Panels (tickets, color roles) are only sent by `.tct` / `.clr`. Startup only updates a saved panel and never sends a new one.
+- Ticket lifetime (`config.json` -> `tickets`): `autoDeleteAfterHours` deletes a ticket that has been inactive that
+  many hours; `0` switches auto-delete off entirely, so tickets stay open until someone closes them. A missing
+  value keeps the old 4-hour default. `reminderAfterHours` is the optional inactivity warning before the delete
+  and is ignored while auto-delete is off. Partner tickets are never auto-deleted either way.
 - Voice XP is enabled; its rate is `levelSystem.voiceXpPerMinute` in `config.json` (default 1, to be confirmed).
+
+## Superusers
+
+`config.superusers` lists the two accounts that own the bot (`1093503191951347783`, `1551340851047702528`).
+They pass every gate (`isAdmin`, `isOwner`, `isSuperuserOrOwner`), cannot be banned, kicked, timed out or
+stripped of roles through the bot (their roles are snapshotted and restored, a kick earns a fresh invite),
+and they are the only accounts that can open `.dash` or the web dashboard.
+
+## Settings dashboard (`.dash`)
+
+`.dash` is the in-Discord settings hub: welcome, logs, protection, economy, levels, shop, music, tickets,
+autoroles, general and bot identity. Every entry is generated from `src/systems/dashboard/spec.js`, so a
+setting that exists in `config.json` appears there without extra UI code.
+
+- Changes are stored as overrides (`settings.configOverrides`) and applied to the live config immediately, then
+  re-applied on every boot. `Reset` puts the `config.json` value back.
+- Every component re-checks the opener and the superuser list; nobody else can drive a dashboard message.
+- Logs: each category has its own room and its own on/off switch (`app.settings.logEnabled`); `.logs` still works.
+- The bot bio is fixed in `config.botBio` and shown read-only: it is re-asserted on boot and after any identity
+  change, and no command writes it.
+
+## Web dashboard
+
+A second, small surface for the same settings, for when Discord is awkward:
+
+```
+WEB_PORT=8787 DISCORD_CLIENT_ID=... DISCORD_CLIENT_SECRET=... node web/server.js
+```
+
+- Opens on `http://127.0.0.1:8787`. Register `http://<host>:8787/callback` as the redirect URI on the Discord
+  application. Sign-in is Discord OAuth (`identify` scope) and only the superusers are accepted.
+- No framework and no build step: `web/server.js` (Node `http`), `web/ui.html`, `web/app.js`, `web/style.css`.
+  It runs as its own process, so it never touches the bot's event loop.
+- Brand mark: **فهد اسد السجون** on the sign-in page and the top bar, with `Goaz dashboard` under it. The Arabic
+  name is its own right-to-left node, so it renders correctly inside an English layout.
+- Six finished themes - Midnight (default), Obsidian, Nile, Aurora, Sandstone, Paper. Each one is a full token
+  block in `web/style.css` (`html[data-theme='...']`), not a colour picker: backgrounds, panels, accent,
+  gradients, radii and shadows all move together, and the same theme covers the sign-in page.
+- The theme is saved per user in `data/web-preferences.json` (atomic write, `0600`) and served with the page, so
+  there is no flash of the wrong theme and nothing depends on browser storage. `WEB_PREF_FILE` moves that file.
+- It writes `config.json` atomically (tmp, `fsync`, keep `config.json.bak`, rename), one writer at a time, so a
+  crash mid-write cannot empty the config and two saves cannot drop each other.
+- Shop prices live in the bot database, so the Shop section reads the live catalogue from there and shows each
+  item with its price, read-only with a `Discord only` badge: the bot holds that file in memory and would
+  overwrite a change it never saw. Role names are stored with each item (`/shop add` and `/shop price` record
+  them) so the page can label rows without a guild cache. An empty catalogue says where to add items instead of
+  showing `0`.
+- Values that live in the bot database (log switches, music volume, shop prices, bot identity) are shown
+  read-only; a setting changed from `.dash` shows `changed from .dash` and keeps winning until it is reset there.
+- Session: HMAC-signed `HttpOnly` cookie (12h absolute, 2h idle), `SameSite=Lax`, `Secure` when served over
+  https. Sessions are also kept server-side by nonce, so signing out really revokes the cookie instead of only
+  clearing it, and an idle session dies on its own.
+- Request guards: only the configured `Host` is served (`421` otherwise, which stops DNS rebinding against the
+  loopback bind); `Origin` must equal `WEB_BASE_URL` and the body must be JSON on every write; OAuth `state` is
+  length-checked and compared in constant time; login, callback, state, theme and writes are rate limited per IP
+  or session, under a blanket per-IP ceiling; bodies are capped at 16 KB (4 KB for a theme change).
+- Headers: CSP with `frame-ancestors 'none'`, `object-src 'none'`, `script-src 'self'`; `X-Frame-Options: DENY`;
+  `nosniff`; `no-referrer`; `Permissions-Policy` off for camera, microphone, geolocation, payment and USB;
+  `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`; `noindex`; HSTS once served over
+  https. Header and request timeouts are set so a half-open connection cannot hold a slot.
+- Names from Discord are stripped of control characters before they reach a log line, and setting values are
+  never logged, only keys.
+- Env: `WEB_PORT`, `WEB_HOST`, `WEB_BASE_URL`, `WEB_REDIRECT_URI`, `WEB_SESSION_SECRET`, `WEB_SECURE_COOKIES`,
+  `WEB_PREF_FILE`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GLORY_DATA_FILE`.
+- Sign-in has been exercised end to end against a local stub of Discord's OAuth endpoints
+  (`tests/web-dashboard.js`), including the state check, the superuser gate and sign-out. It has **not** been run
+  against Discord itself from here, so that is the one path to check on first deploy.
+
+## Bot identity and per-server branding
+
+- `/avatar` (attachment or URL), `/username` and `/nickname` change the bot's own identity. Superusers only.
+  Discord rate-limits avatar and username changes hard; the bot says so plainly instead of failing silently.
+- The bio stays exactly `Dev by فهد اسد السجون` (`config.botBio`) and is re-asserted on every boot.
+- `/ser` is the server identity card (icon, members, boosts, creation date, owner) with the server icon as the
+  thumbnail and Discord's default avatar when there is no icon.
+- Per server, the bot can only change its **nickname**: `/ser` → "Take the server name" (or `/nickname`), stored
+  in `settings.branding.<guild>.nickname` and re-applied after every restart.
+- A bot account has **one avatar across every server it is in**. There is no per-server picture on Discord, and
+  the bot says that plainly when asked. A customer who wants their own name _and_ picture needs their own bot
+  account: one token per server, which is exactly the multi-bot token list used for the music workers
+  (`GLORY_*` worker tokens). Run one instance per customer, each with its own application, name and picture.
+
+## Help surfaces
+
+- `.info` - members: what the server systems are (levels, coins/shop, tickets, music, temp voice, partner,
+  invites/boost, AFK) plus every command members can use. No staff command ever appears here.
+- `.help` - staff only: the admin systems (dashboard, logs, protection, panels) plus staff commands, with
+  `.help <command>` for details. Member commands are sent back to `.info`.
+- `.m` - music: text `.play` plus the slash commands and the panel.

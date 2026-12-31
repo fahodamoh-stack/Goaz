@@ -111,6 +111,106 @@ function* walkIds(config) {
   for (const k of ['coinsManagerRole', 'staffManagerRole', 'shopManagerRole']) {
     yield [`permissions.${k}`, permissions[k]];
   }
+
+  // Security suite: every configured id must be a real snowflake too.
+  const security = isObject(config.security) ? config.security : {};
+  const whitelist = isObject(security.whitelist) ? security.whitelist : {};
+  for (const key of ['users', 'roles']) {
+    if (!Array.isArray(whitelist[key])) continue;
+    for (const [i, id] of whitelist[key].entries()) yield [`security.whitelist.${key}[${i}]`, id];
+  }
+  const verification = isObject(security.verification) ? security.verification : {};
+  for (const key of ['channelId', 'verifiedRoleId', 'unverifiedRoleId']) {
+    if (hasValue(verification[key])) yield [`security.verification.${key}`, verification[key]];
+  }
+  for (const key of ['allowUsers', 'allowRoles']) {
+    if (!Array.isArray(verification[key])) continue;
+    for (const [i, id] of verification[key].entries()) yield [`security.verification.${key}[${i}]`, id];
+  }
+  const antilink = isObject(security.antilink) ? security.antilink : {};
+  if (Array.isArray(antilink.exemptRoleIds)) {
+    for (const [i, id] of antilink.exemptRoleIds.entries()) yield [`security.antilink.exemptRoleIds[${i}]`, id];
+  }
+  const honeypot = isObject(security.honeypot) ? security.honeypot : {};
+  if (Array.isArray(honeypot.channelIds)) {
+    for (const [i, id] of honeypot.channelIds.entries()) yield [`security.honeypot.channelIds[${i}]`, id];
+  }
+  const automod = isObject(security.automod) ? security.automod : {};
+  if (hasValue(automod.alertChannelId)) yield ['security.automod.alertChannelId', automod.alertChannelId];
+  const antiraid = isObject(security.antiraid) ? security.antiraid : {};
+  if (Array.isArray(antiraid.lockChannelIds)) {
+    for (const [i, id] of antiraid.lockChannelIds.entries()) yield [`security.antiraid.lockChannelIds[${i}]`, id];
+  }
+  const protection = isObject(config.protection) ? config.protection : {};
+  if (Array.isArray(protection.whitelist)) {
+    for (const [i, id] of protection.whitelist.entries()) yield [`protection.whitelist[${i}]`, id];
+  }
+  for (const key of ['antiNuke', 'antiRaid', 'antiSpam']) {
+    const b = isObject(protection[key]) ? protection[key] : {};
+    if (Array.isArray(b.whitelist)) {
+      for (const [i, id] of b.whitelist.entries()) yield [`protection.${key}.whitelist[${i}]`, id];
+    }
+  }
+  const antiNuke = isObject(protection.antiNuke) ? protection.antiNuke : {};
+  if (Array.isArray(antiNuke.whitelistRoles)) {
+    for (const [i, id] of antiNuke.whitelistRoles.entries()) yield [`protection.antiNuke.whitelistRoles[${i}]`, id];
+  }
+}
+
+// TempVoice room types and roles: at most five types, each with a valid chat
+// mode, limit and one of the bot's existing emojis.
+/**
+ * @param {JsonObject} config
+ * @returns {string[]}
+ */
+function validateTempVoice(config) {
+  const problems = [];
+  const tv = isObject(config.tempVoice) ? config.tempVoice : {};
+  const emojis = isObject(config.emojis) ? config.emojis : {};
+  if (tv.logChannelId !== undefined && hasValue(tv.logChannelId) && !isSnowflakeLike(tv.logChannelId)) {
+    problems.push(`tempVoice.logChannelId: "${tv.logChannelId}" is not a valid snowflake`);
+  }
+  for (const key of ['adminRoles', 'exemptRoles']) {
+    if (tv[key] === undefined) continue;
+    if (!Array.isArray(tv[key])) problems.push(`tempVoice.${key} must be an array`);
+    else if (tv[key].some((id) => !isSnowflakeLike(id))) problems.push(`tempVoice.${key} holds a non-snowflake id`);
+  }
+  if (tv.types === undefined) return problems;
+  if (!Array.isArray(tv.types)) {
+    problems.push('tempVoice.types must be an array');
+    return problems;
+  }
+  if (tv.types.length > 5) problems.push('tempVoice.types holds at most five room types');
+  for (const [i, type] of tv.types.entries()) {
+    const label = `tempVoice.types[${i}]`;
+    if (!isObject(type)) {
+      problems.push(`${label} must be an object`);
+      continue;
+    }
+    if (!type.key) problems.push(`${label}.key is required`);
+    if (type.emojiKey && !emojis[type.emojiKey]) {
+      problems.push(`${label}.emojiKey "${type.emojiKey}" is not a configured emoji`);
+    }
+    if (hasValue(type.creationChannelId) && !isSnowflakeLike(type.creationChannelId)) {
+      problems.push(`${label}.creationChannelId: "${type.creationChannelId}" is not a valid snowflake`);
+    }
+    if (type.defaults === undefined) continue;
+    if (!isObject(type.defaults)) {
+      problems.push(`${label}.defaults must be an object`);
+      continue;
+    }
+    const d = type.defaults;
+    if (d.chat !== undefined && !['open', 'locked', 'none'].includes(String(d.chat))) {
+      problems.push(`${label}.defaults.chat must be open, locked or none`);
+    }
+    for (const key of ['limit', 'timeMinutes']) {
+      if (d[key] === undefined) continue;
+      if (!Number.isInteger(d[key]) || d[key] < 0 || d[key] > (key === 'limit' ? 99 : 10080)) {
+        problems.push(`${label}.defaults.${key} is out of range`);
+      }
+    }
+  }
+  return problems;
 }
 
 /**
@@ -127,10 +227,22 @@ function validateConfig(config) {
     if (!isSnowflakeLike(id)) problems.push(`${label}: "${id}" is not a valid snowflake`);
   }
   if (config.guildId !== '0' && !isSnowflakeLike(config.guildId)) problems.push('guildId must be "0" or a snowflake');
+  if (config.superusers !== undefined) {
+    if (!Array.isArray(config.superusers)) problems.push('superusers must be an array');
+    else {
+      config.superusers.forEach((id, i) => {
+        if (!isSnowflakeLike(id)) problems.push(`superusers[${i}] must be a snowflake`);
+      });
+    }
+  }
   if (typeof config.prefix !== 'string' || !config.prefix) problems.push('prefix is missing');
   if (config.activity !== undefined && typeof config.activity !== 'string') problems.push('activity must be a string');
   if (config.tempVoicePanelHidden !== undefined && typeof config.tempVoicePanelHidden !== 'boolean') {
     problems.push('tempVoicePanelHidden must be a boolean');
+  }
+  if (config.tempVoice !== undefined) {
+    if (!isObject(config.tempVoice)) problems.push('tempVoice must be an object');
+    else problems.push(...validateTempVoice(config));
   }
 
   /**
@@ -250,6 +362,183 @@ function validateConfig(config) {
     }
   }
 
+  // Security suite: shapes and enumerations only; the feature modules clamp the rest.
+  if (config.security !== undefined) {
+    if (!isObject(config.security)) {
+      problems.push('security must be an object');
+    } else {
+      const security = config.security;
+      if (security.whitelist !== undefined && !isObject(security.whitelist)) {
+        problems.push('security.whitelist must be an object');
+      }
+      const verification = security.verification;
+      if (verification !== undefined) {
+        if (!isObject(verification)) {
+          problems.push('security.verification must be an object');
+        } else {
+          if (verification.enabled !== undefined && typeof verification.enabled !== 'boolean') {
+            problems.push('security.verification.enabled must be a boolean');
+          }
+          if (verification.mode !== undefined && !['button', 'captcha', 'passcode'].includes(verification.mode)) {
+            problems.push('security.verification.mode must be one of button, captcha, passcode');
+          }
+          if (verification.timeoutAction !== undefined && !['kick', 'leave'].includes(verification.timeoutAction)) {
+            problems.push('security.verification.timeoutAction must be kick or leave');
+          }
+          for (const key of ['allowUsers', 'allowRoles']) {
+            if (verification[key] !== undefined && !Array.isArray(verification[key])) {
+              problems.push(`security.verification.${key} must be an array`);
+            }
+          }
+        }
+      }
+      const honeypot = security.honeypot;
+      if (honeypot !== undefined) {
+        if (!isObject(honeypot)) {
+          problems.push('security.honeypot must be an object');
+        } else {
+          if (honeypot.action !== undefined && !['kick', 'ban'].includes(honeypot.action)) {
+            problems.push('security.honeypot.action must be kick or ban');
+          }
+          if (honeypot.channelIds !== undefined && !Array.isArray(honeypot.channelIds)) {
+            problems.push('security.honeypot.channelIds must be an array');
+          }
+        }
+      }
+      const antilink = security.antilink;
+      if (antilink !== undefined) {
+        if (!isObject(antilink)) {
+          problems.push('security.antilink must be an object');
+        } else {
+          if (antilink.action !== undefined && !['delete', 'warn', 'timeout'].includes(antilink.action)) {
+            problems.push('security.antilink.action must be one of delete, warn, timeout');
+          }
+          for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds', 'exemptRoleIds']) {
+            if (antilink[key] !== undefined && !Array.isArray(antilink[key])) {
+              problems.push(`security.antilink.${key} must be an array`);
+            }
+          }
+          for (const key of ['allowGifs', 'allowTickets']) {
+            if (antilink[key] !== undefined && typeof antilink[key] !== 'boolean') {
+              problems.push(`security.antilink.${key} must be a boolean`);
+            }
+          }
+        }
+      }
+      const beast = security.beast;
+      if (beast !== undefined) {
+        if (!isObject(beast)) {
+          problems.push('security.beast must be an object');
+        } else if (beast.action !== undefined && !['ban', 'kick', 'timeout'].includes(beast.action)) {
+          problems.push('security.beast.action must be one of ban, kick, timeout');
+        }
+      }
+      const automod = security.automod;
+      if (automod !== undefined) {
+        if (!isObject(automod)) {
+          problems.push('security.automod must be an object');
+        } else {
+          if (automod.action !== undefined && !['block', 'timeout'].includes(automod.action)) {
+            problems.push('security.automod.action must be block or timeout');
+          }
+          for (const key of ['keyword', 'mentions', 'links', 'profanity']) {
+            if (automod[key] !== undefined && !isObject(automod[key])) {
+              problems.push(`security.automod.${key} must be an object`);
+            }
+          }
+        }
+      }
+      const antiraid = security.antiraid;
+      if (antiraid !== undefined) {
+        if (!isObject(antiraid)) {
+          problems.push('security.antiraid must be an object');
+        } else {
+          if (
+            antiraid.punishJoiners !== undefined &&
+            !['kick', 'ban', 'timeout', 'none'].includes(antiraid.punishJoiners)
+          ) {
+            problems.push('security.antiraid.punishJoiners must be one of kick, ban, timeout, none');
+          }
+          if (antiraid.lockChannelIds !== undefined && !Array.isArray(antiraid.lockChannelIds)) {
+            problems.push('security.antiraid.lockChannelIds must be an array');
+          }
+        }
+      }
+    }
+  }
+
+  // Protection: every switch and threshold has to be a real number/boolean so
+  // a typo cannot silently disable the bot's defences.
+  if (config.protection !== undefined) {
+    if (!isObject(config.protection)) problems.push('protection must be an object');
+    else {
+      const p = config.protection;
+      if (p.whitelist !== undefined) needArray('protection.whitelist', p.whitelist);
+      for (const key of ['antiNuke', 'antiRaid', 'antiSpam', 'slashRateLimit']) {
+        if (p[key] === undefined) continue;
+        if (!isObject(p[key])) {
+          problems.push(`protection.${key} must be an object`);
+          continue;
+        }
+        checkBooleans(`protection.${key}`, p[key], ['enabled']);
+      }
+      const antiNuke = isObject(p.antiNuke) ? p.antiNuke : {};
+      checkNumbers('protection.antiNuke', antiNuke, ['windowSeconds', 'punishCooldownSeconds'], {
+        integer: true,
+        min: 1,
+      });
+      if (antiNuke.thresholds !== undefined) {
+        if (!isObject(antiNuke.thresholds)) problems.push('protection.antiNuke.thresholds must be an object');
+        else {
+          checkNumbers(
+            'protection.antiNuke.thresholds',
+            antiNuke.thresholds,
+            ['ban', 'kick', 'channelDelete', 'roleDelete', 'webhookCreate', 'permissionChange', 'memberRoleChange'],
+            { integer: true, min: 1 },
+          );
+        }
+      }
+      if (antiNuke.actions !== undefined) {
+        if (!isObject(antiNuke.actions)) problems.push('protection.antiNuke.actions must be an object');
+        else {
+          checkBooleans('protection.antiNuke.actions', antiNuke.actions, [
+            'unban',
+            'restoreChannels',
+            'restoreRoles',
+            'deleteWebhooks',
+            'revertPermissions',
+            'stripRoles',
+          ]);
+        }
+      }
+      for (const key of ['whitelist', 'whitelistRoles']) {
+        if (antiNuke[key] !== undefined) needArray(`protection.antiNuke.${key}`, antiNuke[key]);
+      }
+      const antiRaid = isObject(p.antiRaid) ? p.antiRaid : {};
+      checkNumbers('protection.antiRaid', antiRaid, ['joins', 'windowSeconds', 'raidSeconds'], {
+        integer: true,
+        min: 1,
+      });
+      checkBooleans('protection.antiRaid', antiRaid, ['kickDuringRaid']);
+      if (antiRaid.whitelist !== undefined) needArray('protection.antiRaid.whitelist', antiRaid.whitelist);
+      const antiSpamBlock = isObject(p.antiSpam) ? p.antiSpam : {};
+      checkNumbers(
+        'protection.antiSpam',
+        antiSpamBlock,
+        ['limit', 'windowSeconds', 'burst', 'burstWindowSeconds', 'mentionLimit'],
+        { integer: true, min: 1 },
+      );
+      checkNumbers('protection.antiSpam', antiSpamBlock, ['similarity'], { min: 0, max: 1 });
+      const slashLimit = isObject(p.slashRateLimit) ? p.slashRateLimit : {};
+      checkNumbers(
+        'protection.slashRateLimit',
+        slashLimit,
+        ['limit', 'windowSeconds', 'commandLimit', 'commandWindowSeconds'],
+        { integer: true, min: 1 },
+      );
+    }
+  }
+
   // Cooldowns: every configured cooldown must be a finite non-negative number.
   if (isObject(config.cooldowns)) {
     for (const [key, value] of Object.entries(config.cooldowns)) {
@@ -285,6 +574,24 @@ function validateConfig(config) {
   if (isObject(config.tickets)) {
     checkBooleans('tickets', config.tickets, ['deleteOnClose']);
     checkNumbers('tickets', config.tickets, ['deleteDelaySeconds', 'autoDeleteAfterHours', 'reminderAfterHours']);
+  }
+
+  // Periodic cache sweep (memory hygiene on a small host).
+  if (config.cacheSweep !== undefined) {
+    if (!isObject(config.cacheSweep)) problems.push('cacheSweep must be an object');
+    else {
+      checkBooleans('cacheSweep', config.cacheSweep, [
+        'enabled',
+        'forceGc',
+        'clearMessages',
+        'pruneMembers',
+        'clearPresence',
+        'dropStaleTimers',
+        'clearPerGuildCaches',
+      ]);
+      checkNumbers('cacheSweep', config.cacheSweep, ['intervalMinutes'], { min: 5, max: 1440, integer: true });
+      checkNumbers('cacheSweep', config.cacheSweep, ['memberCacheLimit'], { min: 100, integer: true });
+    }
   }
 
   // Shop prices.
@@ -329,10 +636,11 @@ function validateConfig(config) {
   if (config.levelSystem !== undefined && !isObject(config.levelSystem)) {
     problems.push('levelSystem must be an object');
   }
-  const milestoneValue = isObject(config.levelSystem) ? config.levelSystem.milestones : undefined;
-  const milestoneCount =
-    Array.isArray(milestoneValue) || typeof milestoneValue === 'string' ? milestoneValue.length : 0;
-  if (!milestoneCount) problems.push('levelSystem.milestones is missing');
+  // One XP curve: levelSystem.curve.scale drives xp = scale × L × (L + 1).
+  const curveValue = isObject(config.levelSystem) ? config.levelSystem.curve : undefined;
+  if (!isObject(curveValue) || !isNumber(curveValue.scale) || curveValue.scale <= 0) {
+    problems.push('levelSystem.curve.scale must be a positive number');
+  }
   if (isObject(config.levelSystem)) {
     const ls = config.levelSystem;
     checkBooleans('levelSystem', ls, ['enabled', 'voiceXpEnabled']);
@@ -340,6 +648,9 @@ function validateConfig(config) {
       'textXpPerMessage',
       'textCooldownSeconds',
       'voiceXpPerMinute',
+      'voiceMinSessionSeconds',
+      'voiceXpCooldownSeconds',
+      'xpSpeed',
       'maxLevel',
       'permanentRoleLevel',
       'maxRoleLevel',
@@ -347,22 +658,6 @@ function validateConfig(config) {
     if (ls.xpRules !== undefined) {
       if (!isObject(ls.xpRules)) problems.push('levelSystem.xpRules must be an object');
       else checkNumbers('levelSystem.xpRules', ls.xpRules, ['minChars', 'dailyMessageCap']);
-    }
-    if (ls.milestones !== undefined) {
-      if (!Array.isArray(ls.milestones)) {
-        problems.push('levelSystem.milestones must be an array');
-      } else {
-        ls.milestones.forEach((pair, i) => {
-          const ok =
-            Array.isArray(pair) &&
-            pair.length === 2 &&
-            isNumber(pair[0]) &&
-            isNumber(pair[1]) &&
-            pair[0] >= 0 &&
-            pair[1] >= 0;
-          if (!ok) problems.push(`levelSystem.milestones[${i}] must be [level, xp]`);
-        });
-      }
     }
     if (ls.levelRoles !== undefined) {
       if (!isObject(ls.levelRoles)) problems.push('levelSystem.levelRoles must be an object');

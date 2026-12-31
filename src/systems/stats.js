@@ -86,14 +86,40 @@ async function sendDailyStats(app, guild, dateStr = todayKey()) {
   return true;
 }
 
+// A day's statistics go out at 23:59 local time, but that window is only two
+// 30-second ticks wide: a restart (or a busy event loop) at 23:59 used to lose
+// that day's message for good, because the next day's report only covers the
+// new day. The check therefore also catches up on YESTERDAY's report during the
+// first hours of the next day — and only when yesterday actually has a record,
+// so an offline day never posts an all-zero card. The per-day sent marker keeps
+// it to exactly one message per day.
+const CATCH_UP_HOURS = 2;
+
+// 'YYYY-MM-DD' for a day shifted by `days` (local calendar, like todayKey).
+function dayKeyOffset(date, days) {
+  const shifted = new Date(date.getTime());
+  shifted.setDate(shifted.getDate() + days);
+  return todayKey(shifted);
+}
+
+async function runDailyStatsCheck(app, now = new Date()) {
+  const guild = app.client.guilds.cache.first();
+  if (!guild) return false;
+  const hours = now.getHours();
+  if (hours === 23 && now.getMinutes() >= 59) return sendDailyStats(app, guild, todayKey(now));
+  if (hours < CATCH_UP_HOURS) {
+    const yesterday = dayKeyOffset(now, -1);
+    if (!app.store.getPath(`dailyStats.${guild.id}.${yesterday}`)) return false;
+    return sendDailyStats(app, guild, yesterday);
+  }
+  return false;
+}
+
 // Checks every 30s; at 23:59 local time the day's statistics go out once.
 function startDailyStats(app) {
   const check = async () => {
     try {
-      const now = new Date();
-      if (now.getHours() !== 23 || now.getMinutes() < 59) return;
-      const guild = app.client.guilds.cache.first();
-      if (guild) await sendDailyStats(app, guild);
+      await runDailyStatsCheck(app, new Date());
     } catch (err) {
       warn('stats', 'daily stats check failed', err);
     }
@@ -104,4 +130,13 @@ function startDailyStats(app) {
   return timer;
 }
 
-module.exports = { recordJoin, recordLeave, recordMessage, sendDailyStats, startDailyStats, todayKey };
+module.exports = {
+  recordJoin,
+  recordLeave,
+  recordMessage,
+  sendDailyStats,
+  startDailyStats,
+  runDailyStatsCheck,
+  dayKeyOffset,
+  todayKey,
+};

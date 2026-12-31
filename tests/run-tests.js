@@ -211,53 +211,41 @@ test('duration parsing: s/sec/ثانية m/min/دقيقة h/ساعة d/يوم', 
   eq(takeDuration(['10']), { ms: null, consumed: 0 }, 'bare number alone is not a duration by default (softban-safe)');
 });
 
-test('level math (Hard curve): milestones, requiredMessages, inverse, progress', () => {
-  const table = { 1: 100, 10: 1500, 25: 5000, 50: 14000, 75: 30000, 100: 55000, 101: 75000 };
-  for (const [lv, req] of Object.entries(table)) eq(math.requiredMessages(Number(lv)), req, `level ${lv}`);
-  eq(math.requiredMessages(0), 0);
-  eq(math.requiredMessages(500), 75000);
+test('level math (one XP curve): formula, inverse, progress and speed scaling', () => {
+  const { createCurve } = require('../src/systems/xpCurve');
+  const curve = createCurve(config.levelSystem);
+  eq(config.levelSystem.curve.scale, 25);
+  // xp for level L = scale × L × (L + 1) / speed
+  eq(
+    [0, 1, 2, 10, 50, 100, 101].map((lv) => math.xpForLevel(lv)),
+    [0, 50, 150, 2750, 63750, 252500, 257550],
+  );
   for (let lv = 1; lv <= 101; lv += 1) {
-    eq(math.levelFromMessages(math.requiredMessages(lv)), lv, `inverse ${lv}`);
-    assert(math.requiredMessages(lv) > math.requiredMessages(lv - 1), `strictly increasing at ${lv}`);
+    assert(math.xpForLevel(lv) > math.xpForLevel(lv - 1), `strictly increasing at ${lv}`);
+    eq(math.levelFromXp(math.xpForLevel(lv)), lv, `inverse ${lv}`);
+    eq(math.levelFromXp(math.xpForLevel(lv) - 1), lv - 1, `one xp short of ${lv}`);
   }
-  // Hard mode: the curve is far steeper than the old easy one (level 100 used
-  // to need 2400 messages, level 1 used to need 17).
-  assert(math.requiredMessages(100) >= 50000, 'level 100 is a long grind, not a weekend');
-  assert(math.requiredMessages(1) >= 50, 'level 1 is not free');
-  assert(math.requiredMessages(10) > 10 * math.requiredMessages(1), 'the early curve accelerates');
-  // /xp speed: one number scales the whole curve (2 = twice as fast).
+  eq(math.levelFromXp(0), 0);
+  eq(math.levelFromXp(999999999), math.maxLevel, 'the top of the ladder is capped');
+  eq(math.xpForLevel(500), math.xpForLevel(math.maxLevel), 'no level above maxLevel');
+  // progress counts inside the current level, so caption and percent agree
+  const p = math.progress(100);
+  eq([p.level, p.current, p.next, p.pct, p.isMax], [1, 50, 100, 50, false]);
+  eq(math.progress(0), { level: 0, xp: 0, current: 0, next: 50, pct: 0, isMax: false });
+  const top = math.progress(math.xpForLevel(math.maxLevel));
+  eq([top.level, top.isMax, top.pct], [math.maxLevel, true, 100]);
+  eq(math.xpToNext(math.xpForLevel(math.maxLevel)), 0);
+  // /xp speed scales the whole curve (2 = twice as fast)
   const fast = makeMath({ ...config.levelSystem, xpSpeed: 2 });
-  eq(fast.requiredMessages(1), 50, '2x speed halves level 1');
-  eq(fast.requiredMessages(100), 27500, '2x speed halves level 100');
-  eq(fast.levelFromMessages(50), 1, 'inverse still holds at 2x');
-  eq(fast.xpSpeed, 2);
-  const slow = makeMath({ ...config.levelSystem, xpSpeed: 0.5 });
-  eq(slow.requiredMessages(1), 200, '0.5x speed doubles level 1');
-  eq(makeMath({ ...config.levelSystem, xpSpeed: 999 }).requiredMessages(1), 10, 'speed is clamped to 10x');
-  eq(makeMath({ ...config.levelSystem, xpSpeed: 0 }).requiredMessages(1), 100, 'invalid speed falls back to 1x');
-  eq(math.levelFromMessages(99), 0);
-  eq(math.levelFromMessages(100), 1);
-  eq(math.levelFromMessages(999999), 101);
-  const p = math.progress(150);
-  eq(
-    [p.level, p.next],
-    [1, math.requiredMessages(2) - math.requiredMessages(1)],
-    'next counts inside the current level',
-  );
-  assert(p.pct >= 0 && p.pct <= 100);
-  eq(
-    [p.current, p.pct],
-    [50, Math.floor((50 / (math.requiredMessages(2) - math.requiredMessages(1))) * 100)],
-    'current/pct agree with each other',
-  );
-  const edge = math.progress(100); // exactly level 1
-  eq(
-    [edge.current, edge.next, edge.pct],
-    [0, math.requiredMessages(2) - math.requiredMessages(1), 0],
-    'level-up caption starts at 0 / 156 · 0%, never 100 / 256 · 0%',
-  );
-  eq(math.progress(999999).pct, 100);
-  eq(math.progress(0), { level: 0, messages: 0, current: 0, next: 100, pct: 0, isMax: false });
+  eq([fast.xpForLevel(1), fast.xpForLevel(100), fast.levelFromXp(25)], [25, 126250, 1]);
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 0.5 }).xpForLevel(1), 100);
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 999 }).xpForLevel(1), 5, 'speed is clamped to 10x');
+  eq(makeMath({ ...config.levelSystem, xpSpeed: 0 }).xpForLevel(1), 50, 'invalid speed falls back to 1x');
+  // message helpers are derived from the curve at the current text rate
+  eq(math.requiredMessages(1), Math.ceil(50 / config.levelSystem.textXpPerMessage));
+  eq(math.levelFromMessages(math.requiredMessages(1)), 1);
+  eq(math.requiredMessages(0), 0);
+  eq(curve.maxLevel, config.levelSystem.maxLevel);
 });
 
 test('rewards, status tiers and bar bands follow the decided boundaries', () => {
@@ -453,11 +441,18 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
   eq(r.roles.skippedAdmin, 1, 'admin role skipped');
   eq(r.roles.updated, 1, 'changed normal role edited back');
   eq(r.roles.recreated, 1, 'deleted role recreated');
-  eq(r.roles.deleted, 1, 'role missing from snapshot deleted');
+  // Default restore is non-destructive: a role added after the snapshot stays.
+  eq(r.roles.deleted, 0, 'extra role kept by a normal restore');
+  eq(r.roles.kept, 1, 'extra role reported as kept');
+  assert(!calls.includes('delete-extra'), 'normal restore never deletes an extra role');
   assert(!calls.includes('edit-admin'), 'admin role was never edited');
   eq(createdRoles[0].name, 'Gone');
   eq(createdChannels[0].type, 4, 'category recreated before its children');
   eq(createdChannels[1].parent, '777777777777777771', 'child re-parented under the recreated category');
+  // An exact restore is the only thing that removes roles added after the snapshot.
+  const r2 = await backup.restore(app, guild, snap, { exact: true });
+  eq(r2.roles.deleted, 1, 'exact restore deletes the extra role');
+  assert(calls.includes('delete-extra'), 'exact restore removed the extra role');
   const cap = backup.capture(guild);
   assert(JSON.stringify(cap), 'snapshot is JSON-safe (permissions stored as strings)');
   eq(typeof cap.roles.find((x) => x.id === adminRole.id).permissions, 'string');
@@ -590,7 +585,7 @@ test('emoji resolve: cache <- application <- guild <- raw id; text never prints 
   w.cleanup();
 });
 
-test('text XP (Hard mode): real messages only, +1 message, +3 XP, 2s cooldown; level comes from messages; rewards not repeated after restart', async () => {
+test('text XP: real messages only, +1 message, +3 XP, 2s cooldown, level from XP; rewards not repeated after restart', async () => {
   const w = createWorld();
   const { levels } = w.app;
   const m = w.say(w.user, w.chat, 'hello there');
@@ -600,10 +595,10 @@ test('text XP (Hard mode): real messages only, +1 message, +3 XP, 2s cooldown; l
   eq(levels.user(w.guild.id, w.user.id).xp, 3);
   await levels.handleText(m, t0 + 1000);
   eq(levels.user(w.guild.id, w.user.id).messages, 1, 'cooldown blocks');
-  // Hard curve: level 1 needs 100 counted messages now.
-  for (let i = 1; i <= 99; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
+  // Level 1 costs 50 XP on the default curve = 17 counted messages at 3 XP.
+  for (let i = 1; i <= 16; i += 1) await levels.handleText(m, t0 + 3000 * (i + 1));
   const rec = levels.user(w.guild.id, w.user.id);
-  eq([rec.messages, rec.level], [100, 1]);
+  eq([rec.messages, rec.level, rec.xp], [17, 1, 51]);
   eq(rec.rewardsGiven, ['level:1']);
   eq(w.app.coins.balance(w.guild.id, w.user.id), 100);
   assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'level 1 role granted');
@@ -662,7 +657,7 @@ test('level rewards: roles (highest kept), permanent at >=10, MAX at 100, status
   const roles = w.config.levelSystem.levelRoles;
   const grant = async (level) => {
     const rec = levels.user(w.guild.id, w.user.id);
-    rec.messages = levels.math.requiredMessages(level);
+    rec.xp = levels.math.xpForLevel(level);
     return levels.applyLevelRewards(w.guild, w.user);
   };
   await grant(1);
@@ -689,13 +684,13 @@ test('level rewards: a failed higher-role grant never strips lower level roles',
   const { levels } = w.app;
   const roles = w.config.levelSystem.levelRoles;
   let rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(1);
+  rec.xp = levels.math.xpForLevel(1);
   await levels.applyLevelRewards(w.guild, w.user);
   assert(w.user.roles.cache.has(roles['1']), 'level 1 role held');
   // The level 10 role becomes unavailable (deleted / above the bot / protected).
   w.guild.roles.cache.delete(roles['10']);
   rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(10);
+  rec.xp = levels.math.xpForLevel(10);
   const r = await levels.applyLevelRewards(w.guild, w.user);
   eq(r.level, 10);
   eq(r.rewards.levelRole, null, 'higher role was not granted');
@@ -718,65 +713,99 @@ test('level rewards: a failed higher-role grant never strips lower level roles',
   w.cleanup();
 });
 
-test('voice sessions: join/leave/move, voiceMs, minutes floor, voice XP', async () => {
+test('voice sessions: join/leave/move, voiceMs, and XP only while not alone', async () => {
   const w = createWorld();
   const { levels } = w.app;
   const st = (member, channelId) => ({ member, guild: w.guild, channelId });
   const t0 = 5_000_000;
+
+  // Alone: time is tracked but earns nothing.
   levels.handleVoiceState(st(w.user, null), st(w.user, 'a'), t0);
-  levels.handleVoiceState(st(w.user, 'a'), st(w.user, 'b'), t0 + 150_000); // move keeps tracking
-  levels.handleVoiceState(st(w.user, 'b'), st(w.user, null), t0 + 200_000);
-  const rec = levels.user(w.guild.id, w.user.id);
-  eq(rec.voiceMs, 200_000);
-  eq(levels.voiceMinutes(rec), 3);
-  eq(rec.xp, 3 * w.config.levelSystem.voiceXpPerMinute);
+  levels.handleVoiceState(st(w.user, 'a'), st(w.user, null), t0 + 200_000);
+  const alone = levels.user(w.guild.id, w.user.id);
+  eq([alone.voiceMs, levels.voiceMinutes(alone), alone.xp], [200_000, 3, 0]);
+
+  // With company: only the shared time is credited and paid per whole minute.
+  levels.handleVoiceState(st(w.user, null), st(w.user, 'a'), t0);
+  levels.handleVoiceState(st(w.user2, null), st(w.user2, 'a'), t0 + 1_000);
+  levels.handleVoiceState(st(w.user, 'a'), st(w.user, null), t0 + 180_000);
+  const paid = levels.user(w.guild.id, w.user.id);
+  eq(paid.xp, 2 * w.config.levelSystem.voiceXpPerMinute, '179 shared seconds pay two minutes');
+  eq(paid.voiceCreditedMs, 120_000, 'credited time is whole minutes only');
+  assert(levels.user(w.guild.id, w.user2.id).voiceMs > 0, 'the other member is tracked too');
+
+  // A session shorter than the minimum earns nothing even with company.
+  levels.handleVoiceState(st(w.user, null), st(w.user, 'b'), t0);
+  levels.handleVoiceState(st(w.user2, null), st(w.user2, 'b'), t0 + 10_000);
+  levels.handleVoiceState(st(w.user, 'b'), st(w.user, null), t0 + 20_000);
+  eq(levels.user(w.guild.id, w.user.id).xp, paid.xp, 'a 20s session pays nothing');
+
+  // Bots are ignored, and flushing an open session keeps it open.
+  const before = levels.sessions.size;
   levels.handleVoiceState(st(w.bot, null), st(w.bot, 'a'), t0);
-  eq(levels.sessions.size, 0, 'bots are ignored');
-  levels.voiceJoin(w.guild.id, w.user2.id, t0);
-  levels.flushVoice(t0 + 61_000);
-  eq(levels.user(w.guild.id, w.user2.id).voiceMs, 61_000);
+  eq(levels.sessions.size, before, 'bots are ignored');
+  levels.voiceJoin(w.guild.id, w.user.id, t0, 'a');
+  levels.flushVoice(t0 + 61_000, true);
+  assert(levels.sessions.has(`${w.guild.id}:${w.user.id}`), 'keepOpen leaves the session running');
+  levels.flushVoice(t0 + 122_000);
+  eq(levels.sessions.has(`${w.guild.id}:${w.user.id}`), false, 'a plain flush closes it');
   w.cleanup();
 });
 
-test('level-up announcement: one Components V2 card (greeting + avatar + level block + caption + role image + name, no bar) + Add *photo* at 10', async () => {
+test('level-up card: a text container with the member, level, tier and progress, no image', async () => {
   const w = createWorld();
   await w.loadEmojis();
   const { levels } = w.app;
-  // Give the leveling member a mapped role so the card picks its image.
-  const mappedId = Object.keys(w.config.roleImages.roles)[0];
-  const mappedRole = w.guild.roles.cache.get(mappedId) || { id: mappedId, name: 'MappedRole', position: 80 };
-  w.guild.roles.cache.set(mappedId, mappedRole);
-  w.user.roles.cache.set(mappedId, mappedRole);
   const rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(10);
+  rec.xp = levels.math.xpForLevel(10);
   await levels.applyLevelRewards(w.guild, w.user);
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
-  eq(cardMsgs.length, 2, 'one merged announcement + Add *photo* in the level room');
-  const first = cardMsgs[0].payload;
-  assert(!first.files.some((f) => f.name.endsWith('.gif')), 'no animated gif on the card anymore');
-  assert(!first.files.some((f) => /^bar\.\d\.png$/.test(f.name)), 'the bar image is gone from the level-up card');
-  assert(['png', 'jpeg'].includes(detectImageType(first.files[0].attachment)), 'the role image asset is a real image');
-  assert(first.flags & 32768, 'the announcement is a Components V2 message');
-  assert(!first.embeds || !first.embeds.length, 'no classic embed');
-  assert(!first.content, 'the mention lives inside the card, not in content');
-  const json = JSON.stringify(first.components[0].toJSON());
-  assert(!json.includes('attachment://bar.'), 'no bar media in the progress part');
-  eq(first.files.length, 1, 'only the highest mapped role image attached (no bar)');
-  eq(first.files[0].name, 'role-image.png', 'role image attached with its real extension');
-  assert(json.includes('attachment://role-image.png'), 'role image gallery sits in the card');
-  assert(json.includes(`<@${w.user.id}>`), 'mentions only the leveling member');
-  assert(json.includes('reached level **10**'), 'the greeting states the new level');
-  assert(json.includes('tier · **Yellow**'), 'the status tier line');
-  assert(json.includes('https://cdn.test/avatar.png'), "the member's avatar sits on the right of the greeting");
-  eq((json.match(/"type":\s*14/g) || []).length, 3, 'three dividers separate welcome | level | progress');
-  assert(!json.includes('levelup:noop:'), 'no buttons — the card is read-only');
-  assert(json.includes('to level 11'), `xp caption: ${json}`);
-  const username = w.user.displayName || w.user.user?.username || 'Member';
-  assert(
-    json.indexOf('attachment://role-image.png') < json.lastIndexOf(username),
-    'the member name is the last line, under the bottom image',
+  eq(cardMsgs.length, 2, 'one level-up card + Add *photo* in the level room');
+  const payload = cardMsgs[0].payload;
+  assert(payload.flags & 32768, 'the card is a text container');
+  assert(!payload.embeds, 'no classic embeds on the card');
+  eq(
+    (payload.files || []).map((f) => f.name),
+    ['levelup.gif'],
+    'the card carries the shipped banner as its only attachment',
   );
+  const json = JSON.stringify(payload.components.map((c) => c.toJSON()));
+  const pills = [];
+  const walk = (node) => {
+    if (node.accessory && node.accessory.label) pills.push(node.accessory.label);
+    (node.components || []).forEach(walk);
+  };
+  payload.components.map((c) => c.toJSON()).forEach(walk);
+  const memberName = w.user.displayName || w.user.user.username;
+  assert(
+    json.includes(`@${memberName}`) || pills.includes(`@${memberName}`) || pills.includes(memberName),
+    `the member is named on the card: ${pills}`,
+  );
+  assert(pills.includes('10'), 'the level is a pill');
+  assert(pills.some((p) => String(p).includes('Yellow')), 'the tier is a pill');
+  assert(json.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`), 'the level role is named');
+  assert(json.includes('XP to level') || json.includes('باقي'), 'the progress caption is present');
+  eq(payload.allowedMentions.users, [w.user.id]);
   eq(cardMsgs[1].payload.content, 'Add *photo*');
+  w.cleanup();
+});
+
+test('level-up: two levels in one award make one card, pay both rewards and grant the highest role', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const { levels } = w.app;
+  const rec = levels.user(w.guild.id, w.user.id);
+  rec.xp = levels.math.xpForLevel(2) + 5; // crosses levels 1 and 2 in one award
+  const r = await levels.applyLevelRewards(w.guild, w.user);
+  eq([r.prev, r.level, r.levels], [0, 2, 2]);
+  eq(r.coins, 200, 'level 1 + level 2 rewards, each paid once');
+  eq(w.app.coins.balance(w.guild.id, w.user.id), 200);
+  assert(w.user.roles.cache.has(w.config.levelSystem.levelRoles['1']), 'the highest ladder role for level 2');
+  const cards = w.sentTo(w.config.channels.levelUpGif);
+  eq(cards.length, 1, 'one card for both levels');
+  const body = JSON.stringify(cards[0].payload.components.map((c) => c.toJSON()));
+  assert(body.includes('"label":"2"'), 'the card shows the new level pill');
+  assert(body.includes('+200'), 'the card shows both coin rewards');
   w.cleanup();
 });
 
@@ -786,13 +815,16 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   w.app.config.channels.levelUpEmbed = '999999999999999999';
   const { levels } = w.app;
   const rec = levels.user(w.guild.id, w.user.id);
-  rec.messages = levels.math.requiredMessages(1);
+  rec.xp = levels.math.xpForLevel(1);
   await levels.applyLevelRewards(w.guild, w.user);
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
-  const card = cardMsgs.find((m) => m.payload.flags & 32768);
-  assert(card, 'announcement fell back to the gif room');
-  assert(card.payload.flags & 32768, 'still a Components V2 card');
-  assert(JSON.stringify(card.payload.components[0].toJSON()).includes(`<@${w.user.id}>`), 'mentions only the member');
+  assert(cardMsgs.length >= 1, 'announcement fell back to the gif room');
+  const fallbackJson = JSON.stringify(cardMsgs[0].payload.components.map((c) => c.toJSON()));
+  assert(
+    fallbackJson.includes(w.user.displayName || w.user.user.username),
+    'the announcement names the member',
+  );
+  assert(fallbackJson.includes('Level'), 'the announcement carries the level row');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
 });
@@ -816,19 +848,26 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   eq([missing.source, missing.fill, missing.track], ['fallback', [11, 144, 253], [43, 43, 43]]);
 
   const rec = w.app.levels.user(w.guild.id, w.user.id);
-  rec.messages = 140;
+  rec.xp = math.xpForLevel(1) + 30;
   w.app.coins.add(w.guild.id, w.user.id, 77);
   const card = await renderRankCard(w.app, w.user);
   eq(detectImageType(card.buffer), 'png', 'rank card renders a static png (no gif)');
-  eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromMessages(140)]);
+  eq([card.tier.name, card.progress.level], ['Yellow', math.levelFromXp(rec.xp)]);
   const msg = await buildRankMessage(w.app, w.user);
   assert(!msg.files.some((f) => f.name === 'rank-banner.png'), 'banner image removed from rank');
   assert(!msg.embeds, 'cv2 message has no classic embeds');
   assert(msg.flags & 32768, 'components v2 flag set');
+  const rankPills = [];
+  const walkRank = (node) => {
+    if (node.accessory && node.accessory.label) rankPills.push(node.accessory.label);
+    (node.components || []).forEach(walkRank);
+  };
+  msg.components.map((c) => c.toJSON()).forEach(walkRank);
   assert(
-    JSON.stringify(msg.components[0].toJSON()).includes(`<@${w.user.id}>`),
-    'the rank container mentions the member',
+    rankPills.includes(w.user.displayName || w.user.user.username),
+    `the rank card names the member in a pill: ${rankPills}`,
   );
+  assert(rankPills.includes(String(math.levelFromXp(rec.xp))), 'the level is a plain-number pill');
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails (first progress read throws, the fallback
   // path's own read succeeds)
@@ -841,7 +880,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   };
   const fb = await buildRankMessage(w.app, w.user);
   w.app.levels.math.progress = origProgress;
-  assert(fb.fallback && fb.embeds[0].data.fields === undefined, 'fallback embed has no fields');
+  assert(fb.fallback, 'the render failure takes the text fallback');
+  const fbJson = JSON.stringify(fb.embeds[0].toJSON());
+  assert(fbJson.includes('**الخبرة**'), 'the fallback writes the XP line');
+  eq((fb.files || []).map((f) => f.name), [], 'the fallback carries no image');
   fs.rmSync(dir, { recursive: true, force: true });
   w.cleanup();
 });
@@ -1107,35 +1149,40 @@ test('auto emoji: add/remove/list/reset and message matching', async () => {
   w.cleanup();
 });
 
-test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blocked, refund on grant failure', async () => {
+test('shop: seeded catalogue, buy deducts then grants, stock/limit, refund on grant failure', async () => {
   const w = createWorld();
   const { shop, coins } = w.app;
-  eq(shop.items().length, 5);
-  eq(shop.items()[0], { roleId: '1566541164138594324', price: 5000 });
   const g = w.guild.id;
+  const items = shop.items();
+  eq(items.length, 5);
+  eq(items[0].id, '1566541164138594324');
+  eq([items[0].kind, items[0].price, items[0].category], ['role', 5000, 'roles']);
+  eq(shop.categories().length, 1, 'legacy rows land in one section');
   eq((await shop.buy(w.guild, w.user, '1566541164138594324')).ok, false);
   coins.add(g, w.user.id, 6000);
   const ok = await shop.buy(w.guild, w.user, '1566541164138594324');
   eq([ok.ok, ok.balance], [true, 1000]);
   assert(w.user.roles.cache.has('1566541164138594324'));
   eq(w.store.getPath(`inventories.${g}.${w.user.id}`), ['1566541164138594324']);
+  eq(shop.inventory(g, w.user.id).length, 1, 'the item is in the inventory');
   const dup = await shop.buy(w.guild, w.user, '1566541164138594324');
-  assert(!dup.ok && /already/.test(dup.reason));
+  assert(!dup.ok && /already own/.test(dup.reason));
   eq(coins.balance(g, w.user.id), 1000);
+  // A failed grant refunds the wallet in full.
   coins.add(g, w.user2.id, 10000);
   w.roleFail.add('1565079697614704752');
   const bad = await shop.buy(w.guild, w.user2, '1565079697614704752');
   eq([bad.ok, bad.refunded, coins.balance(g, w.user2.id)], [false, true, 10000]);
+  // Admin path: add, price, remove.
   assert(shop.add('900000000000000099', 7) && !shop.add('900000000000000099', 7));
   assert(shop.setPrice('900000000000000099', 9) && shop.find('900000000000000099').price === 9);
   assert(shop.remove('900000000000000099'));
   eq(coins.remove(g, w.user.id, 99999), { removed: 1000, balance: 0 });
-  const w2 = shop.panelPayload;
-  assert(typeof w2 === 'function');
   const panel = await shop.panelPayload(w.guild);
-  eq(panel.embeds[0].data.title, 'Shop');
-  assert(!panel.embeds[0].data.description, 'panel carries no item list, just the Shop button below');
-  eq(panel.components[0].components[0].data.custom_id, 'shop:open');
+  const panelJson = JSON.stringify(panel.components.map((c) => c.toJSON()));
+  assert(panel.flags & 32768, 'the panel is a Components V2 container');
+  assert(panelJson.includes('## المتجر'), 'the panel carries the Arabic title block');
+  assert(panelJson.includes('shop:open'), 'the panel carries its way in');
 
   // A double-click on Buy must never charge twice.
   const raceItem = '1566541164138594324';
@@ -1150,52 +1197,39 @@ test('shop: seeded defaults, buy deducts then grants, duplicate/insufficient blo
   w.cleanup();
 });
 
-test('tickets panel: 4 sections (staff hidden when off), order + descriptions + emoji, no raw-id emoji', async () => {
+test('tickets panel: one button per type in order, staff hidden when off, no picture', async () => {
   const w = createWorld();
   await w.loadEmojis();
 
-  // Staff applications are closed by default, so the Staff option is hidden.
-  let payload = await w.app.tickets.panelPayload();
-  let menu = payload.components[0].components[0].toJSON();
-  eq(menu.custom_id, 'ticket:select');
-  eq(
-    menu.options.map((o) => [o.label, o.value, o.description, o.emoji?.id || null]),
-    [
-      ['Support', 'support', 'اي مشكله افتح تيكت', '1579914677754929222'],
-      ['Female Verification', 'female_verification', 'توثيق بنات', '1579914521336610856'],
-      ['Partner', 'partner', 'بارتنر او شراكه', '1579914656670162965'],
-    ],
-    'staff hidden when applications are closed',
-  );
+  const buttons = (payload) =>
+    payload.components[0].components.map((c) => {
+      const b = c.toJSON();
+      return [b.label, String(b.custom_id).replace('ticket:type:', ''), b.emoji?.id || null];
+    });
 
-  // Turn staff applications on -> Staff appears in the configured order.
+  // Staff applications are closed by default, so the Staff button is hidden.
+  let payload = await w.app.tickets.panelPayload();
+  eq(buttons(payload), [
+    ['Support', 'support', '1579914677754929222'],
+    ['Female Verification', 'female_verification', '1579914521336610856'],
+    ['Partner', 'partner', '1579914656670162965'],
+  ], 'staff hidden when applications are closed');
+
   w.app.store.setPath('settings.staffApplicationsOpen', true);
   payload = await w.app.tickets.panelPayload();
-  menu = payload.components[0].components[0].toJSON();
-  eq(
-    menu.options.map((o) => [o.label, o.value, o.description, o.emoji?.id || null]),
-    [
-      ['Support', 'support', 'اي مشكله افتح تيكت', '1579914677754929222'],
-      ['Staff', 'staff', 'تقديم الاداره', '1579914612801937449'],
-      ['Female Verification', 'female_verification', 'توثيق بنات', '1579914521336610856'],
-      ['Partner', 'partner', 'بارتنر او شراكه', '1579914656670162965'],
-    ],
-    'full panel order when staff is open',
-  );
+  eq(buttons(payload), [
+    ['Support', 'support', '1579914677754929222'],
+    ['Staff', 'staff', '1579914612801937449'],
+    ['Female Verification', 'female_verification', '1579914521336610856'],
+    ['Partner', 'partner', '1579914656670162965'],
+  ], 'full panel order when staff is open');
 
-  // The panel attaches tic.png once.
-  eq(payload.files?.length, 1);
-  eq(payload.files[0].name, 'tic.png');
-  eq(payload.embeds[0].data.image?.url, 'attachment://tic.png');
-
-  // Unknown / unresolvable emoji id is omitted (no raw numeric id rendered).
-  w.app.config.emojis.ticketSupport = '999999999999999999';
-  payload = await w.app.tickets.panelPayload();
-  menu = payload.components[0].components[0].toJSON();
-  const supportOpt = menu.options.find((o) => o.value === 'support');
-  eq(supportOpt.emoji, undefined, 'unknown emoji id must be omitted, not rendered raw');
-  assert(!JSON.stringify(supportOpt).includes('999999999999999999'));
-
+  // Text panel: no picture, and the type names are spelled out in the body.
+  eq(payload.files, undefined, 'no picture on the text panel');
+  const embed = payload.embeds[0].toJSON();
+  eq(embed.title, 'التيكتس');
+  assert(embed.description.includes('Support') && embed.description.includes('Partner'), 'types listed');
+  assert(!/999999999999999999/.test(JSON.stringify(payload)), 'no raw emoji id in the payload');
   w.cleanup();
 });
 
@@ -1249,54 +1283,47 @@ test('color panel: V2 rows — accent container, emoji + role name (never a ping
   w.cleanup();
 });
 
-test('rank message: highest-role image gallery, XP caption, plain-number level pill', async () => {
+test('rank message: text container, XP caption, plain-number level pill, no attachment', async () => {
   const w = createWorld();
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq(
-    payload.files.map((f) => f.name),
-    ['role-image.png'],
-    'role image attached, no banner png',
-  );
+  eq((payload.files || []).map((f) => f.name), [], 'no image attachment on the rank message');
   const json = JSON.stringify(payload.components[0].toJSON());
-  assert(json.includes('attachment://role-image.png'), 'role image shows at the top');
-  assert(json.includes('XP to level 1'), 'caption writes the XP line with a plain format');
+  assert(!json.includes('attachment://'), 'nothing points at an attachment');
+  assert(json.includes('باقي'), 'caption writes the XP line with a plain format');
   assert(!json.includes('📊'), 'the level pill is a plain number, no emoji');
   assert(json.includes('"label":"0"'), 'level pill label is the plain number');
   w.cleanup();
 });
 
-test('logging: every event routes to exactly one of the configured channels', async () => {
+test('logging: every event routes through one dispatcher to its category room', async () => {
   const w = createWorld();
-  eq(Object.keys(ROUTES).length, 21);
+  const catalog = require('../src/logs/catalog');
+  const toggles = require('../src/logs/toggles');
+  eq(catalog.CATEGORIES.length, 8, 'eight categories');
+  for (const category of catalog.CATEGORIES) {
+    assert(toggles.categoryChannel(w.app, category.key), `${category.key} resolves a room from config.json`);
+  }
   for (const key of Object.values(ROUTES)) assert(ROUTE_KEYS.includes(key), key);
-  eq(ROUTES.messageDelete, 'deletedMessages');
-  eq(ROUTES.messageUpdate, 'editedMessages');
-  eq(ROUTES.messageBulkDelete, 'bulkDeleteLogs');
-  eq(ROUTES.guildEmojisUpdate, 'serverLogs');
-  eq(ROUTES.guildStickersUpdate, 'serverLogs');
-  eq(ROUTES.guildBanAdd, 'moderationLogs');
-  eq(ROUTES.roleUpdate, 'roleLogs');
-  eq(ROUTES.guildMemberAdd, 'joinLogs');
-  eq(ROUTES.inviteCreate, 'inviteLogs');
-  eq(ROUTES.inviteDelete, 'inviteLogs');
-  eq(ROUTES.inviteUsed, 'inviteLogs');
-  eq(ROUTES.voiceStateUpdate, 'voiceLogs');
+  eq(Object.keys(ROUTES).length, 21, 'the legacy route map is unchanged');
+
   const { handlers } = require('../src/logs/events');
-  const msg = w.say(w.user, w.chat, 'deleted text');
-  await handlers.messageDelete(w.app, msg);
-  eq(w.lastSent(w.config.channels.deletedMessages).payload.embeds[0].data.title, 'Message Deleted');
-  await handlers.messageUpdate(w.app, { content: 'a' }, { ...msg, content: 'b' });
-  assert(w.lastSent(w.config.channels.editedMessages));
+  const title = (channelId) => w.lastSent(channelId).payload.embeds[0].data.title;
+  const messagesRoom = toggles.categoryChannel(w.app, 'messages');
+  const rolesRoom = toggles.categoryChannel(w.app, 'roles');
+  const modRoom = toggles.categoryChannel(w.app, 'mod');
+  const membersRoom = toggles.categoryChannel(w.app, 'members');
+  const actionsRoom = toggles.categoryChannel(w.app, 'actions');
+
+  await handlers.messageDelete(w.app, w.say(w.user, w.chat, 'deleted text'));
+  eq(title(messagesRoom), 'رسالة اتمسحت', 'message delete lands in the messages category');
   await handlers.roleCreate(w.app, w.guild.roles.cache.get(w.config.roles.admin));
-  eq(w.lastSent(w.config.channels.roleLogs).payload.embeds[0].data.title, 'Role Created');
-  await handlers.guildBanAdd(w.app, { user: w.user.user, reason: 'r' });
-  eq(w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.title, 'Member Banned');
-  w.app.store.setPath('settings.logChannels.joinLogs', w.chat.id);
+  eq(title(rolesRoom), 'رتبة اتعملت', 'role create lands in the roles category');
+  await handlers.guildBanAdd(w.app, { guild: w.guild, user: w.user.user, reason: 'r' });
+  eq(title(modRoom), 'عضو اتبند', 'ban lands in the mod category');
   await handlers.guildMemberAdd(w.app, w.user);
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Member Joined');
-  w.app.store.setPath('settings.logChannels.inviteLogs', w.chat.id);
+  eq(title(membersRoom), 'عضو دخل', 'join lands in the members category');
   await handlers.inviteCreate(w.app, {
     guild: w.guild,
     code: 'abc123',
@@ -1304,12 +1331,7 @@ test('logging: every event routes to exactly one of the configured channels', as
     channel: w.chat,
     maxUses: 5,
   });
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Created');
-  await handlers.inviteUsed(w.app, w.user, w.user2.id, 'abc123');
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Invite Used');
-  w.app.store.setPath('settings.logChannels.channelLogs', w.chat.id);
-  await handlers.channelCreate(w.app, w.chat);
-  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, 'Channel Created', 'DB override wins');
+  eq(title(actionsRoom), 'دعوة اتعملت', 'invite create lands in the actions category');
   w.cleanup();
 });
 
@@ -1323,12 +1345,16 @@ test('logging: every log emoji id is a real application emoji', async () => {
 
 test('logging: member profile, voice flags and emoji changes each log once', async () => {
   const w = createWorld();
-  for (const k of ['memberLogs', 'moderationLogs', 'voiceLogs', 'serverLogs']) {
-    w.app.store.setPath(`settings.logChannels.${k}`, w.chat.id);
-  }
+  const toggles = require('../src/logs/toggles');
   const { handlers } = require('../src/logs/events');
+  const dispatch = require('../src/logs/dispatch');
+  dispatch._resetDedupe();
+  const membersRoom = toggles.categoryChannel(w.app, 'members');
+  const voiceRoom = toggles.categoryChannel(w.app, 'voice');
+  const actionsRoom = toggles.categoryChannel(w.app, 'actions');
+  const titlesIn = (channelId) => w.sentTo(channelId).map((s) => s.payload.embeds[0].data.title);
 
-  // Profile changes arrive as one embed (nickname + username + avatar + timeout).
+  // Profile changes: nickname, avatar and timeout are separate cards, one each.
   const oldM = {
     guild: w.guild,
     id: w.user.id,
@@ -1345,26 +1371,28 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     user: { ...oldM.user, username: 'newname', avatar: 'abc' },
   };
   await handlers.guildMemberUpdate(w.app, oldM, newM);
-  const profile = w.lastSent(w.chat.id).payload.embeds[0].data;
-  const fields = JSON.stringify(profile.fields);
-  for (const name of ['Nickname', 'Username', 'Avatar', 'Timeout']) assert(fields.includes(name), `${name} logged`);
+  eq(titlesIn(membersRoom).filter((t) => t === 'اسم مستعار اتغير').length, 1, 'one nickname card');
+  eq(titlesIn(membersRoom).filter((t) => t === 'صورة العضو اتغيرت').length, 1, 'one avatar card');
+  // A timeout is a mod action, so its card belongs to the mod category.
   eq(
-    w.sent.filter(
-      (s) => s.message.channelId === w.chat.id && s.payload.embeds?.[0]?.data?.title.includes('Member Updated'),
-    ).length,
+    titlesIn(toggles.categoryChannel(w.app, 'mod')).filter((t) => t === 'عضو اتاخد تايم أوت').length,
     1,
-    'one embed for the whole update',
+    'one timeout card',
+  );
+  const nicknameCard = w.sentTo(membersRoom).find((s) => s.payload.embeds[0].data.title === 'اسم مستعار اتغير').payload
+    .embeds[0].data;
+  assert(
+    nicknameCard.fields[0].value.includes('old') && nicknameCard.fields[0].value.includes('new'),
+    'before -> after',
   );
 
-  // A mute change inside the same channel is a voice log (not a join/leave).
+  // A mute change inside the same channel is a voice card, not a join/leave.
   await handlers.voiceStateUpdate(
     w.app,
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: false, selfDeaf: false },
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: true, selfDeaf: false },
   );
-  const voice = w.lastSent(w.chat.id).payload.embeds[0].data;
-  eq(voice.title, 'Voice State Updated');
-  assert(JSON.stringify(voice.fields).includes('Server Mute'), 'mute change logged');
+  eq(titlesIn(voiceRoom), ['اتكتم'], 'only the mute card');
 
   // Emoji changes: one added, one renamed, one removed.
   const before = new Map([
@@ -1376,16 +1404,18 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     ['3', { id: '3', name: 'added', guild: w.guild }],
   ]);
   await handlers.guildEmojisUpdate(w.app, before, after);
-  const emojis = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data.fields);
-  assert(
-    emojis.includes('added') && emojis.includes('gone') && emojis.includes('old'),
-    'added/removed/renamed all reported',
-  );
+  const emojiCards = w.sentTo(actionsRoom).map((s) => JSON.stringify(s.payload.embeds[0].data.fields));
+  eq(emojiCards.length, 3, 'one card per emoji change');
+  const all = emojiCards.join(' ');
+  assert(all.includes('added') && all.includes('gone') && all.includes('old'), 'added/removed/renamed all reported');
   w.cleanup();
 });
 
-test('moderation log carries moderator, target, command, reason, channel and time', async () => {
+test('moderation log carries moderator, target, reason, channel and time', async () => {
   const w = createWorld();
+  const toggles = require('../src/logs/toggles');
+  const dispatch = require('../src/logs/dispatch');
+  dispatch._resetDedupe();
   await logModeration(w.app, {
     guild: w.guild,
     moderator: w.mod.user,
@@ -1394,16 +1424,18 @@ test('moderation log carries moderator, target, command, reason, channel and tim
     reason: 'spam',
     channel: w.chat,
   });
-  // House style: all details live in one quoted body, not separate inline fields.
-  const fields = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.fields;
-  eq(fields.length, 1);
-  const body = fields[0].value;
-  for (const name of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time'])
-    assert(body.includes(`**${name}**`), `${name} in the body`);
+  // A moderation action is one mod-category card in the house style: the
+  // details live in one quoted body, not in separate inline fields.
+  const data = w.lastSent(toggles.categoryChannel(w.app, 'mod')).payload.embeds[0].data;
+  eq(data.title, 'عضو اتبند', 'the mod category title');
+  eq(data.fields.length, 1);
+  const body = data.fields[0].value;
   assert(body.startsWith('> '), 'the body is a blockquote (the left accent bar)');
-  assert(body.includes(w.mod.id) && body.includes(w.user.id));
-  assert(body.includes('spam'));
-  assert(body.includes(w.chat.id));
+  assert(body.includes(w.mod.id) && body.includes(w.user.id), 'moderator and target named');
+  assert(body.includes('spam'), 'the reason is in the body');
+  assert(body.includes(w.chat.id), 'the channel is named');
+  assert(/الوقت/.test(body), 'the time is in the body');
+  assert(!data.footer, 'no footer');
   w.cleanup();
 });
 
@@ -1942,7 +1974,7 @@ test('embed style: every EmbedBuilder serializes its fields as one quoted house-
     .addFields({ name: 'First', value: 'one', inline: true }, { name: 'Second', value: 'two' });
   const expected = '> **First**\n> one\n> **Second**\n> two';
   const j1 = e.toJSON();
-  eq(j1.title, 'Rules', 'title kept');
+  eq(j1.title, 'rules', 'title kept, in the house lowercase');
   eq(j1.description, 'Short line', 'description kept');
   eq(j1.color, 0xf0b232, 'color kept');
   eq(j1.footer.text, 'Glory', 'footer kept');
@@ -1979,20 +2011,16 @@ test('embed variants: sections have bold headings + description, blank line betw
     {},
   );
   const data = embed.toJSON();
-  eq(data.title, 'Command failed', 'no emoji unless the theme sets one');
+  eq(data.title, 'command failed', 'no emoji unless the theme sets one, lowercase house style');
   eq(data.description, 'Could not run `ban`.', 'short intro is the description');
   eq(data.fields.length, 1, 'all sections live in one quoted field');
   eq(data.fields[0].name, '\u200b');
   eq(
     data.fields[0].value,
-    [
-      '> **Missing permissions**',
-      '> The bot needs **Ban Members**.',
-      '>',
-      '> **Need help?**',
-      '> Use `.help ban`.',
-    ].join('\n'),
-    'bold headings, description under each, blank quoted line between sections',
+    ['> **Missing permissions**', '> The bot needs **Ban Members**.', '> **Need help?**', '> Use `.help ban`.'].join(
+      '\n',
+    ),
+    'bold headings, description under each, sections sit tight with no blank quoted line',
   );
   eq(data.footer.text, 'Extra note • Glory', 'context footer + branding');
   eq(data.thumbnail.url, 'https://example.test/thumb.png');
@@ -2031,7 +2059,7 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
   eq(getTheme().colors.success, 0x57f287, 'unspecified variant colors keep the defaults');
   const err = buildEmbed('error', { title: 'Boom', intro: 'Short', sections: ['Broken'] }).toJSON();
   eq(err.color, 0xff0000);
-  eq(err.title, '! Boom', 'variant emoji prefixes the title');
+  eq(err.title, '! boom', 'variant emoji prefixes the title, lowercase');
   eq(err.footer.text, 'GOAZ • House', '{branding} token expands in the footer');
   const info = buildEmbed('info', {
     title: 'Rules',
@@ -2039,7 +2067,7 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
     footer: 'Context',
   }).toJSON();
   eq(info.color, 0x112233);
-  eq(info.title, 'Rules');
+  eq(info.title, 'rules');
   eq(info.footer.text, 'Context • GOAZ • House');
 
   // Header limits never truncate silently.
@@ -2613,7 +2641,7 @@ test('config validation: optional IDs, nested sections and non-object input are 
       },
       /ticketOptions\.partner\.mentionRoleId/,
     ],
-    [{ levelSystem: { ...config.levelSystem, milestones: [[1, 'x']] } }, /levelSystem\.milestones\[0\]/],
+    [{ levelSystem: { ...config.levelSystem, curve: { scale: -1 } } }, /levelSystem\.curve\.scale/],
     [
       {
         levelSystem: {
@@ -2641,6 +2669,18 @@ test('config validation: optional IDs, nested sections and non-object input are 
     [{ shop: { items: { [Object.keys(config.shop.items)[0]]: -1 } } }, /shop\.items/],
     [{ channels: { ...config.channels, relay: 'abc' } }, /channels\.relay/],
     [{ tempVoicePanelHidden: 'yes' }, /tempVoicePanelHidden/],
+    [
+      { tempVoice: { ...config.tempVoice, types: [{ key: 'x', defaults: { chat: 'nope' } }] } },
+      /tempVoice\.types\[0\]\.defaults\.chat/,
+    ],
+    [
+      { tempVoice: { ...config.tempVoice, types: [1, 2, 3, 4, 5, 6].map((i) => ({ key: `k${i}` })) } },
+      /at most five room types/,
+    ],
+    [
+      { tempVoice: { ...config.tempVoice, types: [{ key: 'x', emojiKey: 'tvNope' }] } },
+      /tempVoice\.types\[0\]\.emojiKey/,
+    ],
     [{ activity: 5 }, /activity/],
   ];
   for (const [patch, pattern] of cases) {

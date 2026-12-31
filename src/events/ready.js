@@ -3,6 +3,7 @@
 const { ActivityType, Events } = require('discord.js');
 const { loadApplicationEmojis } = require('../utils/emoji');
 const { registerSlash } = require('../slash');
+const { applyStoredBranding, assertBotBio } = require('../systems/botIdentity');
 const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
 const { startDailyStats } = require('../systems/stats');
@@ -41,6 +42,16 @@ async function execute(app) {
     } catch (err) {
       warn('ready', '777 coin bridge configure failed', err);
     }
+  }
+
+  // Send any buy request that could not reach the owner last time.
+  try {
+    const queued = await app.sales.start();
+    if (queued.sent || queued.pending) {
+      console.log(`[sales] queued buy requests: sent ${queued.sent}, still waiting ${queued.pending}`);
+    }
+  } catch (err) {
+    warn('ready', 'flushing queued buy requests failed', err);
   }
 
   try {
@@ -108,6 +119,7 @@ async function execute(app) {
     await pace('games panel refresh', () => app.gamesPanel.refreshPanel());
     await pace('picture panel refresh', () => app.picturePanel.refreshPanel());
     if (guild) await pace('shop panel refresh', () => app.shop.refreshPanel(guild));
+    await pace('reaction role panel refresh', () => app.rolePanels.refreshAll());
   };
   await refreshAllPanels();
   // Hourly: delete the old panel messages and send fresh ones for every panel.
@@ -131,26 +143,75 @@ async function execute(app) {
     } catch (err) {
       warn('ready', 'slash registration failed', err);
     }
+    // Deleted roles must not linger in the shop catalogue or in inventories.
+    await step('shop prune', () => {
+      const pruned = app.shop.pruneGuild(guild);
+      if (pruned.items || pruned.owned) {
+        console.log(
+          `[shop] pruned ${pruned.items} deleted item(s) and ${pruned.owned} owned role(s) across ${pruned.users} member(s)`,
+        );
+      }
+    });
     const removed = app.tickets.cleanup(guild);
     if (removed) console.log(`[tickets] removed ${removed} record(s) of deleted channels`);
     app.tickets.restoreExpiryTimers();
     app.tickets.restoreDeleteTimers();
     app.levels.seedVoice(client);
+    // Restart safety: re-apply the level role ladder for every stored level, so
+    // a restart (or a manual role edit while the bot was down) self-heals.
+    await step('level roles reconcile', () => app.levels.reconcileGuild(guild));
     await step('forum catch-up', () => catchUpForumThanks(app));
     // Split log rooms in the logs category (idempotent: missing ones only).
     await step('log rooms setup', () => ensureLogChannels(app, guild));
+    // Anti-nuke keeps its own live snapshot of channels/roles for restores.
+    try {
+      const seeded = app.antiNuke ? app.antiNuke.seed(guild) : { channels: 0, roles: 0 };
+      console.log(`[antiNuke] snapshots: ${seeded.channels} channel(s), ${seeded.roles} role(s)`);
+      // Without View Audit Log Discord sends no audit entries and anti-nuke
+      // can never see who did what: say it out loud instead of failing quiet.
+      const me = guild.members?.me;
+      if (me && !me.permissions?.has?.('ViewAuditLog')) {
+        console.warn('[antiNuke] the bot lacks View Audit Log: anti-nuke cannot see executors until it is granted');
+      }
+    } catch (err) {
+      warn('antiNuke', 'snapshot seed failed', err);
+    }
     // First roles/channels snapshot for /rec (only when none is stored yet,
     // so a restart never overwrites the last known-good structure).
     await step('temp voice timers', () => app.tempVoice.restoreTimers());
+    // Re-apply the one-click setup channel ids and warn about any setup channel
+    // that was deleted while the bot was offline (the warning carries the
+    // restore button).
+    await step('temp voice setup health', () => app.tempVoice.applyStoredSetup());
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
     await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
+    // The bio is fixed by config (botBio) and re-asserted on every boot.
+    await step('bot bio', () => assertBotBio(app));
+    // Saved server nickname: re-applied after every restart.
+    await step('saved nickname', () => applyStoredBranding(app, guild));
     await step('backup snapshot', () => {
-      if (!backup.getSnapshot(app, guild.id)) {
-        backup.takeSnapshot(app, guild);
-        console.log('[backup] initial roles/channels snapshot saved');
-      }
+      const known = Boolean(backup.getSnapshot(app, guild.id));
+      // A boot never replaces the last known-good structure: restarting right
+      // after a nuke would otherwise record the wreckage as the restore target.
+      // The boot state is recorded in the history instead.
+      backup.takeSnapshot(app, guild, { source: 'startup', updateCurrent: !known });
+      console.log(
+        known
+          ? '[backup] startup structure recorded in the history (last good snapshot kept)'
+          : '[backup] initial roles/channels/members snapshot saved',
+      );
+    });
+    await step('backup schedule', () => {
+      backup.startAutoSnapshots(app, guild);
+      console.log(`[backup] automatic snapshot every ${backup.limits.intervalMinutes} minute(s)`);
     });
     startDailyStats(app);
+    // Security timers: verification deadline sweep + anti-raid auto release.
+    try {
+      app.security?.start?.();
+    } catch (err) {
+      warn('security', 'could not start the security timers', err);
+    }
   } else {
     console.warn('[ready] the bot is not in any server; slash commands were not registered');
   }

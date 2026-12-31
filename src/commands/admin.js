@@ -12,6 +12,11 @@ const { resolveRole } = require('./roleCommands');
 const { buildRulesPayload } = require('../systems/rules');
 const { parseEmojiInput, resolveEmoji, isRawId } = require('../utils/emoji');
 const { ensureTestChannels, removeTestChannels, DEFAULT_COUNT, MAX_COUNT } = require('../systems/testChannels');
+const { runSetup: runTempVoiceSetup } = require('../systems/tempVoiceSetup');
+const { LOG_EVENTS, states: tvLogStates, setEnabled: setTempVoiceLogEvent } = require('../systems/tempVoiceLog');
+const { summary: tempVoiceSummary, hours: tempVoiceHours } = require('../systems/tempVoiceStats');
+const backup = require('../systems/backup');
+const recoveryUi = require('../systems/recoveryUi');
 
 const cat = 'Admin';
 const channelFromToken = (guild, token) => {
@@ -22,6 +27,7 @@ const channelFromToken = (guild, token) => {
 const reopen = {
   name: 'reopen',
   category: 'Tickets',
+  audience: 'staff',
   description: 'Reopen a closed ticket (run inside the ticket channel).',
   usage: 'reopen',
   cooldown: 'setup',
@@ -605,7 +611,7 @@ const rules = {
           /* previous rules message already gone */
         }
       }
-      const sent = await message.channel.send(buildRulesPayload(app, message.guild));
+      const sent = await message.channel.send(await buildRulesPayload(app));
       app.store.setPath('messages.rules', sent.id);
       app.store.setPath('messages.rulesChannel', message.channel.id);
     } catch (err) {
@@ -643,6 +649,252 @@ const logs = {
   },
 };
 
+// One-click TempVoice setup: category, one creation room per room type, the
+// lobby panel room and the admin log room. Re-running reuses what exists.
+const tvsetup = {
+  name: 'tvsetup',
+  category: 'Voice',
+  description: 'One-click TempVoice setup: category, creation rooms per type, panel and log rooms.',
+  usage: 'tvsetup',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message }) {
+    let r;
+    try {
+      r = await runTempVoiceSetup(app, message.guild, { actorId: message.author.id });
+    } catch (err) {
+      return fail(message, err, 'TempVoice setup');
+    }
+    const lines = [
+      `**التصنيف:** ${r.category ? `<#${r.category.id}>` : '—'}`,
+      `**رومات الإنشاء:** ${Object.values(r.creators)
+        .map((id) => `<#${id}>`)
+        .join(' ')}`,
+      `**روم اللوحة:** ${r.panel ? `<#${r.panel.id}>` : '—'}`,
+      `**روم السجل:** ${r.log ? `<#${r.log.id}>` : '—'}`,
+      '',
+      `تم إنشاء **${r.created.length}** وإعادة استخدام **${r.reused.length}**.`,
+      'لو انحذفت أي قناة من قنوات الإعداد بعد كدا، البوت ينشر تحذير مع زر **استعادة** بدل ما يبني كل حاجة من جديد.',
+    ];
+    await app.tempVoice.ensurePanelChannel().catch(() => {});
+    await adminReply(message, { embeds: [resultEmbed(message, lines.join('\n'), 'tvsetup')] });
+    await success(app, message);
+  },
+};
+
+// Per-event toggles for the TempVoice room log (eleven events).
+const tvlog = {
+  name: 'tvlog',
+  category: 'Voice',
+  description: 'List or toggle the TempVoice room log events.',
+  usage: 'tvlog [event on|off]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const [rawKey, rawState] = args;
+    if (!rawKey) {
+      const states = tvLogStates(app);
+      const lines = LOG_EVENTS.map((e) => `${states[e.key] ? '**on**' : 'off'} — ${e.key} · ${e.label}`);
+      return adminReply(message, {
+        embeds: [
+          resultEmbed(
+            message,
+            `**سجل TempVoice**\n${lines.join('\n')}\n\nغيّر أي حدث بـ \`.tvlog <event> on|off\`.`,
+            'tvlog',
+          ),
+        ],
+      });
+    }
+    const key = String(rawKey).toLowerCase();
+    if (!LOG_EVENTS.some((e) => e.key === key))
+      return quick(message, `Unknown event. Use one of: ${LOG_EVENTS.map((e) => e.key).join(', ')}.`);
+    const state = String(rawState || '').toLowerCase();
+    if (!['on', 'off'].includes(state)) return quick(message, 'Usage: `.tvlog <event> on|off`.');
+    const on = setTempVoiceLogEvent(app, key, state === 'on');
+    await adminReply(message, {
+      embeds: [resultEmbed(message, `سجل **${key}** أصبح **${on ? 'on' : 'off'}**.`, 'tvlog')],
+    });
+    await success(app, message);
+  },
+};
+
+// Rooms opened per day, the busiest hour and per-member hours and rooms.
+const tvstats = {
+  name: 'tvstats',
+  category: 'Voice',
+  description: 'TempVoice stats: rooms per day, busiest hour, per-member hours and rooms.',
+  usage: 'tvstats [days]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const days = Math.max(1, Math.min(Number(args[0]) || 7, 90));
+    const data = tempVoiceSummary(app, { days });
+    const perDay = data.perDay.map((d) => `${d.date}: **${d.count}**`).join('\n');
+    const busiest = data.busiestHour
+      ? `${String(data.busiestHour.hour).padStart(2, '0')}:00 (${data.busiestHour.count})`
+      : '—';
+    const top = data.members
+      .slice(0, 8)
+      .map((m) => `<@${m.id}> — ${tempVoiceHours(m.ms)} ساعة · ${m.rooms} روم`)
+      .join('\n');
+    await adminReply(message, {
+      embeds: [
+        resultEmbed(
+          message,
+          [
+            `**إجمالي الرومات:** ${data.totalRooms} · **جلسات مفتوحة الآن:** ${data.liveSessions}`,
+            `**أكثر ساعة:** ${busiest}`,
+            '',
+            `**الرومات في آخر ${days} يوم:**`,
+            perDay,
+            '',
+            '**أعلى الأعضاء بالساعات:**',
+            top || '—',
+          ].join('\n'),
+          'tvstats',
+        ),
+      ],
+    });
+    await success(app, message);
+  },
+};
+
+const sweep = {
+  name: 'sweep',
+  aliases: ['cachesweep', 'clearcache'],
+  category: 'Admin',
+  description: 'Free memory now: clears caches and stale timers, skipping live games, tickets and voice rooms.',
+  usage: 'sweep',
+  access: 'owner',
+  cooldown: 'setup',
+  async run({ app, message }) {
+    const sweeper = app.cacheSweeper;
+    if (!sweeper) return quick(message, 'The cache sweeper is not running on this build.');
+    try {
+      const report = await sweeper.sweep({ reason: 'manual' });
+      const { summaryLine } = require('../systems/cacheSweeper');
+      return adminReply(message, { content: `\`${summaryLine(report)}\`` });
+    } catch (err) {
+      return fail(message, err, 'Cache sweep');
+    }
+  },
+};
+
+// .rc — the text door to the recovery system (/rc is the slash door, /rec the
+// short alias). Snapshots run automatically every 30 minutes; this command
+// saves one on demand, lists the history, previews a restore and then asks for
+// a confirmation button before touching anything.
+const RC_SCOPES = {
+  all: 'all',
+  everything: 'all',
+  الكل: 'all',
+  roles: 'roles',
+  role: 'roles',
+  رولات: 'roles',
+  channels: 'channels',
+  channel: 'channels',
+  رومات: 'channels',
+  members: 'members',
+  member: 'members',
+  اعضاء: 'members',
+  أعضاء: 'members',
+};
+const RC_EXACT = new Set(['exact', 'كامل', 'دقيق']);
+
+function rcHelp(app) {
+  const p = app.settings.prefix;
+  return [
+    `**${p}rc** — recovery (snapshots run automatically every ${backup.limits.intervalMinutes} minutes).`,
+    `\`${p}rc save\` — snapshot now`,
+    `\`${p}rc list\` — the stored snapshots, newest first`,
+    `\`${p}rc status\` — when the last snapshot was taken and when the next one runs`,
+    `\`${p}rc preview [snapshot] [roles|channels|members] [id]\` — what a restore would change`,
+    `\`${p}rc restore [snapshot] [roles|channels|members] [id] [exact]\` — restore after a confirmation`,
+    '',
+    'Snapshot can be a number (`1` = newest), an age (`2h`, `30m`), `pre` for the state before the last restore, or an id.',
+  ].join('\n');
+}
+
+const rc = {
+  name: 'rc',
+  aliases: ['rec'],
+  category: cat,
+  description: 'Server recovery: snapshot history, preview and restore of roles, channels and members.',
+  usage:
+    'rc [save | list | status | preview [snapshot] [roles|channels|members] | restore [snapshot] [roles|channels|members] [exact]]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const guild = message.guild;
+    const sub = (args[0] || 'status').toLowerCase();
+    if (sub === 'save') {
+      const snap = backup.takeSnapshot(app, guild, { source: 'manual' });
+      const entry = backup.listHistory(app, guild.id)[0];
+      const members = Array.isArray(snap.members) ? snap.members.length : 0;
+      await adminReply(
+        message,
+        `Snapshot saved: ${snap.roles.length} role(s), ${snap.channels.length} channel(s), ${members} member record(s)${entry ? ` · \`${entry.id}\`` : ''}.`,
+      );
+      return success(app, message);
+    }
+    if (sub === 'list') return adminReply(message, { embeds: [recoveryUi.historyEmbed(app, guild.id)] });
+    if (sub === 'status' || sub === 'help')
+      return adminReply(message, { embeds: [recoveryUi.statusEmbed(app, guild.id)] });
+    if (sub !== 'preview' && sub !== 'restore') return adminReply(message, rcHelp(app));
+
+    let ref = '';
+    let scope = 'all';
+    let item = null;
+    let exact = false;
+    for (const token of args.slice(1)) {
+      const lower = token.toLowerCase();
+      if (RC_EXACT.has(lower)) {
+        exact = true;
+        continue;
+      }
+      if (RC_SCOPES[lower]) {
+        scope = RC_SCOPES[lower];
+        continue;
+      }
+      if (/^\d{15,20}$/.test(token)) {
+        item = token;
+        continue;
+      }
+      if (!ref) ref = token;
+    }
+
+    const found = backup.resolveSnapshot(app, guild.id, ref);
+    if (!found)
+      return adminReply(
+        message,
+        ref
+          ? `No snapshot matches "${ref}". Use \`${app.settings.prefix}rc list\` to see the stored ones.`
+          : `No snapshot yet — run \`${app.settings.prefix}rc save\` first.`,
+      );
+    const plan = backup.previewPlan(app, guild, found.snap, { scope, targetId: item, exact });
+    if (item && !plan.targetFound)
+      return adminReply(message, `\`${item}\` is not a role, channel or member in that snapshot.`);
+    if (sub === 'preview') return adminReply(message, { embeds: [recoveryUi.previewEmbed(plan)] });
+
+    const token = backup.createPending({
+      guildId: guild.id,
+      entry: found.entry,
+      scope: plan.scope,
+      exact,
+      targetId: item || null,
+      actorId: message.author.id,
+      via: 'text .rc',
+    });
+    // No auto-delete: the buttons must stay pressable while the preview is read.
+    const sent = await message.channel.send({
+      embeds: [recoveryUi.previewEmbed(plan, { title: 'Confirm restore' })],
+      components: [recoveryUi.confirmRow('rc-restore', message.author.id, token)],
+      allowedMentions: { parse: [] },
+    });
+    return sent ? success(app, message) : null;
+  },
+};
+
 module.exports = [
   reopen,
   tct,
@@ -657,10 +909,15 @@ module.exports = [
   tst,
   tstdel,
   tvpanel,
+  tvsetup,
+  tvlog,
+  tvstats,
   leavevc,
   setprefix,
   autorole,
   welcome,
   logs,
   rules,
+  sweep,
+  rc,
 ];

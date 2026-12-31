@@ -125,7 +125,28 @@ function configureEmbedStyle(config) {
   return getTheme();
 }
 
+// A per-server theme, when a guild is in scope (see src/branding/context.js).
+// The resolver is installed by createApp(); without it, the global theme stands.
+let themeResolver = null;
+
+/** @param {((guildId: string) => any) | null} fn */
+function setThemeResolver(fn) {
+  themeResolver = typeof fn === 'function' ? fn : null;
+}
+
 function getTheme() {
+  if (themeResolver) {
+    try {
+      const { currentGuildId } = require('../branding/context');
+      const guildId = currentGuildId();
+      if (guildId) {
+        const themed = themeResolver(guildId);
+        if (themed) return normalizeTheme(themed, activeTheme);
+      }
+    } catch (_err) {
+      // branding is not loaded in this build; the global theme is fine
+    }
+  }
   return normalizeTheme(activeTheme, DEFAULT_THEME);
 }
 
@@ -173,8 +194,20 @@ function isHouseBody(data) {
 // the same names and values, and every other property is kept untouched.
 // (Existing embeds keep this serializer until the owner approves migrating the
 // whole bot to buildEmbeds() below.)
+// Lowercase titles are the house style (the owner's reference card reads
+// "rules", "welcome"). Acronyms and Arabic keep their case.
+function normalizeEmbedTitle(title) {
+  if (typeof title !== 'string' || !title) return title;
+  const { normalizeTitle } = require('../ui/tokens');
+  return normalizeTitle(title) || title;
+}
+
 function applyHouseStyleToData(data) {
   if (!data) return data;
+  if (typeof data.title === 'string') {
+    const title = normalizeEmbedTitle(data.title);
+    if (title !== data.title) data = { ...data, title };
+  }
   const fields = Array.isArray(data.fields) ? data.fields : [];
   if (!fields.length || isHouseBody(data)) return data;
   const items = fields
@@ -251,9 +284,20 @@ function normalizeSections(spec) {
       return;
     }
     const heading = raw.heading ?? raw.name ?? '';
+    const label = raw.label ?? '';
     const body = raw.text ?? raw.value ?? '';
     const lines = [];
     if (heading !== '' && heading != null) lines.push(`**${String(heading)}**`);
+    // A label with no heading is an inline bold lead: "**welcome** @day".
+    if (!heading && label) {
+      const text = Array.isArray(body) ? body.join('\n') : String(body ?? '');
+      const [first, ...rest] = text.split('\n');
+      lines.push(first !== '' ? `**${String(label)}** ${first}` : `**${String(label)}**`);
+      for (const line of rest) lines.push(line);
+      while (lines.length && lines[lines.length - 1] === '') lines.pop();
+      if (lines.length) sections.push({ heading: '', lines });
+      return;
+    }
     if (Array.isArray(body)) {
       for (const item of body) {
         if (item == null) continue;
@@ -309,23 +353,15 @@ function packBodyPages(sections, maxBody) {
       pageLen = 0;
     }
   };
-  sections.forEach((section, sectionIndex) => {
-    let firstOfSection = true;
+  sections.forEach((section) => {
     for (const rawLine of section.lines) {
       const pieces = wrapLine(rawLine, maxText);
       for (const piece of pieces) {
         const unit = quoteRenderLine(piece);
-        const needsSep = firstOfSection && sectionIndex > 0 && page.length > 0;
-        const gapCost = needsSep ? 2 : 0; // "\n" + the ">" gap line
         const lineCost = (page.length ? 1 : 0) + unit.length;
-        if (pageLen + gapCost + lineCost > maxBody) flush();
-        if (needsSep && page.length) {
-          page.push('>');
-          pageLen += 2;
-        }
+        if (pageLen + lineCost > maxBody) flush();
         pageLen += (page.length ? 1 : 0) + unit.length;
         page.push(unit);
-        firstOfSection = false;
       }
     }
   });
@@ -463,6 +499,65 @@ function houseEmbed({ title, description, items = [], color = null, footer = nul
 }
 
 /**
+ * Build the owner's card shape from scratch: a lowercase bold title, one quoted
+ * body, and no footer. Sections render as a lowercase bold heading followed by
+ * their lines, with one blank quoted line between sections. Long bodies throw
+ * EmbedLimitError instead of being truncated.
+ */
+function cardEmbed({ title = '', body = null, sections = [], color = null, thumbnail = null, image = null } = {}) {
+  const th = getTheme();
+  const embed = new EmbedBuilder().setColor(parseColor(color, th.colors.info));
+  const heading = String(title || '')
+    .trim()
+    .toLowerCase();
+  if (heading) {
+    if (heading.length + 4 > LIMITS.title) {
+      throw new EmbedLimitError(`card title is ${heading.length} chars; Discord allows ${LIMITS.title} including **`);
+    }
+    embed.setTitle(`**${heading}**`);
+  }
+
+  const lines = [];
+  const pushText = (value) => {
+    if (value == null) return;
+    for (const line of String(value).split('\n')) lines.push(line);
+  };
+  pushText(body);
+  for (const raw of sections || []) {
+    if (!raw) continue;
+    const section = typeof raw === 'string' ? { lines: [raw] } : raw;
+    const block = [];
+    if (section.heading) block.push(`**${String(section.heading).trim().toLowerCase()}**`);
+    const content = section.lines ?? section.text ?? section.body;
+    if (Array.isArray(content)) {
+      for (const line of content) for (const piece of String(line).split('\n')) block.push(piece);
+    } else if (content != null) {
+      for (const piece of String(content).split('\n')) block.push(piece);
+    }
+    if (!block.length) continue;
+    if (lines.length) lines.push('');
+    lines.push(...block);
+  }
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+
+  if (lines.length) {
+    const quoted = quoteLines([lines.join('\n')]);
+    if (quoted && quoted.length > LIMITS.fieldValue) {
+      throw new EmbedLimitError(`card body is ${quoted.length} chars; Discord allows ${LIMITS.fieldValue}`);
+    }
+    if (quoted) embed.addFields({ name: ZERO_WIDTH, value: quoted });
+  }
+  if (thumbnail) embed.setThumbnail(String(thumbnail));
+  if (image) embed.setImage(String(image));
+  return embed;
+}
+
+/** Ready-to-send payload for one card. */
+function cardPayload(spec = {}) {
+  return { embeds: [cardEmbed(spec)], allowedMentions: { parse: [] } };
+}
+
+/**
  * Make the house style the default for every EmbedBuilder in the process:
  * discord.js serializes embeds through toJSON() right before sending (channel
  * send, replies, interactions, edits, DMs, webhooks), so folding the fields
@@ -530,6 +625,8 @@ installEmbedStyle();
 module.exports = {
   quoteLines,
   houseEmbed,
+  cardEmbed,
+  cardPayload,
   applyHouseStyle,
   applyHouseStyleToData,
   installEmbedStyle,
@@ -540,6 +637,7 @@ module.exports = {
   DEFAULT_THEME,
   EmbedLimitError,
   configureEmbedStyle,
+  setThemeResolver,
   getTheme,
   setTheme,
   resetTheme,

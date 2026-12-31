@@ -1,11 +1,12 @@
 'use strict';
 
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder } = require('discord.js');
 const { requirePlayer } = require('../utils/guards');
 const { infoEmbed } = require('../utils/embeds');
-const { formatDuration, truncate } = require('../utils/format');
+const { buildQueueView } = require('../utils/queueView');
+const { truncate, formatDuration } = require('../utils/format');
 
-const PAGE_SIZE = 10;
+const MAX_SELECT = 25;
 
 function isPageRow(row) {
   const data = typeof row.toJSON === 'function' ? row.toJSON() : row;
@@ -17,18 +18,56 @@ function isPageRow(row) {
   );
 }
 
-function pageRow(currentPage, pages) {
+function isJumpRow(row) {
+  const data = typeof row.toJSON === 'function' ? row.toJSON() : row;
+  return (
+    Array.isArray(data.components) &&
+    data.components.some((component) =>
+      String(component.custom_id || component.customId || '').startsWith('queue:jump:'),
+    )
+  );
+}
+
+/** The jump menu belongs to whoever ran /queue, so keep that id across pages. */
+function ownerFromRows(rows, fallback) {
+  for (const row of rows || []) {
+    const data = typeof row.toJSON === 'function' ? row.toJSON() : row;
+    for (const component of (data && data.components) || []) {
+      const id = String(component.custom_id || component.customId || '');
+      if (id.startsWith('queue:jump:')) return id.split(':')[2] || fallback;
+    }
+  }
+  return fallback;
+}
+
+function pageRow(view) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`queue:page:${currentPage - 1}`)
+      .setCustomId(`queue:page:${view.page - 1}`)
       .setLabel('Previous')
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(currentPage <= 1),
+      .setDisabled(view.page <= 1),
     new ButtonBuilder()
-      .setCustomId(`queue:page:${currentPage + 1}`)
+      .setCustomId(`queue:page:${view.page + 1}`)
       .setLabel('Next')
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(currentPage >= pages),
+      .setDisabled(view.page >= view.pages),
+  );
+}
+
+/** The jump menu follows the page, so a number on screen always jumps to that number. */
+function jumpRow(view, ownerId) {
+  const options = view.slice.slice(0, MAX_SELECT).map((track, index) => ({
+    label: truncate(track.title, 95) || `Track ${view.start + index + 1}`,
+    description: `${formatDuration(track.durationMs)}${track.artist ? ` • ${truncate(track.artist, 40)}` : ''}`,
+    value: String(view.start + index),
+  }));
+  if (!options.length) return null;
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`queue:jump:${ownerId}`)
+      .setPlaceholder(`Jump to a track (page ${view.page}/${view.pages})`)
+      .addOptions(options),
   );
 }
 
@@ -43,35 +82,23 @@ module.exports = {
 
     const page = Math.max(1, Number.parseInt(rawPage, 10) || 1);
     const snapshot = player.snapshot();
-    const upcoming = snapshot.queue;
-    const pages = Math.max(1, Math.ceil(upcoming.length / PAGE_SIZE));
-    const currentPage = Math.min(page, pages);
-    const start = (currentPage - 1) * PAGE_SIZE;
-    const slice = upcoming.slice(start, start + PAGE_SIZE);
-
-    const lines = [];
-    if (snapshot.current) {
-      lines.push(`**Now playing:** ${truncate(snapshot.current.title, 70)}`);
-      lines.push('');
-    }
-    if (slice.length === 0) lines.push('The queue is empty.');
-    slice.forEach((track, index) => {
-      lines.push(
-        `**${start + index + 1}.** ${truncate(track.title, 70)} \`${formatDuration(track.durationMs)}\` • ${truncate(track.artist || 'Unknown', 30)}`,
-      );
-    });
-
-    const embed = infoEmbed(lines.join('\n'), 'Queue').setFooter({
-      text: `Glory • Page ${currentPage}/${pages} • ${upcoming.length} upcoming`,
-    });
+    const view = buildQueueView(snapshot, { page });
+    const embed = infoEmbed(view.description, 'Queue').setFooter({ text: view.footer });
 
     const existing = (interaction.message && interaction.message.components) || [];
+    const owner = ownerFromRows(existing, interaction.user.id);
     const components = [];
-    if (pages > 1) components.push(pageRow(currentPage, pages));
+    if (view.pages > 1) components.push(pageRow(view));
+    const menu = jumpRow(view, owner);
+    if (menu) components.push(menu);
+    // Keep anything else that was on the message (nothing today, but harmless).
     for (const row of existing) {
-      if (!isPageRow(row)) components.push(row);
+      if (!isPageRow(row) && !isJumpRow(row)) components.push(row);
     }
 
     await interaction.update({ embeds: [embed], components });
   },
 };
+
+module.exports.pageRow = pageRow;
+module.exports.jumpRow = jumpRow;

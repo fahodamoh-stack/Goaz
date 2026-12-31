@@ -537,4 +537,38 @@ test('shop: mediaFromUrl refuses internal image URLs before storing or downloadi
   }
 });
 
+// The music path hands a member's link to yt-dlp, a process that will fetch
+// anything. Checking only the literal URL let a public-looking name that
+// resolves to a private address through, so the hostname is resolved too.
+test('music: a link whose name resolves to a private address is refused before yt-dlp runs', async () => {
+  const { YouTubeSource } = require('../src/musicbot/music/sources/youtube');
+  const logger = { info() {}, warn() {}, error() {}, debug() {} };
+  const base = { ffmpegPath: 'ffmpeg', databaseDir: os.tmpdir(), searchTimeoutMs: 200, streamTimeoutMs: 200 };
+  const inside = new YouTubeSource({
+    config: { ...base, lookup: async () => [{ address: '10.1.2.3', family: 4 }] },
+    logger,
+  });
+  const outside = new YouTubeSource({
+    config: { ...base, lookup: async () => [{ address: '93.184.216.34', family: 4 }] },
+    logger,
+  });
+
+  // A public-looking name that answers with a private address is refused.
+  eq(await inside.assertPlayableUrl('http://media.example.com/song'), false, 'a private answer is refused');
+  eq(
+    await inside.resolve('http://media.example.com/song', {}).then(
+      () => 'resolved',
+      (e) => e.code,
+    ),
+    'BLOCKED_URL',
+    'resolve refuses it too, before any child process',
+  );
+
+  // The same name with a public answer is allowed, and the known music hosts
+  // need no lookup at all.
+  eq(await outside.assertPlayableUrl('http://media.example.com/song'), true, 'a public answer is allowed');
+  eq(await outside.assertPlayableUrl('https://soundcloud.com/artist/track'), true, 'a known music host is allowed');
+  eq(await outside.assertPlayableUrl('http://127.0.0.1:8080/admin'), false, 'loopback is still refused');
+});
+
 run('security hardening tests');

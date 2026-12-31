@@ -162,6 +162,8 @@ test('partner form: an invite with a query string opens the ticket and posts the
 
 test('partner ticket survives a restart sweep (no expiry/delete timer, record kept)', async () => {
   const w = await newWorld();
+  // A real lifetime, so the support ticket below is the control that does expire.
+  w.app.config.tickets.autoDeleteAfterHours = 4;
   await ticketSelect(w, w.user, 'partner');
   await partnerModal(w, w.user, {
     server_name: 'Glory',
@@ -199,7 +201,9 @@ test('/staff refreshes a live saved panel instead of waiting for the hourly pass
   eq(w.store.getPath('messages.ticketPanel'), panel.id);
   eq(panel.edits?.length || 0, 0);
 
-  const valuesOf = () => panel.components[0].toJSON().components[0].options.map((o) => o.value);
+  // The panel is one button per type now; the value is the custom id suffix.
+  const valuesOf = () =>
+    panel.components[0].toJSON().components.map((c) => String(c.custom_id).replace('ticket:type:', ''));
   eq(valuesOf(), ['support', 'female_verification', 'partner'], 'staff hidden while closed');
 
   const on = await slash(w, 'staff', owner, { sub: 'on' });
@@ -237,17 +241,17 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
   eq(w.app.config.emojis.ticketPartner, ids.partner);
   eq(w.app.config.emojis.forumPostThanks, ids.support, 'the support id is shared with another config entry');
 
-  const menuOf = (payload) => payload.components[0].toJSON().components[0];
-  const shape = (payload) => menuOf(payload).options.map((o) => [o.label, o.value, o.description, o.emoji?.id || null]);
+  const menuOf = (payload) => payload.components[0].toJSON().components;
+  const shape = (payload) =>
+    menuOf(payload).map((b) => [b.label, String(b.custom_id).replace('ticket:type:', ''), b.emoji?.id || null]);
 
   // Staff applications closed: three options, order kept.
   let payload = await w.app.tickets.panelPayload();
-  eq(menuOf(payload).custom_id, 'ticket:select');
-  eq(menuOf(payload).placeholder, 'Select a ticket type');
+  eq(payload.embeds[0].toJSON().title, 'التيكتس');
   eq(shape(payload), [
-    ['Support', 'support', 'اي مشكله افتح تيكت', ids.support],
-    ['Female Verification', 'female_verification', 'توثيق بنات', ids.female_verification],
-    ['Partner', 'partner', 'بارتنر او شراكه', ids.partner],
+    ['Support', 'support', ids.support],
+    ['Female Verification', 'female_verification', ids.female_verification],
+    ['Partner', 'partner', ids.partner],
   ]);
 
   // Open: the four sections, in order, each option carrying its emoji and its
@@ -255,45 +259,102 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
   w.app.store.setPath('settings.staffApplicationsOpen', true);
   payload = await w.app.tickets.panelPayload();
   eq(shape(payload), [
-    ['Support', 'support', 'اي مشكله افتح تيكت', ids.support],
-    ['Staff', 'staff', 'تقديم الاداره', ids.staff],
-    ['Female Verification', 'female_verification', 'توثيق بنات', ids.female_verification],
-    ['Partner', 'partner', 'بارتنر او شراكه', ids.partner],
+    ['Support', 'support', ids.support],
+    ['Staff', 'staff', ids.staff],
+    ['Female Verification', 'female_verification', ids.female_verification],
+    ['Partner', 'partner', ids.partner],
   ]);
-  for (const option of menuOf(payload).options) {
-    assert(option.description && option.description.length > 1, `${option.value} keeps its description`);
-    assert(option.emoji?.id, `${option.value} keeps its emoji`);
+  for (const button of menuOf(payload)) {
+    assert(button.emoji?.id, `${button.custom_id} keeps its emoji`);
   }
 
-  // The embed is the panel's own look, not a restyle of it.
+  // The panel is text: a title, one intro line and the type names, then the
+  // buttons themselves. No picture, no footer.
   const embed = payload.embeds[0].toJSON();
-  eq(embed.title, 'Tickets');
-  eq(embed.description, 'اضغط من المنيو تحت لفتح تذكرة Support.');
-  eq(embed.footer.text, 'Glory');
+  eq(embed.title, 'التيكتس');
+  assert(/اختار النوع من الأزرار/.test(embed.description), embed.description);
+  assert(/Support/.test(embed.description), 'the type names are listed');
+  eq(embed.footer, undefined, 'no footer');
   eq(embed.color, 0x2b2d31);
-  eq(embed.fields, undefined, 'no quoted body: the panel embed is unchanged');
-  eq(embed.image?.url, 'attachment://tic.png', 'the panel art is kept');
-  eq(payload.files?.[0]?.name, 'tic.png');
+  eq(payload.files, undefined, 'no picture on the text panel');
   w.cleanup();
 });
 
 test('a configured emoji id is used as given; only an id that does not resolve is dropped', async () => {
   const w = await newWorld();
-  const menuOf = (payload) => payload.components[0].toJSON().components[0];
+  const menuOf = (payload) => payload.components[0].toJSON().components;
+  const typeOf = (payload, value) =>
+    menuOf(payload).find((b) => b.custom_id === `ticket:type:${value}`);
 
   // A valid id that another config entry uses is not "wrong" here: it renders.
   w.app.config.emojis.ticketPartner = w.app.config.emojis.forumPostThanks;
   let payload = await w.app.tickets.panelPayload();
-  let partner = menuOf(payload).options.find((o) => o.value === 'partner');
+  let partner = typeOf(payload, 'partner');
   eq(partner.emoji?.id, '1579914677754929222', 'a shared id is used, not filtered out');
 
   // An id nothing can resolve is omitted instead of being sent raw.
   w.app.config.emojis.ticketSupport = '999999999999999999';
   payload = await w.app.tickets.panelPayload();
-  const support = menuOf(payload).options.find((o) => o.value === 'support');
+  const support = typeOf(payload, 'support');
   eq(support.emoji, undefined, 'an unknown emoji id is omitted, never rendered raw');
   assert(!JSON.stringify(support).includes('999999999999999999'));
-  assert(support.description, 'the option still carries its description');
+  assert(support.label, 'the button still carries its label');
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: 0 keeps tickets open (no expiry, no reminder)', async () => {
+  const w = await newWorld();
+  eq(w.app.config.tickets.autoDeleteAfterHours, 0, 'the shipped config keeps tickets open');
+  eq(w.app.tickets.expireDelayMs(), null, '0 means off, not 4 hours');
+  eq(w.app.tickets.reminderDelayMs(), null, 'no inactivity reminder while auto-delete is off');
+
+  await ticketSelect(w, w.user, 'support');
+  const ch = (w.created || []).at(-1);
+  const record = w.app.tickets.get(ch.id);
+  eq(record.status, 'open');
+  eq(w.app.tickets.scheduleExpiry(record), null, 'no timer is armed');
+  eq(w.app.tickets.expireTimers.has(ch.id), false);
+  eq(w.app.tickets.reminderTimers.has(ch.id), false);
+
+  // Even a very old, totally idle ticket is untouched by the startup sweep.
+  record.createdAt = Date.now() - 72 * 3600 * 1000;
+  record.lastActivityAt = record.createdAt;
+  w.app.tickets.records.set(ch.id, record);
+  const restarted = new Tickets(w.app);
+  restarted.restoreExpiryTimers();
+  restarted.restoreDeleteTimers();
+  eq(restarted.expireTimers.has(ch.id), false, 'an aged ticket is not armed for expiry');
+  eq(restarted.get(ch.id)?.status, 'open', 'and it stays open');
+  eq(await w.app.tickets.expireTicket(ch.id), false, 'a stale timer firing does nothing');
+  eq(w.app.tickets.get(ch.id)?.status, 'open');
+  restarted.clearTimers();
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: a positive value still auto-deletes as before', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.autoDeleteAfterHours = 0.0005; // 1.8s
+  eq(w.app.tickets.expireDelayMs(), 1800, 'a positive value keeps its lifetime');
+  eq(w.app.tickets.reminderDelayMs(), null, 'reminder 3h is longer than a 1.8s lifetime, so it is dropped');
+  await ticketSelect(w, w.user, 'support');
+  const ch = (w.created || []).at(-1);
+  assert(w.app.tickets.expireTimers.has(ch.id), 'the expiry timer is armed');
+  await w.sleep(2300);
+  assert(w.channelsDeleted.includes(ch.id), 'the ticket is still auto-deleted');
+  eq(w.app.tickets.get(ch.id), undefined);
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: off means off - missing or negative never falls back to 4 hours', async () => {
+  const w = await newWorld();
+  delete w.app.config.tickets.autoDeleteAfterHours;
+  eq(w.app.tickets.expireDelayMs(), null, 'a missing setting means tickets stay open');
+  w.app.config.tickets.autoDeleteAfterHours = -2;
+  eq(w.app.tickets.expireDelayMs(), null, 'a negative value means tickets stay open');
+  w.app.config.tickets.autoDeleteAfterHours = 0;
+  eq(w.app.tickets.expireDelayMs(), null, 'zero means tickets stay open');
+  w.app.config.tickets.autoDeleteAfterHours = 6;
+  eq(w.app.tickets.expireDelayMs(), 6 * 3600 * 1000, 'a positive value is still the window');
   w.cleanup();
 });
 

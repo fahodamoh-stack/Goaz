@@ -3,8 +3,10 @@
 const { AudioSource } = require('./base');
 const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
+const { validateHttpUrl, assertSafeHttpUrl, SafeFetchError } = require('../../../utils/safeFetch');
 const { UserError } = require('../../utils/errors');
 const { cleanTmpDir, pickTmpDir } = require('../../ensureYtDlp');
+const { formatSelector } = require('../quality');
 const path = require('node:path');
 
 const YOUTUBE_URL = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
@@ -30,6 +32,21 @@ const FFMPEG_ARGS = [
 ];
 const PLAYLIST_URL = /[?&]list=/i;
 
+// Hosts whose extractor is a known public service. Their names cannot be
+// pointed at the bot host's own network, so the literal URL check is enough
+// for them. Every other link is resolved and checked as well: a name that
+// looks public (anything.example) can still answer with 127.0.0.1 or a
+// metadata address, and yt-dlp would happily fetch it.
+const TRUSTED_EXTRACTOR_HOSTS = Object.freeze(['youtube.com', 'youtu.be', 'soundcloud.com', 'spotify.com']);
+
+function isTrustedExtractorHost(hostname) {
+  const host = String(hostname || '')
+    .toLowerCase()
+    .replace(/\.+$/, '');
+  if (!host) return false;
+  return TRUSTED_EXTRACTOR_HOSTS.some((base) => host === base || host.endsWith(`.${base}`));
+}
+
 function pickThumbnail(entry) {
   const list = Array.isArray(entry.thumbnails) ? entry.thumbnails : [];
   if (list.length === 0) {
@@ -46,6 +63,15 @@ function detectSourceName(url, entry = {}) {
   if (u.includes('youtube.com') || u.includes('youtu.be')) return 'youtube';
   if (u.startsWith('http')) return 'link';
   return 'youtube';
+}
+
+/** Milliseconds -> H:MM:SS for yt-dlp's --download-sections. */
+function formatTimestamp(ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 function entryToTrack(entry, requester = {}) {
@@ -132,6 +158,36 @@ class YouTubeSource extends AudioSource {
 
   canHandle(query) {
     return typeof query === 'string' && ANY_URL.test(query.trim());
+  }
+
+  // yt-dlp is handed whatever link a member sends, so the link is checked
+  // before it reaches the child process: no loopback/private/link-local
+  // targets (cloud metadata), no internal hostnames, no non-standard ports.
+  // A hostname that is not one of the known music services is also resolved,
+  // and every answer must be a public address - otherwise the music command
+  // is an SSRF primitive against the bot host and its own network.
+  async assertPlayableUrl(url) {
+    const raw = String(url || '').trim();
+    let info;
+    try {
+      info = validateHttpUrl(raw);
+    } catch (err) {
+      if (err instanceof SafeFetchError) {
+        this.logger?.warn?.('blocked music url', { url: raw.slice(0, 200), reason: err.message });
+      }
+      return false;
+    }
+    if (isTrustedExtractorHost(info.hostname)) return true;
+    try {
+      await assertSafeHttpUrl(raw, this.config.lookup ? { lookup: this.config.lookup } : {});
+      return true;
+    } catch (err) {
+      this.logger?.warn?.('blocked music url', {
+        url: raw.slice(0, 200),
+        reason: err && err.message ? err.message : 'could not verify the address',
+      });
+      return false;
+    }
   }
 
   isPlaylist(query) {
@@ -504,6 +560,10 @@ class YouTubeSource extends AudioSource {
     const trimmed = String(url || '').trim();
     if (!this.canHandle(trimmed))
       throw new UserError('That link is not supported. Send a supported song link or name.', { code: 'BAD_URL' });
+    if (!(await this.assertPlayableUrl(trimmed)))
+      throw new UserError('That link cannot be played. Send a YouTube, SoundCloud or Spotify link.', {
+        code: 'BLOCKED_URL',
+      });
     if (SPOTIFY_URL.test(trimmed)) return this.resolveSpotify(trimmed, requester);
 
     const playlist = this.isPlaylist(trimmed);
@@ -559,7 +619,10 @@ class YouTubeSource extends AudioSource {
     return found;
   }
 
-  async createStream(track, { timeoutMs = this.config.streamTimeoutMs, ffmpegArgs: customFfmpegArgs } = {}) {
+  async createStream(
+    track,
+    { timeoutMs = this.config.streamTimeoutMs, ffmpegArgs: customFfmpegArgs, seekMs = 0, quality } = {},
+  ) {
     if (track && track.source === 'spotify') {
       const playable = await this._resolveSpotifyPlayable(track, { id: track.requesterId, name: track.requesterName });
       track.url = playable.url;
@@ -570,9 +633,25 @@ class YouTubeSource extends AudioSource {
         via: track.source,
         url: track.url,
       });
-      return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs });
+      return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs, seekMs, quality });
     }
-    const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url];
+    if (
+      track &&
+      typeof track.url === 'string' &&
+      ANY_URL.test(track.url) &&
+      !(await this.assertPlayableUrl(track.url))
+    ) {
+      throw new UserError('That track link cannot be played.', { code: 'BLOCKED_URL' });
+    }
+    const selector = formatSelector(quality);
+    const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-vn', '-f', selector.format];
+    if (selector.sort) ytdlpArgs.push('-S', selector.sort);
+    if (seekMs > 0) {
+      // yt-dlp downloads only the section we ask for, so a seek costs a short
+      // re-resolve instead of pulling the whole track again.
+      ytdlpArgs.push('--download-sections', `*${formatTimestamp(seekMs)}-inf`);
+    }
+    ytdlpArgs.push('-o', '-', track.url);
 
     const ffmpegArgs = Array.isArray(customFfmpegArgs) && customFfmpegArgs.length ? customFfmpegArgs : FFMPEG_ARGS;
 
@@ -659,4 +738,4 @@ class YouTubeSource extends AudioSource {
   }
 }
 
-module.exports = { YouTubeSource, entryToTrack, pickThumbnail, YOUTUBE_URL, FFMPEG_ARGS };
+module.exports = { YouTubeSource, entryToTrack, pickThumbnail, formatTimestamp, YOUTUBE_URL, FFMPEG_ARGS };

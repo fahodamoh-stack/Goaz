@@ -16,6 +16,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
+const { label } = require('../ui/fieldEmoji');
 const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
@@ -168,8 +169,8 @@ class Tickets {
     return Object.entries(this.blacklistAll(guildId)).map(([userId, entry]) => ({ userId, ...(entry || {}) }));
   }
 
-  typeLabel(type) {
-    return typeLabelOf(this.app, type);
+  typeLabel(type, guildId = null) {
+    return typeLabelOf(this.app, type, guildId);
   }
 
   // ---------- panel ----------
@@ -191,7 +192,11 @@ class Tickets {
       const def = getType(type);
       if (!def) continue;
       if (type === 'staff' && !this.app.settings.staffApplicationsOpen) continue;
-      const option = { label: this.typeLabel(type), value: type, description: def.description };
+      const option = {
+        label: this.typeLabel(type, guild?.id || this.app.guildId),
+        value: type,
+        description: def.description,
+      };
       const emojiId = def.emojiKey ? this.app.config.emojis?.[def.emojiKey] : null;
       if (emojiId) {
         const emoji = await resolveEmoji(this.app.client, emojiId, guild);
@@ -204,30 +209,58 @@ class Tickets {
 
   async panelComponents(options = null) {
     const opts = options || (await this.panelOptions());
+    // Every type is visible as its own button, so a member never has to open a
+    // menu to find out what a ticket can be for. Discord caps a row at five
+    // buttons, so a sixth type falls back to the menu.
+    if (opts.length && opts.length <= 5) {
+      const buttons = opts.map((opt) => {
+        const button = new ButtonBuilder()
+          .setCustomId(`ticket:type:${opt.value}`)
+          .setLabel(String(opt.label))
+          .setStyle(ButtonStyle.Secondary);
+        // Only set an emoji when the type actually has one: an explicit
+        // undefined makes discord.js throw and the panel never sends.
+        if (opt.emoji) button.setEmoji(opt.emoji);
+        return button;
+      });
+      return [new ActionRowBuilder().addComponents(...buttons)];
+    }
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
-      .setPlaceholder('Select a ticket type')
+      .setPlaceholder('اختار نوع التذكرة')
       .addOptions(...opts);
     return [new ActionRowBuilder().addComponents(menu)];
   }
 
   async panelPayload() {
+    // Text, not a picture: what a ticket is for, then the types themselves,
+    // then one button per type.
+    const opts = await this.panelOptions();
+    const typeNames = opts.map((o) => String(o.label)).join(' · ');
+    // His stored /customize text wins; the Arabic line is only the fallback.
+    const cz = this.app.customize;
+    const gid = this.app.guildId;
+    const title =
+      cz && gid && cz.isOverridden(gid, 'tickets.panelTitle') ? cz.render(gid, 'tickets.panelTitle') : 'التيكتس';
+    const text = cz && gid && cz.isOverridden(gid, 'tickets.panelText') ? cz.render(gid, 'tickets.panelText') : null;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('Tickets')
-      .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
-      .setFooter({ text: 'Glory' });
-    const payload = {
+      .setTitle(title)
+      .setDescription(
+        text
+          ? text
+          : [
+              'افتح تذكرة لو محتاج مساعدة من الإدارة. اختار النوع من الأزرار اللي تحت، و اكتب مشكلتك جوه التذكرة مرة واحدة.',
+              typeNames ? `**الأنواع:** ${typeNames}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+      );
+    return {
       embeds: [embed],
-      components: await this.panelComponents(),
+      components: await this.panelComponents(opts),
       allowedMentions: { parse: [] },
     };
-    const img = this.app.assets.readImage(this.app.config.assets.ticketPanel);
-    if (img) {
-      embed.setImage('attachment://tic.png');
-      payload.files = [new AttachmentBuilder(img.buffer, { name: 'tic.png' })];
-    }
-    return payload;
   }
 
   // Manual .tct: delete the previous panel (if any), send a new one, remember it.
@@ -363,28 +396,29 @@ class Tickets {
     // Only roles that still exist are rendered; a missing role shows '—'.
     const teamRoles = this.staffRolesFor(record.type).filter((id) => this.roleExists(guild, id));
     const teamMention = teamRoles.length ? teamRoles.map((id) => `<@&${id}>`).join(' ') : '—';
+    // Arabic throughout, one field per line, same order every time, nothing
+    // repeated. A value that is not set says so instead of inventing one.
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle(`Ticket #${num}`)
-      .setDescription('ياريت تكتب مشكلتك كامله و بدون منشن و في اقرب وقت هيكون معاك اداري')
+      .setTitle(`تذكرة #${num}`)
+      .setDescription('اكتب مشكلتك هنا مرة واحدة، بدون منشن. فريق الدعم بيوصلك في أقرب وقت.')
       .addFields(
-        { name: 'Requester', value: `<@${record.userId}>` },
-        { name: 'Type', value: typeAr },
-        { name: 'Status', value: 'Open' },
-        { name: 'Created', value: `<t:${Math.floor(record.createdAt / 1000)}:F>` },
-        { name: 'Support Team', value: teamMention },
-        { name: 'Claimed By', value: record.claimedBy ? `<@${record.claimedBy}>` : 'Unclaimed' },
-        { name: 'Priority', value: String(record.priority || 'normal') },
+        { name: label(guild, 'ticket', 'مقدم الطلب'), value: `<@${record.userId}>` },
+        { name: label(guild, 'status', 'الحالة'), value: record.locked ? 'مقفولة' : 'مفتوحة' },
+        { name: 'النوع', value: typeAr },
+        { name: label(guild, 'time', 'وقت الفتح'), value: `<t:${Math.floor(record.createdAt / 1000)}:f>` },
+        { name: label(guild, 'team', 'فريق الدعم'), value: teamMention },
+        { name: 'مستلم بواسطة', value: record.claimedBy ? `<@${record.claimedBy}>` : 'محدش استلمها' },
+        { name: label(guild, 'priority', 'الأولوية'), value: String(record.priority || 'عادي') },
       )
-      .setFooter({ text: 'Use the buttons below to manage this ticket' });
-    if (record.locked) embed.addFields({ name: 'Locked', value: 'Yes' });
+      .setFooter({ text: 'استخدم الأزرار تحت لإدارة التذكرة' });
     if (record.details && record.type === 'partner') {
       // Server name / link / member count are posted as their own messages
       // after the welcome (R6); only the activity answer stays in the embed.
       const d = record.details;
       embed.addFields({ name: 'السيرفر نشط؟', value: String(d.active || '—').slice(0, 1024) });
     }
-    if (record.escalated) embed.addFields({ name: 'Escalated', value: 'Yes' });
+    if (record.escalated) embed.addFields({ name: 'مصعّدة', value: 'أيوه' });
     try {
       const requester = guild?.members?.cache?.get(record.userId);
       const url =
@@ -416,19 +450,27 @@ class Tickets {
     return sendLog(this.app, 'ticketLogs', payload);
   }
 
-  // ---------- auto-delete after the configured lifetime (default 4 hours) ----------
+  // ---------- auto-delete after the configured lifetime ----------
+  // Off unless the owner sets a positive number of hours: 0, a negative value
+  // or a missing setting all mean "a ticket stays open until someone closes it".
+  // There is no hidden default and no fallback window.
+  // @returns {number | null} milliseconds, or null when auto-delete is off
   expireDelayMs() {
     const h = Number(this.app.config.tickets?.autoDeleteAfterHours);
-    return (Number.isFinite(h) && h > 0 ? h : 4) * 3600 * 1000;
+    if (!Number.isFinite(h) || h <= 0) return null;
+    return h * 3600 * 1000;
   }
 
   // Optional inactive reminder sent a bit before auto-delete. Disabled when
-  // the value is missing/non-positive or not shorter than the delete window.
+  // auto-delete is off, when the value is missing/non-positive, or when it is
+  // not shorter than the delete window.
   reminderDelayMs() {
+    const expiry = this.expireDelayMs();
+    if (expiry === null) return null;
     const h = Number(this.app.config.tickets?.reminderAfterHours);
     if (!Number.isFinite(h) || h <= 0) return null;
     const ms = h * 3600 * 1000;
-    return ms < this.expireDelayMs() ? ms : null;
+    return ms < expiry ? ms : null;
   }
 
   lastActivityOf(record) {
@@ -466,6 +508,8 @@ class Tickets {
     // Partner tickets are never auto-deleted, so they never get a reminder
     // either (including ones that were already open at a restart).
     if (!record || record.status !== 'open' || record.type === 'partner') return false;
+    const expiryMs = this.expireDelayMs();
+    if (expiryMs === null) return false; // auto-delete is off, so there is nothing to remind about
     const now = Date.now();
     const last = this.lastActivityOf(record);
     if (record.reminderSentAt && Number(record.reminderSentAt) >= last) return false;
@@ -476,7 +520,7 @@ class Tickets {
       channel = null;
     }
     if (!channel) return false;
-    const expiryAt = last + this.expireDelayMs();
+    const expiryAt = last + expiryMs;
     const remaining = Math.max(0, expiryAt - now);
     try {
       await channel.send({
@@ -500,9 +544,11 @@ class Tickets {
     this.clearExpiry(record.channelId);
     if (record.status !== 'open') return null;
     if (record.type === 'partner') return null;
+    const expiryMs = this.expireDelayMs();
+    if (expiryMs === null) return null; // 0 = never: no timer, no reminder
     const now = Date.now();
     const last = this.lastActivityOf(record);
-    const delay = last + this.expireDelayMs() - now;
+    const delay = last + expiryMs - now;
     if (delay <= 0) {
       this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
       return null;
@@ -517,7 +563,7 @@ class Tickets {
     const reminderMs = this.reminderDelayMs();
     if (reminderMs) {
       const reminderDue = last + reminderMs;
-      const expiryAt = last + this.expireDelayMs();
+      const expiryAt = last + expiryMs;
       const alreadySent = record.reminderSentAt && Number(record.reminderSentAt) >= last;
       if (reminderDue < expiryAt && !alreadySent) {
         const reminderIn = reminderDue - now;
@@ -621,8 +667,12 @@ class Tickets {
     this.expireTimers.delete(channelId);
     const record = this.get(channelId);
     if (!record || record.status !== 'open') return false;
+    // A timer armed before the setting was turned off must not delete anything.
+    if (this.expireDelayMs() === null) return false;
     const cfg = this.app.config.tickets;
-    const hours = Number(cfg.autoDeleteAfterHours) > 0 ? Number(cfg.autoDeleteAfterHours) : 4;
+    // Never delete on a disabled or non-positive window.
+    const hours = Number(cfg.autoDeleteAfterHours);
+    if (!Number.isFinite(hours) || hours <= 0) return false;
     record.autoDeleted = true;
     this.records.set(record.channelId, record);
 
@@ -1647,6 +1697,11 @@ ${htmlRows}
       if (id === 'ticket:rename') return this.showRenameModal(interaction);
       if (id === 'ticket:transcript') return this.transcript(interaction);
       if (id === 'ticket:escalate') return this.escalate(interaction);
+      if (id.startsWith('ticket:type:')) {
+        const type = id.slice('ticket:type:'.length);
+        if (type === 'partner') return this.showPartnerModal(interaction);
+        return this.open(interaction, type);
+      }
     }
     if (interaction.isModalSubmit?.()) {
       if (id === 'ticket:addmodal') return this.submitAdd(interaction);

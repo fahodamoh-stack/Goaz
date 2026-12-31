@@ -3,50 +3,145 @@
 const { EmbedBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
+const { isAdmin } = require('../utils/permissions');
 const { claimBooster } = require('../systems/boost');
 const { countFor, realCountFor } = require('../systems/invites');
 
 // Working entries that are not registry commands (handled in messageCreate / levels).
-const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
+const PUBLIC_EXTRA = { General: ['.afk'], Levels: ['رانك'] };
 
-function helpDescription(app, registry) {
+/** A command is staff-facing unless it is plainly for members. */
+function commandAudience(cmd) {
+  if (cmd.audience) return cmd.audience;
+  if (cmd.access) return 'admin';
+  if (cmd.userPerm) return 'admin';
+  return 'public';
+}
+
+function isStaffCommand(cmd) {
+  return commandAudience(cmd) !== 'public';
+}
+
+// Category -> command names, in registry order, for one side of the guide.
+function commandGroups(app, registry, staff) {
   const prefix = app.settings.prefix;
   const byCat = new Map();
-  for (const c of registry.list) {
-    if (!byCat.has(c.category)) byCat.set(c.category, []);
-    byCat.get(c.category).push(c);
+  for (const cmd of registry.list) {
+    if (isStaffCommand(cmd) !== staff) continue;
+    if (!byCat.has(cmd.category)) byCat.set(cmd.category, []);
+    byCat.get(cmd.category).push(`\`${prefix}${cmd.name}\``);
   }
-  const lines = [`Prefix: \`${prefix}\` · Use \`${prefix}help <command>\` for details`, ''];
-  for (const [category, cmds] of byCat) {
-    const names = cmds.map((c) => `\`${prefix}${c.name}\``);
-    for (const extra of EXTRA_HELP[category] || []) names.push(`\`${extra}\``);
-    lines.push(`**${category}**`, names.join(', '), '');
+  if (!staff) {
+    for (const [category, extras] of Object.entries(PUBLIC_EXTRA)) {
+      if (!byCat.has(category)) byCat.set(category, []);
+      for (const extra of extras) byCat.get(category).push(`\`${extra}\``);
+    }
   }
-  for (const [category, extras] of Object.entries(EXTRA_HELP)) {
-    if (!byCat.has(category)) lines.push(`**${category}**`, extras.map((x) => `\`${x}\``).join(', '), '');
+  return byCat;
+}
+
+// The guide posts as message text, not an embed: one command per line with its
+// Arabic description under it, grouped by category, one language throughout.
+const AR_DESCRIPTIONS = {
+  info: 'بيشرح أنظمة السيرفر و كل الأوامر اللي الأعضاء بيستخدموها.',
+  a: 'بيجيب صورة العضو، و لو مكتبتش حد بيجيب صورتك.',
+  bost: 'بياخد رول البوستر و يضاعف الإكس بي.',
+  i: 'بيوضح كام عضو دخل من اللينك بتاعك.',
+  m: 'مساعد الميوزك: التشغيل بالنص، أوامر السلاش، و البانل.',
+  top: 'بيعرض ليدر بورد الإكس بي للشات و للفويس.',
+};
+
+const AR_CATEGORIES = {
+  General: 'عام',
+  Music: 'الميوزك',
+  Levels: 'المستويات',
+  Admin: 'الإدارة',
+  Moderation: 'الإشراف',
+  Tickets: 'التيكتس',
+  Roles: 'الرتب',
+  Channels: 'الرومات',
+  Shop: 'المتجر',
+  Economy: 'الاقتصاد',
+};
+
+const AR_SYSTEMS = [
+  { heading: 'المستويات', text: 'الشات و الفويس بيجيبوا إكس بي. كارتك في روم الرانك، و الليدر بورد `.top`.' },
+  { heading: 'الكوينز و المتجر', text: 'الكلام و اللفل بيجيبوا كوينز. رتب المتجر في بانل المتجر.' },
+  { heading: 'التيكتس', text: 'افتح تيكت من بانل التيكتس لو محتاج مساعدة الإدارة، و هما بيردوا جواه.' },
+  { heading: 'الميوزك', text: '`.play` بيشغل تراك، و أزرار البانل بتتحكم فيه. القائمة كلها `.m`.' },
+  { heading: 'الفويس المؤقت', text: 'ادخل روم الإنشاء و هيبقى لك روم فويس لوحدك ببانل بتاعه.' },
+  { heading: 'الشريك', text: 'حط اللينك بتاعك في روم الشريك تدخل قائمة الشركاء اليومية.' },
+  { heading: 'الدعوات و البوست', text: '`.i` بيوريك الدخلات من لينكك. `.bost` بياخد رول البوستر و ضاعف الإكس بي.' },
+  { heading: 'الغياب', text: 'اكتب `afk <السبب>`، و البوت بيرد على اللي بيعملك منشن لحد ما ترجع.' },
+];
+
+// Arabic line for a command, or null when his wording is still needed.
+function arabicLine(cmd, prefix) {
+  const text = AR_DESCRIPTIONS[cmd.name];
+  // No Arabic copy for this command yet: list the name alone rather than
+  // putting an English sentence inside an Arabic guide.
+  if (!text) return `\`${prefix}${cmd.name}\``;
+  return `\`${prefix}${cmd.name}\`\n${text}`;
+}
+
+function guideText(app, registry, staff) {
+  const prefix = app.settings.prefix;
+  // Same title block as the cards: big title, small line under it. Help stays
+  // a scannable list, so the rest is plain lines, one command each.
+  const lines = [staff ? '## أوامر الإدارة' : '## الأوامر', `-# البريفكس \`${prefix}\` · كل أمر و اللي بيعمله`, ''];
+  if (!staff) {
+    for (const section of AR_SYSTEMS) lines.push(`**${section.heading}**\n${section.text}`, '');
+  }
+  for (const category of commandGroups(app, registry, staff).keys()) {
+    const rows = [];
+    for (const cmd of registry.list) {
+      if (isStaffCommand(cmd) !== staff || cmd.category !== category) continue;
+      const line = arabicLine(cmd, prefix);
+      if (line) rows.push(line);
+    }
+    if (!rows.length) continue;
+    lines.push(`**أوامر ${AR_CATEGORIES[category] || category}**`, ...rows, '');
   }
   return lines.join('\n').trim();
 }
 
+function detailText(app, cmd) {
+  const prefix = app.settings.prefix;
+  const description = AR_DESCRIPTIONS[cmd.name] || cmd.description || '';
+  const lines = [`## \`${prefix}${cmd.name}\``, description];
+  if (cmd.usage) lines.push(`**الاستخدام:** \`${prefix}${cmd.usage}\``);
+  if (cmd.aliases?.length) lines.push(`**أسماء تانية:** ${cmd.aliases.join(' · ')}`);
+  return lines.join('\n');
+}
+
+async function sendGuide(message, content) {
+  // A string goes out as message text; an embed builder goes out as an embed,
+  // so the music guide can share the same delete timer.
+  const payload = typeof content === 'string' ? { content } : { embeds: [content] };
+  payload.allowedMentions = { parse: [] };
+  const sent = await message.channel.send(payload);
+  if (sent) scheduleDelete(sent, timings.admin);
+  return sent;
+}
+
+// Kept for the buttons on help messages sent before the split.
 function helpPages(app, registry) {
-  return [{ title: 'Commands', description: helpDescription(app, registry) }];
+  return [{ title: 'أوامر الإدارة', description: guideText(app, registry, true) }];
 }
 
 async function helpPayload(app, registry) {
-  const embed = new EmbedBuilder()
-    .setColor(0x2b2d31)
-    .setTitle('Commands')
-    .setDescription(helpDescription(app, registry))
-    .setFooter({ text: 'Glory' });
-  return { embeds: [embed], allowedMentions: { parse: [] } };
+  return { content: guideText(app, registry, true), allowedMentions: { parse: [] } };
 }
 
-// Kept for buttons on older help messages: they now simply refresh the single embed.
 async function handleHelpInteraction(app, interaction) {
   const parts = interaction.customId.split(':');
   const requesterId = parts[3];
   if (requesterId && interaction.user.id !== requesterId) {
     await interaction.reply({ content: 'This menu belongs to someone else.', flags: 64 });
+    return true;
+  }
+  if (!isAdmin(interaction.member, app)) {
+    await interaction.reply({ content: 'Staff only. Use `.info` for the member guide.', flags: 64 });
     return true;
   }
   await interaction.update(await helpPayload(app, app.registry));
@@ -55,29 +150,81 @@ async function handleHelpInteraction(app, interaction) {
 
 const help = {
   name: 'help',
-  category: 'General',
-  description: 'Show the command list, or details for one command: help <command>.',
+  category: 'Admin',
+  description: 'Staff guide: admin systems and staff commands. Staff only.',
   usage: 'help [command]',
+  access: 'admin',
+  async run({ app, message, args, registry }) {
+    const query = (args[0] || '').replace(/^\./, '').toLowerCase();
+    if (!query) {
+      await sendGuide(message, guideText(app, registry, true));
+      return success(app, message);
+    }
+    const cmd = registry.get(query);
+    if (!cmd) return quick(message, 'Unknown command!');
+    if (!isStaffCommand(cmd)) {
+      return quick(message, `That one is in the member guide: \`${app.settings.prefix}info ${cmd.name}\``);
+    }
+    await sendGuide(message, detailText(app, cmd));
+    await success(app, message);
+  },
+};
+
+const info = {
+  name: 'info',
+  category: 'General',
+  description: 'Explain the server systems and every command members can use.',
+  usage: 'info [command]',
   async run({ app, message, args, registry }) {
     const query = (args[0] || '').replace(/^\./, '').toLowerCase();
     if (query) {
-      const c = registry.get(query);
-      if (!c) return quick(message, 'Unknown command!');
-      const prefix = app.settings.prefix;
-      const embed = new EmbedBuilder()
-        .setColor(0x2b2d31)
-        .setTitle(`${prefix}${c.name}`)
-        .setDescription(c.description || '')
-        .setFooter({ text: 'Glory' });
-      embed.addFields({ name: 'Usage', value: `\`${prefix}${c.usage || c.name}\``, inline: false });
-      if (c.category) embed.addFields({ name: 'Category', value: String(c.category), inline: true });
-      if (c.aliases?.length) embed.addFields({ name: 'Aliases', value: c.aliases.join(', '), inline: true });
-      const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-      if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
+      const cmd = registry.get(query);
+      if (!cmd) return quick(message, 'Unknown command!');
+      if (isStaffCommand(cmd)) return quick(message, 'That one is a staff command; it is in `.help` (staff only).');
+      await sendGuide(message, detailText(app, cmd));
       return success(app, message);
     }
-    const sent = await message.channel.send(await helpPayload(app, registry));
-    if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
+    await sendGuide(message, guideText(app, registry, false));
+    await success(app, message);
+  },
+};
+
+const musicHelp = {
+  name: 'm',
+  aliases: ['music', 'اغاني', 'موسيقى'],
+  category: 'Music',
+  description: 'Music help: text play, slash commands and the panel.',
+  usage: 'm',
+  async run({ app, message }) {
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('Music')
+      .setDescription('Join a voice room first, then start a track. The panel buttons control playback.')
+      .addFields(
+        {
+          name: 'Text',
+          value: '`.play <song or link>` — search and queue the first result, or queue a link/playlist.',
+          inline: false,
+        },
+        {
+          name: 'Playback',
+          value: '`/play` `/pause` `/resume` `/skip` `/previous` `/stop` `/artist`',
+          inline: false,
+        },
+        {
+          name: 'Queue',
+          value: '`/queue` `/remove` `/clear` `/shuffle` `/jump` `/move` `/loop` `/repeat`',
+          inline: false,
+        },
+        {
+          name: 'Playlists',
+          value: '`/playlist create` `/list` `/view` `/add` `/remove` `/clear` `/rename` `/delete` `/play` `/share`',
+          inline: false,
+        },
+        { name: 'Controls', value: '`/volume` `/nowplaying` `/panel` `/leave` `/help`', inline: false },
+      )
+      .setFooter({ text: 'Glory' });
+    await sendGuide(message, embed);
     await success(app, message);
   },
 };
@@ -204,12 +351,19 @@ const top = {
     if (String(message.channelId) !== String(app.settings.channel('rankRoom'))) return;
     const guildId = message.guild.id;
     const all = app.store.getPath(`levels.${guildId}`, {}) || {};
-    const entries = Object.entries(all).map(([userId, rec]) => ({
-      userId,
-      xp: Number(rec.xp) || 0,
-      voiceMs: Number(rec.voiceMs) || 0,
-      level: app.levels.math.levelFromMessages(Number(rec.messages) || 0),
-    }));
+    // The level comes from the record's XP (the same number /level and the rank
+    // card show), never from the message counter: counting messages re-derives
+    // a different level for anyone who was migrated to the XP curve.
+    const entries = Object.entries(all).map(([userId, rec]) => {
+      const stored = Number(rec.level);
+      const xp = Number(rec.xp) || 0;
+      return {
+        userId,
+        xp,
+        voiceMs: Number(rec.voiceMs) || 0,
+        level: Number.isFinite(stored) && stored > 0 ? stored : app.levels.math.levelFromXp(xp),
+      };
+    });
     const voiceRate = Number(app.settings.levelSystem.voiceXpPerMinute) || 0;
     const byText = entries.filter((e) => e.xp > 0).sort((a, b) => b.xp - a.xp);
     const byVoice = entries
@@ -217,26 +371,28 @@ const top = {
       .filter((e) => e.voicePoints > 0)
       .sort((a, b) => b.voicePoints - a.voicePoints);
 
-    // One field per ranked member (rank in the name, mention/level/xp in the
-    // value) so mixed Arabic/Latin lines never scramble in the embed layout.
-    const section = (title, list, getPoints) => {
-      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title).setFooter({ text: 'Glory' });
+    // Text boards, one embed per board. Every row has the same shape:
+    // rank, name, level, points, so nothing can reorder and nothing repeats.
+    const thousands = (n) => Number(n || 0).toLocaleString('en-US');
+    const board = (title, list, getPoints) => {
+      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title);
       if (!list.length) return embed.setDescription('—');
-      const fieldFor = (e, idx) => ({
-        name: `#${idx + 1}${e.userId === message.author.id ? ' (You)' : ''}`,
-        value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
-        inline: false,
-      });
-      list.slice(0, 5).forEach((e, i) => embed.addFields(fieldFor(e, i)));
-      const myIdx = list.findIndex((e) => e.userId === message.author.id);
-      if (myIdx >= 5) embed.addFields(fieldFor(list[myIdx], myIdx));
+      for (const [i, e] of list.slice(0, 10).entries()) {
+        const member = message.guild.members?.cache?.get(e.userId);
+        const name = member?.displayName || member?.user?.username || 'عضو';
+        embed.addFields({
+          name: `#${i + 1}`,
+          value: `**${name}** · مستوى ${e.level} · خبرة ${thousands(getPoints(e))}`,
+          inline: false,
+        });
+      }
       return embed;
     };
 
     const sent = await message.channel.send({
       embeds: [
-        section('أفضل نقاط الكتابة', byText, (e) => e.xp),
-        section('أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
+        board('أفضل نقاط الكتابة', byText, (e) => e.xp),
+        board('أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
       ],
       allowedMentions: { parse: [] },
     });
@@ -266,7 +422,9 @@ const invites = {
   },
 };
 
-module.exports = [help, avatar, say, embed, boost, top, invites];
+module.exports = [help, info, musicHelp, avatar, say, embed, boost, top, invites];
 module.exports.helpPages = helpPages;
 module.exports.helpPayload = helpPayload;
 module.exports.handleHelpInteraction = handleHelpInteraction;
+module.exports.isStaffCommand = isStaffCommand;
+module.exports.commandAudience = commandAudience;

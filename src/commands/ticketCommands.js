@@ -31,6 +31,7 @@ async function finishOk(app, message, text, command) {
 const tpriority = {
   name: 'tpriority',
   category: cat,
+  audience: 'staff',
   description: 'Set the priority of this ticket (low, normal, high, urgent).',
   usage: 'tpriority <low|normal|high|urgent>',
   cooldown: 'setup',
@@ -57,6 +58,7 @@ const tpriority = {
 const tnote = {
   name: 'tnote',
   category: cat,
+  audience: 'staff',
   description: 'Private staff notes on this ticket.',
   usage: 'tnote [add <text> | list | remove <number> | clear]',
   cooldown: 'setup',
@@ -104,6 +106,7 @@ const tnote = {
 const ttransfer = {
   name: 'ttransfer',
   category: cat,
+  audience: 'staff',
   description: 'Transfer the ticket claim to another ticket staff member.',
   usage: 'ttransfer <@member|id>',
   cooldown: 'setup',
@@ -126,6 +129,7 @@ const ttransfer = {
 const tlock = {
   name: 'tlock',
   category: cat,
+  audience: 'staff',
   description: 'Lock the ticket owner from sending messages in this ticket.',
   usage: 'tlock',
   cooldown: 'setup',
@@ -142,6 +146,7 @@ const tlock = {
 const tunlock = {
   name: 'tunlock',
   category: cat,
+  audience: 'staff',
   description: 'Unlock the ticket owner so they can send messages again.',
   usage: 'tunlock',
   cooldown: 'setup',
@@ -247,6 +252,7 @@ const tblacklist = {
 const tstats = {
   name: 'tstats',
   category: cat,
+  audience: 'staff',
   description: 'Show ticket statistics for this server.',
   usage: 'tstats',
   cooldown: 'setup',

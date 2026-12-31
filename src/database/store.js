@@ -22,6 +22,8 @@ function defaultData() {
       // Never pin XP defaults here: config.json is the source of truth for the
       // level system (only real overrides are ever written to this object).
       levelSystem: {},
+      // /customize overrides: texts, emoji swaps and the language, per guild.
+      customization: { guilds: {} },
       // Legacy /lvl overrides location; migrated into the roleImages
       // collection on load (see systems/roleImages.js), then cleared.
       roleImages: { roles: {} },
@@ -30,12 +32,18 @@ function defaultData() {
     tickets: {},
     warnings: {},
     autoEmoji: [],
+    // word -> reply pairs managed by /autoresponder (systems/autoresponder).
+    autoresponders: [],
     messages: { ticketPanel: null, reactionRoles: null, shopPanel: null },
     levels: {},
     coins: {},
     inventories: {},
     shopItems: [],
     colorsPanel: { messageId: null, channelId: null, roles: [] },
+    // Admin-built reaction-role panels, keyed by message id (see
+    // reactionRoles/rolePanels.js). Survives restarts; entries are pruned when
+    // their role is deleted.
+    rolePanels: { panels: {} },
     gamesPanel: { messageId: null, channelId: null, entries: null, seededFrom: null },
     // Dedicated table for role-image settings: roleId ->
     // {roleId, file, path, updatedAt} (user:<id> keys hold special-person
@@ -43,6 +51,13 @@ function defaultData() {
     roleImages: {},
     tempVoice: {},
     invites: {},
+    // Sold plans: licence keys and the one licence each server holds.
+    licenseKeys: {},
+    licenseGuilds: {},
+    // "I want to buy" requests waiting to reach the owner.
+    salesLeads: {},
+    // Per-server white-label settings (name, theme, language, modules).
+    branding: {},
     meta: { schemaVersion: SCHEMA_VERSION },
   };
 }

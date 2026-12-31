@@ -38,6 +38,26 @@ function progressBar(currentMs, totalMs, size = 14) {
   return Array.from({ length: size }, (_, index) => (index === position ? '●' : '━')).join('');
 }
 
+/**
+ * "1:23" -> 83000, "83" -> 83000, "1:02:03" -> 3723000, "2:00:00" -> 7200000.
+ * Anything else (words, negatives, empty) returns null.
+ */
+function parseTimestamp(value) {
+  const text = String(value === undefined || value === null ? '' : value).trim();
+  if (!text) return null;
+  const plain = text.match(/^(\d{1,6})$/);
+  if (plain) return Number(plain[1]) * 1000;
+  const parts = text.split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  if (!parts.every((part) => /^\d{1,5}$/.test(part))) return null;
+  const numbers = parts.map(Number);
+  const seconds = numbers.pop();
+  const minutes = numbers.pop();
+  const hours = numbers.length ? numbers.pop() : 0;
+  if (minutes > 59 || seconds > 59) return null;
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000;
+}
+
 function statusLabel(status) {
   const s = String(status || 'idle').toLowerCase();
   if (s === 'playing') return 'Playing';
@@ -58,6 +78,7 @@ module.exports = {
   formatDuration,
   formatSeconds,
   truncate,
+  parseTimestamp,
   progressBar,
   statusLabel,
   loopLabel,

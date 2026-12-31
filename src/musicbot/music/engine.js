@@ -2,6 +2,8 @@
 
 const { createAudioResource, StreamType } = require('@discordjs/voice');
 const { createRegistry } = require('./sources');
+const { createGainStream, createOpusEncoder } = require('./pipeline');
+const { qualityTier, normalizeQuality } = require('./quality');
 const { UserError, describeError } = require('../utils/errors');
 
 /**
@@ -75,26 +77,72 @@ class AudioEngine {
     }
   }
 
-  /** Build the AudioResource for a track, with inline volume for live changes. */
-  async createResource(track, { ffmpegArgs } = {}) {
+  /**
+   * Build the AudioResource for a track.
+   *
+   * The stream is: ffmpeg PCM -> gain (live volume) -> Opus encoder -> Discord.
+   * Encoding Opus here (instead of letting the voice library do it) is what
+   * makes the quality setting real: the library's encoder runs at its default
+   * bitrate, ours is set per tier (64 / 96 / 128 kbps). If no Opus module is
+   * available we fall back to raw PCM, which still plays at the default rate.
+   */
+  async createResource(track, { ffmpegArgs, seekMs = 0, quality } = {}) {
     const source = this.registry.get(track.source) || this.registry.get('youtube');
     if (!source) throw new UserError('This track has no playable source.', { code: 'NO_SOURCE' });
 
-    const handle = await source.createStream(track, { ffmpegArgs });
-    const resource = createAudioResource(handle.stream, {
-      inputType: StreamType.Raw,
-      inlineVolume: true,
-      metadata: { track },
-    });
+    const tier = qualityTier(quality === undefined || quality === null ? this.config.audioQuality : quality);
+    const handle = await source.createStream(track, { ffmpegArgs, seekMs, quality: tier.key });
+
+    const gain = createGainStream(1);
+    const opus = createOpusEncoder({ bitrate: tier.bitrate });
+    let resource;
+    try {
+      if (opus) {
+        handle.stream.pipe(gain).pipe(opus);
+        resource = createAudioResource(opus, {
+          inputType: StreamType.Opus,
+          inlineVolume: false,
+          metadata: { track },
+        });
+      } else {
+        handle.stream.pipe(gain);
+        resource = createAudioResource(gain, {
+          inputType: StreamType.Raw,
+          inlineVolume: false,
+          metadata: { track },
+        });
+      }
+    } catch (error) {
+      try {
+        handle.stop();
+      } catch (_) {
+        /* already stopped */
+      }
+      throw error;
+    }
 
     const wrapped = {
       resource,
+      quality: tier.key,
+      bitrate: opus ? tier.bitrate : null,
+      seekMs,
+      setVolume: (value) => {
+        // 100% = the source as-is; the player caps the value before it gets here.
+        gain.setGain(Number(value) / 100);
+      },
       stop: () => {
         this.activeHandles.delete(wrapped);
         try {
           handle.stop();
         } catch (error) {
           this.logger.debug('stream stop failed', { error: describeError(error) });
+        }
+        for (const stream of [gain, opus]) {
+          try {
+            if (stream && typeof stream.destroy === 'function') stream.destroy();
+          } catch (_) {
+            /* teardown is best-effort */
+          }
         }
       },
     };
@@ -108,6 +156,14 @@ class AudioEngine {
       wrapped.stop();
     });
 
+    this.logger.debug('audio pipeline ready', {
+      track: track.title,
+      quality: tier.key,
+      bitrate: wrapped.bitrate,
+      opus: Boolean(opus),
+      seekMs,
+      normalisedQuality: normalizeQuality(tier.key),
+    });
     return wrapped;
   }
 
