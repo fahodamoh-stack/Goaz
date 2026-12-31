@@ -225,4 +225,8 @@ and falls back safely when one is missing: `alfont_com_Zain-Rounded-mob.ttf`, `A
 ## Notes
 
 - Panels (tickets, color roles) are only sent by `.tct` / `.clr`. Startup only updates a saved panel and never sends a new one.
+- Ticket lifetime (`config.json` -> `tickets`): `autoDeleteAfterHours` deletes a ticket that has been inactive that
+  many hours; `0` switches auto-delete off entirely, so tickets stay open until someone closes them. A missing
+  value keeps the old 4-hour default. `reminderAfterHours` is the optional inactivity warning before the delete
+  and is ignored while auto-delete is off. Partner tickets are never auto-deleted either way.
 - Voice XP is enabled; its rate is `levelSystem.voiceXpPerMinute` in `config.json` (default 1, to be confirmed).

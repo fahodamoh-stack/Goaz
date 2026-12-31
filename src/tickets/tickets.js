@@ -416,19 +416,31 @@ class Tickets {
     return sendLog(this.app, 'ticketLogs', payload);
   }
 
-  // ---------- auto-delete after the configured lifetime (default 4 hours) ----------
+  // ---------- auto-delete after the configured lifetime ----------
+  // tickets.autoDeleteAfterHours:
+  //   a positive number -> delete an inactive ticket after that many hours
+  //   a missing/non-numeric value -> the historical default of 4 hours
+  //   0 -> never auto-delete. The owner asked for tickets to stay open, so 0 is
+  //   a real "off" now (it used to be silently read as 4 hours), matching how
+  //   reminderAfterHours: 0 already means "no reminder".
+  // Returns the lifetime in ms, or null when auto-delete is off.
   expireDelayMs() {
-    const h = Number(this.app.config.tickets?.autoDeleteAfterHours);
+    const raw = this.app.config.tickets?.autoDeleteAfterHours;
+    const h = Number(raw);
+    if (Number.isFinite(h) && h === 0) return null;
     return (Number.isFinite(h) && h > 0 ? h : 4) * 3600 * 1000;
   }
 
   // Optional inactive reminder sent a bit before auto-delete. Disabled when
-  // the value is missing/non-positive or not shorter than the delete window.
+  // auto-delete is off, when the value is missing/non-positive, or when it is
+  // not shorter than the delete window.
   reminderDelayMs() {
+    const expiryMs = this.expireDelayMs();
+    if (expiryMs == null) return null;
     const h = Number(this.app.config.tickets?.reminderAfterHours);
     if (!Number.isFinite(h) || h <= 0) return null;
     const ms = h * 3600 * 1000;
-    return ms < this.expireDelayMs() ? ms : null;
+    return ms < expiryMs ? ms : null;
   }
 
   lastActivityOf(record) {
@@ -476,7 +488,9 @@ class Tickets {
       channel = null;
     }
     if (!channel) return false;
-    const expiryAt = last + this.expireDelayMs();
+    const expiryMs = this.expireDelayMs();
+    if (expiryMs == null) return false;
+    const expiryAt = last + expiryMs;
     const remaining = Math.max(0, expiryAt - now);
     try {
       await channel.send({
@@ -500,9 +514,12 @@ class Tickets {
     this.clearExpiry(record.channelId);
     if (record.status !== 'open') return null;
     if (record.type === 'partner') return null;
+    // autoDeleteAfterHours: 0 -> tickets stay open until someone closes them.
+    const expiryMs = this.expireDelayMs();
+    if (expiryMs == null) return null;
     const now = Date.now();
     const last = this.lastActivityOf(record);
-    const delay = last + this.expireDelayMs() - now;
+    const delay = last + expiryMs - now;
     if (delay <= 0) {
       this.expireTicket(record.channelId).catch((err) => warn('tickets', 'auto-expiry failed', err));
       return null;
@@ -517,7 +534,7 @@ class Tickets {
     const reminderMs = this.reminderDelayMs();
     if (reminderMs) {
       const reminderDue = last + reminderMs;
-      const expiryAt = last + this.expireDelayMs();
+      const expiryAt = last + expiryMs;
       const alreadySent = record.reminderSentAt && Number(record.reminderSentAt) >= last;
       if (reminderDue < expiryAt && !alreadySent) {
         const reminderIn = reminderDue - now;
@@ -619,6 +636,8 @@ class Tickets {
 
   async expireTicket(channelId) {
     this.expireTimers.delete(channelId);
+    // Auto-delete may have been switched off after this timer was armed.
+    if (this.expireDelayMs() == null) return false;
     const record = this.get(channelId);
     if (!record || record.status !== 'open') return false;
     const cfg = this.app.config.tickets;

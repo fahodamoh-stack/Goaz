@@ -162,6 +162,8 @@ test('partner form: an invite with a query string opens the ticket and posts the
 
 test('partner ticket survives a restart sweep (no expiry/delete timer, record kept)', async () => {
   const w = await newWorld();
+  // A real lifetime, so the support ticket below is the control that does expire.
+  w.app.config.tickets.autoDeleteAfterHours = 4;
   await ticketSelect(w, w.user, 'partner');
   await partnerModal(w, w.user, {
     server_name: 'Glory',
@@ -294,6 +296,58 @@ test('a configured emoji id is used as given; only an id that does not resolve i
   eq(support.emoji, undefined, 'an unknown emoji id is omitted, never rendered raw');
   assert(!JSON.stringify(support).includes('999999999999999999'));
   assert(support.description, 'the option still carries its description');
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: 0 keeps tickets open (no expiry, no reminder)', async () => {
+  const w = await newWorld();
+  eq(w.app.config.tickets.autoDeleteAfterHours, 0, 'the shipped config keeps tickets open');
+  eq(w.app.tickets.expireDelayMs(), null, '0 means off, not 4 hours');
+  eq(w.app.tickets.reminderDelayMs(), null, 'no inactivity reminder while auto-delete is off');
+
+  await ticketSelect(w, w.user, 'support');
+  const ch = (w.created || []).at(-1);
+  const record = w.app.tickets.get(ch.id);
+  eq(record.status, 'open');
+  eq(w.app.tickets.scheduleExpiry(record), null, 'no timer is armed');
+  eq(w.app.tickets.expireTimers.has(ch.id), false);
+  eq(w.app.tickets.reminderTimers.has(ch.id), false);
+
+  // Even a very old, totally idle ticket is untouched by the startup sweep.
+  record.createdAt = Date.now() - 72 * 3600 * 1000;
+  record.lastActivityAt = record.createdAt;
+  w.app.tickets.records.set(ch.id, record);
+  const restarted = new Tickets(w.app);
+  restarted.restoreExpiryTimers();
+  restarted.restoreDeleteTimers();
+  eq(restarted.expireTimers.has(ch.id), false, 'an aged ticket is not armed for expiry');
+  eq(restarted.get(ch.id)?.status, 'open', 'and it stays open');
+  eq(await w.app.tickets.expireTicket(ch.id), false, 'a stale timer firing does nothing');
+  eq(w.app.tickets.get(ch.id)?.status, 'open');
+  restarted.clearTimers();
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: a positive value still auto-deletes as before', async () => {
+  const w = await newWorld();
+  w.app.config.tickets.autoDeleteAfterHours = 0.0005; // 1.8s
+  eq(w.app.tickets.expireDelayMs(), 1800, 'a positive value keeps its lifetime');
+  eq(w.app.tickets.reminderDelayMs(), null, 'reminder 3h is longer than a 1.8s lifetime, so it is dropped');
+  await ticketSelect(w, w.user, 'support');
+  const ch = (w.created || []).at(-1);
+  assert(w.app.tickets.expireTimers.has(ch.id), 'the expiry timer is armed');
+  await w.sleep(2300);
+  assert(w.channelsDeleted.includes(ch.id), 'the ticket is still auto-deleted');
+  eq(w.app.tickets.get(ch.id), undefined);
+  w.cleanup();
+});
+
+test('autoDeleteAfterHours: a missing value keeps the old 4-hour default', async () => {
+  const w = await newWorld();
+  delete w.app.config.tickets.autoDeleteAfterHours;
+  eq(w.app.tickets.expireDelayMs(), 4 * 3600 * 1000, 'missing -> 4 hours');
+  w.app.config.tickets.autoDeleteAfterHours = -2;
+  eq(w.app.tickets.expireDelayMs(), 4 * 3600 * 1000, 'a negative value keeps the old fallback');
   w.cleanup();
 });
 
