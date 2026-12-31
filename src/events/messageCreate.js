@@ -18,6 +18,11 @@ const bot777 = require('../bot777');
 async function handleTextPlay(app, message, query) {
   const music = app.music;
   if (!music || !message.guild) return false;
+  // Every text play spawns a yt-dlp search (a fresh process plus its temp
+  // extraction), so repeats are throttled per member: without this one member
+  // can spawn processes in a loop and exhaust the host.
+  const waitMs = app.cooldowns.hit(message.author.id, 'play-text', 5);
+  if (waitMs > 0) return true;
   const { services } = music;
   const { config, engine, players } = services;
   const member = message.member;

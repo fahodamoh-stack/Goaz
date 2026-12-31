@@ -1189,6 +1189,7 @@ const handlers = {
       const roleCheck = canSelfAssignRole(app, i.guild, role);
       if (!roleCheck.ok) return reply(i, roleCheck.reason);
       const price = i.options.getInteger('price', true);
+      if (!Number.isInteger(price) || price < 0) return reply(i, 'Price must be 0 or more coins.');
       let media = null;
       try {
         const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
@@ -1210,6 +1211,7 @@ const handlers = {
       return reply(i, shop.remove(role.id) ? `Removed <@&${role.id}>.` : 'That role is not in the shop.');
     if (sub === 'price') {
       const price = i.options.getInteger('price', true);
+      if (!Number.isInteger(price) || price < 0) return reply(i, 'Price must be 0 or more coins.');
       return reply(
         i,
         shop.setPrice(role.id, price) ? `<@&${role.id}> now costs **${price}**.` : 'That role is not in the shop.',
@@ -1217,6 +1219,8 @@ const handlers = {
     }
     if (sub === 'change') {
       const price = i.options.getInteger('price');
+      if (price !== null && price !== undefined && (!Number.isInteger(price) || price < 0))
+        return reply(i, 'Price must be 0 or more coins.');
       const attachment = typeof i.options.getAttachment === 'function' ? i.options.getAttachment('image') : null;
       const imageUrl = typeof i.options.getString === 'function' ? i.options.getString('image_url') : null;
       if (price === null || price === undefined) {

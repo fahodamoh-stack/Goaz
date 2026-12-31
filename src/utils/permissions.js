@@ -161,6 +161,10 @@ function topPosition(member) {
 
 // Any role carrying one of these permissions is "privileged": handing it out
 // through bot commands or self-service panels would be a privilege escalation.
+// Moderation powers count too: a self-assigned ManageMessages role unlocks the
+// bot's own ManageMessages-gated commands (bot-styled .embed posts, purge) and
+// lets the holder delete other members' messages, and Move/Mute/Deafen give
+// control over other members' voice, so those bits are included as well.
 const PRIVILEGED_ROLE_BITS =
   PermissionFlagsBits.Administrator |
   PermissionFlagsBits.KickMembers |
@@ -172,6 +176,14 @@ const PRIVILEGED_ROLE_BITS =
   PermissionFlagsBits.ManageNicknames |
   PermissionFlagsBits.ManageEmojisAndStickers |
   PermissionFlagsBits.ManageEvents |
+  PermissionFlagsBits.ManageMessages |
+  PermissionFlagsBits.ManageThreads |
+  PermissionFlagsBits.CreatePublicThreads |
+  PermissionFlagsBits.CreatePrivateThreads |
+  PermissionFlagsBits.ViewAuditLog |
+  PermissionFlagsBits.MoveMembers |
+  PermissionFlagsBits.MuteMembers |
+  PermissionFlagsBits.DeafenMembers |
   PermissionFlagsBits.MentionEveryone |
   PermissionFlagsBits.ModerateMembers;
 

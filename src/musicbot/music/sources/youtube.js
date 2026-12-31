@@ -3,6 +3,7 @@
 const { AudioSource } = require('./base');
 const { Track } = require('../track');
 const { runCommand, startProcess } = require('../../utils/process');
+const { validateHttpUrl, SafeFetchError } = require('../../../utils/safeFetch');
 const { UserError } = require('../../utils/errors');
 const { cleanTmpDir, pickTmpDir } = require('../../ensureYtDlp');
 const path = require('node:path');
@@ -132,6 +133,23 @@ class YouTubeSource extends AudioSource {
 
   canHandle(query) {
     return typeof query === 'string' && ANY_URL.test(query.trim());
+  }
+
+  // yt-dlp is handed whatever link a member sends, so the link itself is
+  // checked first: no loopback/private/link-local targets (cloud metadata),
+  // no internal hostnames, no non-standard ports. Without this the music
+  // command is an SSRF primitive against the bot host and its network.
+  assertPlayableUrl(url) {
+    try {
+      validateHttpUrl(String(url || '').trim());
+      return true;
+    } catch (err) {
+      if (err instanceof SafeFetchError) {
+        this.logger?.warn?.('blocked music url', { url: String(url).slice(0, 200), reason: err.message });
+        return false;
+      }
+      return false;
+    }
   }
 
   isPlaylist(query) {
@@ -504,6 +522,10 @@ class YouTubeSource extends AudioSource {
     const trimmed = String(url || '').trim();
     if (!this.canHandle(trimmed))
       throw new UserError('That link is not supported. Send a supported song link or name.', { code: 'BAD_URL' });
+    if (!this.assertPlayableUrl(trimmed))
+      throw new UserError('That link cannot be played. Send a YouTube, SoundCloud or Spotify link.', {
+        code: 'BLOCKED_URL',
+      });
     if (SPOTIFY_URL.test(trimmed)) return this.resolveSpotify(trimmed, requester);
 
     const playlist = this.isPlaylist(trimmed);
@@ -571,6 +593,9 @@ class YouTubeSource extends AudioSource {
         url: track.url,
       });
       return await this.createStream(track, { timeoutMs, ffmpegArgs: customFfmpegArgs });
+    }
+    if (track && typeof track.url === 'string' && ANY_URL.test(track.url) && !this.assertPlayableUrl(track.url)) {
+      throw new UserError('That track link cannot be played.', { code: 'BLOCKED_URL' });
     }
     const ytdlpArgs = [...this.baseArgs(), '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url];
 

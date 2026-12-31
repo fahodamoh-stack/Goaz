@@ -5,8 +5,25 @@ const { resolveEmojiText } = require('../utils/emoji');
 const { hexToRgb } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const { canSelfAssignRole } = require('../utils/permissions');
+const { dayKey } = require('./xpRules');
 
 const CATCH_UP_WINDOW_MS = 24 * 3600 * 1000;
+const POST_REWARD_COINS = 5000;
+// A member can open as many threads as they like, so the post reward is capped
+// per member per day (config: forum.postRewardDailyCap, default two posts).
+// Without a cap a single member can mint unlimited coins by opening threads
+// and buy every shop role for free.
+const POST_REWARD_DAILY_CAP = 10000;
+
+function postReward(app, guildId, userId, now = Date.now()) {
+  const configured = app.config.forum?.postRewardDailyCap;
+  const cap = Math.max(0, Math.floor(Number(configured === undefined ? POST_REWARD_DAILY_CAP : configured) || 0));
+  const path = `forumPostRewards.${guildId}.${userId}.${dayKey(now)}`;
+  const used = Math.max(0, Math.floor(Number(app.store.getPath(path, 0)) || 0));
+  const grant = Math.max(0, Math.min(POST_REWARD_COINS, cap - used));
+  if (grant > 0) app.store.setPath(path, used + grant);
+  return grant;
+}
 
 async function resolveOwnerId(thread) {
   if (thread.ownerId) return thread.ownerId;
@@ -80,8 +97,10 @@ async function handleThreadCreate(app, thread) {
     const member = guild?.members?.cache?.get(ownerId) || (await guild?.members.fetch(ownerId).catch(() => null));
     const roleState = await grantBoosterRole(app, guild, member, ownerId);
 
-    // Post reward: 5000 coins every post, and raise the poster to at least level 10.
-    app.coins.add(guild.id, ownerId, 5000);
+    // Post reward: 5000 coins (capped per member per day), and raise the
+    // poster to at least level 10.
+    const coinReward = postReward(app, guild.id, ownerId);
+    if (coinReward > 0) app.coins.add(guild.id, ownerId, coinReward);
     const rec = app.levels.user(guild.id, ownerId);
     const beforeLevel = app.levels.math.levelFromMessages(rec.messages || 0);
     let finalLevel = beforeLevel;
@@ -113,7 +132,11 @@ async function handleThreadCreate(app, thread) {
       lines.push('بقيت تلفل أسرع! الـ XP بتاعك بقى ×2');
     }
 
-    const rewardLines = [`Coins: +5000 ${coinsEmoji}`.trim()];
+    const rewardLines = [
+      coinReward > 0
+        ? `Coins: +${coinReward} ${coinsEmoji}`.trim()
+        : `Coins: +0 ${coinsEmoji} (daily post reward already claimed)`.trim(),
+    ];
     if (raisedTo10) rewardLines.push('Reached Level 10');
     if (levelResult?.rewards?.levelRole) rewardLines.push(`Level Role: <@&${levelResult.rewards.levelRole}>`);
     if (levelResult?.rewards?.bonus) rewardLines.push(`Bonus: <@&${app.settings.role('levelPermanent')}>`);
