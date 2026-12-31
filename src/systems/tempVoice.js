@@ -17,6 +17,7 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { warn } = require('../utils/errors');
+const { resolveEmoji, isRawId } = require('../utils/emoji');
 const { card, divider, statRow, banner } = require('../ui/cardMessage');
 const diag = require('./tempVoiceDiag');
 const { resolveVoiceCategory } = require('./voiceCategory');
@@ -420,7 +421,7 @@ class TempVoice {
   // room-type menu and CREATE VOICE; the control buttons never appear there,
   // they only work inside a real room.
   async buildPanel(channelId = null, { lobby = false } = {}) {
-    if (lobby) return this.buildLobbyPanel();
+    if (lobby) return await this.buildLobbyPanel();
     const rec = this.getRecord(channelId) || {};
     const type = typeByKey(this.app, rec.typeKey);
     const subtitle = [`<#${channelId}>`, rec.ownerId ? `<@${rec.ownerId}>` : null, type ? type.label : null]
@@ -432,14 +433,22 @@ class TempVoice {
       ['الحد', rec.limit ? String(rec.limit) : 'بلا حد'],
       ['القفل', rec.locked ? 'مقفل' : 'مفتوح'],
     ];
+    const guild = this.app.client.guilds.cache.get(String(rec.guildId || '')) || null;
+    const emojis = await this.emojiTokens(
+      [
+        ...CONTROL_GROUPS.flatMap((group) => group.rows.flat().map((def) => def.emojiKey)),
+        ...types(this.app).map((t) => t.emojiKey),
+      ],
+      guild,
+    );
     const container = card({ accent: 0x2b2d31, title: 'لوحة الروم', subtitle });
     facts.forEach((fact, index) => this.addFact(container, fact, { first: index === 0 }));
     for (const group of CONTROL_GROUPS) {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${group.heading}**`));
-      for (const row of group.rows) container.addActionRowComponents(this.controlRow(row, rec, channelId));
+      for (const row of group.rows) container.addActionRowComponents(this.controlRow(row, rec, channelId, emojis));
       if (group.select === 'bitrate') {
         container.addActionRowComponents(this.bitrateRow(channelId, rec));
-        container.addActionRowComponents(this.roomTypeRow(channelId, rec));
+        container.addActionRowComponents(this.roomTypeRow(channelId, rec, emojis));
       }
     }
     return { flags: MessageFlags.IsComponentsV2, components: [container], files: [] };
@@ -448,8 +457,10 @@ class TempVoice {
   // The lobby card: the Glory banner, the title, and the one button that opens
   // a room. One press, the default room type, no menu in the way. The type menu
   // lives in the room.
-  buildLobbyPanel() {
-    const container = card({ accent: 0x2b2d31, title: 'الرومات الصوتية' });
+  async buildLobbyPanel() {
+    const voiceEmoji = await this.emojiToken('voice');
+    const title = voiceEmoji ? `${voiceEmoji} الرومات الصوتية` : 'الرومات الصوتية';
+    const container = card({ accent: 0x2b2d31, title });
     const files = [];
     if (fs.existsSync(LOBBY_BANNER_PATH)) {
       files.push(new AttachmentBuilder(LOBBY_BANNER_PATH, { name: LOBBY_BANNER_NAME }));
@@ -459,10 +470,28 @@ class TempVoice {
       .setCustomId('tvcreate')
       .setLabel('CREATE VOICE')
       .setStyle(ButtonStyle.Primary);
-    const voiceEmoji = this.app.config.emojis?.voice;
-    if (voiceEmoji) createBtn.setEmoji({ id: voiceEmoji });
+    if (voiceEmoji) createBtn.setEmoji(voiceEmoji);
     container.addActionRowComponents(new ActionRowBuilder().addComponents(createBtn));
     return { flags: MessageFlags.IsComponentsV2, components: [container], files };
+  }
+
+  // The application emoji behind a config key, resolved by name the way the
+  // ticket panel resolves its own: "<:name:id>". discord.js given only an id
+  // renders an application emoji as an empty box, because the name is what the
+  // client matches on. An id that does not resolve to a named emoji is dropped
+  // entirely, so a missing emoji shows nothing instead of a broken box.
+  async emojiToken(emojiKey, guild = null) {
+    const id = emojiKey ? this.app.config.emojis?.[emojiKey] : null;
+    if (!id) return null;
+    const scope = guild || this.app.client.guilds?.cache?.first?.() || null;
+    const token = await resolveEmoji(this.app.client, id, scope).catch(() => null);
+    return token && !isRawId(token) ? token : null;
+  }
+
+  async emojiTokens(keys, guild = null) {
+    const out = {};
+    for (const key of new Set((keys || []).filter(Boolean))) out[key] = await this.emojiToken(key, guild);
+    return out;
   }
 
   // One fact line: the label on one side, the value in a pill on the other. The
@@ -475,15 +504,15 @@ class TempVoice {
 
   // One row of buttons for a group. Every button carries the room id in its
   // customId, so a press always resolves to the room it belongs to.
-  controlRow(controls, rec, channelId) {
+  controlRow(controls, rec, channelId, emojis = {}) {
     const row = new ActionRowBuilder();
     for (const def of controls) {
       const button = new ButtonBuilder()
         .setCustomId(`tv:${def.action}:${channelId}`)
         .setLabel(def.label(rec))
         .setStyle(def.action === 'delete' || def.action === 'close' ? ButtonStyle.Danger : ButtonStyle.Secondary);
-      const emojiId = this.app.config.emojis?.[def.emojiKey];
-      if (emojiId) button.setEmoji({ id: emojiId });
+      const emoji = emojis[def.emojiKey];
+      if (emoji) button.setEmoji(emoji);
       row.addComponents(button);
     }
     return row;
@@ -515,7 +544,7 @@ class TempVoice {
   // The room's type menu: the same five presets, switched from inside the room.
   // Owner only — a shared message cannot hide a control from the other members,
   // so the press itself is what refuses them.
-  roomTypeRow(channelId, rec = {}) {
+  roomTypeRow(channelId, rec = {}, emojis = {}) {
     const list = types(this.app);
     const current = typeByKey(this.app, rec.typeKey);
     const select = new StringSelectMenuBuilder()
@@ -531,8 +560,8 @@ class TempVoice {
           }`.slice(0, 100),
         );
       if (type.key === (current && current.key)) option.setDescription('النوع الحالي');
-      const emojiId = this.app.config.emojis?.[type.emojiKey];
-      if (emojiId) option.setEmoji({ id: emojiId });
+      const emoji = emojis[type.emojiKey];
+      if (emoji) option.setEmoji(emoji);
       select.addOptions(option);
     }
     return new ActionRowBuilder().addComponents(select);
@@ -540,7 +569,7 @@ class TempVoice {
 
   // Second card in a room: voice and room settings. Kept on its own message so
   // the control card above keeps his four groups on one screen.
-  buildVoicePanel(channelId) {
+  async buildVoicePanel(channelId) {
     const rec = this.getRecord(channelId) || {};
     const speakers = (rec.speakers || []).length;
     const facts = [
@@ -548,11 +577,16 @@ class TempVoice {
       ['دخول مكتوم', rec.joinMuted ? 'نعم' : 'لا'],
       ['المتحدثون', speakers ? String(speakers) : 'الكل'],
     ];
+    const guild = this.app.client.guilds.cache.get(String(rec.guildId || '')) || null;
+    const emojis = await this.emojiTokens(
+      SETTINGS_GROUPS.flatMap((group) => group.rows.flat().map((def) => def.emojiKey)),
+      guild,
+    );
     const container = card({ accent: 0x2b2d31, title: 'الصوت و الشات', subtitle: `<#${channelId}>` });
     facts.forEach((fact, index) => this.addFact(container, fact, { first: index === 0 }));
     for (const group of SETTINGS_GROUPS) {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${group.heading}**`));
-      for (const row of group.rows) container.addActionRowComponents(this.controlRow(row, rec, channelId));
+      for (const row of group.rows) container.addActionRowComponents(this.controlRow(row, rec, channelId, emojis));
     }
     return { flags: MessageFlags.IsComponentsV2, components: [container] };
   }
@@ -1364,7 +1398,7 @@ class TempVoice {
   async refreshVoicePanel(channel, rec = null) {
     const record = rec || this.getRecord(channel && channel.id);
     if (!record || !channel || typeof channel.send !== 'function') return null;
-    const payload = this.buildVoicePanel(record.channelId);
+    const payload = await this.buildVoicePanel(record.channelId);
     if (record.voicePanelMessageId && typeof channel.messages?.fetch === 'function') {
       const existing = await channel.messages.fetch(String(record.voicePanelMessageId)).catch(() => null);
       if (existing && typeof existing.edit === 'function') {

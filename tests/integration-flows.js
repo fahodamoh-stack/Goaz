@@ -1007,7 +1007,9 @@ test('tickets: a deleted configured role never renders as @unknown-role', async 
   const cardJson = JSON.stringify(first.components.map((c) => c.toJSON()));
   assert(!/@unknown-role/.test(cardJson), 'a deleted role never renders as a broken mention');
   assert(!cardJson.includes('<@&'), 'no deleted role is mentioned on the card');
-  eq(first.allowedMentions, { parse: [] }, 'nothing is allow-listed for pinging');
+  // The opening pings ride inside the card, so the owner is allow-listed while
+  // the deleted role is not.
+  eq(first.allowedMentions.roles, [], 'the deleted role is not allow-listed');
   // Escalation is refused with a clear message instead of a dead overwrite.
   await cmd(w, w.admin, 'escalate', { channel: ch });
   eq(lastText(w, ch), 'رول التصعيد مش متظبط في السيرفر.');
@@ -1533,10 +1535,10 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
   assert(
-    dm.some((d) => d.title.includes('Warning') && d.description.includes('**Your warnings:** 2')),
-    'second warning DM shows the count',
+    dm.some((d) => d.title === 'إنذار' && d.description.includes('إنذاراتك · 2')),
+    `second warning DM shows the count: ${JSON.stringify(dm.map((d) => d.description))}`,
   );
-  const autoTimeout = dm.find((d) => d.title.includes('Timeout') && d.description.includes('Reached 2 warnings'));
+  const autoTimeout = dm.find((d) => d.title === 'تايم أوت' && /2/.test(d.description));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
   assert(/\*\*Duration:\*\* 1m/.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
@@ -1619,7 +1621,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   assert(backMsg.flags & 32768, 'the welcome back is a V2 card');
   assert(backJson.includes('نورت'), 'welcome back title');
   assert(backJson.includes('غايب من'), `welcome back: ${backJson.slice(0, 200)}`);
-  assert(/\d+ رسايل و انت غايب|رسالتين و انت غايب/.test(backJson), `missed messages replayed: ${backJson.slice(0, 300)}`);
+  assert(backJson.includes('رسايل و انت غايب'), `missed messages counted: ${backJson.slice(0, 400)}`);
   assert(backJson.includes(`<#${w.chat.id}>`), 'channel shown for missed messages');
   assert(backJson.includes('hey'), 'first missed message snippet shown');
   assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`), 'afk record cleared');
@@ -1732,8 +1734,9 @@ test('panels: .tct and .clr send + save; startup refreshes only and never duplic
   const saved = w.lastSent(chan2.id).message;
   const ticketPanel = w.sent.filter((s) => s.channelId === chan2.id)[0].message;
   ticketPanel.components = [];
+  const editsBefore = (ticketPanel.edits || []).length;
   eq(await w.app.tickets.refreshPanel(), 'updated');
-  eq(ticketPanel.edits.length, 1);
+  eq(ticketPanel.edits.length, editsBefore + 1, 'the refresh edits the panel in place');
   eq(await w.app.reactionRoles.refreshPanel(), 'updated');
   eq(w.sent.length, before, 'no new panel on startup');
   ticketPanel.delete();

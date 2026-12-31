@@ -1186,4 +1186,49 @@ test('tempvoice: every overwrite states its type, and an uncached member still g
   w.cleanup();
 });
 
+test('tempvoice panel: every emoji is an application emoji resolved by name, and a missing one falls back to none', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+
+  // First: every id this panel can print is a real application emoji.
+  const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'application-emojis.json'), 'utf8'));
+  const known = new Set((doc.emojis || []).map((e) => String(e.id)));
+  for (const [key, id] of Object.entries(w.config.emojis)) {
+    assert(known.has(String(id)), `config emoji ${key} (${id}) is in the application emoji set`);
+  }
+
+  // The panel's emojis carry their name, which is what makes an application
+  // emoji render; an id alone is the empty box he was looking at.
+  const json = JSON.stringify(roomCard(w, room).payload.components[0].toJSON());
+  const emojiObjects = json.match(/"emoji":\{[^}]*\}/g) || [];
+  assert(emojiObjects.length > 0, 'the room card carries emojis');
+  for (const raw of emojiObjects) {
+    const emoji = JSON.parse(raw.slice('"emoji":'.length));
+    assert(emoji.name, `every emoji carries its name (${raw})`);
+  }
+
+  // The lobby title and the creation control carry the bot's emoji.
+  const lobby = await w.app.tempVoice.buildPanel(null, { lobby: true });
+  const lobbyJson = JSON.stringify(lobby.components[0].toJSON());
+  const voiceId = w.config.emojis.voice;
+  assert(lobbyJson.includes(`:${voiceId}>`), 'the lobby title carries the bot emoji token');
+  assert(lobbyJson.includes('الرومات الصوتية'), 'with the Arabic title');
+  const createButton = lobby.components[0].toJSON().components.find((c) => c.type === 1).components[0];
+  assert(createButton.emoji && createButton.emoji.name, 'the creation control carries the named emoji');
+
+  // A configured id that is not in the application set is dropped, not sent raw.
+  w.config.emojis.tvName = '999999999999999999';
+  const stale = await w.app.tempVoice.buildPanel(room.id);
+  const staleJson = JSON.stringify(stale.components[0].toJSON());
+  assert(!staleJson.includes('999999999999999999'), 'an unknown emoji id never reaches the card');
+  const nameButton = stale.components[0]
+    .toJSON()
+    .components.filter((c) => c.type === 1)
+    .flatMap((row) => row.components)
+    .find((b) => b.custom_id === `tv:name:${room.id}`);
+  eq(nameButton.emoji, undefined, 'the button simply has no emoji');
+  w.cleanup();
+});
+
 run('tempvoice spec tests');

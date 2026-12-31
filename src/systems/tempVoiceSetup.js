@@ -25,6 +25,7 @@ const {
   TextDisplayBuilder,
 } = require('discord.js');
 const { warn } = require('../utils/errors');
+const { resolveEmoji, isRawId } = require('../utils/emoji');
 const { types, defaultType } = require('./tempVoiceTypes');
 
 const SETTINGS = 'settings.tempVoiceSetup';
@@ -270,7 +271,12 @@ async function warnMissing(app, guild, missing) {
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
   const button = new ButtonBuilder().setCustomId('tvsetup:restore').setLabel('استعادة').setStyle(ButtonStyle.Primary);
   const emojiId = app.config.emojis?.tvEdit;
-  if (emojiId) button.setEmoji({ id: emojiId });
+  // Resolved by name, like every other application emoji in the build: an id
+  // alone renders as an empty box, and an id that does not resolve is dropped.
+  if (emojiId) {
+    const token = await resolveEmoji(app.client, emojiId, guild).catch(() => null);
+    if (token && !isRawId(token)) button.setEmoji(token);
+  }
   container.addActionRowComponents(new ActionRowBuilder().addComponents(button));
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container] };
 
