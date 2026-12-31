@@ -195,6 +195,32 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
     voiceAdapterCreator: () => ({}),
     voiceStates: { cache: new Collection() },
   };
+  // AutoMod rules: the manager Discord exposes as guild.autoModerationRules.
+  guild.autoModerationRules = {
+    _rules: [],
+    async fetch() {
+      return new Collection(this._rules.map((r) => [r.id, r]));
+    },
+    async create(payload) {
+      const rule = { id: nextId(), enabled: true, ...payload };
+      this._rules.push(rule);
+      world.automodCreates = [...(world.automodCreates || []), rule];
+      return rule;
+    },
+    async edit(id, payload) {
+      const rule = this._rules.find((r) => r.id === id);
+      if (!rule) throw new Error('Unknown AutoModerationRule');
+      Object.assign(rule, payload);
+      world.automodEdits = [...(world.automodEdits || []), { id, payload }];
+      return rule;
+    },
+    async delete(id) {
+      this._rules = this._rules.filter((r) => r.id !== id);
+      world.automodDeletes = [...(world.automodDeletes || []), id];
+      return true;
+    },
+  };
+
   guild.roles.fetch = async () => roles;
   guild.roles.create = async (opts = {}) => {
     const role = addRole(nextId(), opts.name || 'new-role', Number(opts.position) || 23, {

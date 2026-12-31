@@ -131,6 +131,8 @@ function* walkIds(config) {
   if (Array.isArray(honeypot.channelIds)) {
     for (const [i, id] of honeypot.channelIds.entries()) yield [`security.honeypot.channelIds[${i}]`, id];
   }
+  const automod = isObject(security.automod) ? security.automod : {};
+  if (hasValue(automod.alertChannelId)) yield ['security.automod.alertChannelId', automod.alertChannelId];
   const antiraid = isObject(security.antiraid) ? security.antiraid : {};
   if (Array.isArray(antiraid.lockChannelIds)) {
     for (const [i, id] of antiraid.lockChannelIds.entries()) yield [`security.antiraid.lockChannelIds[${i}]`, id];
@@ -314,6 +316,44 @@ function validateConfig(config) {
           }
           if (honeypot.channelIds !== undefined && !Array.isArray(honeypot.channelIds)) {
             problems.push('security.honeypot.channelIds must be an array');
+          }
+        }
+      }
+      const antilink = security.antilink;
+      if (antilink !== undefined) {
+        if (!isObject(antilink)) {
+          problems.push('security.antilink must be an object');
+        } else {
+          if (antilink.action !== undefined && !['delete', 'warn', 'timeout'].includes(antilink.action)) {
+            problems.push('security.antilink.action must be one of delete, warn, timeout');
+          }
+          for (const key of ['extraDomains', 'allowDomains', 'exemptChannelIds']) {
+            if (antilink[key] !== undefined && !Array.isArray(antilink[key])) {
+              problems.push(`security.antilink.${key} must be an array`);
+            }
+          }
+        }
+      }
+      const beast = security.beast;
+      if (beast !== undefined) {
+        if (!isObject(beast)) {
+          problems.push('security.beast must be an object');
+        } else if (beast.action !== undefined && !['ban', 'kick', 'timeout'].includes(beast.action)) {
+          problems.push('security.beast.action must be one of ban, kick, timeout');
+        }
+      }
+      const automod = security.automod;
+      if (automod !== undefined) {
+        if (!isObject(automod)) {
+          problems.push('security.automod must be an object');
+        } else {
+          if (automod.action !== undefined && !['block', 'timeout'].includes(automod.action)) {
+            problems.push('security.automod.action must be block or timeout');
+          }
+          for (const key of ['keyword', 'mentions', 'links', 'profanity']) {
+            if (automod[key] !== undefined && !isObject(automod[key])) {
+              problems.push(`security.automod.${key} must be an object`);
+            }
           }
         }
       }

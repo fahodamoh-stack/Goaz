@@ -57,7 +57,9 @@ async function execute(app, interaction) {
 
     if (isChatInput) return await handleSlash(app, interaction);
     const id = interaction.customId || '';
-    if (id.startsWith('verify:')) return await app.security?.handleInteraction?.(interaction);
+    if (id.startsWith('verify:') || id.startsWith('secam:')) {
+      return await app.security?.handleInteraction?.(interaction);
+    }
     if (id.startsWith('ticket:')) return await app.tickets.handleInteraction(interaction);
     if (id.startsWith('color:')) return await app.reactionRoles.handleToggle(interaction);
     if (id.startsWith('games:')) return await app.gamesPanel.handleToggle(interaction);

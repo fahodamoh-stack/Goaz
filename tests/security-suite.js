@@ -1,7 +1,7 @@
 'use strict';
 
-// Batch 1 of the security suite: shared trust list, verification gate,
-// honeypot room and anti-raid. Everything runs against the in-memory Discord
+// The security suite: shared trust list, verification gate, honeypot room,
+// anti-raid (batch 1) plus anti-link, beast mode and AutoMod (batch 2). Everything runs against the in-memory Discord
 // world in tests/helpers/mocks.js — no token, no network.
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
@@ -11,6 +11,9 @@ const trust = require('../src/security/trust');
 const verification = require('../src/security/verification');
 const honeypot = require('../src/security/honeypot');
 const antiraid = require('../src/security/antiraid');
+const antilink = require('../src/security/antilink');
+const beast = require('../src/security/beast');
+const automod = require('../src/security/automod');
 const { routeFor } = require('../src/security/log');
 
 const VERIFY_CHANNEL = '900000000000000101';
@@ -610,4 +613,297 @@ test('events: the real GuildMemberAdd handler runs the gate for a joining member
   }
 });
 
-run('security suite (batch 1) tests');
+// ---------------------------------------------------------------------------
+// batch 2: anti-link
+// ---------------------------------------------------------------------------
+test('antilink: invite links, scam hosts and adult links are detected, allowlisted domains are not', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    const config = antilink.setConfig(w.app, { enabled: true, allowDomains: ['youtube.com'] });
+    eq(antilink.scan('join https://discord.gg/abc123', config)[0].kind, 'invite', 'invite link');
+    eq(antilink.scan('see discord.com/invite/xyz', config)[0].kind, 'invite', 'discord.com/invite form');
+    eq(antilink.scan('free nitro at free-nitro-gift.com', config)[0].kind, 'scam', 'scam host');
+    eq(antilink.scan('look dlscord.net', config)[0].kind, 'scam', 'look-alike discord host');
+    eq(antilink.scan('https://www.pornhub.com/view', config)[0].kind, 'adult', 'adult host');
+    eq(antilink.scan('https://youtube.com/watch?v=1', config).length, 0, 'allowlisted domain passes');
+    eq(antilink.scan('https://example.com/page', config).length, 0, 'an ordinary link passes');
+    eq(antilink.scan('no links here', config).length, 0, 'plain text passes');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: a blocked link is deleted, logged, and trusted members are exempt', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    antilink.setConfig(w.app, { enabled: true, action: 'delete' });
+    const msg = w.say(w.user, w.chat, 'خد https://discord.gg/free');
+    eq(await w.app.security.handleMessage(msg), true, 'message consumed');
+    assert(msg.deleted, 'message deleted');
+    assert(hasLog(w, w.config.channels.protectionLogs, 'anti-link blocked'), 'anti-link event logged');
+
+    trust.addUser(w.app, w.user2.id);
+    const ok = w.say(w.user2, w.chat, 'https://discord.gg/ours');
+    eq(await w.app.security.handleMessage(ok), false, 'trusted member not filtered');
+    assert(!ok.deleted, 'trusted message kept');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('antilink: timeout action times the poster out, and extra domains can be blocked', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    antilink.setConfig(w.app, { enabled: true, action: 'timeout', timeoutMinutes: 5, extraDomains: ['bad.example'] });
+    const msg = w.say(w.user, w.chat, 'شوف https://bad.example/x');
+    eq(await w.app.security.handleMessage(msg), true, 'custom domain blocked');
+    assert(
+      w.user.calls.some((c) => c[0] === 'timeout' && c[1] === 5 * 60 * 1000),
+      'poster timed out for the configured minutes',
+    );
+  } finally {
+    w.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// batch 2: beast mode
+// ---------------------------------------------------------------------------
+test('beast: off by default means risky messages are not punished by the mode', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    eq(beast.isActive(w.app), false, 'inactive by default');
+    antilink.setConfig(w.app, { enabled: false });
+    const msg = w.say(w.user, w.chat, 'https://discord.gg/raid');
+    await w.app.security.handleMessage(msg);
+    assert(!w.user.calls.some((c) => c[0] === 'timeout'), 'no punishment while the mode is off');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('beast: once on, a risky link is punished on sight and the message removed', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    beast.setConfig(w.app, { enabled: true, action: 'timeout', timeoutMinutes: 30 });
+    antilink.setConfig(w.app, { enabled: true });
+    await beast.activate(w.app, { reason: 'test', by: w.admin.id, guild: w.guild });
+    eq(beast.isActive(w.app), true, 'mode is on');
+
+    const msg = w.say(w.user, w.chat, 'https://discord.gg/raid');
+    eq(await w.app.security.handleMessage(msg), true, 'message consumed');
+    assert(msg.deleted, 'message deleted');
+    assert(
+      w.user.calls.some((c) => c[0] === 'timeout' && c[1] === 30 * 60 * 1000),
+      'punished on the first sight, no threshold',
+    );
+    assert(hasLog(w, w.config.channels.protectionLogs, 'beast mode punished'), 'punishment logged');
+
+    const trusted = w.makeMember('100000000000000710', { name: 'Trusted' });
+    trust.addUser(w.app, trusted.id);
+    const safe = w.say(trusted, w.chat, 'https://discord.gg/ours');
+    await w.app.security.handleMessage(safe);
+    assert(!trusted.calls.some((c) => c[0] === 'timeout'), 'trusted member spared even in beast mode');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('beast: turning it off restores the normal per-user limits', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    beast.setConfig(w.app, { enabled: true, action: 'kick' });
+    await beast.activate(w.app, { reason: 'test', by: w.admin.id, guild: w.guild });
+    const res = await beast.deactivate(w.app, { reason: 'by admin', by: w.admin.id });
+    eq(res.wasActive, true, 'it was on');
+    eq(beast.isActive(w.app), false, 'it is off');
+    const msg = w.say(w.user, w.chat, 'https://discord.gg/raid');
+    await w.app.security.handleMessage(msg);
+    assert(!w.user.calls.some((c) => c[0] === 'kick'), 'no on-sight kick after turning it off');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('beast: anti-raid turns it on automatically, and a duration expires it', async () => {
+  const w = await createWorld();
+  try {
+    resetModuleState();
+    beast.setConfig(w.app, { enabled: true, autoFromRaid: true, durationMinutes: 1, action: 'timeout' });
+    antiraid.setConfig(w.app, { enabled: true, joinThreshold: 2, windowSeconds: 60, punishJoiners: 'none' });
+    await w.app.security.onMemberJoin(newMember(w, '100000000000000720'));
+    await w.app.security.onMemberJoin(newMember(w, '100000000000000721'));
+    eq(beast.isActive(w.app), true, 'the raid turned beast mode on');
+    const state = beast.getState(w.app);
+    assert(state.endsAt > Date.now(), 'it carries an expiry');
+    eq(beast.sweep(w.app, state.endsAt + 1000), true, 'expired by the sweep');
+    eq(beast.isActive(w.app), false, 'off after expiry');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('beast: an unauthorized admin grant punishes the executor while the mode is on', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    beast.setConfig(w.app, { enabled: true, action: 'kick', punishAdminAbuse: true });
+    const executor = w.makeMember('100000000000000730', { name: 'Sneaky' });
+    eq(await w.app.security.onAdminGrant(w.guild, executor.user), false, 'nothing happens while the mode is off');
+    await beast.activate(w.app, { reason: 'test', by: w.admin.id, guild: w.guild });
+    eq(await w.app.security.onAdminGrant(w.guild, executor.user), true, 'executor punished while the mode is on');
+    assert(
+      executor.calls.some((c) => c[0] === 'kick'),
+      'executor kicked',
+    );
+  } finally {
+    w.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// batch 2: AutoMod
+// ---------------------------------------------------------------------------
+test('automod: the plan maps the four toggles onto native triggers with block actions', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    trust.addRole(w.app, TRUSTED_ROLE);
+    const config = automod.setConfig(w.app, { enabled: true, dryRun: true });
+    eq(config.dryRun, true, 'dry run is the default');
+    const specs = automod.plan(w.app);
+    eq(specs.length, 4, 'four rules planned');
+    const byKey = Object.fromEntries(specs.map((s) => [s.key, s.payload]));
+    eq(byKey.keyword.triggerType, 1, 'keyword trigger');
+    eq(byKey.mentions.triggerType, 5, 'mention spam trigger');
+    eq(byKey.profanity.triggerType, 4, 'keyword preset trigger');
+    eq(byKey.links.triggerType, 1, 'links ride on the keyword trigger (Discord has no native link rule)');
+    assert(
+      byKey.links.triggerMetadata.regexPatterns.some((r) => r.includes('https')),
+      'link regex present',
+    );
+    eq(byKey.profanity.triggerMetadata.presets, [1], 'profanity preset');
+    eq(byKey.mentions.triggerMetadata.mentionTotalLimit, 5, 'mention limit');
+    assert(byKey.keyword.triggerMetadata.keywordFilter.length > 0, 'the existing bad-word list is reused');
+    eq(byKey.keyword.actions[0].type, 1, 'block message action');
+    assert(byKey.keyword.exemptRoles.includes(TRUSTED_ROLE), 'trusted roles are exempt');
+    eq(byKey.keyword.eventType, 1, 'message send event');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('automod: a dry run makes no API calls, a real apply creates then updates the rules', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    automod.setConfig(w.app, { enabled: true, dryRun: true });
+    const dry = await automod.apply(w.app, w.guild);
+    eq(dry.dryRun, true, 'dry run reported');
+    eq(w.automodCreates, undefined, 'nothing was created');
+    eq(dry.skipped.length, 4, 'all four listed as skipped');
+
+    automod.setConfig(w.app, { dryRun: false });
+    const first = await automod.apply(w.app, w.guild);
+    eq(first.created.length, 4, 'four rules created');
+    eq(w.automodCreates.length, 4, 'the manager really received them');
+
+    const second = await automod.apply(w.app, w.guild);
+    eq(second.created.length, 0, 'nothing created the second time');
+    eq(second.updated.length, 4, 'all four edited instead');
+    eq(w.guild.autoModerationRules._rules.length, 4, 'no duplicates');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('automod: timeout action adds a timeout, toggles change the plan, clear removes only our rules', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    automod.setConfig(w.app, { enabled: true, dryRun: false, action: 'timeout', timeoutSeconds: 900 });
+    const specs = automod.plan(w.app);
+    const keyword = specs.find((s) => s.key === 'keyword').payload;
+    assert(
+      keyword.actions.some((a) => a.type === 3 && a.durationSeconds === 900),
+      'timeout action with the configured duration',
+    );
+
+    automod.toggle(w.app, 'mentions');
+    eq(
+      automod.plan(w.app).some((s) => s.key === 'mentions'),
+      false,
+      'a disabled toggle drops its rule',
+    );
+
+    await automod.apply(w.app, w.guild);
+    w.guild.autoModerationRules._rules.push({ id: '999', name: 'hand made rule', enabled: true });
+    const cleared = await automod.clear(w.app, w.guild);
+    eq(cleared.removed.length, 3, 'only the goaz rules were removed');
+    eq(w.guild.autoModerationRules._rules.length, 1, 'the hand-made rule survived');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('automod: the toggle page is admin-only and flipping a button updates the config', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    automod.setConfig(w.app, { enabled: true });
+    const panel = automod.panelPayload(w.app);
+    eq(panel.components[0].components.length, 4, 'four toggle buttons');
+    eq(panel.components[1].components.length, 2, 'preview + apply');
+
+    const beforeLinks = automod.cfg(w.app).links.enabled;
+    const denied = w.interaction('button', { customId: 'secam:links', member: w.user });
+    await w.app.security.handleInteraction(denied);
+    eq(automod.cfg(w.app).links.enabled, beforeLinks, 'a normal member cannot toggle a rule');
+    eq(denied.responses.length, 1, 'the member got a refusal');
+
+    const before = automod.cfg(w.app).links.enabled;
+    const allowed = w.interaction('button', { customId: 'secam:links', member: w.admin });
+    await w.app.security.handleInteraction(allowed);
+    eq(automod.cfg(w.app).links.enabled, !before, 'an admin toggles it');
+  } finally {
+    w.cleanup();
+  }
+});
+
+test('commands: .antilink check, .beast on/off and .automod preview answer with house cards', async () => {
+  const w = await createWorld();
+  try {
+    prepare(w);
+    const { Registry } = require('../src/commands');
+    const registry = new Registry();
+    const runCmd = async (name, args = []) => {
+      const command = registry.get(name);
+      const message = w.say(w.admin, w.chat, `.${name} ${args.join(' ')}`.trim());
+      return command.run({ app: w.app, message, args, rest: args.join(' '), command, registry });
+    };
+
+    await runCmd('antilink', ['check', 'https://discord.gg/x']);
+    assert(JSON.stringify(w.sentTo(w.chat.id).pop().payload).includes('هيتمنع'), 'check reports a blocked link');
+
+    await runCmd('beast', ['on']);
+    eq(beast.isActive(w.app), true, 'beast on through the command');
+    await runCmd('beast', ['off']);
+    eq(beast.isActive(w.app), false, 'beast off through the command');
+
+    await runCmd('automod', ['toggle', 'profanity']);
+    eq(automod.cfg(w.app).profanity.enabled, false, 'toggle through the command');
+    await runCmd('automod', ['preview']);
+    const card = w.sentTo(w.chat.id).pop();
+    eq(card.payload.embeds[0].data.footer, undefined, 'preview card has no footer');
+  } finally {
+    w.cleanup();
+  }
+});
+
+run('security suite tests');

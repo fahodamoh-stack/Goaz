@@ -521,6 +521,49 @@
       "alertOwner": true,
       "skipStaff": true,
       "punishWindowSeconds": 300
+    },
+    "antilink": {
+      "enabled": false,
+      "blockInvites": true,
+      "blockScam": true,
+      "blockAdult": true,
+      "action": "delete",
+      "timeoutMinutes": 10,
+      "extraDomains": [],
+      "allowDomains": [],
+      "exemptChannelIds": []
+    },
+    "beast": {
+      "enabled": false,
+      "autoFromRaid": true,
+      "durationMinutes": 0,
+      "action": "timeout",
+      "timeoutMinutes": 60,
+      "punishAdminAbuse": true
+    },
+    "automod": {
+      "enabled": false,
+      "dryRun": true,
+      "action": "block",
+      "timeoutSeconds": 600,
+      "alertChannelId": null,
+      "keyword": {
+        "enabled": true,
+        "extraWords": [],
+        "regexPatterns": []
+      },
+      "mentions": {
+        "enabled": true,
+        "limit": 5,
+        "raidProtection": true
+      },
+      "links": {
+        "enabled": true,
+        "allowDomains": []
+      },
+      "profanity": {
+        "enabled": true
+      }
     }
   },
   "embedStyle": {

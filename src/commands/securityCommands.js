@@ -7,6 +7,9 @@ const verification = require('../security/verification');
 const honeypot = require('../security/honeypot');
 const antiraid = require('../security/antiraid');
 const trust = require('../security/trust');
+const antilink = require('../security/antilink');
+const beast = require('../security/beast');
+const automod = require('../security/automod');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { resolveRole } = require('./roleCommands');
 const { warn } = require('../utils/errors');
@@ -592,6 +595,9 @@ const securityStatus = {
         `التحقق: ${v.enabled ? `شغال (${verification.MODE_LABEL[v.mode]})` : 'مقفول'} • مستنيين ${verification.pendingCount(app)}`,
         `روم الفخ: ${h.enabled ? `شغال (${h.channelIds.length} روم، ${h.action})` : 'مقفول'}`,
         `مكافحة الرايد: ${a.enabled ? `شغال (${a.joinThreshold}/${a.windowSeconds}ث)` : 'مقفول'}${state?.active ? ' • في رايد الآن' : ''}`,
+        `فلتر الروابط: ${antilink.cfg(app).enabled ? 'شغال' : 'مقفول'}`,
+        `وحش الحماية: ${beast.isActive(app) ? 'شغال' : 'مقفول'}`,
+        `AutoMod: ${automod.cfg(app).enabled ? `شغال (${automod.cfg(app).dryRun ? 'معاينة' : 'تنفيذ'})` : 'مقفول'}`,
         `الموثوقين: ${t.users.length} عضو • ${t.roles.length} رتبة${t.includeStaff ? ' • رتب الإدارة' : ''}`,
       ],
       color: state?.active ? COLORS.error : COLORS.neutral,
@@ -599,5 +605,320 @@ const securityStatus = {
   },
 };
 
-module.exports = [verify, honey, raid, trustCmd, securityStatus];
+// ---------------------------------------------------------------------------
+// .antilink — invite / scam / adult links
+// ---------------------------------------------------------------------------
+const linkCmd = {
+  name: 'antilink',
+  aliases: ['لينك', 'روابط'],
+  category: cat,
+  description: 'Block invite links, scam/phishing hosts and adult links.',
+  usage: 'antilink <on|off|invites|scam|adult|action|allow|deny|check|status>',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const sub = String(args[0] || 'status').toLowerCase();
+    const config = antilink.cfg(app);
+
+    if (sub === 'on' || sub === 'off') {
+      const next = antilink.setConfig(app, { enabled: sub === 'on' });
+      return say(message, {
+        title: next.enabled ? 'فلتر الروابط اتشغل' : 'فلتر الروابط اتقفل',
+        lines: [
+          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
+          `دعوات: ${next.blockInvites ? 'محجوبة' : 'مسموحة'} • نصب: ${next.blockScam ? 'محجوب' : 'مسموح'} • محتوى غير لائق: ${next.blockAdult ? 'محجوب' : 'مسموح'}`,
+          `الإجراء: ${next.action}`,
+        ],
+        color: next.enabled ? COLORS.success : COLORS.warning,
+      });
+    }
+
+    if (['invites', 'scam', 'adult'].includes(sub)) {
+      const on = String(args[1] || '').toLowerCase();
+      if (on !== 'on' && on !== 'off') {
+        return say(message, {
+          title: 'اختار on أو off',
+          lines: [`مثال: \`.antilink ${sub} on\`.`],
+          color: COLORS.error,
+        });
+      }
+      const key = sub === 'invites' ? 'blockInvites' : sub === 'scam' ? 'blockScam' : 'blockAdult';
+      const next = antilink.setConfig(app, { [key]: on === 'on' });
+      return say(message, {
+        title: `فلتر ${sub} اتظبط`,
+        lines: [`الحالة: ${next[key] ? 'مفعل' : 'مقفول'}`],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'action') {
+      const action = String(args[1] || '').toLowerCase();
+      if (!['delete', 'warn', 'timeout'].includes(action)) {
+        return say(message, { title: 'إجراء غلط', lines: ['اختار delete أو warn أو timeout.'], color: COLORS.error });
+      }
+      antilink.setConfig(app, { action });
+      return say(message, { title: 'إجراء الروابط اتظبط', lines: [`الإجراء: ${action}`], color: COLORS.success });
+    }
+
+    if (sub === 'allow' || sub === 'deny') {
+      const domain = String(args[1] || '')
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '');
+      if (!domain.includes('.')) {
+        return say(message, {
+          title: 'دومين غلط',
+          lines: ['مثال: `.antilink allow youtube.com`.'],
+          color: COLORS.error,
+        });
+      }
+      const key = sub === 'allow' ? 'allowDomains' : 'extraDomains';
+      const set = new Set(config[key]);
+      if (sub === 'allow') set.add(domain);
+      else set.add(domain);
+      antilink.setConfig(app, { [key]: [...set] });
+      return say(message, {
+        title: sub === 'allow' ? 'الدومين اتسمح' : 'الدومين اتحظر',
+        lines: [`الدومين: ${domain}`],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'check') {
+      const url = String(args[1] || '');
+      if (!url)
+        return say(message, {
+          title: 'اكتب رابط',
+          lines: ['مثال: `.antilink check https://discord.gg/abc`.'],
+          color: COLORS.error,
+        });
+      const hits = antilink.scan(url, config);
+      return say(message, {
+        title: 'فحص رابط',
+        lines: hits.length
+          ? [
+              `النوع: ${antilink.KIND_LABEL[hits[0].kind] || hits[0].kind}`,
+              `الدومين: ${hits[0].host}`,
+              'النتيجة: هيتمنع',
+            ]
+          : ['النتيجة: مسموح', 'مفيش قاعدة اتطابقت.'],
+        color: hits.length ? COLORS.error : COLORS.success,
+      });
+    }
+
+    return say(message, {
+      title: 'حالة فلتر الروابط',
+      lines: [
+        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'}`,
+        `دعوات: ${config.blockInvites ? 'محجوبة' : 'مسموحة'}`,
+        `نصب/تصيّد: ${config.blockScam ? 'محجوب' : 'مسموح'}`,
+        `محتوى غير لائق: ${config.blockAdult ? 'محجوب' : 'مسموح'}`,
+        `الإجراء: ${config.action}`,
+        `دومينات مسموحة: ${config.allowDomains.length} • مضافة للحظر: ${config.extraDomains.length}`,
+      ],
+      color: COLORS.neutral,
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// .beast — punish on sight
+// ---------------------------------------------------------------------------
+const beastCmd = {
+  name: 'beast',
+  aliases: ['وحش'],
+  category: cat,
+  description: 'Beast mode: while on, every risky action is punished on sight.',
+  usage: 'beast <on|off|action|duration|auto|status>',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const sub = String(args[0] || 'status').toLowerCase();
+    const config = beast.cfg(app);
+
+    if (sub === 'on') {
+      const state = await beast.activate(app, {
+        reason: `by ${message.author.id}`,
+        by: message.author.id,
+        guild: message.guild,
+      });
+      return say(message, {
+        title: 'وحش الحماية اتشغل',
+        lines: [
+          'من دلوقتي أي تصرف خطر بيتعاقب فورًا من غير مهلة.',
+          `العقاب: ${config.action}`,
+          state.endsAt ? `بيقفل تلقائي: <t:${Math.floor(state.endsAt / 1000)}:R>` : 'بيقفل بأمر `.beast off`',
+        ],
+        color: COLORS.error,
+      });
+    }
+
+    if (sub === 'off') {
+      const res = await beast.deactivate(app, { reason: `by ${message.author.id}`, by: message.author.id });
+      return say(message, {
+        title: 'وحش الحماية اتقفل',
+        lines: [
+          res.wasActive ? 'اتقفل خلاص، رجعنا للحدود العادية.' : 'كان مقفول أصلاً.',
+          'الحدود لكل مستخدم رجعت شغالة.',
+        ],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'action') {
+      const action = String(args[1] || '').toLowerCase();
+      if (!['ban', 'kick', 'timeout'].includes(action)) {
+        return say(message, { title: 'عقاب غلط', lines: ['اختار ban أو kick أو timeout.'], color: COLORS.error });
+      }
+      beast.setConfig(app, { action });
+      return say(message, { title: 'عقاب الوحش اتظبط', lines: [`العقاب: ${action}`], color: COLORS.success });
+    }
+
+    if (sub === 'duration') {
+      const minutes = Math.max(0, Number(args[1]) || 0);
+      beast.setConfig(app, { durationMinutes: minutes });
+      return say(message, {
+        title: 'مدة الوحش اتظبطت',
+        lines: [minutes ? `بيقفل تلقائي بعد ${minutes} دقيقة.` : 'بيفضل شغال لحد ما تقفله بـ `.beast off`.'],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'auto') {
+      const on = String(args[1] || '').toLowerCase();
+      if (on !== 'on' && on !== 'off')
+        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.beast auto on`.'], color: COLORS.error });
+      beast.setConfig(app, { autoFromRaid: on === 'on' });
+      return say(message, {
+        title: 'التشغيل التلقائي',
+        lines: [`هيشتغل مع الرايد: ${on === 'on' ? 'أيوه' : 'لأ'}`],
+        color: COLORS.success,
+      });
+    }
+
+    const state = beast.getState(app);
+    return say(message, {
+      title: 'حالة وحش الحماية',
+      lines: [
+        `الحالة: ${beast.isActive(app) ? 'شغال' : 'مقفول'}`,
+        `العقاب: ${config.action}`,
+        `تايم أوت: ${config.timeoutMinutes} دقيقة`,
+        `بيشتغل مع الرايد: ${config.autoFromRaid ? 'أيوه' : 'لأ'}`,
+        `المدة: ${config.durationMinutes ? `${config.durationMinutes} دقيقة` : 'لحد ما يتقفل يدوي'}`,
+        state?.active ? `السبب: ${state.reason || '—'}` : 'مفيش تفعيل حالي',
+      ],
+      color: beast.isActive(app) ? COLORS.error : COLORS.neutral,
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// .automod — Discord native AutoMod, one page of toggles
+// ---------------------------------------------------------------------------
+const automodCmd = {
+  name: 'automod',
+  aliases: ['اوتو', 'أوتو'],
+  category: cat,
+  description: 'Discord native AutoMod: one page of toggles, preview and apply.',
+  usage: 'automod <on|off|dryrun|toggle|preview|apply|clear|panel|status>',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const sub = String(args[0] || 'status').toLowerCase();
+    const config = automod.cfg(app);
+
+    if (sub === 'on' || sub === 'off') {
+      const next = automod.setConfig(app, { enabled: sub === 'on' });
+      return say(message, {
+        title: next.enabled ? 'automod اتشغل' : 'automod اتقفل',
+        lines: [
+          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
+          `الوضع: ${next.dryRun ? 'معاينة فقط' : 'تنفيذ حقيقي'}`,
+          'التطبيق الفعلي بيتم بأمر `.automod apply`.',
+        ],
+        color: next.enabled ? COLORS.success : COLORS.warning,
+      });
+    }
+
+    if (sub === 'dryrun') {
+      const on = String(args[1] || '').toLowerCase();
+      if (on !== 'on' && on !== 'off')
+        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.automod dryrun off`.'], color: COLORS.error });
+      automod.setConfig(app, { dryRun: on === 'on' });
+      return say(message, {
+        title: 'وضع المعاينة',
+        lines: [
+          on === 'on'
+            ? 'المعاينة شغالة: مفيش أي قاعدة هتتبعت لـ Discord.'
+            : 'التنفيذ الحقيقي شغال: `.automod apply` هيعدل قواعد Discord.',
+        ],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'toggle') {
+      const key = String(args[1] || '').toLowerCase();
+      if (!automod.RULE_KEYS.includes(key)) {
+        return say(message, {
+          title: 'قاعدة غلط',
+          lines: [`اختار: ${automod.RULE_KEYS.join(', ')}`],
+          color: COLORS.error,
+        });
+      }
+      const next = automod.toggle(app, key);
+      return say(message, {
+        title: 'القاعدة اتغيرت',
+        lines: [`${automod.RULE_LABEL[key]}: ${next[key].enabled ? 'مفعلة' : 'مقفولة'}`],
+        color: COLORS.success,
+      });
+    }
+
+    if (sub === 'preview') {
+      return say(message, { title: 'automod — معاينة', lines: automod.previewLines(app), color: COLORS.neutral });
+    }
+
+    if (sub === 'apply') {
+      const result = await automod.apply(app, message.guild);
+      return say(message, {
+        title: 'automod — تنفيذ',
+        lines: [
+          `الوضع: ${result.dryRun ? 'معاينة فقط — مفيش تغيير اتبعت' : 'تنفيذ حقيقي'}`,
+          `اتعمل: ${result.created.length ? result.created.join(' • ') : 'مفيش'}`,
+          `اتحدث: ${result.updated.length ? result.updated.join(' • ') : 'مفيش'}`,
+          `فشل: ${result.skipped.length ? result.skipped.join(' • ') : 'مفيش'}`,
+          ...(result.reason ? [result.reason] : []),
+        ],
+        color: result.skipped.length ? COLORS.warning : COLORS.success,
+      });
+    }
+
+    if (sub === 'clear') {
+      const res = await automod.clear(app, message.guild);
+      return say(message, {
+        title: 'automod — مسح',
+        lines: [`اتمسح: ${res.removed.length ? res.removed.join(' • ') : 'مفيش'}`, ...(res.reason ? [res.reason] : [])],
+        color: COLORS.warning,
+      });
+    }
+
+    if (sub === 'panel') {
+      await adminReply(message, automod.panelPayload(app));
+      return null;
+    }
+
+    const status = await automod.status(app, message.guild);
+    return say(message, {
+      title: 'حالة automod',
+      lines: [
+        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'} • ${config.dryRun ? 'معاينة' : 'تنفيذ'}`,
+        `العقاب: ${config.action === 'timeout' ? `حجب + تايم أوت ${config.timeoutSeconds}ث` : 'حجب الرسالة'}`,
+        `قواعد Discord: ${status.available ? (status.rules.length ? status.rules.map((r) => `${r.name}${r.enabled ? '' : ' (مقفولة)'}`).join(' • ') : 'مفيش') : 'مش متاح (صلاحيات)'}`,
+        ...automod.previewLines(app).slice(4),
+      ],
+      color: COLORS.neutral,
+    });
+  },
+};
+
+module.exports = [verify, honey, raid, trustCmd, securityStatus, linkCmd, beastCmd, automodCmd];
 module.exports.isAdminMember = isAdminMember;

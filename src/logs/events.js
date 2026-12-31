@@ -452,6 +452,16 @@ const handlers = {
       const isOurRevert = revert && Date.now() < revert.until && revert.bits === String(newBits);
       if (!isOurRevert) {
         const executor = await auditExecutor(newRole.guild, AuditLogEvent.RoleUpdate, newRole.id);
+        // Anti-nuke extension: while beast mode is on, the executor of an
+        // unauthorized Administrator grant is punished instead of only being
+        // logged. Beast mode is off by default, so this is a no-op normally.
+        if (gained && executor && executor.id !== app.client?.user?.id) {
+          try {
+            await app.security?.onAdminGrant?.(newRole.guild, executor);
+          } catch (err) {
+            warn('security', 'beast mode admin-grant hook failed', err);
+          }
+        }
         let action = 'تم تسجيل المخالفة — تتم المراجعة يدويًا';
         if (gained && typeof newRole.setPermissions === 'function') {
           try {
