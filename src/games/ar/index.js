@@ -1,19 +1,31 @@
 'use strict';
 
-const { EmbedBuilder, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
+  MessageFlags,
+} = require('discord.js');
 const { COLORS } = require('../../utils/embedStyle');
 const { isAdmin } = require('../../utils/permissions');
 const { warn } = require('../../utils/errors');
 const { Sessions } = require('./session');
 const { ChannelLocks } = require('./locks');
 const { Points } = require('./points');
+const { card } = require('./ui');
 const createSoloGames = require('./solo');
 const createGroupGames = require('./group');
+const createGroupGamesTwo = require('./group2');
+const createChatGames = require('./chat');
+const createBoardGames = require('./board');
 const { normalizeCommand, answerMatches, looksLikeCommand } = require('./text');
 
 const EPH = MessageFlags.Ephemeral;
 const PREFIX = '!';
 const LOBBY_MS = 90 * 1000;
+const DEFAULT_ROUND_MS = 180 * 1000;
 
 function newSessionId() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -23,19 +35,28 @@ function commandKey(token) {
   return normalizeCommand(token);
 }
 
+// Every game is addressed by its code, whatever key its module used.
+function byCode(dict) {
+  const out = {};
+  for (const def of Object.values(dict)) out[def.code] = def;
+  return out;
+}
+
 function seconds(ms) {
   return `${(Math.max(0, ms) / 1000).toFixed(1)} ث`;
 }
 
-// The Arabic ! games: group games with buttons, solo race games answered in
-// chat, one shared points system on top of the existing coin wallet, and one
-// game per channel guarded by a lock that survives nothing but a restart.
+// The Arabic ! games. Four shapes share one engine, one channel lock and one
+// points system:
+//   lobby -> registration with buttons, then the game drives itself
+//   race  -> one question, first correct answer in chat wins
+//   chat  -> several rounds answered by typing in the channel
+//   board -> one player, buttons, no lobby
 class GamesAr {
   constructor(app, options = {}) {
     this.app = app;
     this.now = options.now || Date.now;
     this.rng = options.rng || Math.random;
-    this.timers = options.timers;
     this.sessions = new Sessions({
       store: app.store,
       now: this.now,
@@ -44,8 +65,13 @@ class GamesAr {
     });
     this.locks = new ChannelLocks({ store: app.store, now: this.now, ttlMs: options.lockTtlMs });
     this.points = new Points({ store: app.store, coins: app.coins, now: this.now, levels: app.levels || null });
-    this.soloGames = createSoloGames({ rng: this.rng });
-    this.groupGames = createGroupGames(this.api());
+
+    const api = this.api();
+    this.groupGames = byCode({ ...createGroupGames(api), ...createGroupGamesTwo(api) });
+    this.soloGames = byCode(createSoloGames({ rng: this.rng }));
+    this.chatGames = byCode(createChatGames(api));
+    this.boardGames = byCode(createBoardGames(api));
+    this.allGames = { ...this.groupGames, ...this.soloGames, ...this.chatGames, ...this.boardGames };
     this.recovered = this.recover();
     this.commands = this.buildCommands();
   }
@@ -66,22 +92,24 @@ class GamesAr {
     const self = this;
     return {
       rng: this.rng,
+      now: () => self.now(),
       sessions: this.sessions,
       points: this.points,
-      now: this.now,
+      colors: COLORS,
+      ActionRow: ActionRowBuilder,
+      Button: ButtonBuilder,
+      Style: ButtonStyle,
+      SelectMenu: StringSelectMenuBuilder,
+      SelectOption: StringSelectMenuOptionBuilder,
+      card,
+      embed(title, description, color = COLORS.neutral) {
+        return card({ title, body: String(description).split('\n'), color });
+      },
       cid(session, action, extra) {
         return ['ga', session.game, session.id, action, extra].filter((x) => x !== undefined && x !== null).join(':');
       },
-      embed(title, description, color = COLORS.neutral) {
-        return {
-          embeds: [
-            new EmbedBuilder().setColor(color).setTitle(title).setDescription(String(description).slice(0, 3900)),
-          ],
-          allowedMentions: { parse: [] },
-        };
-      },
-      schedule(session, ms, fn) {
-        self.sessions.schedule(session, ms, fn);
+      schedule(session, ms, fn, key) {
+        self.sessions.schedule(session, ms, fn, key);
       },
       async post(session, payload) {
         return self.post(session, payload);
@@ -93,6 +121,14 @@ class GamesAr {
         }
         return result;
       },
+      awardMany(session, winners = []) {
+        let last = null;
+        for (const id of winners) last = self.points.award(session.guildId, id, { game: session.game });
+        for (const player of session.participants || []) {
+          if (!winners.includes(player)) self.points.markLoss(session.guildId, player, { game: session.game });
+        }
+        return last;
+      },
       rewardLine(result) {
         if (!result) return '';
         const parts = [`+**${result.points}** نقطة`];
@@ -100,8 +136,8 @@ class GamesAr {
         if (result.multiplier > 1) parts.push(`(هابي آور ×${result.multiplier})`);
         return `🎁 ${parts.join(' ')} • سلسلة ${result.streak} فوز`;
       },
-      async finish(session, { title, description, color }) {
-        return self.finish(session, { title, description, color });
+      async finish(session, opts) {
+        return self.finish(session, opts);
       },
     };
   }
@@ -118,8 +154,7 @@ class GamesAr {
     add('leaderboard', ['المتصدرين', 'متصدرين', 'توب', 'leaderboard']);
     add('cancel', ['الغاء', 'الغي', 'cancel']);
     add('reset', ['تصفير', 'resetpoints']);
-    for (const game of Object.values(this.groupGames)) add(game, [game.code, ...game.aliases]);
-    for (const game of Object.values(this.soloGames)) add(game, [game.code, ...game.aliases]);
+    for (const game of Object.values(this.allGames)) add(game, [game.code, game.name, ...(game.aliases || [])]);
     return map;
   }
 
@@ -151,11 +186,8 @@ class GamesAr {
     }
     const guildId = message.guild.id;
     const channelId = message.channel.id;
-    if (typeof command === 'object' && command.code && this.groupGames[command.code]) {
-      return await this.startGroup(message, command, guildId, channelId);
-    }
-    if (typeof command === 'object' && command.code && this.soloGames[command.code]) {
-      return await this.startSolo(message, command, guildId, channelId);
+    if (typeof command === 'object' && command.code && this.allGames[command.code]) {
+      return await this.startGame(message, command, guildId, channelId);
     }
     if (command === 'help') {
       await this.send(message, this.helpPayload());
@@ -180,12 +212,19 @@ class GamesAr {
     return false;
   }
 
+  async startGame(message, def, guildId, channelId) {
+    if (this.soloGames[def.code]) return this.startSolo(message, def, guildId, channelId);
+    if (this.chatGames[def.code] || this.boardGames[def.code])
+      return this.startInstant(message, def, guildId, channelId);
+    return this.startGroup(message, def, guildId, channelId);
+  }
+
   // ------------------------------------------------------------- solo races
 
   async startSolo(message, def, guildId, channelId) {
     const existing = this.busyReason(guildId, channelId);
     if (existing) {
-      await this.send(message, this.api().embed('🎮 في لعبة شغالة', existing, COLORS.warning));
+      await this.send(message, card({ title: 'في لعبة شغالة', body: [existing], color: COLORS.warning }));
       return true;
     }
     const state = def.make();
@@ -205,6 +244,9 @@ class GamesAr {
         phase: 'question',
         startedAt: this.now(),
         seconds: state.seconds || 20,
+        hintIndex: 0,
+        hints: state.hints || null,
+        hintEveryMs: state.hintEveryMs || 0,
       },
     });
     const lock = this.locks.acquire(guildId, channelId, {
@@ -214,17 +256,79 @@ class GamesAr {
     });
     if (!lock.ok) {
       this.sessions.delete(session);
-      await this.send(message, this.api().embed('🎮 في لعبة شغالة', this.busyText(lock.holder), COLORS.warning));
+      await this.send(
+        message,
+        card({ title: 'في لعبة شغالة', body: [this.busyText(lock.holder)], color: COLORS.warning }),
+      );
       return true;
     }
-    const payload = this.api().embed(
-      `${def.name}`,
-      `${state.prompt}\n\n⏱️ عندكم **${session.state.seconds}** ثانية.\nاكتب الجواب في الشات، أول واحد يكتبه صح ياخد النقاط.`,
-    );
-    const sent = await this.send(message, payload);
+    const sent = await this.send(message, this.soloPayload(session, def));
     session.messageId = sent?.id || null;
     this.sessions.touch(session);
     this.sessions.schedule(session, session.state.seconds * 1000, () => this.timeoutSolo(session));
+    if (session.state.hints && session.state.hintEveryMs) {
+      this.sessions.schedule(session, session.state.hintEveryMs, () => this.showHint(session, def, 1), 'hint');
+    }
+    return true;
+  }
+
+  soloPayload(session, def) {
+    const state = session.state;
+    const hints = state.hints || [];
+    const shown = hints.slice(0, Math.max(1, (state.hintIndex || 0) + 1));
+    const body = [state.prompt];
+    if (hints.length > 1 && shown.length > 1) {
+      body.push('', `**تلميح ${shown.length}:** ${shown[shown.length - 1]}`);
+    }
+    body.push('', `⏱️ عندكم **${state.seconds}** ثانية.`, 'اكتب الجواب في الشات، أول واحد يكتبه صح ياخد النقاط.');
+    return card({ title: def.name, body });
+  }
+
+  async showHint(session, def, index) {
+    if (session.status !== 'active') return;
+    const hints = session.state.hints || [];
+    if (index >= hints.length) return;
+    session.state.hintIndex = index;
+    await this.post(session, this.soloPayload(session, def));
+    this.sessions.schedule(session, session.state.hintEveryMs, () => this.showHint(session, def, index + 1), 'hint');
+  }
+
+  // ----------------------------------------------------- chat / board games
+
+  async startInstant(message, def, guildId, channelId) {
+    const existing = this.busyReason(guildId, channelId);
+    if (existing) {
+      await this.send(message, card({ title: 'في لعبة شغالة', body: [existing], color: COLORS.warning }));
+      return true;
+    }
+    const session = this.sessions.create({
+      id: newSessionId(),
+      game: def.code,
+      guildId,
+      channelId,
+      ownerId: message.author.id,
+      players: [message.author.id],
+      participants: [message.author.id],
+      names: { [message.author.id]: message.member?.displayName || message.author.username },
+      status: 'active',
+      channel: message.channel,
+      state: {},
+    });
+    const lock = this.locks.acquire(guildId, channelId, {
+      game: def.code,
+      ownerId: message.author.id,
+      sessionId: session.id,
+    });
+    if (!lock.ok) {
+      this.sessions.delete(session);
+      await this.send(
+        message,
+        card({ title: 'في لعبة شغالة', body: [this.busyText(lock.holder)], color: COLORS.warning }),
+      );
+      return true;
+    }
+    await def.start(session);
+    this.sessions.schedule(session, def.roundMs || DEFAULT_ROUND_MS, () => def.onTimeout(session));
     return true;
   }
 
@@ -232,15 +336,21 @@ class GamesAr {
     if (looksLikeCommand(content)) return false;
     const guildId = message.guild.id;
     const session = this.sessions.inChannel(guildId, message.channel.id);
-    if (!session || session.status !== 'active' || !this.soloGames[session.game]) return false;
+    if (!session || session.status !== 'active') return false;
+    const chatDef = this.chatGames[session.game];
+    if (chatDef) return await chatDef.onMessage(session, message, content);
+    if (!this.soloGames[session.game]) return false;
     const state = session.state;
-    if (!answerMatches(content, state.answer, { kind: state.kind })) return false;
+    if (!answerMatches(content, state.alts ? [state.answer, ...state.alts] : state.answer, { kind: state.kind }))
+      return false;
     const speedMs = Math.max(0, this.now() - state.startedAt);
-    const result = this.points.award(guildId, message.author.id, { game: session.game, speedMs });
+    const base = state.hints ? Math.max(5, 20 - 5 * (state.hintIndex || 0)) : null;
+    const result = this.points.award(guildId, message.author.id, { game: session.game, speedMs, base });
     const name = message.member?.displayName || message.author.username;
     await this.finish(session, {
       title: `${this.soloGames[session.game].name} — فوز`,
-      description: `<@${message.author.id}> (${name}) جاوب صح! ✅\n${this.api().rewardLine(result)}\nالسرعة: **${seconds(speedMs)}**\nالجواب: **${state.answer}**`,
+      intro: `<@${message.author.id}> (${name}) جاوب صح.`,
+      body: [this.api().rewardLine(result), `السرعة: **${seconds(speedMs)}**`, `الجواب: **${state.answer}**`],
       color: COLORS.success,
     });
     return true;
@@ -250,7 +360,8 @@ class GamesAr {
     if (!session || session.status !== 'active') return;
     await this.finish(session, {
       title: `${this.soloGames[session.game].name} — الوقت خلص`,
-      description: `محدش جاوب في الوقت.\nالجواب الصح: **${session.state.answer}**`,
+      intro: 'محدش جاوب في الوقت.',
+      body: [`الجواب الصح: **${session.state.answer}**`],
       color: COLORS.warning,
     });
   }
@@ -260,7 +371,7 @@ class GamesAr {
   async startGroup(message, def, guildId, channelId) {
     const existing = this.busyReason(guildId, channelId);
     if (existing) {
-      await this.send(message, this.api().embed('🎮 في لعبة شغالة', existing, COLORS.warning));
+      await this.send(message, card({ title: 'في لعبة شغالة', body: [existing], color: COLORS.warning }));
       return true;
     }
     const session = this.sessions.create({
@@ -285,7 +396,10 @@ class GamesAr {
     });
     if (!lock.ok) {
       this.sessions.delete(session);
-      await this.send(message, this.api().embed('🎮 في لعبة شغالة', this.busyText(lock.holder), COLORS.warning));
+      await this.send(
+        message,
+        card({ title: 'في لعبة شغالة', body: [this.busyText(lock.holder)], color: COLORS.warning }),
+      );
       return true;
     }
     const sent = await this.send(message, this.lobbyPayload(session));
@@ -297,17 +411,23 @@ class GamesAr {
 
   lobbyPayload(session) {
     const def = this.groupGames[session.game];
-    const players = session.players.map((id) => `• <@${id}>`).join('\n') || '—';
+    const players = session.players.map((id) => `• <@${id}>`).join('\n');
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(this.api().cid(session, 'join')).setLabel('انضم').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(this.api().cid(session, 'start')).setLabel('ابدأ').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(this.api().cid(session, 'cancel')).setLabel('إلغاء').setStyle(ButtonStyle.Danger),
     );
     return {
-      ...this.api().embed(
-        `🎮 ${def.name}`,
-        `${def.lobbyText}\n\nاللاعبين (${session.players.length}/${def.maxPlayers}):\n${players}\n\nأقل عدد: **${def.minPlayers}** • التسجيل بيقفل بعد 90 ثانية.`,
-      ),
+      ...card({
+        title: def.name,
+        intro: def.lobbyText,
+        body: [
+          `**اللاعبين (${session.players.length}/${def.maxPlayers})**`,
+          players || '—',
+          '',
+          `أقل عدد: **${def.minPlayers}** • التسجيل بيقفل بعد 90 ثانية.`,
+        ],
+      }),
       components: [row],
     };
   }
@@ -337,10 +457,7 @@ class GamesAr {
     }
     if (session.players.length < def.minPlayers) {
       await interaction
-        .reply({
-          content: `محتاجين **${def.minPlayers}** لاعبين على الأقل.`,
-          flags: EPH,
-        })
+        .reply({ content: `محتاجين **${def.minPlayers}** لاعبين على الأقل.`, flags: EPH })
         .catch(() => {});
       return;
     }
@@ -354,8 +471,9 @@ class GamesAr {
   async timeoutLobby(session) {
     if (!session || session.status !== 'lobby') return;
     await this.finish(session, {
-      title: `🎮 ${this.groupGames[session.game].name}`,
-      description: 'التسجيل خلص من غير ما اللعبة تبدأ. اكتب الأمر تاني لو عايزين تلعبوا.',
+      title: this.groupGames[session.game].name,
+      intro: 'التسجيل خلص من غير ما اللعبة تبدأ.',
+      body: ['اكتب الأمر تاني لو عايزين تلعبوا.'],
       color: COLORS.warning,
     });
   }
@@ -387,7 +505,7 @@ class GamesAr {
       await interaction.reply({ content: 'اللعبة مش شغالة دلوقتي.', flags: EPH }).catch(() => {});
       return true;
     }
-    const def = this.groupGames[session.game];
+    const def = this.groupGames[session.game] || this.boardGames[session.game];
     if (!def || typeof def.onComponent !== 'function') return false;
     const ctx = {
       action,
@@ -395,6 +513,11 @@ class GamesAr {
       userId: interaction.user.id,
       async ephemeral(content) {
         await interaction.reply({ content, flags: EPH }).catch(() => {});
+      },
+      async ephemeralMenu(menu) {
+        await interaction
+          .reply({ components: [new ActionRowBuilder().addComponents(menu)], flags: EPH })
+          .catch(() => {});
       },
       async ack() {
         await interaction.deferUpdate().catch(() => {});
@@ -411,8 +534,8 @@ class GamesAr {
     }
     await interaction.deferUpdate().catch(() => {});
     await this.finish(session, {
-      title: `🎮 ${this.groupGames[session.game].name}`,
-      description: 'اللعبة اتلغت.',
+      title: this.gameName(session.game),
+      intro: 'اللعبة اتلغت.',
       color: COLORS.warning,
     });
   }
@@ -433,7 +556,7 @@ class GamesAr {
   }
 
   gameName(code) {
-    return this.groupGames[code]?.name || this.soloGames[code]?.name || code || 'لعبة';
+    return this.allGames[code]?.name || code || 'لعبة';
   }
 
   async send(message, payload) {
@@ -479,8 +602,8 @@ class GamesAr {
     }
   }
 
-  async finish(session, { title, description, color = COLORS.neutral }) {
-    const payload = this.api().embed(title, description, color);
+  async finish(session, { title, intro = '', body = [], color = COLORS.neutral }) {
+    const payload = card({ title, intro, body, color });
     await this.post(session, payload);
     this.locks.release(session.guildId, session.channelId, session.id);
     this.sessions.delete(session);
@@ -489,24 +612,26 @@ class GamesAr {
   async cancelCommand(message, guildId, channelId) {
     const session = this.sessions.inChannel(guildId, channelId);
     if (!session) {
-      await this.send(message, this.api().embed('🎮 مفيش لعبة', 'مفيش لعبة شغالة في الروم ده.', COLORS.warning));
+      await this.send(
+        message,
+        card({ title: 'مفيش لعبة', body: ['مفيش لعبة شغالة في الروم ده.'], color: COLORS.warning }),
+      );
       return;
     }
     const allowed = session.ownerId === message.author.id || isAdmin(message.member, this.app);
     if (!allowed) {
-      await this.send(message, this.api().embed('🎮 مش مسموح', 'صاحب اللعبة أو الإدارة بس اللي يلغي.', COLORS.warning));
+      await this.send(
+        message,
+        card({ title: 'مش مسموح', body: ['صاحب اللعبة أو الإدارة بس اللي يلغي.'], color: COLORS.warning }),
+      );
       return;
     }
-    await this.finish(session, {
-      title: `🎮 ${this.gameName(session.game)}`,
-      description: 'اللعبة اتلغت.',
-      color: COLORS.warning,
-    });
+    await this.finish(session, { title: this.gameName(session.game), intro: 'اللعبة اتلغت.', color: COLORS.warning });
   }
 
   async resetCommand(message, guildId, args) {
     if (!isAdmin(message.member, this.app)) {
-      await this.send(message, this.api().embed('🎮 مش مسموح', 'الأمر ده للإدارة بس.', COLORS.error));
+      await this.send(message, card({ title: 'مش مسموح', body: ['الأمر ده للإدارة بس.'], color: COLORS.error }));
       return;
     }
     const match = (args || []).join(' ').match(/<@!?(\d+)>/);
@@ -514,36 +639,30 @@ class GamesAr {
     const count = this.points.reset(guildId, userId);
     await this.send(
       message,
-      this.api().embed(
-        '🎮 تصفير النقاط',
-        userId ? `نقاط <@${userId}> اتصفرت.` : `نقاط **${count}** لاعب اتصفرت.`,
-        COLORS.success,
-      ),
+      card({
+        title: 'تصفير النقاط',
+        body: [userId ? `نقاط <@${userId}> اتصفرت.` : `نقاط **${count}** لاعب اتصفرت.`],
+        color: COLORS.success,
+      }),
     );
   }
 
   helpPayload() {
-    const group = Object.values(this.groupGames)
-      .map((g) => `• \`${PREFIX}${g.aliases[0]}\` — ${g.name}`)
+    const line = (def) => `• \`${PREFIX}${(def.aliases || [def.code])[0]}\` — ${def.name}`;
+    const group = Object.values(this.groupGames).map(line).join('\n');
+    const solo = [...Object.values(this.soloGames), ...Object.values(this.chatGames), ...Object.values(this.boardGames)]
+      .map(line)
       .join('\n');
-    const solo = Object.values(this.soloGames)
-      .map((g) => `• \`${PREFIX}${g.aliases[0]}\` — ${g.name}`)
-      .join('\n');
-    return this.api().embed(
-      '🎮 الألعاب',
-      [
-        '**ألعاب جماعية** (سجل وابدأ، والبوت يدير الجولات):',
-        group,
-        '',
-        '**ألعاب فردية** (السؤال يطلع للكل وأول واحد يجاوب ياخد النقاط):',
-        solo,
-        '',
-        `**النقاط:** \`${PREFIX}نقاطي\` • \`${PREFIX}المتصدرين\``,
-        `**الإدارة:** \`${PREFIX}الغاء\` • \`${PREFIX}تصفير [@عضو]\``,
-        '',
-        'لعبة واحدة بس في الروم في نفس الوقت.',
-      ].join('\n'),
-    );
+    return card({
+      title: 'الألعاب',
+      intro: 'لعبة واحدة بس في الروم في نفس الوقت.',
+      sections: [
+        { heading: 'ألعاب جماعية', text: group },
+        { heading: 'ألعاب فردية', text: solo },
+        { label: 'النقاط', text: `\`${PREFIX}نقاطي\` • \`${PREFIX}المتصدرين\`` },
+        { label: 'الإدارة', text: `\`${PREFIX}الغاء\` • \`${PREFIX}تصفير [@عضو]\`` },
+      ],
+    });
   }
 
   profilePayload(guildId, userId) {
@@ -551,32 +670,33 @@ class GamesAr {
     const rank = this.points.rank(guildId, userId);
     const winRate = stats.gamesPlayed ? ((stats.wins / stats.gamesPlayed) * 100).toFixed(1) : '0.0';
     const fastest = stats.fastestMs === null ? '—' : seconds(stats.fastestMs);
-    return this.api().embed(
-      `📊 إحصائيات <@${userId}>`,
-      [
-        `الترتيب: **${rank ? `#${rank}` : '—'}**`,
-        `النقاط: **${stats.points}**`,
-        `مجموع الألعاب: **${stats.gamesPlayed}**`,
-        `الانتصارات: **${stats.wins}**`,
-        `نسبة الفوز: **${winRate}%**`,
-        `أطول سلسلة: **${stats.bestStreak}** (الحالية: ${stats.streak})`,
-        `أسرع إجابة: **${fastest}**`,
-        stats.lastPlayedAt ? `آخر لعب: <t:${Math.floor(stats.lastPlayedAt / 1000)}:R>` : 'آخر لعب: —',
-      ].join('\n'),
-    );
+    return card({
+      title: 'إحصائياتي',
+      intro: `<@${userId}>`,
+      sections: [
+        { label: 'الترتيب', text: rank ? `#${rank}` : '—' },
+        { label: 'النقاط', text: `**${stats.points}**` },
+        { label: 'الألعاب', text: `**${stats.gamesPlayed}**` },
+        { label: 'الانتصارات', text: `**${stats.wins}** • نسبة الفوز **${winRate}%**` },
+        { label: 'السلسلة', text: `الحالية **${stats.streak}** • أطول سلسلة **${stats.bestStreak}**` },
+        { label: 'أسرع إجابة', text: `**${fastest}**` },
+        {
+          label: 'آخر لعب',
+          text: stats.lastPlayedAt ? `<t:${Math.floor(stats.lastPlayedAt / 1000)}:R>` : '—',
+        },
+      ],
+    });
   }
 
   leaderboardPayload(guildId) {
     const rows = this.points.leaderboard(guildId, 10);
     const medals = ['🥇', '🥈', '🥉'];
     const body = rows.length
-      ? rows
-          .map(
-            (row, i) => `${medals[i] || `**#${i + 1}**`} <@${row.userId}> — **${row.points}** نقطة • ${row.wins} فوز`,
-          )
-          .join('\n')
-      : 'مفيش نتايج لسه. ابدأوا لعبة بأمر `!العاب`.';
-    return this.api().embed('🏆 المتصدرين', body);
+      ? rows.map(
+          (row, i) => `${medals[i] || `**#${i + 1}**`} <@${row.userId}> — **${row.points}** نقطة • ${row.wins} فوز`,
+        )
+      : ['مفيش نتايج لسه. ابدأوا لعبة بأمر `!الالعاب`.'];
+    return card({ title: 'المتصدرين', intro: 'أفضل 10 لاعبين بالنقاط.', body });
   }
 }
 

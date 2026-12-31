@@ -129,7 +129,12 @@ function member(id, name, { admin = false } = {}) {
 }
 
 function commandMessage(channel, userId, content, name = userId, opts = {}) {
-  return {
+  const msg = {
+    reacts: [],
+    async react(emoji) {
+      msg.reacts.push(emoji);
+      return true;
+    },
     id: `cmd-${userId}-${Math.random().toString(36).slice(2, 7)}`,
     content,
     guild: { id: GUILD },
@@ -137,6 +142,7 @@ function commandMessage(channel, userId, content, name = userId, opts = {}) {
     author: { id: userId, username: name, bot: false },
     member: member(userId, name, opts),
   };
+  return msg;
 }
 
 function interaction(channel, customId, userId, { values = null, admin = false } = {}) {
@@ -182,7 +188,7 @@ function world({ seed = 7, store = null } = {}) {
 async function tick(w) {
   const pending = w.timers.pending();
   if (!pending.length) return false;
-  const timer = pending[0];
+  const timer = pending.slice().sort((a, b) => a.ms - b.ms)[0];
   timer.cancelled = true;
   w.timers.queue.splice(w.timers.queue.indexOf(timer), 1);
   await timer.fn();
@@ -576,6 +582,274 @@ test('unknown ! commands are left for the rest of the bot', async () => {
   eq(await w.games.handleText(commandMessage(channel, 'u1', '!حاجة-مش-لعبة', 'نورة')), false);
   eq(channel.sent.length, 0, 'nothing posted for an unknown command');
   eq(await w.games.handleText(commandMessage(channel, 'u1', 'كلام عادي', 'نورة')), false);
+});
+
+// ================================================================ batch two
+
+async function startLobbyGame(w, channel, code, players) {
+  const [host, ...rest] = players;
+  await w.games.handleText(commandMessage(channel, host, `!${code}`, host));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  assert(session, `lobby created for ${code}`);
+  for (const id of rest)
+    await w.games.handleComponent(interaction(channel, `ga:${session.game}:${session.id}:join`, id));
+  await w.games.handleComponent(interaction(channel, `ga:${session.game}:${session.id}:start`, host));
+  return session;
+}
+
+test('cards: lowercase bold title, one quoted body, no footer', () => {
+  const { card } = require('../src/games/ar/ui');
+  const out = card({
+    title: 'XO Test',
+    intro: 'سطر تعريف',
+    sections: [{ heading: 'قسم', text: '• أول\n• تاني' }],
+  });
+  const data = out.embeds[0].data;
+  eq(data.description.split('\n')[0], '**XO test**', 'title is bold and lowercase, the acronym kept');
+  eq(data.footer, undefined, 'no footer');
+  eq(data.title, undefined, 'the title lives in the body, not the embed title');
+  const lines = data.description.split('\n').slice(4);
+  for (const line of lines) assert(line.startsWith('>'), `every body line is quoted: ${line}`);
+  assert(data.description.includes('> • تاني'), 'a list stays inside the quote');
+});
+
+test('help lists the second batch of games', async () => {
+  const w = world();
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!الالعاب', 'نورة'));
+  const text = channel.text();
+  for (const name of ['المافيا', 'الجاسوس', 'المحتال', 'المزاد', 'الاختباء', 'وودل', 'خمن الرقم', 'الذاكرة', 'من هو']) {
+    assert(text.includes(name), `help lists ${name}`);
+  }
+});
+
+test('spy: voting out the spy pays the crew', async () => {
+  const w = world({ seed: 21 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'جاسوس', ['u1', 'u2', 'u3']);
+  const spy = session.state.culprit;
+  const crew = session.players.filter((id) => id !== spy);
+  await tick(w); // the reveal timer opens the vote
+  eq(session.state.phase, 'vote');
+  for (const id of crew) {
+    await w.games.handleComponent(interaction(channel, `ga:spy:${session.id}:vote`, id, { values: [spy] }));
+  }
+  await w.games.handleComponent(interaction(channel, `ga:spy:${session.id}:vote`, spy, { values: [crew[0]] }));
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null, 'game finished');
+  for (const id of crew) eq(w.coins.balance(GUILD, id), 10, `crew member ${id} paid`);
+  eq(w.coins.balance(GUILD, spy), 0, 'spy paid nothing');
+  eq(w.games.points.stats(GUILD, spy).losses, 1);
+  eq(w.games.locks.peek(GUILD, channel.id), null, 'lock released');
+});
+
+test('spy: a missed vote lets the spy win', async () => {
+  const w = world({ seed: 22 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'spy', ['u1', 'u2', 'u3']);
+  const spy = session.state.culprit;
+  const other = session.players.find((id) => id !== spy);
+  await tick(w);
+  for (const id of session.players) {
+    await w.games.handleComponent(interaction(channel, `ga:spy:${session.id}:vote`, id, { values: [other] }));
+  }
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null);
+  eq(w.coins.balance(GUILD, spy), 10, 'the spy took the points');
+});
+
+test('imposter: one player gets a different question', async () => {
+  const w = world({ seed: 23 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'محتال', ['u1', 'u2', 'u3']);
+  const culprit = session.state.culprit;
+  const secrets = session.state.secrets;
+  const others = session.players.filter((id) => id !== culprit);
+  eq(secrets[others[0]], secrets[others[1]], 'the crew shares one question');
+  assert(secrets[culprit] !== secrets[others[0]], 'the imposter question differs');
+  // The reveal button is ephemeral and never leaks into the channel.
+  const peek = interaction(channel, `ga:imposter:${session.id}:secret`, culprit);
+  await w.games.handleComponent(peek);
+  eq(peek.record.replies.length, 1);
+  eq(channel.sent.length, 1, 'no extra channel message for the secret');
+});
+
+test('mafia: night kill, day vote, the town wins', async () => {
+  const w = world({ seed: 31 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'مافيا', ['u1', 'u2', 'u3', 'u4']);
+  const roles = session.state.roles;
+  const mafia = Object.keys(roles).find((id) => roles[id] === 'mafia');
+  const doctor = Object.keys(roles).find((id) => roles[id] === 'doctor');
+  const citizens = Object.keys(roles).filter((id) => roles[id] === 'citizen');
+  eq(Object.keys(roles).length, 4);
+  eq(citizens.length, 2, 'four players: one mafia, one doctor, two citizens');
+
+  await tick(w); // reveal -> night
+  eq(session.state.phase, 'night');
+  const victim = citizens[0];
+  const saved = citizens[1];
+  await w.games.handleComponent(interaction(channel, `ga:mafia:${session.id}:killpick`, mafia, { values: [victim] }));
+  await w.games.handleComponent(interaction(channel, `ga:mafia:${session.id}:savepick`, doctor, { values: [saved] }));
+  eq(session.state.alive.includes(victim), false, 'the victim died');
+  eq(session.state.phase, 'day');
+
+  for (const id of session.state.alive) {
+    await w.games.handleComponent(interaction(channel, `ga:mafia:${session.id}:vote`, id, { values: [mafia] }));
+  }
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null, 'game finished');
+  const winners = session.state.alive.filter((id) => id !== mafia);
+  for (const id of winners) eq(w.coins.balance(GUILD, id), 10, `${id} won with the town`);
+  eq(w.coins.balance(GUILD, mafia), 0, 'mafia paid nothing');
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('auction: the top bid takes the box', async () => {
+  const w = world({ seed: 41 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'مزاد', ['u1', 'u2']);
+  eq(session.state.phase, 'bid');
+  await w.games.handleComponent(interaction(channel, `ga:auction:${session.id}:bid:10`, 'u1'));
+  eq(session.state.high, 10);
+  eq(session.state.highBidder, 'u1');
+  session.state.box = 'treasure';
+  await tick(w); // the 15s bid window closes
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null);
+  eq(w.coins.balance(GUILD, 'u1'), 10, 'the treasure paid the winner');
+});
+
+test('auction: a trap pays nothing', async () => {
+  const w = world({ seed: 42 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'auction', ['u1', 'u2']);
+  await w.games.handleComponent(interaction(channel, `ga:auction:${session.id}:bid:25`, 'u2'));
+  session.state.box = 'trap';
+  await tick(w);
+  eq(w.coins.balance(GUILD, 'u2'), 0, 'no points for a trap');
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('hide: searching a number knocks its owner out', async () => {
+  const w = world({ seed: 51 });
+  const channel = fakeChannel();
+  const session = await startLobbyGame(w, channel, 'اختباء', ['u1', 'u2']);
+  eq(session.state.phase, 'pick');
+  await w.games.handleComponent(interaction(channel, `ga:hide:${session.id}:picknum`, 'u1', { values: ['1'] }));
+  await w.games.handleComponent(interaction(channel, `ga:hide:${session.id}:picknum`, 'u2', { values: ['2'] }));
+  eq(session.state.phase, 'search');
+  const turn = session.state.turn;
+  const other = session.players.find((id) => id !== turn);
+  const otherNumber = session.state.hidden[other];
+  await w.games.handleComponent(
+    interaction(channel, `ga:hide:${session.id}:search`, turn, { values: [String(otherNumber)] }),
+  );
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null, 'game finished');
+  eq(w.coins.balance(GUILD, turn), 10, 'the last one hidden won');
+});
+
+test('woodle: marks a guess and pays whoever solves it', async () => {
+  const w = world({ seed: 61 });
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!وودل', 'نورة'));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  const word = session.state.word;
+  const other = require('../src/games/ar/data').WOODLE_WORDS.find((x) => x !== word);
+  eq(await w.games.handleText(commandMessage(channel, 'u2', other, 'خالد')), true, 'a five letter guess is scored');
+  eq(session.state.rows.length, 1);
+  eq(session.state.tries, 5);
+  eq(await w.games.handleText(commandMessage(channel, 'u3', word, 'سارة')), true, 'the answer wins');
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null);
+  eq(w.coins.balance(GUILD, 'u3'), 10);
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('woodle: six wrong guesses end the game', async () => {
+  const w = world({ seed: 62 });
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!woodle', 'نورة'));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  const words = require('../src/games/ar/data')
+    .WOODLE_WORDS.filter((x) => x !== session.state.word)
+    .slice(0, 6);
+  for (const guess of words) {
+    eq(await w.games.handleText(commandMessage(channel, 'u2', guess, 'خالد')), true);
+  }
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null, 'out of tries ends the game');
+  assert(channel.allText().includes(session.state.word), 'the word is revealed');
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('guess number: the bot reacts higher or lower, and the right number wins', async () => {
+  const w = world({ seed: 71 });
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!خمن-الرقم', 'نورة'));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  const target = session.state.target;
+  const wrong = target === 1 ? 2 : target - 1;
+  const low = commandMessage(channel, 'u2', String(wrong), 'خالد');
+  eq(await w.games.handleText(low), true, 'a number is accepted as a guess');
+  eq(low.reacts.length, 1, 'the bot reacts to the guess');
+  eq(low.reacts[0], wrong < target ? '⬆️' : '⬇️');
+  const right = commandMessage(channel, 'u3', String(target), 'سارة');
+  eq(await w.games.handleText(right), true);
+  eq(right.reacts[0], '✅');
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null);
+  eq(w.coins.balance(GUILD, 'u3'), 10);
+});
+
+test('memory: matching all eight pairs wins', async () => {
+  const w = world({ seed: 81 });
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!الذاكرة', 'نورة'));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  const cards = session.state.cards;
+  const seen = new Set();
+  for (let i = 0; i < cards.length; i += 1) {
+    if (seen.has(i)) continue;
+    const partner = cards.findIndex((c, j) => j !== i && c === cards[i] && !seen.has(j));
+    seen.add(i);
+    seen.add(partner);
+    await w.games.handleComponent(interaction(channel, `ga:memory:${session.id}:flip:${i}`, 'u1'));
+    await w.games.handleComponent(interaction(channel, `ga:memory:${session.id}:flip:${partner}`, 'u1'));
+  }
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null, 'board cleared');
+  eq(w.coins.balance(GUILD, 'u1'), 10);
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('memory: the timeout frees the channel', async () => {
+  const w = world();
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!memory', 'نورة'));
+  await tick(w);
+  eq(w.games.sessions.inChannel(GUILD, channel.id), null);
+  eq(w.games.locks.peek(GUILD, channel.id), null);
+});
+
+test('solo batch: every new solo game starts and pays the right answer', async () => {
+  const codes = ['اسرع', 'عكس', 'فكك', 'الفراغ', 'شعارات', 'ايموجي', 'متتاليه', 'رتب-الارقام', 'صح', 'من-هو'];
+  for (const code of codes) {
+    const w = world({ seed: 91 });
+    const channel = fakeChannel();
+    eq(await w.games.handleText(commandMessage(channel, 'u1', `!${code}`, 'نورة')), true, `${code} starts`);
+    const session = w.games.sessions.inChannel(GUILD, channel.id);
+    assert(session, `${code} session`);
+    const state = session.state;
+    const answer = Array.isArray(state.answer) ? state.answer[0] : state.answer;
+    eq(await w.games.handleText(commandMessage(channel, 'u2', String(answer), 'خالد')), true, `${code} accepts`);
+    eq(w.coins.balance(GUILD, 'u2'), code === 'من-هو' ? 20 : 10, `${code} paid`);
+    eq(w.games.sessions.inChannel(GUILD, channel.id), null, `${code} closed`);
+  }
+});
+
+test('who: the next hint lands before the deadline', async () => {
+  const w = world({ seed: 99 });
+  const channel = fakeChannel();
+  await w.games.handleText(commandMessage(channel, 'u1', '!من-هو', 'نورة'));
+  const session = w.games.sessions.inChannel(GUILD, channel.id);
+  assert(session.state.hints.length === 3, 'three hints');
+  assert(!channel.text().includes('تلميح 2'), 'only the first hint at the start');
+  await tick(w); // the 12s hint timer, earlier than the 40s round timer
+  assert(channel.text().includes('تلميح 2'), 'second hint shown');
+  eq(w.games.sessions.inChannel(GUILD, channel.id), session, 'still running');
 });
 
 run('games-ar tests');

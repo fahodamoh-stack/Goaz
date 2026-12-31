@@ -44,7 +44,7 @@ class Sessions {
       state: {},
       messageId: null,
       channel: null,
-      timer: null,
+      timers: {},
       createdAt: this.now(),
       updatedAt: this.now(),
       ...init,
@@ -93,11 +93,14 @@ class Sessions {
     return session;
   }
 
-  schedule(session, ms, fn) {
-    this.clearTimer(session);
-    session.timer = this.timers.set(
+  // A session may need more than one clock (a hint timer next to the round
+  // timer), so timers are keyed and each key replaces only itself.
+  schedule(session, ms, fn, key = 'main') {
+    this.clearTimer(session, key);
+    if (!session.timers) session.timers = {};
+    session.timers[key] = this.timers.set(
       () => {
-        session.timer = null;
+        delete session.timers[key];
         return Promise.resolve()
           .then(fn)
           .catch((err) => {
@@ -106,18 +109,22 @@ class Sessions {
       },
       Math.max(0, ms),
     );
-    return session.timer;
+    return session.timers[key];
   }
 
-  clearTimer(session) {
-    if (session && session.timer) {
-      this.timers.clear(session.timer);
-      session.timer = null;
+  clearTimer(session, key = 'main') {
+    if (!session || !session.timers) return;
+    const handle = session.timers[key];
+    if (handle) {
+      this.timers.clear(handle);
+      delete session.timers[key];
     }
   }
 
   clearAll() {
-    for (const session of this.byId.values()) this.clearTimer(session);
+    for (const session of this.byId.values()) {
+      for (const key of Object.keys(session.timers || {})) this.clearTimer(session, key);
+    }
     this.byId.clear();
     this.byChannel.clear();
   }
