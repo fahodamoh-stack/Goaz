@@ -38,11 +38,9 @@ async function sendLog(app, key, payload, channelId = null) {
     return null;
   }
   if (app.settings.logEnabled && !app.settings.logEnabled(key)) return null;
-  const id = channelId || app.settings.logChannel(key);
-  if (!id) {
-    warn('logs', `no channel configured for ${key}`);
-    return null;
-  }
+  // A route with nothing configured still logs: it falls back to the general log
+  // room instead of dropping the line.
+  const id = channelId || app.settings.logChannel(key) || generalRoomId(app);
   const send = async (channel) => {
     if (!channel || typeof channel.send !== 'function') return null;
     return channel.send({ allowedMentions: { parse: [] }, ...payload });
@@ -69,10 +67,36 @@ async function sendLog(app, key, payload, channelId = null) {
           return null;
         }
       }
+      // The room could not be rebuilt: land in the general room rather than lose
+      // the line. If that is the room that failed, give up quietly.
+      const general = generalRoomId(app);
+      if (general && general !== id) {
+        try {
+          const channel = app.client.channels.cache.get(general) || (await app.client.channels.fetch(general));
+          const sent = await send(channel);
+          if (sent) return sent;
+        } catch (_) {
+          /* fall through to the warning */
+        }
+      }
       warnOnce(app, key, `log channel ${id} for ${key} was deleted; rebuilt the room for it`, null);
       return null;
     }
     warnOnce(app, key, `failed to send ${key} log to ${id}`, err);
+    return null;
+  }
+}
+
+// The general log room: the configured logs channel, else the first category
+// room that exists. Used when a route has no channel of its own, or its own room
+// cannot be created.
+function generalRoomId(app) {
+  try {
+    const configured = app.config?.channels?.logs || app.config?.channels?.logChannel || null;
+    if (configured) return configured;
+    const fromSettings = app.settings?.logChannel ? app.settings.logChannel('logs') : null;
+    return fromSettings || null;
+  } catch (_) {
     return null;
   }
 }

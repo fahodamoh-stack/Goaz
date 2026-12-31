@@ -70,14 +70,25 @@ function slug(text) {
 // The option description is part of the identity: a changed description must
 // re-render the panel even when labels/values/emojis stay the same.
 function signature(rows) {
-  return JSON.stringify(
-    (rows || [])
-      .flatMap((r) => (r.toJSON ? r.toJSON() : r).components || [])
-      .map((c) => ({
-        id: c.custom_id,
-        options: (c.options || []).map((o) => [o.label, o.value, o.description || null, o.emoji?.id || null]),
-      })),
-  );
+  // The menu sits inside the card's action row, so the fingerprint walks the
+  // whole tree: a nested select whose options changed must still count as a
+  // change, or the saved panel would never be edited.
+  const flat = [];
+  const walk = (node) => {
+    const json = node && typeof node.toJSON === 'function' ? node.toJSON() : node;
+    if (!json || typeof json !== 'object') return;
+    if (json.custom_id || Array.isArray(json.options)) {
+      flat.push({
+        id: json.custom_id || null,
+        options: (json.options || []).map((o) => [o.label, o.value, o.description || null, o.emoji?.id || null]),
+      });
+    } else if (typeof json.content === 'string') {
+      flat.push({ text: json.content });
+    }
+    for (const child of json.components || []) walk(child);
+  };
+  for (const row of rows || []) walk(row);
+  return JSON.stringify(flat);
 }
 
 // Whole-message fingerprint: the components *and* the card body. A restyled

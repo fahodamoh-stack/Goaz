@@ -575,7 +575,7 @@ test('tempvoice panel: the room card is the house card — Arabic title block, o
   for (const fact of ['الحد', 'القفل']) assert(json.includes(`**${fact}**`), `${fact} is a fact line`);
   // Pills carry a per-card unique id (Discord rejects duplicates in one message),
   // so match the prefix rather than one exact id.
-  assert(/"custom_id":"card:noop:?\d*"/.test(json), 'the facts use the house value pill');
+  assert(/"custom_id":"card:[^"]*"/.test(json), 'the facts use the house value pill');
 
   // Both cards fit Discord's Components V2 budget.
   const roomCount = countComponents(panel.payload.components[0].toJSON());

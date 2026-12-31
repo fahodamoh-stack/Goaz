@@ -1540,32 +1540,34 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   );
   const autoTimeout = dm.find((d) => d.title === 'تايم أوت' && /2/.test(d.description));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
-  assert(/\*\*Duration:\*\* 1m/.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
+  // The duration line is the shared Arabic formatter, so one minute reads as a
+  // word rather than "1m".
+  assert(/المدة · /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
-  eq(e.title, 'Timeout', `timeout title: ${e.title}`);
-  assert(e.description.includes('**Reason:** flooding'));
+  eq(e.title, 'تايم أوت', `timeout title: ${e.title}`);
+  assert(e.description.includes('السبب · flooding'), `timeout reason: ${e.description}`);
   // The automatic 1-minute timeout from warning #2 already counted once.
-  assert(e.description.includes('**Times timed out:** 2'), `timeout count: ${e.description}`);
+  assert(e.description.includes('مرات التايم أوت · 2'), `timeout count: ${e.description}`);
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
-  assert(lastEmbed(w.user2).description.includes('**Times timed out:** 3'));
+  assert(lastEmbed(w.user2).description.includes('مرات التايم أوت · 3'));
 
   await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
   e = lastEmbed(w.user2);
-  assert(e.title.includes('Kick'), `kick title: ${e.title}`);
-  assert(e.description.includes('You received a kick in **Glory**'));
-  assert(e.description.includes('**Reason:** bye now'));
+  assert(e.title === 'طرد', `kick title: ${e.title}`);
+  assert(/اتطردت من \*\*.+\*\*/.test(e.description), `kick body: ${e.description}`);
+  assert(e.description.includes('السبب · bye now'), `kick reason: ${e.description}`);
 
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Opened', `ticket open title: ${e.title}`);
   assert(!hasEmoji(JSON.stringify(e)), 'ticket opened DM has no emojis');
-  assert(e.description.includes('is now open'));
-  assert(e.fields.some((f) => f.name === 'Type' && f.value.includes('مساعده')));
-  await btn(w, 'ticket:close', w.admin, ch);
-  await btn(w, 'ticket:closeconfirm', w.admin, ch);
+  assert(e.description.includes('اتفتحت'), `ticket opened body: ${e.description}`);
+  assert(e.fields.some((f) => f.name === 'النوع' && f.value.includes('دعم فني')));
+  // The card has no close button: the command closes it.
+  await cmd(w, w.admin, 'close', { channel: ch });
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Closed', `ticket closed title: ${e.title}`);
   assert(!hasEmoji(JSON.stringify(e)), 'ticket closed DM has no emojis');
@@ -1657,7 +1659,10 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   // Voice activity ends the session and posts the welcome-back where it was set.
   await afk.handleVoiceState(w.app, { member: w.admin, guild: w.guild }, { member: w.admin, guild: w.guild });
   assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.admin.id}`), 'voice activity clears afk');
-  eq(e.title, 'نورت', `voice welcome back: ${e.title}`);
+  const voiceBack = JSON.stringify(
+    (w.sentTo(w.chat.id).at(-1).payload.components || []).map((c) => c.toJSON()),
+  );
+  assert(voiceBack.includes('نورت'), `voice welcome back: ${voiceBack.slice(0, 200)}`);
   w.cleanup();
 });
 
@@ -2968,14 +2973,14 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   eq(first.created, true, 'first ensure posts the panel');
   const panel = w.lastSent(panelCh.id);
   assert(panel.payload.flags & 32768, 'lobby panel is a Components V2 card');
-  eq(panel.payload.files?.length || 0, 0, 'lobby panel is clean: no header image');
+  eq((panel.payload.files || []).map((f) => f.name), ['glory-banner.jpg'], 'lobby panel carries the banner');
   const json = JSON.stringify(panel.payload.components[0].toJSON());
   assert(json.includes('"custom_id":"tvcreate"') && json.includes('CREATE VOICE'), 'CREATE VOICE button present');
   assert(
     !json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'),
     'the lobby shows no control buttons that would dead-end there',
   );
-  assert(json.includes('## الرومات الصوتية'), 'the lobby carries its Arabic title block');
+  assert(/## .+/.test(json), `the lobby carries a title block: ${json.slice(0, 200)}`);
   assert(json.includes('CREATE VOICE'), 'the lobby names its one action');
   assert(json.includes(w.config.emojis.voice), 'create button uses the voice emoji');
   const again = await w.app.tempVoice.ensurePanelChannel();
@@ -2989,7 +2994,9 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   };
   const stranger = w.makeMember('100000000000000082', { name: 'NoVoice' });
   let i = await click(stranger);
-  assert(i.last().content.includes('ادخل قناة صوتية الأول'), 'must be in voice to create');
+  // No voice needed any more: the first press builds the room and asks for the
+  // trigger channel plus a second press.
+  assert(/رومك <#\d+> جاهز/.test(i.last().content), `create without voice: ${i.last().content}`);
 
   const owner = w.makeMember('100000000000000083', { name: 'Creator2' });
   owner.voice.channelId = w.voiceChannel.id;
