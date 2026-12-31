@@ -18,6 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { buildEntries, SECTIONS } = require('../src/systems/dashboard/spec');
 const { setAt } = require('../src/systems/dashboard/overrides');
+const accountRoutes = require('./accounts/routes');
 
 const ROOT = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(ROOT, 'config.json');
@@ -378,6 +379,22 @@ function serveStatic(res, name, type) {
 
 // ----- server -----
 
+// Accounts, plans and pricing live in web/accounts/. This is the whole coupling:
+// one handler that answers its own routes and one plan check on settings writes.
+const accounts = accountRoutes.createRoutes();
+const accountsContext = {
+  load,
+  send,
+  readBody,
+  limited,
+  cookie,
+  parseCookies,
+  makeSession,
+  discord,
+  BASE_URL,
+  SESSION_TTL_MS,
+};
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, BASE_URL);
   const pathname = url.pathname;
@@ -389,6 +406,8 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/favicon.ico') return send(res, 204, '');
 
     if (pathname === '/health') return send(res, 200, { ok: true });
+
+    if (await accounts.handle(req, res, { ...accountsContext, url, pathname, session })) return;
 
     if (pathname === '/login') {
       if (!CLIENT_ID || !CLIENT_SECRET) return send(res, 500, 'Discord credentials are not configured.');
@@ -512,6 +531,12 @@ const server = http.createServer(async (req, res) => {
         body = JSON.parse((await readBody(req)) || '{}');
       } catch (_) {
         return send(res, 400, { ok: false, error: 'Bad request body.' });
+      }
+      // A plan decides which sections may be written. The owner is always on
+      // the owner plan, so their dashboard behaves exactly as before.
+      const account = accounts.accounts.upsertAccount(session.id, session.name || '');
+      if (!accounts.canEditKey(account, { load }, body.key)) {
+        return send(res, 403, { ok: false, error: 'That section is part of Pro. Activate a licence to edit it.' });
       }
       const result = saveSetting(String(body.key || ''), body.value);
       // Log the key only: setting values are not secrets, but they are not logs either.
