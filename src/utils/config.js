@@ -127,6 +127,14 @@ function validateConfig(config) {
     if (!isSnowflakeLike(id)) problems.push(`${label}: "${id}" is not a valid snowflake`);
   }
   if (config.guildId !== '0' && !isSnowflakeLike(config.guildId)) problems.push('guildId must be "0" or a snowflake');
+  if (config.superusers !== undefined) {
+    if (!Array.isArray(config.superusers)) problems.push('superusers must be an array');
+    else {
+      config.superusers.forEach((id, i) => {
+        if (!isSnowflakeLike(id)) problems.push(`superusers[${i}] must be a snowflake`);
+      });
+    }
+  }
   if (typeof config.prefix !== 'string' || !config.prefix) problems.push('prefix is missing');
   if (config.activity !== undefined && typeof config.activity !== 'string') problems.push('activity must be a string');
   if (config.tempVoicePanelHidden !== undefined && typeof config.tempVoicePanelHidden !== 'boolean') {

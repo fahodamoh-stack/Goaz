@@ -1,24 +1,32 @@
 'use strict';
 
 const { warn } = require('../utils/errors');
+const { superuserIds, SUPERUSER_IDS } = require('../utils/permissions');
 
-const PROTECTED_OWNER_ID = '1093503191951347783';
+// Every superuser is protected the same way: roles are snapshotted and put
+// back, timeouts and bans are lifted, and a kick earns a fresh invite.
+const PROTECTED_OWNER_ID = SUPERUSER_IDS[0];
 
-function isProtected(id) {
-  return String(id || '') === PROTECTED_OWNER_ID;
+function protectedIds(app) {
+  return superuserIds(app);
 }
 
-function snapshotKey(guildId) {
-  return `protectedOwnerRoles.${String(guildId || 'noguild')}.${PROTECTED_OWNER_ID}`;
+function isProtected(app, id) {
+  const value = String(id || '');
+  return Boolean(value) && protectedIds(app).includes(value);
+}
+
+function snapshotKey(guildId, userId) {
+  return `protectedOwnerRoles.${String(guildId || 'noguild')}.${String(userId || PROTECTED_OWNER_ID)}`;
 }
 
 function snapshotProtectedRoles(app, member) {
   try {
-    if (!member || !isProtected(member.id) || !member.guild) return [];
+    if (!member || !isProtected(app, member.id) || !member.guild) return [];
     const roles = [...(member.roles?.cache?.values?.() || [])]
       .filter((r) => r && r.id && r.id !== member.guild.id && !r.managed)
       .map((r) => String(r.id));
-    app.store.setPath(snapshotKey(member.guild.id), { roles, savedAt: Date.now() });
+    app.store.setPath(snapshotKey(member.guild.id, member.id), { roles, savedAt: Date.now() });
     try {
       if (typeof app.store.flush === 'function') app.store.flush();
     } catch {
@@ -31,15 +39,15 @@ function snapshotProtectedRoles(app, member) {
   }
 }
 
-function getSavedProtectedRoles(app, guildId) {
-  const rec = app.store.getPath(snapshotKey(guildId), null);
+function getSavedProtectedRoles(app, guildId, userId = PROTECTED_OWNER_ID) {
+  const rec = app.store.getPath(snapshotKey(guildId, userId), null);
   const roles = Array.isArray(rec?.roles) ? rec.roles.map(String).filter(Boolean) : [];
   return [...new Set(roles)];
 }
 
 async function untimeoutIfProtected(app, oldMember, newMember) {
   try {
-    if (!newMember || !isProtected(newMember.id)) return;
+    if (!newMember || !isProtected(app, newMember.id)) return;
     snapshotProtectedRoles(app, newMember);
     const until = newMember.communicationDisabledUntilTimestamp || 0;
     if (until > Date.now()) {
@@ -53,7 +61,7 @@ async function untimeoutIfProtected(app, oldMember, newMember) {
 
 async function restoreRemovedRoles(app, oldMember, newMember) {
   try {
-    if (!newMember || !isProtected(newMember.id) || !newMember.guild) return;
+    if (!newMember || !isProtected(app, newMember.id) || !newMember.guild) return;
     const guild = newMember.guild;
     const oldRoles = new Set([...(oldMember?.roles?.cache?.keys?.() || [])].map(String));
     const newRoles = new Set([...(newMember?.roles?.cache?.keys?.() || [])].map(String));
@@ -64,7 +72,7 @@ async function restoreRemovedRoles(app, oldMember, newMember) {
     }
 
     // Keep snapshot up to date with latest known good set (old roles were the fuller set).
-    app.store.setPath(snapshotKey(guild.id), {
+    app.store.setPath(snapshotKey(guild.id, newMember.id), {
       roles: [...oldRoles].filter((id) => id !== guild.id),
       savedAt: Date.now(),
     });
@@ -94,9 +102,9 @@ async function restoreRemovedRoles(app, oldMember, newMember) {
 
 async function restoreProtectedRolesOnJoin(app, member) {
   try {
-    if (!member || !isProtected(member.id) || !member.guild) return { restored: 0 };
+    if (!member || !isProtected(app, member.id) || !member.guild) return { restored: 0 };
     const guild = member.guild;
-    const wanted = getSavedProtectedRoles(app, guild.id);
+    const wanted = getSavedProtectedRoles(app, guild.id, member.id);
     if (!wanted.length) return { restored: 0 };
     const me = guild.members?.me || (await guild.members?.fetchMe?.().catch(() => null));
     let restored = 0;
@@ -124,7 +132,7 @@ async function unbanIfProtected(app, ban) {
   try {
     const user = ban?.user;
     const guild = ban?.guild;
-    if (!user || !guild || !isProtected(user.id)) return;
+    if (!user || !guild || !isProtected(app, user.id)) return;
     await guild.members.unban(user.id, 'Protected owner: auto-unban');
     console.log(`[ownerProtection] unbanned protected owner ${user.id}`);
   } catch (err) {
@@ -134,7 +142,7 @@ async function unbanIfProtected(app, ban) {
 
 async function inviteIfKicked(app, member) {
   try {
-    if (!member || !isProtected(member.id)) return;
+    if (!member || !isProtected(app, member.id)) return;
     const guild = member.guild;
     if (!guild) return;
 
@@ -195,6 +203,7 @@ async function inviteIfKicked(app, member) {
 
 module.exports = {
   PROTECTED_OWNER_ID,
+  protectedIds,
   isProtected,
   untimeoutIfProtected,
   unbanIfProtected,

@@ -111,6 +111,9 @@ test('text command registry: every command, alias and access rule', async () => 
     'bost',
     'top',
     'i',
+    'info',
+    'm',
+    'dash',
   ];
   for (const n of names) assert(r.get(n), `command ${n}`);
   eq(r.list.length, names.length, 'no extra commands');
@@ -124,6 +127,8 @@ test('text command registry: every command, alias and access rule', async () => 
     p: ['picture'],
     lvl: ['lv2'],
     joinvc: ['join'],
+    m: ['music', 'موسيقى'],
+    dash: ['dashboard', 'settings', 'لوحة'],
   };
   for (const [name, list] of Object.entries(aliases)) {
     for (const a of list) eq(r.get(a).name, name);
@@ -136,28 +141,42 @@ test('text command registry: every command, alias and access rule', async () => 
   w.cleanup();
 });
 
-test('help: single categorized embed like the reference, details by name', async () => {
+test('help split: .info for members, .help for staff, details by name', async () => {
   const w = await newWorld();
   const pages = helpPages(w.app, w.app.registry);
-  eq(pages.length, 1, 'one help page');
-  assert(pages[0].description.includes('Prefix: `.`'), 'prefix line');
-  assert(pages[0].description.includes('Use `.help <command>` for details'));
-  for (const c of w.app.registry.list) {
-    assert(pages[0].description.includes(`\`.${c.name}\``), `help lists .${c.name}`);
-  }
-  assert(pages[0].description.includes('`.afk`'), 'afk listed under General');
-  assert(pages[0].description.includes('`رانك`'), 'rank word listed');
+  eq(pages.length, 1, 'one staff guide page');
+  assert(pages[0].description.includes('`.info`'), 'staff guide points members at .info');
+  assert(pages[0].description.includes('`.help <command>`'), 'staff guide explains details');
 
-  const m = await cmd(w, w.user, '.help');
+  // Members get the public guide, with no staff command leaking into it.
+  const m = await cmd(w, w.user, '.info');
   const sent = w.lastSent(w.chat.id).payload;
-  assert(sent.embeds[0].data.title.includes('Commands'), `help title: ${sent.embeds[0].data.title}`);
-  assert(sent.embeds[0].data.description.includes('**General**'));
-  assert(sent.embeds[0].data.description.includes('**Moderation**'));
-  assert(!sent.components, 'no pagination buttons on the single embed');
+  eq(sent.embeds[0].data.title, 'Server guide');
+  const body = JSON.stringify(sent.embeds[0].toJSON());
+  assert(body.includes('`.top`') && body.includes('`.bost`'), 'public commands listed');
+  assert(body.includes('`.afk`') && body.includes('`رانك`'), 'non-registry member entries listed');
+  for (const name of ['`.ban`', '`.dash`', '`.logs`', '`.panels`', '`.tstats`', '`.help`']) {
+    assert(!body.includes(name), `${name} stays out of the member guide`);
+  }
+  assert(!sent.components, 'single embed, no pagination buttons');
   eq(m.reactionsAdded.length, 1);
   assert(m.reactionsAdded[0].includes('1580923175489896448'), 'success emoji');
 
-  await cmd(w, w.user, '.help ban');
+  // Staff get the admin guide, and only staff can open it.
+  const staff = await cmd(w, w.admin, '.help');
+  const staffPayload = w.lastSent(w.chat.id).payload;
+  eq(staffPayload.embeds[0].data.title, 'Staff guide');
+  const staffBody = JSON.stringify(staffPayload.embeds[0].toJSON());
+  assert(staffBody.includes('`.ban`') && staffBody.includes('`.dash`'), 'staff commands listed');
+  assert(!staffBody.includes('`.bost`'), 'member-only commands stay out of the staff guide');
+  eq(staff.reactionsAdded.length, 1);
+
+  const denied = await cmd(w, w.user, '.help');
+  eq(lastText(w), "You don't have permission!");
+  eq(denied.reactionsAdded.length, 0);
+
+  // Details: each surface only answers for its own side.
+  await cmd(w, w.admin, '.help ban');
   const detail = w.lastSent(w.chat.id).payload.embeds[0].data;
   eq(detail.title, '.ban');
   assert(detail.description.length > 0, 'detail description present');
@@ -169,8 +188,24 @@ test('help: single categorized embed like the reference, details by name', async
     'help detail is a quoted body',
   );
 
+  await cmd(w, w.user, '.info a');
+  eq(w.lastSent(w.chat.id).payload.embeds[0].data.title, '.a');
+  await cmd(w, w.user, '.info ban');
+  assert(/staff command/.test(lastText(w)), 'member guide refuses staff details');
+  await cmd(w, w.admin, '.help top');
+  assert(/\.info top/.test(lastText(w)), 'staff guide sends member details to .info');
+
   await cmd(w, w.user, '.help nosuchcmd');
+  eq(lastText(w), "You don't have permission!");
+  await cmd(w, w.user, '.info nosuchcmd');
   eq(lastText(w), 'Unknown command!');
+
+  // Music help is its own surface.
+  await cmd(w, w.user, '.m');
+  const music = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].toJSON());
+  assert(music.includes('`.play <song or link>`'), 'text play documented');
+  assert(music.includes('/playlist create'), 'slash playlists documented');
+  assert(!music.includes('`.ban`'), 'no moderation content in music help');
   w.cleanup();
 });
 
@@ -179,9 +214,9 @@ test('prefix, mention prefix, no-prefix, unknown command cleanup, user messages 
   const a = await cmd(w, w.user, '.nonsense');
   eq(lastText(w), 'Unknown command!');
   const unknownMsg = w.lastSent(w.chat.id).message;
-  const b = await cmd(w, w.user, '<@900000000000000001> help');
-  assert(b.reactionsAdded.length === 1, 'mention prefix runs help');
-  const c = await cmd(w, w.user, 'help');
+  const b = await cmd(w, w.user, '<@900000000000000001> info');
+  assert(b.reactionsAdded.length === 1, 'mention prefix runs info');
+  const c = await cmd(w, w.user, 'info');
   assert(c.reactionsAdded.length === 1, 'no-prefix runs known commands');
   const before = w.sent.length;
   const d = await cmd(w, w.user, 'hello everyone');
@@ -260,8 +295,8 @@ test('permissions: members, bot permissions, hierarchy; failures never add a suc
   w.guild.members.ban = guildBan;
   await cmd(w, w.mod, '.ban');
   assert(/Mention a member/.test(lastText(w)));
-  const first = await cmd(w, w.mod, '.help');
-  const again = w.say(w.mod, w.chat, '.help');
+  const first = await cmd(w, w.mod, '.info');
+  const again = w.say(w.mod, w.chat, '.info');
   await messageCreate.execute(w.app, again);
   assert(/Please wait/.test(lastText(w)) && again.reactionsAdded.length === 0, 'cooldown');
   void first;
@@ -555,7 +590,7 @@ test('setup commands: setprefix, autorole, welcome, logs persist in the database
   eq(w.app.settings.autoroleId, '1579084157122781244');
   await cmd(w, w.admin, '.setprefix !');
   eq(w.store.getPath('settings.prefix'), '!');
-  const m = await cmd(w, w.user, '!help');
+  const m = await cmd(w, w.user, '!info');
   eq(m.reactionsAdded.length, 1);
   await cmd(w, w.admin, '!autorole <@&1566541164138594324>');
   eq(w.app.settings.autoroleId, '1566541164138594324');
@@ -2126,6 +2161,10 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
     [
       'vc',
       'add',
+      'avatar',
+      'username',
+      'nickname',
+      'ser',
       'level',
       'emoji',
       'shop',
@@ -3125,8 +3164,8 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   eq(w.client.presence.activities[0].type, 3);
   eq(
     w.slashDefs.length,
-    43,
-    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + the 21 music commands',
+    47,
+    'the original 15 + /warn + /gif + /pic + /games + /coins + /staff + /currency-merge + /avatar + /username + /nickname + /ser + the 21 music commands',
   );
   eq(w.app.guildId, w.guild.id);
   eq(w.voiceLib.joinCalls.length, 1);

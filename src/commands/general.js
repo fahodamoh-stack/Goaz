@@ -3,50 +3,137 @@
 const { EmbedBuilder } = require('discord.js');
 const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
+const { isAdmin } = require('../utils/permissions');
 const { claimBooster } = require('../systems/boost');
 const { countFor, realCountFor } = require('../systems/invites');
 
 // Working entries that are not registry commands (handled in messageCreate / levels).
-const EXTRA_HELP = { General: ['.afk'], Levels: ['رانك'] };
+const PUBLIC_EXTRA = { General: ['.afk'], Levels: ['رانك'] };
 
-function helpDescription(app, registry) {
-  const prefix = app.settings.prefix;
-  const byCat = new Map();
-  for (const c of registry.list) {
-    if (!byCat.has(c.category)) byCat.set(c.category, []);
-    byCat.get(c.category).push(c);
-  }
-  const lines = [`Prefix: \`${prefix}\` · Use \`${prefix}help <command>\` for details`, ''];
-  for (const [category, cmds] of byCat) {
-    const names = cmds.map((c) => `\`${prefix}${c.name}\``);
-    for (const extra of EXTRA_HELP[category] || []) names.push(`\`${extra}\``);
-    lines.push(`**${category}**`, names.join(', '), '');
-  }
-  for (const [category, extras] of Object.entries(EXTRA_HELP)) {
-    if (!byCat.has(category)) lines.push(`**${category}**`, extras.map((x) => `\`${x}\``).join(', '), '');
-  }
-  return lines.join('\n').trim();
+// What members can use, in plain words. Staff systems are in .help instead.
+const MEMBER_SYSTEMS = [
+  { heading: 'Levels', text: 'Chat and voice earn XP. Your card lives in the rank room; leaderboards are `.top`.' },
+  { heading: 'Coins and shop', text: 'Chatting and levelling earn coins. Shop roles are in the shop panel.' },
+  { heading: 'Tickets', text: 'Open a ticket from the ticket panel when you need staff help; staff answer inside it.' },
+  {
+    heading: 'Music',
+    text: '`.play <song or link>` starts a track and the panel buttons control it. Full list: `.m`.',
+  },
+  { heading: 'Temp voice', text: 'Join the creator room to get your own voice room with its own panel.' },
+  { heading: 'Partner', text: 'Drop your invite in the partner room to join the daily partner list.' },
+  {
+    heading: 'Invites and boost',
+    text: '`.i` shows joins through your invite. `.bost` claims the booster role and double XP.',
+  },
+  { heading: 'AFK', text: 'Type `afk <reason>`; the bot answers people who mention you until you are back.' },
+];
+
+// What staff manage, for .help. Member commands are not repeated here.
+const STAFF_SYSTEMS = [
+  {
+    heading: 'Dashboard',
+    text: '`.dash` opens every setting in one panel: welcome, logs, protection, economy, levels, shop, music, tickets, autoroles. Superusers only.',
+  },
+  {
+    heading: 'Logs',
+    text: 'Each category has its own room and its own switch in `.dash` → Logs. `.logs <key> <#room>` still works.',
+  },
+  {
+    heading: 'Protection',
+    text: 'Superusers pass every gate and cannot be moderated or stripped. Bad words, warns and the exempt lists live in `.dash` → Protection.',
+  },
+  {
+    heading: 'Panels',
+    text: '`.panels` re-sends every role and ticket panel; `.wlc` and `.rules` post the welcome and rules cards.',
+  },
+];
+
+/** A command is staff-facing unless it is plainly for members. */
+function commandAudience(cmd) {
+  if (cmd.audience) return cmd.audience;
+  if (cmd.access) return 'admin';
+  if (cmd.userPerm) return 'admin';
+  return 'public';
 }
 
+function isStaffCommand(cmd) {
+  return commandAudience(cmd) !== 'public';
+}
+
+// Category -> command names, in registry order, for one side of the guide.
+function commandGroups(app, registry, staff) {
+  const prefix = app.settings.prefix;
+  const byCat = new Map();
+  for (const cmd of registry.list) {
+    if (isStaffCommand(cmd) !== staff) continue;
+    if (!byCat.has(cmd.category)) byCat.set(cmd.category, []);
+    byCat.get(cmd.category).push(`\`${prefix}${cmd.name}\``);
+  }
+  if (!staff) {
+    for (const [category, extras] of Object.entries(PUBLIC_EXTRA)) {
+      if (!byCat.has(category)) byCat.set(category, []);
+      for (const extra of extras) byCat.get(category).push(`\`${extra}\``);
+    }
+  }
+  return byCat;
+}
+
+function guideEmbed(app, registry, staff) {
+  const prefix = app.settings.prefix;
+  const systems = staff ? STAFF_SYSTEMS : MEMBER_SYSTEMS;
+  const embed = new EmbedBuilder()
+    .setColor(0x2b2d31)
+    .setTitle(staff ? 'Staff guide' : 'Server guide')
+    .setDescription(
+      staff
+        ? `Staff commands and setup. Members: \`${prefix}info\` · Music: \`${prefix}m\` · Details: \`${prefix}help <command>\``
+        : `Everything members can use here. Prefix: \`${prefix}\` · Details: \`${prefix}info <command>\``,
+    )
+    .setFooter({ text: 'Glory' });
+  for (const section of systems) embed.addFields({ name: section.heading, value: section.text, inline: false });
+  for (const [category, names] of commandGroups(app, registry, staff)) {
+    embed.addFields({ name: `${category} commands`, value: names.join(', '), inline: false });
+  }
+  return embed;
+}
+
+function detailEmbed(app, cmd) {
+  const prefix = app.settings.prefix;
+  const embed = new EmbedBuilder()
+    .setColor(0x2b2d31)
+    .setTitle(`${prefix}${cmd.name}`)
+    .setDescription(cmd.description || '')
+    .setFooter({ text: 'Glory' });
+  embed.addFields({ name: 'Usage', value: `\`${prefix}${cmd.usage || cmd.name}\``, inline: false });
+  if (cmd.category) embed.addFields({ name: 'Category', value: String(cmd.category), inline: true });
+  if (cmd.aliases?.length) embed.addFields({ name: 'Aliases', value: cmd.aliases.join(', '), inline: true });
+  return embed;
+}
+
+async function sendGuide(message, embed) {
+  const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+  if (sent) scheduleDelete(sent, timings.admin);
+  return sent;
+}
+
+// Kept for the buttons on help messages sent before the split.
 function helpPages(app, registry) {
-  return [{ title: 'Commands', description: helpDescription(app, registry) }];
+  return [{ title: 'Staff guide', description: guideEmbed(app, registry, true).data.description }];
 }
 
 async function helpPayload(app, registry) {
-  const embed = new EmbedBuilder()
-    .setColor(0x2b2d31)
-    .setTitle('Commands')
-    .setDescription(helpDescription(app, registry))
-    .setFooter({ text: 'Glory' });
-  return { embeds: [embed], allowedMentions: { parse: [] } };
+  return { embeds: [guideEmbed(app, registry, true)], allowedMentions: { parse: [] } };
 }
 
-// Kept for buttons on older help messages: they now simply refresh the single embed.
 async function handleHelpInteraction(app, interaction) {
   const parts = interaction.customId.split(':');
   const requesterId = parts[3];
   if (requesterId && interaction.user.id !== requesterId) {
     await interaction.reply({ content: 'This menu belongs to someone else.', flags: 64 });
+    return true;
+  }
+  if (!isAdmin(interaction.member, app)) {
+    await interaction.reply({ content: 'Staff only. Use `.info` for the member guide.', flags: 64 });
     return true;
   }
   await interaction.update(await helpPayload(app, app.registry));
@@ -55,29 +142,81 @@ async function handleHelpInteraction(app, interaction) {
 
 const help = {
   name: 'help',
-  category: 'General',
-  description: 'Show the command list, or details for one command: help <command>.',
+  category: 'Admin',
+  description: 'Staff guide: admin systems and staff commands. Staff only.',
   usage: 'help [command]',
+  access: 'admin',
+  async run({ app, message, args, registry }) {
+    const query = (args[0] || '').replace(/^\./, '').toLowerCase();
+    if (!query) {
+      await sendGuide(message, guideEmbed(app, registry, true));
+      return success(app, message);
+    }
+    const cmd = registry.get(query);
+    if (!cmd) return quick(message, 'Unknown command!');
+    if (!isStaffCommand(cmd)) {
+      return quick(message, `That one is in the member guide: \`${app.settings.prefix}info ${cmd.name}\``);
+    }
+    await sendGuide(message, detailEmbed(app, cmd));
+    await success(app, message);
+  },
+};
+
+const info = {
+  name: 'info',
+  category: 'General',
+  description: 'Explain the server systems and every command members can use.',
+  usage: 'info [command]',
   async run({ app, message, args, registry }) {
     const query = (args[0] || '').replace(/^\./, '').toLowerCase();
     if (query) {
-      const c = registry.get(query);
-      if (!c) return quick(message, 'Unknown command!');
-      const prefix = app.settings.prefix;
-      const embed = new EmbedBuilder()
-        .setColor(0x2b2d31)
-        .setTitle(`${prefix}${c.name}`)
-        .setDescription(c.description || '')
-        .setFooter({ text: 'Glory' });
-      embed.addFields({ name: 'Usage', value: `\`${prefix}${c.usage || c.name}\``, inline: false });
-      if (c.category) embed.addFields({ name: 'Category', value: String(c.category), inline: true });
-      if (c.aliases?.length) embed.addFields({ name: 'Aliases', value: c.aliases.join(', '), inline: true });
-      const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-      if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
+      const cmd = registry.get(query);
+      if (!cmd) return quick(message, 'Unknown command!');
+      if (isStaffCommand(cmd)) return quick(message, 'That one is a staff command; it is in `.help` (staff only).');
+      await sendGuide(message, detailEmbed(app, cmd));
       return success(app, message);
     }
-    const sent = await message.channel.send(await helpPayload(app, registry));
-    if (sent) require('../utils/reply').scheduleDelete(sent, require('../utils/reply').timings.admin);
+    await sendGuide(message, guideEmbed(app, registry, false));
+    await success(app, message);
+  },
+};
+
+const musicHelp = {
+  name: 'm',
+  aliases: ['music', 'موسيقى'],
+  category: 'Music',
+  description: 'Music help: text play, slash commands and the panel.',
+  usage: 'm',
+  async run({ app, message }) {
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setTitle('Music')
+      .setDescription('Join a voice room first, then start a track. The panel buttons control playback.')
+      .addFields(
+        {
+          name: 'Text',
+          value: '`.play <song or link>` — search and queue the first result, or queue a link/playlist.',
+          inline: false,
+        },
+        {
+          name: 'Playback',
+          value: '`/play` `/pause` `/resume` `/skip` `/previous` `/stop` `/artist`',
+          inline: false,
+        },
+        {
+          name: 'Queue',
+          value: '`/queue` `/remove` `/clear` `/shuffle` `/jump` `/move` `/loop` `/repeat`',
+          inline: false,
+        },
+        {
+          name: 'Playlists',
+          value: '`/playlist create` `/list` `/view` `/add` `/remove` `/clear` `/rename` `/delete` `/play` `/share`',
+          inline: false,
+        },
+        { name: 'Controls', value: '`/volume` `/nowplaying` `/panel` `/leave` `/help`', inline: false },
+      )
+      .setFooter({ text: 'Glory' });
+    await sendGuide(message, embed);
     await success(app, message);
   },
 };
@@ -266,7 +405,9 @@ const invites = {
   },
 };
 
-module.exports = [help, avatar, say, embed, boost, top, invites];
+module.exports = [help, info, musicHelp, avatar, say, embed, boost, top, invites];
 module.exports.helpPages = helpPages;
 module.exports.helpPayload = helpPayload;
 module.exports.handleHelpInteraction = handleHelpInteraction;
+module.exports.isStaffCommand = isStaffCommand;
+module.exports.commandAudience = commandAudience;

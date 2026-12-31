@@ -3,6 +3,7 @@
 const { ActivityType, Events } = require('discord.js');
 const { loadApplicationEmojis } = require('../utils/emoji');
 const { registerSlash } = require('../slash');
+const { applyStoredBranding, assertBotBio } = require('../systems/botIdentity');
 const { restoreTempBans } = require('../moderation/moderation');
 const { catchUpForumThanks } = require('../systems/forum');
 const { startDailyStats } = require('../systems/stats');
@@ -144,6 +145,10 @@ async function execute(app) {
     await step('temp voice timers', () => app.tempVoice.restoreTimers());
     await step('temp voice panel', () => app.tempVoice.ensurePanelChannel());
     await step('daily partner opening', () => ensureDailyPartnerOpen(app, guild));
+    // The bio is fixed by config (botBio) and re-asserted on every boot.
+    await step('bot bio', () => assertBotBio(app));
+    // Saved server nickname: re-applied after every restart.
+    await step('saved nickname', () => applyStoredBranding(app, guild));
     await step('backup snapshot', () => {
       if (!backup.getSnapshot(app, guild.id)) {
         backup.takeSnapshot(app, guild);

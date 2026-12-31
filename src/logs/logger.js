@@ -27,6 +27,7 @@ async function sendLog(app, key, payload) {
     warn('logs', `unknown log route "${key}"`);
     return null;
   }
+  if (app.settings.logEnabled && !app.settings.logEnabled(key)) return null;
   const id = app.settings.logChannel(key);
   if (!id) {
     warn('logs', `no channel configured for ${key}`);
