@@ -1,14 +1,72 @@
 'use strict';
 
 const { sendLog, logEmbed } = require('../logs/logger');
+const { emit } = require('../logs/dispatch');
+const journal = require('../logs/journal');
 const { warn } = require('../utils/errors');
 
 function unix(date = new Date()) {
   return Math.floor(date.getTime() / 1000);
 }
 
+// Command name -> the mod-category event it belongs to. Everything that lands
+// here is recorded in the journal and written as one mod card, so a command and
+// the audit log never produce two different-looking lines for one action.
+const MOD_EVENTS = {
+  ban: 'ban',
+  unban: 'unban',
+  kick: 'kick',
+  timeout: 'timeout',
+  'time out': 'timeout',
+  تايم: 'timeout',
+  mute: 'timeout',
+  untimeout: 'timeoutRemoved',
+  'time out removed': 'timeoutRemoved',
+  unmute: 'timeoutRemoved',
+  warn: 'warn',
+  وارن: 'warn',
+  unwarn: 'warnRemoved',
+  انوارن: 'warnRemoved',
+  'warn removed': 'warnRemoved',
+  'وارن كلو': 'warnRemoved',
+};
+
+function modEventFor(command) {
+  return (
+    MOD_EVENTS[
+      String(command || '')
+        .trim()
+        .toLowerCase()
+    ] || null
+  );
+}
+
 // Moderation log: moderator, target, command, reason, channel, time.
 async function logModeration(app, { guild, moderator, target, command, reason, channel, extra }) {
+  const event = modEventFor(command);
+  if (event) {
+    // Recorded here, not in the dispatcher: the action counts in the stats even
+    // when the mod category is switched off or has no room yet.
+    journal.record(app, {
+      category: 'mod',
+      event,
+      guildId: guild?.id,
+      actorId: moderator?.id,
+      targetId: target?.id,
+      channelId: channel?.id || channel || null,
+      reason: reason || null,
+      summary: extra ? String(extra) : String(command),
+    });
+    return emit(app, event, {
+      guild,
+      user: target || null,
+      moderator: moderator || null,
+      channel: channel ? { id: channel.id || channel } : null,
+      reason: reason || null,
+      extra,
+      journaled: true,
+    });
+  }
   const fields = [
     { name: 'Moderator', value: `<@${moderator.id}> (${moderator.id})` },
     { name: 'Target', value: target ? `<@${target.id}> (${target.id})` : 'N/A' },

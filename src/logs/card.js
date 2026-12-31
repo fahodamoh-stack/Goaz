@@ -92,7 +92,7 @@ function clip(value, max = 900) {
  * One change line: "**name**\n before → after" style, kept inside the quote.
  * `name` is a catalog label or a free string from the handler.
  */
-function changeLines(changes, L) {
+function changeLines(changes) {
   const lines = [];
   for (const change of changes || []) {
     if (!change) continue;
@@ -138,7 +138,7 @@ async function buildCard(app, ev, ctx = {}) {
     const id = ctx.moderator.id || ctx.moderator;
     lines.push(`**${L.by}** <@${id}>`);
   }
-  for (const line of changeLines(ctx.changes, L)) lines.push(line);
+  for (const line of changeLines(ctx.changes)) lines.push(line);
   if (ctx.reason !== undefined) {
     lines.push(`**${L.reason}** ${ctx.reason ? clip(ctx.reason, 500) : L.noReason}`);
   }

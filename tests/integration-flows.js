@@ -111,6 +111,8 @@ test('text command registry: every command, alias and access rule', async () => 
     'logcat',
     'logevent',
     'logstatus',
+    'modstats',
+    'logexport',
     'bost',
     'top',
     'i',
@@ -280,8 +282,8 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   const log = logs().at(-1);
   // House style: one quoted body holding every detail.
   const logBody = log.fields.map((f) => f.value).join('\n');
-  for (const f of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time'])
-    assert(logBody.includes(`**${f}**`), f);
+  eq(log.title, 'عضو اتبند', 'the mod category card');
+  for (const f of ['بواسطة', 'العضو', 'السبب', 'الروم', 'الوقت']) assert(logBody.includes(`**${f}**`), f);
   assert(logBody.includes('being rude'));
   await cmd(w, w.mod, `.unban ${u.id}`);
   assert(!w.bans.has(u.id));

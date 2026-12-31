@@ -5,6 +5,8 @@ const { quick, adminReply, success } = require('../utils/reply');
 const { LOG_KEYS } = require('../utils/settings');
 const catalog = require('../logs/catalog');
 const toggles = require('../logs/toggles');
+const { moderationStats, clampDays, percent } = require('../logs/stats');
+const { writeCsvExport, parseDate } = require('../logs/export');
 
 // Logging switches: one room per category, one key per event.
 //   .logcat                     -> every category, its room and its state
@@ -120,4 +122,79 @@ const logstatus = {
   },
 };
 
-module.exports = [logcat, logevent, logstatus];
+// .modstats [days] — who acted, how much, and who acted without a reason.
+const modstats = {
+  name: 'modstats',
+  category: cat,
+  description: 'Moderation stats per moderator over a 7-365 day window, with the no-reason share.',
+  usage: 'modstats [days]',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const days = clampDays(args[0] || 30);
+    const stats = moderationStats(app, { days });
+    const lines = [
+      `**الفترة** ${stats.days} يوم · **الأكشنات** ${stats.total} · **بدون سبب** ${stats.noReason.count} (${percent(
+        stats.noReason.share,
+      )})`,
+    ];
+    if (!stats.total) lines.push('', 'مفيش أكشنات مسجلة في الفترة دي.');
+    for (const mod of stats.moderators.slice(0, 15)) {
+      const kinds = Object.entries(mod.actions)
+        .map(([kind, count]) => `${kind} ${count}`)
+        .join(' · ');
+      lines.push(
+        `<@${mod.id}> · **${mod.count}** · بدون سبب ${mod.noReason} (${percent(mod.noReasonShare)}) · ${kinds}`,
+      );
+    }
+    if (stats.withoutReason.length) {
+      lines.push('', '**آخر أكشنات بدون سبب**');
+      for (const row of stats.withoutReason.slice(0, 10)) {
+        lines.push(
+          `<@${row.moderatorId}> · ${row.action} · ${row.targetId ? `<@${row.targetId}>` : '—'} · <t:${Math.floor(
+            row.at / 1000,
+          )}:R>`,
+        );
+      }
+    }
+    const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('إحصائيات الإدارة').setDescription(lines.join('\n'));
+    return adminReply(message, { embeds: [embed] });
+  },
+};
+
+// .logexport <category> <from> <to> — CSV of one category over a date range.
+const logexport = {
+  name: 'logexport',
+  category: cat,
+  description: 'Export one logging category over a date range as a CSV file.',
+  usage: 'logexport <category> <from YYYY-MM-DD> <to YYYY-MM-DD>',
+  access: 'admin',
+  cooldown: 'setup',
+  async run({ app, message, args }) {
+    const key = (args[0] || '').toLowerCase();
+    const category = catalog.category(key);
+    if (!category) {
+      return quick(message, `فئة غير معروفة. المتاح: ${catalog.CATEGORIES.map((c) => c.key).join(', ')}`);
+    }
+    const from = parseDate(args[1]);
+    const to = parseDate(args[2], true);
+    if ((args[1] && from == null) || (args[2] && to == null)) {
+      return quick(message, 'التاريخ بصيغة YYYY-MM-DD.');
+    }
+    if (from != null && to != null && from > to) return quick(message, 'تاريخ البداية بعد تاريخ النهاية.');
+    let result;
+    try {
+      result = writeCsvExport(app, { category: key, from, to });
+    } catch (err) {
+      return quick(message, `تعذر إنشاء الملف: ${err.message}`);
+    }
+    const range = from == null && to == null ? 'كل المسجل' : `${args[1] || 'البداية'} → ${args[2] || 'الآن'}`;
+    return adminReply(message, {
+      content: `**${category.labelAr}** · ${range} · ${result.count} سطر
+\`${result.filename}\``,
+      files: [{ attachment: result.path, name: result.filename }],
+    });
+  },
+};
+
+module.exports = [logcat, logevent, logstatus, modstats, logexport];

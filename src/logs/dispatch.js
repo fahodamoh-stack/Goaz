@@ -4,6 +4,7 @@ const { sendLog } = require('./logger');
 const catalog = require('./catalog');
 const toggles = require('./toggles');
 const { buildCard } = require('./card');
+const journal = require('./journal');
 const { warn } = require('../utils/errors');
 
 // The one door every log line goes through.
@@ -58,7 +59,25 @@ async function emit(app, eventId, ctx = {}) {
   if (!ctx.silentDedupe && isDuplicate(key)) return null;
   try {
     const payload = await buildCard(app, ev, ctx);
-    return await sendLog(app, ev.category, payload, channelId);
+    const sent = await sendLog(app, ev.category, payload, channelId);
+    if (sent && !ctx.journaled) {
+      // Keep a bounded record of what was written so stats and CSV exports do
+      // not depend on Discord history. A moderation action is recorded by
+      // moderation.logModeration instead (ctx.journaled), so it counts even
+      // when the mod room is switched off.
+      const first = (ctx.changes || []).find((c) => c && (c.value !== undefined || c.after !== undefined));
+      journal.record(app, {
+        category: ev.category,
+        event: ev.id,
+        guildId: ctx.guild?.id,
+        actorId: ctx.moderator?.id || ctx.member?.id || ctx.user?.id,
+        targetId: ctx.target?.id,
+        channelId: ctx.channel?.id || ctx.channel || null,
+        reason: ctx.reason || null,
+        summary: first ? String(first.value ?? first.after ?? '') : null,
+      });
+    }
+    return sent;
   } catch (err) {
     warn('logs', `failed to log ${ev.id}`, err);
     return null;

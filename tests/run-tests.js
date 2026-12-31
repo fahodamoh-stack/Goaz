@@ -1381,8 +1381,11 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
   w.cleanup();
 });
 
-test('moderation log carries moderator, target, command, reason, channel and time', async () => {
+test('moderation log carries moderator, target, reason, channel and time', async () => {
   const w = createWorld();
+  const toggles = require('../src/logs/toggles');
+  const dispatch = require('../src/logs/dispatch');
+  dispatch._resetDedupe();
   await logModeration(w.app, {
     guild: w.guild,
     moderator: w.mod.user,
@@ -1391,16 +1394,18 @@ test('moderation log carries moderator, target, command, reason, channel and tim
     reason: 'spam',
     channel: w.chat,
   });
-  // House style: all details live in one quoted body, not separate inline fields.
-  const fields = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data.fields;
-  eq(fields.length, 1);
-  const body = fields[0].value;
-  for (const name of ['Moderator', 'Target', 'Command', 'Reason', 'Channel', 'Time'])
-    assert(body.includes(`**${name}**`), `${name} in the body`);
+  // A moderation action is one mod-category card in the house style: the
+  // details live in one quoted body, not in separate inline fields.
+  const data = w.lastSent(toggles.categoryChannel(w.app, 'mod')).payload.embeds[0].data;
+  eq(data.title, 'عضو اتبند', 'the mod category title');
+  eq(data.fields.length, 1);
+  const body = data.fields[0].value;
   assert(body.startsWith('> '), 'the body is a blockquote (the left accent bar)');
-  assert(body.includes(w.mod.id) && body.includes(w.user.id));
-  assert(body.includes('spam'));
-  assert(body.includes(w.chat.id));
+  assert(body.includes(w.mod.id) && body.includes(w.user.id), 'moderator and target named');
+  assert(body.includes('spam'), 'the reason is in the body');
+  assert(body.includes(w.chat.id), 'the channel is named');
+  assert(/الوقت/.test(body), 'the time is in the body');
+  assert(!data.footer, 'no footer');
   w.cleanup();
 });
 

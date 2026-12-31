@@ -859,7 +859,7 @@ async function inviteDelete(app, invite) {
   });
 }
 
-async function inviteUsed(app, member, inviterId, code) {
+async function inviteUsed(app, member, _inviterId, _code) {
   // Invite credit is tracked by systems/invites; the join itself is logged once
   // by guildMemberAdd, so this only records the credit and writes nothing extra.
   if (!member?.guild) return null;

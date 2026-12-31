@@ -1,0 +1,266 @@
+'use strict';
+
+// Batch two: moderation actions on one path, the journal behind them, the
+// per-moderator stats and the CSV export.
+const fs = require('fs');
+const { test, assert, eq, run } = require('./helpers/harness');
+const { createWorld } = require('./helpers/mocks');
+const journal = require('../src/logs/journal');
+const stats = require('../src/logs/stats');
+const exporter = require('../src/logs/export');
+const toggles = require('../src/logs/toggles');
+const dispatch = require('../src/logs/dispatch');
+const { logModeration } = require('../src/moderation/moderation');
+const { handlers } = require('../src/logs/events');
+
+const fresh = () => {
+  const w = createWorld();
+  dispatch._resetDedupe();
+  return w;
+};
+
+const act = (w, over = {}) =>
+  logModeration(w.app, {
+    guild: w.guild,
+    moderator: w.mod.user,
+    target: w.user.user,
+    command: 'ban',
+    reason: 'spam',
+    channel: w.chat,
+    ...over,
+  });
+
+test('mod actions: ban, kick, timeout, warn and their removals all land in the mod category', async () => {
+  const w = fresh();
+  const modRoom = toggles.categoryChannel(w.app, 'mod');
+  await act(w, { command: 'ban' });
+  await act(w, { command: 'kick', target: w.user2.user });
+  await act(w, { command: 'time out', target: w.admin.user });
+  await act(w, { command: 'warn', target: w.user2.user });
+  await act(w, { command: 'unwarn', target: w.user2.user });
+  await act(w, { command: 'untimeout', target: w.admin.user });
+  await act(w, { command: 'unban', target: w.user.user });
+  const titles = w.sentTo(modRoom).map((s) => s.payload.embeds[0].data.title);
+  for (const title of [
+    'عضو اتبند',
+    'عضو اتطرد',
+    'عضو اتاخد تايم أوت',
+    'عضو اتاخد تحذير',
+    'التحذير اتشال',
+    'التايم أوت اتفك',
+    'الباند اتفك',
+  ]) {
+    assert(titles.includes(title), `${title} logged in the mod category`);
+  }
+  eq(titles.length, 7, 'one card per action');
+  w.cleanup();
+});
+
+test('mod actions: the reason is on the card, and an action with no reason says so', async () => {
+  const w = fresh();
+  const modRoom = toggles.categoryChannel(w.app, 'mod');
+  await act(w, { command: 'ban', reason: 'raiding' });
+  await act(w, { command: 'kick', target: w.user2.user, reason: null });
+  const cards = w.sentTo(modRoom).map((s) => s.payload.embeds[0].data.fields[0].value);
+  assert(cards[0].includes('raiding'), 'the reason is in the body');
+  assert(cards[1].includes('بدون سبب'), 'a missing reason is stated, not left blank');
+  w.cleanup();
+});
+
+test('mod actions: the action is recorded even when the mod category is switched off', async () => {
+  const w = fresh();
+  toggles.setCategoryEnabled(w.app, 'mod', false);
+  await act(w, { command: 'ban', reason: 'still recorded' });
+  eq(w.sentTo(toggles.categoryChannel(w.app, 'mod')).length, 0, 'no card while the category is off');
+  const rows = journal.query(w.app, { category: 'mod' });
+  eq(rows.length, 1, 'the action is still in the journal');
+  eq(rows[0].event, 'ban');
+  eq(rows[0].reason, 'still recorded');
+  w.cleanup();
+});
+
+test('journal: every written line is recorded with who, where and when', async () => {
+  const w = fresh();
+  await handlers.messageDelete(w.app, w.say(w.user, w.chat, 'gone'));
+  await handlers.guildMemberAdd(w.app, w.user2);
+  const rows = journal.rows(w.app);
+  eq(rows.length, 2);
+  const [del, join] = rows;
+  eq(del.category, 'messages');
+  eq(del.event, 'messageDelete');
+  eq(del.actorId, w.user.id);
+  eq(del.channelId, w.chat.id);
+  eq(join.event, 'memberJoin');
+  assert(del.at > 0 && join.at > 0, 'timestamps recorded');
+  w.cleanup();
+});
+
+test('journal: query filters by category and by date range', async () => {
+  const w = fresh();
+  const now = Date.now();
+  journal.record(w.app, { at: now - 10 * 86400000, category: 'mod', event: 'ban', actorId: 'a' });
+  journal.record(w.app, { at: now - 2 * 86400000, category: 'mod', event: 'kick', actorId: 'b' });
+  journal.record(w.app, { at: now - 2 * 86400000, category: 'messages', event: 'messageDelete', actorId: 'c' });
+  eq(journal.query(w.app, { category: 'mod' }).length, 2);
+  eq(journal.query(w.app, { category: 'mod', from: now - 7 * 86400000 }).length, 1, '7-day window');
+  eq(journal.query(w.app, { category: 'mod', from: now - 365 * 86400000 }).length, 2, '365-day window');
+  eq(journal.query(w.app, { category: 'messages' }).length, 1);
+  w.cleanup();
+});
+
+test('stats: per-moderator counts, the no-reason share, and who acted without a reason', async () => {
+  const w = fresh();
+  const now = Date.now();
+  const rows = [
+    {
+      at: now - 3 * 86400000,
+      category: 'mod',
+      event: 'ban',
+      actorId: '100000000000000003',
+      targetId: '1',
+      reason: 'spam',
+    },
+    {
+      at: now - 2 * 86400000,
+      category: 'mod',
+      event: 'kick',
+      actorId: '100000000000000003',
+      targetId: '2',
+      reason: null,
+    },
+    { at: now - 86400000, category: 'mod', event: 'warn', actorId: '100000000000000002', targetId: '3', reason: null },
+    {
+      at: now - 300 * 86400000,
+      category: 'mod',
+      event: 'ban',
+      actorId: '100000000000000002',
+      targetId: '4',
+      reason: 'old',
+    },
+  ];
+  for (const row of rows) journal.record(w.app, row);
+
+  const week = stats.moderationStats(w.app, { days: 7, now });
+  eq(week.total, 3, 'the 300-day-old action is outside a 7-day window');
+  eq(week.moderators.length, 2);
+  eq(week.moderators[0].id, '100000000000000003');
+  eq(week.moderators[0].count, 2);
+  eq(week.moderators[0].noReason, 1);
+  eq(stats.percent(week.moderators[0].noReasonShare), '50%');
+  eq(week.noReason.count, 2);
+  eq(stats.percent(week.noReason.share), '67%');
+  eq(week.withoutReason.length, 2);
+  assert(
+    week.withoutReason.every((r) => r.moderatorId && r.action),
+    'who and what for each reasonless action',
+  );
+
+  const year = stats.moderationStats(w.app, { days: 365, now });
+  eq(year.total, 4, 'the 365-day window includes the old action');
+  w.cleanup();
+});
+
+test('stats: the window is clamped to 7..365 days and defaults to 30', () => {
+  eq(stats.clampDays(1), 7);
+  eq(stats.clampDays(7), 7);
+  eq(stats.clampDays(30), 30);
+  eq(stats.clampDays(365), 365);
+  eq(stats.clampDays(9999), 365);
+  eq(stats.clampDays('abc'), 30);
+});
+
+test('csv: one row per recorded line, header first, range respected, values escaped', () => {
+  const w = fresh();
+  const now = Date.now();
+  journal.record(w.app, {
+    at: now - 86400000,
+    category: 'mod',
+    event: 'ban',
+    actorId: '100000000000000003',
+    targetId: '100000000000000004',
+    reason: 'spam, "raiding"',
+    summary: 'ban',
+  });
+  journal.record(w.app, { at: now - 40 * 86400000, category: 'mod', event: 'kick', actorId: '100000000000000002' });
+  const { csv, count } = exporter.buildCsv(w.app, { category: 'mod', from: now - 7 * 86400000, to: now });
+  eq(count, 1, 'only the row inside the range');
+  const lines = csv.trim().split('\r\n');
+  eq(lines[0], exporter.HEADER.join(','), 'header first');
+  assert(lines[1].includes('"spam, ""raiding"""'), 'commas and quotes escaped');
+  assert(lines[1].includes('100000000000000003'), 'moderator recorded');
+  w.cleanup();
+});
+
+test('csv: an unknown category is refused', () => {
+  const w = fresh();
+  let error = null;
+  try {
+    exporter.buildCsv(w.app, { category: 'nope' });
+  } catch (err) {
+    error = err;
+  }
+  assert(error && /unknown logging category/.test(error.message), 'unknown category throws');
+  w.cleanup();
+});
+
+test('csv: the export is written to a real file the owner can download', () => {
+  const w = fresh();
+  journal.record(w.app, { at: Date.now(), category: 'members', event: 'memberJoin', actorId: '1' });
+  const result = exporter.writeCsvExport(w.app, { category: 'members' });
+  assert(fs.existsSync(result.path), 'the file exists');
+  const text = fs.readFileSync(result.path, 'utf8');
+  assert(text.startsWith(exporter.HEADER.join(',')), 'header written');
+  assert(text.includes('memberJoin'), 'the row is in the file');
+  eq(result.count, 1);
+  assert(result.filename.endsWith('.csv'), 'csv extension');
+  fs.rmSync(result.path, { force: true });
+  w.cleanup();
+});
+
+test('commands: .modstats reports the window, the counts and the no-reason share', async () => {
+  const w = fresh();
+  const messageCreate = require('../src/events/messageCreate');
+  const send = async (content) => {
+    w.app.cooldowns.clear();
+    const m = w.say(w.admin, w.chat, content);
+    await messageCreate.execute(w.app, m);
+    return w.lastSent(w.chat.id).payload;
+  };
+  await act(w, { command: 'ban', reason: 'spam' });
+  await act(w, { command: 'kick', target: w.user2.user, reason: null });
+  const payload = await send('.modstats 7');
+  const body = payload.embeds?.[0]?.data?.description || '';
+  assert(body.includes('7'), 'the window is shown');
+  assert(body.includes('2'), 'the action count is shown');
+  assert(/بدون سبب/.test(body), 'the no-reason share is shown');
+  assert(body.includes(w.mod.id), 'the moderator is named');
+  const year = await send('.modstats 365');
+  assert((year.embeds?.[0]?.data?.description || '').includes('365'), 'a 365-day window is accepted');
+  w.cleanup();
+});
+
+test('commands: .logexport attaches the CSV file and refuses a bad range', async () => {
+  const w = fresh();
+  const messageCreate = require('../src/events/messageCreate');
+  const send = async (content) => {
+    w.app.cooldowns.clear();
+    const m = w.say(w.admin, w.chat, content);
+    await messageCreate.execute(w.app, m);
+    return w.lastSent(w.chat.id).payload;
+  };
+  await act(w, { command: 'ban', reason: 'spam' });
+  const payload = await send('.logexport mod 2020-01-01 2099-01-01');
+  assert(payload.files && payload.files.length === 1, 'the file is attached');
+  assert(payload.files[0].attachment.endsWith('.csv'), 'it is a csv');
+  const text = fs.readFileSync(payload.files[0].attachment, 'utf8');
+  assert(text.includes('ban'), 'the action is in the export');
+  fs.rmSync(payload.files[0].attachment, { force: true });
+
+  const bad = await send('.logexport mod 2099-01-01 2020-01-01');
+  assert(/بعد تاريخ النهاية/.test(bad.content || ''), 'a reversed range is refused');
+  const unknown = await send('.logexport nope 2020-01-01 2020-02-01');
+  assert(/فئة غير معروفة/.test(unknown.content || ''), 'an unknown category is refused');
+  w.cleanup();
+});
+
+run('logging batch 2');

@@ -45,4 +45,20 @@ Nothing else sends a log card.
 - `.logcat <category> on|off` — switch a whole category.
 - `.logevent <event> on|off|reset` — one event, `reset` returns to the default.
 - `.logstatus` — live count plus the legacy rooms.
+- `.modstats [days]` — per moderator: how many actions, of which kind, how many
+  without a reason and the share; plus the newest actions that carry no reason.
+  The window is 7 to 365 days (default 30).
+- `.logexport <category> <from YYYY-MM-DD> <to YYYY-MM-DD>` — writes
+  `data/exports/logs-<category>-<from>_<to>-<id>.csv` and replies with the file
+  attached, so the owner can download it. An empty date means "no bound".
 - `.logs <key> <#channel|reset>` — unchanged: the legacy per-type rooms.
+
+## The journal
+
+Every line that is written is also recorded in `logJournal` (bounded to 20000
+rows, oldest dropped first) with the category, event, actor, target, channel,
+reason and timestamp. That is what the stats and the CSV read, so neither
+depends on Discord history the bot no longer has. A moderation action is
+recorded at the single `logModeration` choke point, so it counts even when the
+mod category is switched off, and a command plus its audit-log echo produce one
+row and one card.
