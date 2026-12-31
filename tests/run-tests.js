@@ -1942,7 +1942,7 @@ test('embed style: every EmbedBuilder serializes its fields as one quoted house-
     .addFields({ name: 'First', value: 'one', inline: true }, { name: 'Second', value: 'two' });
   const expected = '> **First**\n> one\n> **Second**\n> two';
   const j1 = e.toJSON();
-  eq(j1.title, 'Rules', 'title kept');
+  eq(j1.title, 'rules', 'title kept, in the house lowercase');
   eq(j1.description, 'Short line', 'description kept');
   eq(j1.color, 0xf0b232, 'color kept');
   eq(j1.footer.text, 'Glory', 'footer kept');
@@ -1979,20 +1979,16 @@ test('embed variants: sections have bold headings + description, blank line betw
     {},
   );
   const data = embed.toJSON();
-  eq(data.title, 'Command failed', 'no emoji unless the theme sets one');
+  eq(data.title, 'command failed', 'no emoji unless the theme sets one, lowercase house style');
   eq(data.description, 'Could not run `ban`.', 'short intro is the description');
   eq(data.fields.length, 1, 'all sections live in one quoted field');
   eq(data.fields[0].name, '\u200b');
   eq(
     data.fields[0].value,
-    [
-      '> **Missing permissions**',
-      '> The bot needs **Ban Members**.',
-      '>',
-      '> **Need help?**',
-      '> Use `.help ban`.',
-    ].join('\n'),
-    'bold headings, description under each, blank quoted line between sections',
+    ['> **Missing permissions**', '> The bot needs **Ban Members**.', '> **Need help?**', '> Use `.help ban`.'].join(
+      '\n',
+    ),
+    'bold headings, description under each, sections sit tight with no blank quoted line',
   );
   eq(data.footer.text, 'Extra note • Glory', 'context footer + branding');
   eq(data.thumbnail.url, 'https://example.test/thumb.png');
@@ -2031,7 +2027,7 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
   eq(getTheme().colors.success, 0x57f287, 'unspecified variant colors keep the defaults');
   const err = buildEmbed('error', { title: 'Boom', intro: 'Short', sections: ['Broken'] }).toJSON();
   eq(err.color, 0xff0000);
-  eq(err.title, '! Boom', 'variant emoji prefixes the title');
+  eq(err.title, '! boom', 'variant emoji prefixes the title, lowercase');
   eq(err.footer.text, 'GOAZ • House', '{branding} token expands in the footer');
   const info = buildEmbed('info', {
     title: 'Rules',
@@ -2039,7 +2035,7 @@ test('embed theme: colors, footer, branding and emojis come from one configurabl
     footer: 'Context',
   }).toJSON();
   eq(info.color, 0x112233);
-  eq(info.title, 'Rules');
+  eq(info.title, 'rules');
   eq(info.footer.text, 'Context • GOAZ • House');
 
   // Header limits never truncate silently.

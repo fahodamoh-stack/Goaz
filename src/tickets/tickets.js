@@ -20,6 +20,7 @@ const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
+const ui = require('../ui');
 const { resolveEmoji, isRawId } = require('../utils/emoji');
 const { parsePartnerInvite, REASONS: PARTNER_LINK_REASONS } = require('./partnerLink');
 const {
@@ -212,11 +213,10 @@ class Tickets {
   }
 
   async panelPayload() {
-    const embed = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle('Tickets')
-      .setDescription('اضغط من المنيو تحت لفتح تذكرة Support.')
-      .setFooter({ text: 'Glory' });
+    const embed = ui.card.single('info', {
+      title: 'Tickets',
+      intro: 'اضغط من المنيو تحت لفتح تذكرة Support.',
+    });
     const payload = {
       embeds: [embed],
       components: await this.panelComponents(),

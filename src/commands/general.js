@@ -1,6 +1,7 @@
 'use strict';
 
 const { EmbedBuilder } = require('discord.js');
+const ui = require('../ui');
 const { quick, adminReply, success, resultEmbed, scheduleDelete, timings } = require('../utils/reply');
 const { resolveTarget } = require('../utils/resolveTarget');
 const { claimBooster } = require('../systems/boost');
@@ -33,11 +34,26 @@ function helpPages(app, registry) {
 }
 
 async function helpPayload(app, registry) {
-  const embed = new EmbedBuilder()
-    .setColor(0x2b2d31)
-    .setTitle('Commands')
-    .setDescription(helpDescription(app, registry))
-    .setFooter({ text: 'Glory' });
+  const prefix = app.settings.prefix;
+  const byCat = new Map();
+  for (const c of registry.list) {
+    if (!byCat.has(c.category)) byCat.set(c.category, []);
+    byCat.get(c.category).push(c);
+  }
+  const sections = [];
+  for (const [category, cmds] of byCat) {
+    const names = cmds.map((c) => `\`${prefix}${c.name}\``);
+    for (const extra of EXTRA_HELP[category] || []) names.push(`\`${extra}\``);
+    sections.push({ heading: category, text: names.join(', ') });
+  }
+  for (const [category, extras] of Object.entries(EXTRA_HELP)) {
+    if (!byCat.has(category)) sections.push({ heading: category, text: extras.map((x) => `\`${x}\``).join(', ') });
+  }
+  const embed = ui.card.single('info', {
+    title: 'Commands',
+    intro: `Prefix \`${prefix}\` · \`${prefix}help <command>\` for details`,
+    sections,
+  });
   return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 

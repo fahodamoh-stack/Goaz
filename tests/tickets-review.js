@@ -265,13 +265,12 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
     assert(option.emoji?.id, `${option.value} keeps its emoji`);
   }
 
-  // The embed is the panel's own look, not a restyle of it.
+  // The panel is the house card: lowercase title, one intro line, no footer.
   const embed = payload.embeds[0].toJSON();
-  eq(embed.title, 'Tickets');
+  eq(embed.title, 'tickets');
   eq(embed.description, 'اضغط من المنيو تحت لفتح تذكرة Support.');
-  eq(embed.footer.text, 'Glory');
+  eq(embed.footer, undefined, 'no footer on the house card');
   eq(embed.color, 0x2b2d31);
-  eq(embed.fields, undefined, 'no quoted body: the panel embed is unchanged');
   eq(embed.image?.url, 'attachment://tic.png', 'the panel art is kept');
   eq(payload.files?.[0]?.name, 'tic.png');
   w.cleanup();

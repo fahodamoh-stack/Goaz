@@ -596,7 +596,7 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   coins.set(guild, opener, 0);
   db.addItem(opener, 'crate', 1);
   out = await runCmd(`${ANIMALS_CMD}crate`, ['open'], opener);
-  assert(out.text.includes('فتحت Crate'), `crate text: ${out.text}`);
+  assert(out.text.includes('فتحت crate'), `crate text: ${out.text}`);
   eq(itemCount(opener, 'crate'), 0);
   assert(coins.balance(guild, opener) >= 300, 'crate coins granted');
   assert(itemCount(opener, 'essence') >= 2, 'crate essence granted');
@@ -612,7 +612,7 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   coins.set(guild, opener2, 0);
   db.addItem(opener2, 'lootbox', 1);
   out = await runCmd(`${ANIMALS_CMD}lootbox`, ['open'], opener2);
-  assert(out.text.includes('فتحت Lootbox'), `lootbox text: ${out.text}`);
+  assert(out.text.includes('فتحت lootbox'), `lootbox text: ${out.text}`);
   eq(itemCount(opener2, 'lootbox'), 0);
   assert(coins.balance(guild, opener2) >= 100, 'lootbox coins granted');
   assert(db.getAnimals(opener2).reduce((s, r) => s + Number(r.count), 0) >= 1, 'lootbox animals granted');
@@ -736,7 +736,7 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
   const hunter = 'cmd-autohunter';
   coins.set(guild, hunter, 100);
   let out = await runCmd(`${ANIMALS_CMD}autohunt`, ['2'], hunter);
-  assert(out.text.includes('Auto Hunt'), `autohunt text: ${out.text}`);
+  assert(out.text.includes('auto hunt'), `autohunt text: ${out.text}`);
   eq(coins.balance(guild, hunter), 100 - 2 * HUNT_COST, 'autohunt charged once for each hunt');
   assert(db.getAnimals(hunter).reduce((s, r) => s + Number(r.count), 0) >= 2, 'autohunt granted animals');
   const poorHunter = 'cmd-poor-hunter';

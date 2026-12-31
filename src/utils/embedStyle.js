@@ -173,8 +173,20 @@ function isHouseBody(data) {
 // the same names and values, and every other property is kept untouched.
 // (Existing embeds keep this serializer until the owner approves migrating the
 // whole bot to buildEmbeds() below.)
+// Lowercase titles are the house style (the owner's reference card reads
+// "rules", "welcome"). Acronyms and Arabic keep their case.
+function normalizeEmbedTitle(title) {
+  if (typeof title !== 'string' || !title) return title;
+  const { normalizeTitle } = require('../ui/tokens');
+  return normalizeTitle(title) || title;
+}
+
 function applyHouseStyleToData(data) {
   if (!data) return data;
+  if (typeof data.title === 'string') {
+    const title = normalizeEmbedTitle(data.title);
+    if (title !== data.title) data = { ...data, title };
+  }
   const fields = Array.isArray(data.fields) ? data.fields : [];
   if (!fields.length || isHouseBody(data)) return data;
   const items = fields
@@ -251,9 +263,20 @@ function normalizeSections(spec) {
       return;
     }
     const heading = raw.heading ?? raw.name ?? '';
+    const label = raw.label ?? '';
     const body = raw.text ?? raw.value ?? '';
     const lines = [];
     if (heading !== '' && heading != null) lines.push(`**${String(heading)}**`);
+    // A label with no heading is an inline bold lead: "**welcome** @day".
+    if (!heading && label) {
+      const text = Array.isArray(body) ? body.join('\n') : String(body ?? '');
+      const [first, ...rest] = text.split('\n');
+      lines.push(first !== '' ? `**${String(label)}** ${first}` : `**${String(label)}**`);
+      for (const line of rest) lines.push(line);
+      while (lines.length && lines[lines.length - 1] === '') lines.pop();
+      if (lines.length) sections.push({ heading: '', lines });
+      return;
+    }
     if (Array.isArray(body)) {
       for (const item of body) {
         if (item == null) continue;
@@ -309,23 +332,15 @@ function packBodyPages(sections, maxBody) {
       pageLen = 0;
     }
   };
-  sections.forEach((section, sectionIndex) => {
-    let firstOfSection = true;
+  sections.forEach((section) => {
     for (const rawLine of section.lines) {
       const pieces = wrapLine(rawLine, maxText);
       for (const piece of pieces) {
         const unit = quoteRenderLine(piece);
-        const needsSep = firstOfSection && sectionIndex > 0 && page.length > 0;
-        const gapCost = needsSep ? 2 : 0; // "\n" + the ">" gap line
         const lineCost = (page.length ? 1 : 0) + unit.length;
-        if (pageLen + gapCost + lineCost > maxBody) flush();
-        if (needsSep && page.length) {
-          page.push('>');
-          pageLen += 2;
-        }
+        if (pageLen + lineCost > maxBody) flush();
         pageLen += (page.length ? 1 : 0) + unit.length;
         page.push(unit);
-        firstOfSection = false;
       }
     }
   });

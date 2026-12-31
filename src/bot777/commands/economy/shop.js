@@ -1,6 +1,6 @@
 ﻿'use strict';
 const { e } = require('../../utils/emojis');
-const { mainEmbed } = require('../../utils/embed');
+const ui = require('../../../ui');
 
 const SHOP = [
   { id: 'lootbox', name: 'Lootbox', price: 1000, emoji: e('lootbox'), desc: 'صندوق فيه حيوانات وكوينز' },
@@ -14,14 +14,14 @@ module.exports = {
   description: 'المتجر',
   category: 'economy',
   async execute(message) {
-    const embed = mainEmbed()
-      .setTitle(`${e('shop')} المتجر`)
-      .setDescription(
-        SHOP.map(
-          (it, i) =>
-            `**${i + 1}.** ${it.emoji} **${it.name}** — ${it.price.toLocaleString()} ${e('cowoncy')}\n${it.desc}\nشراء: \`777buy ${it.id} [عدد]\``,
-        ).join('\n\n'),
-      );
+    const embed = ui.card.single('info', {
+      title: 'المتجر',
+      intro: 'كل الأسعار بالكوينز، والشراء بـ `777buy <item> [count]`.',
+      sections: SHOP.map((it) => ({
+        heading: `${it.name} — ${it.price.toLocaleString()} ${e('cowoncy')}`,
+        text: it.desc,
+      })),
+    });
     return message.reply({ embeds: [embed] });
   },
   SHOP,

@@ -150,9 +150,10 @@ test('help: single categorized embed like the reference, details by name', async
 
   const m = await cmd(w, w.user, '.help');
   const sent = w.lastSent(w.chat.id).payload;
-  assert(sent.embeds[0].data.title.includes('Commands'), `help title: ${sent.embeds[0].data.title}`);
-  assert(sent.embeds[0].data.description.includes('**General**'));
-  assert(sent.embeds[0].data.description.includes('**Moderation**'));
+  assert(sent.embeds[0].data.title.includes('commands'), `help title: ${sent.embeds[0].data.title}`);
+  const helpBody = sent.embeds[0].toJSON().fields[0].value;
+  assert(helpBody.includes('**General**'), 'categories are bold section headings');
+  assert(helpBody.includes('**Moderation**'));
   assert(!sent.components, 'no pagination buttons on the single embed');
   eq(m.reactionsAdded.length, 1);
   assert(m.reactionsAdded[0].includes('1580923175489896448'), 'success emoji');
@@ -1065,7 +1066,7 @@ test('rules command: compact rules embed, repost replaces the old message', asyn
   assert(!sent.files, 'no banner image');
   eq(Array.isArray(sent.embeds) && sent.embeds.length, 1, 'one classic embed');
   const data = sent.embeds[0].data;
-  eq(data.title, 'Rules', 'small title');
+  eq(data.title, 'rules', 'small lowercase title');
   eq(
     data.description.startsWith('Please follow these rules to keep the server clean and enjoyable for everyone.'),
     true,
@@ -1074,7 +1075,7 @@ test('rules command: compact rules embed, repost replaces the old message', asyn
   eq(data.color, 0x2b2d31, 'quiet dark embed colour');
   assert(!data.footer && !data.timestamp, 'no footer or timestamp');
   assert(!data.description.includes('##'), 'no markdown big headings');
-  for (const [i, heading] of [
+  for (const heading of [
     'No harassment or toxic behavior',
     'No advertising',
     'No spam or flooding',
@@ -1084,12 +1085,12 @@ test('rules command: compact rules embed, repost replaces the old message', asyn
     'Do not abuse bot features',
     'Avoid unnecessary drama',
     'Use common sense',
-  ].entries()) {
-    assert(data.description.includes(`**${i + 1}. ${heading}**`), `rule heading: ${heading}`);
+  ]) {
+    assert(data.description.includes(`> **${heading}**`), `rule heading: ${heading}`);
   }
   assert(
     data.description.includes(
-      '**9. Use common sense**\nNot every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
+      '> **Use common sense**\n> Not every situation can be covered by a written rule. Use reasonable judgment when interacting here.',
     ),
     'last rule text matches the requested copy',
   );
@@ -3662,7 +3663,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   assert(/permission/.test(lastText(w, w.chat)));
   await cmd(w, w.admin, '.tstats', { channel: w.chat });
   const statsEmbed = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data);
-  assert(statsEmbed.includes('Ticket statistics'));
+  assert(statsEmbed.includes('ticket statistics'));
   assert(statsEmbed.includes('Support'));
   assert(statsEmbed.includes('5.00/5'));
   assert(statsEmbed.includes(String(w.admin.id)));

@@ -1,8 +1,8 @@
 'use strict';
 
-const { EmbedBuilder } = require('discord.js');
+const ui = require('../ui');
 
-const RULES_TITLE = 'Rules';
+const RULES_TITLE = 'rules';
 const RULES_INTRO = 'Please follow these rules to keep the server clean and enjoyable for everyone.';
 
 // Owner-provided rules wording.
@@ -45,13 +45,17 @@ const RULES = [
   },
 ];
 
-function rulesDescription() {
-  const body = RULES.map((rule, i) => `**${i + 1}. ${rule.heading}**\n${rule.text}`).join('\n\n');
-  return `${RULES_INTRO}\n\n${body}`;
+function rulesBlockquote() {
+  const lines = [];
+  for (const rule of RULES) {
+    lines.push(`**${rule.heading}**`, rule.text);
+  }
+  return lines.map((line) => `> ${line}`).join('\n');
 }
 
 function buildRulesPayload() {
-  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(RULES_TITLE).setDescription(rulesDescription());
+  // One card only: title, one intro line, the rules in a single quoted block.
+  const embed = ui.card.longform({ title: RULES_TITLE, intro: RULES_INTRO, body: rulesBlockquote() });
   return {
     embeds: [embed],
     // Reposting the rules must never ping anyone.
