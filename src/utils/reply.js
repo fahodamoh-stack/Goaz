@@ -82,6 +82,12 @@ const AR_TITLES = {
   mute: 'كتم',
   unmute: 'فك الكتم',
   role: 'الرتب',
+  clear: 'تنظيف',
+  purge: 'تنظيف',
+  slow: 'الوضع البطيء',
+  slowmode: 'الوضع البطيء',
+  lock: 'قفل الروم',
+  unlock: 'فتح الروم',
   channel: 'الرومات',
   welcome: 'الترحيب',
   logs: 'السجلات',
@@ -114,7 +120,11 @@ function titleFor(command) {
 function resultEmbed(message, text, command) {
   const user = message.author || {};
   const title = truncateText(titleFor(command), LIMITS.title);
-  const description = truncateText(String(text ?? '').trim() || 'Done.', LIMITS.description);
+  const raw = String(text ?? '').trim();
+  // One fact per line: a caller that passes several lines gets one field each,
+  // so the card keeps the same rhythm as the rest of the bot.
+  const lines = raw.split('\n').map((line) => line.trim()).filter(Boolean);
+  const description = truncateText(lines.length ? lines.join('\n') : 'تم.', LIMITS.description);
   const footerParts = ['Glory'];
   if (user.username) footerParts.push(user.username);
   return new EmbedBuilder()
@@ -125,4 +135,28 @@ function resultEmbed(message, text, command) {
     .setTimestamp();
 }
 
-module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed, titleFor, AR_TITLES };
+// The same result, as the row card: the Arabic title on top, then one row per
+// fact with the label on one side and the value in a pill on the other. A line
+// without a separator stays a plain line, so a sentence never becomes a row.
+const SEPARATOR = /^(.{1,40}?)\s*(?:·|:)\s*(.+)$/;
+
+function resultCard(message, text, command) {
+  const { card, statRow, detailRow } = require('../ui/cardMessage');
+  const { MessageFlags } = require('discord.js');
+  const raw = String(text ?? '').trim();
+  const lines = raw.split('\n').map((line) => line.trim()).filter(Boolean);
+  const parts = (lines.length ? lines : ['تم.']).map((line) => {
+    const bare = line.replace(/\*\*/g, '');
+    const match = bare.match(SEPARATOR);
+    if (match && match[2].length <= 60) return statRow(match[1].trim(), match[2].trim());
+    return detailRow(bare);
+  });
+  const container = card({ accent: COLORS.neutral, title: titleFor(command), parts });
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed, resultCard, titleFor, AR_TITLES };

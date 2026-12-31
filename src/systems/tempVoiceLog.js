@@ -16,17 +16,17 @@ const { warn } = require('../utils/errors');
 
 // The eleven logged events, in the order they appear in `.tvlog`.
 const LOG_EVENTS = [
-  { key: 'create', label: 'فتح روم' },
-  { key: 'delete', label: 'حذف روم' },
-  { key: 'rename', label: 'تغيير الاسم' },
-  { key: 'limit', label: 'تغيير الحد' },
-  { key: 'lock', label: 'قفل / فتح الروم' },
-  { key: 'chat', label: 'حالة الشات' },
-  { key: 'join', label: 'دخول عضو' },
-  { key: 'leave', label: 'خروج عضو' },
-  { key: 'kick', label: 'طرد عضو' },
-  { key: 'block', label: 'حظر عضو' },
-  { key: 'voice', label: 'كتم / تحدث' },
+  { key: 'create', label: 'Room opened' },
+  { key: 'delete', label: 'Room deleted' },
+  { key: 'rename', label: 'Rename' },
+  { key: 'limit', label: 'Limit changed' },
+  { key: 'lock', label: 'Lock / unlock' },
+  { key: 'chat', label: 'Chat Mode' },
+  { key: 'join', label: 'Member joined' },
+  { key: 'leave', label: 'Member left' },
+  { key: 'kick', label: 'Kick Member' },
+  { key: 'block', label: 'Block Member' },
+  { key: 'voice', label: 'Mute / speak' },
 ];
 
 const EVENT_KEYS = LOG_EVENTS.map((e) => e.key);
@@ -117,11 +117,11 @@ async function logEvent(app, key, entry = {}) {
   const def = LOG_EVENTS.find((e) => e.key === eventKey);
   const member = entry.member || null;
   const lines = [];
-  if (entry.roomName) lines.push(`**الروم:** ${entry.roomName}`);
-  else if (entry.roomId) lines.push(`**الروم:** <#${entry.roomId}>`);
-  if (member?.id) lines.push(`**العضو:** <@${member.id}>`);
-  if (entry.actor?.id && entry.actor.id !== member?.id) lines.push(`**بواسطة:** <@${entry.actor.id}>`);
-  if (entry.detail) lines.push(`**التفاصيل:** ${entry.detail}`);
+  if (entry.roomName) lines.push(`**Room:** ${entry.roomName}`);
+  else if (entry.roomId) lines.push(`**Room:** <#${entry.roomId}>`);
+  if (member?.id) lines.push(`**Member:** <@${member.id}>`);
+  if (entry.actor?.id && entry.actor.id !== member?.id) lines.push(`**By:** <@${entry.actor.id}>`);
+  if (entry.detail) lines.push(`**Details:** ${entry.detail}`);
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
     .setAuthor({

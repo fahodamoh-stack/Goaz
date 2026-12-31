@@ -3,32 +3,52 @@
 const { ChannelType } = require('discord.js');
 const { hasRole } = require('../utils/permissions');
 
-// One room per logging category, inside the logs category
+// One room per log type, inside the logs category
 // (config.channels.logCategory, default 1585560975258689637).
 //
-// The bot creates whichever rooms are missing and points each category at its
-// room (settings.logging.categories.<key>.channel, mirrored into
-// settings.logChannels.<key>). Rooms are staff-only: @everyone cannot view
-// them, the log-manager role and the bot can.
+// The bot creates whichever rooms are missing and points every route at its
+// room: settings.logging.categories.<key>.channel for the eight dispatcher
+// categories, and settings.logChannels.<route> for the legacy senders
+// (tickets, protection, security, moderation, bulk delete). Rooms are
+// staff-only: @everyone cannot view them, the log-manager role and the bot can.
+//
+// A room is created only when the bot can post in it: a channel Discord hands
+// back that the bot cannot see or write in is removed again and reported as
+// failed, never left behind dead.
+//
+// This is the only place that creates a room. The send-time repair in
+// logger.js calls ensureLogChannels; the startup check below calls it too.
 //
 // The same run retires the old split rooms the bot used before the rebuild
 // (member-log, message-delete-log, voice-log ...): a room is deleted only when
 // it is one this bot made, it sits inside the logs category, its route has
-// moved into a category room, and it is not one of the rooms still in use
-// (the ticket room and the protection room stay). Re-running is safe: a room
-// that is already gone, or was never ours, is skipped and the store entry is
-// dropped.
+// moved into a room, and it is not one of the rooms still in use (the ticket,
+// protection and security rooms stay). Deleting is opt-in (cleanup: true).
+// Re-running is safe: a room that is already gone, or was never ours, is
+// skipped and the store entry is dropped.
 
+// The rooms, one per log type the build actually emits. `routes` lists the
+// settings.logChannels keys that must point at the room; `category` adds the
+// settings.logging.categories.<key>.channel entry the dispatcher reads.
 const LOG_ROOMS = [
-  { key: 'members', name: 'logs-members' },
-  { key: 'messages', name: 'logs-messages' },
-  { key: 'voice', name: 'logs-voice' },
-  { key: 'actions', name: 'logs-actions' },
-  { key: 'channels', name: 'logs-channels' },
-  { key: 'server', name: 'logs-server' },
-  { key: 'roles', name: 'logs-roles' },
-  { key: 'mod', name: 'logs-mod' },
+  { key: 'members', name: 'logs-members', category: true, routes: ['members'] },
+  { key: 'messages', name: 'logs-messages', category: true, routes: ['messages'] },
+  { key: 'voice', name: 'logs-voice', category: true, routes: ['voice'] },
+  { key: 'actions', name: 'logs-actions', category: true, routes: ['actions'] },
+  { key: 'channels', name: 'logs-channels', category: true, routes: ['channels'] },
+  { key: 'server', name: 'logs-server', category: true, routes: ['server'] },
+  { key: 'roles', name: 'logs-roles', category: true, routes: ['roles'] },
+  // The mod category and the legacy moderation sender share one room.
+  { key: 'mod', name: 'logs-mod', category: true, routes: ['mod', 'moderationLogs'] },
+  { key: 'tickets', name: 'logs-tickets', routes: ['ticketLogs'] },
+  { key: 'protection', name: 'logs-protection', routes: ['protectionLogs'] },
+  { key: 'security', name: 'logs-security', routes: ['securityLogs'] },
+  { key: 'bulkDelete', name: 'logs-bulk-delete', routes: ['bulkDeleteLogs'] },
 ];
+
+// Every route key this setup owns. The general room (config.channels.logs) is
+// not here: it is the logger's fallback, not a room this module makes.
+const ROUTE_KEYS = [...new Set(LOG_ROOMS.flatMap((room) => room.routes))];
 
 // Old split rooms, by the settings key that still points at them.
 //
@@ -130,6 +150,24 @@ function overwritesFor(app, guild) {
   return overwrites;
 }
 
+// Can the bot post in this channel? Asked of Discord when the channel can
+// answer, otherwise trusted from the overwrites this module writes (the bot is
+// always granted View Channel and Send Messages there).
+function canPost(channel, me) {
+  if (!channel) return false;
+  if (me && typeof channel.permissionsFor === 'function') {
+    try {
+      const perms = channel.permissionsFor(me);
+      if (perms && typeof perms.has === 'function') {
+        return Boolean(perms.has('ViewChannel') && perms.has('SendMessages'));
+      }
+    } catch (_) {
+      /* fall through to the overwrites we wrote */
+    }
+  }
+  return true;
+}
+
 async function resolveCategory(app, guild, categoryId) {
   const id = categoryId || app.settings.logChannel('logCategory') || app.config.channels?.logCategory;
   if (!id) throw new Error('No logs category is configured (channels.logCategory).');
@@ -141,22 +179,53 @@ async function resolveCategory(app, guild, categoryId) {
   return category;
 }
 
+// The room this def already has: a text room inside the category that one of
+// its routes already points at, otherwise a text room in the category carrying
+// the same name.
 function findRoom(app, guild, categoryId, def) {
+  for (const route of def.routes) {
+    const storedId = app.settings.logChannel(route);
+    if (!storedId) continue;
+    const stored = guild.channels.cache.get(storedId);
+    if (stored && stored.parentId === categoryId && stored.type === ChannelType.GuildText) return stored;
+  }
   const inCategory = [...guild.channels.cache.values()].filter(
     (ch) => ch.parentId === categoryId && ch.name === def.name && ch.type === ChannelType.GuildText,
   );
-  if (inCategory.length) return inCategory[0];
-  const storedId = app.settings.logChannel(def.key);
-  const stored = storedId ? guild.channels.cache.get(storedId) : null;
-  return stored && stored.parentId === categoryId ? stored : null;
+  return inCategory.length ? inCategory[0] : null;
 }
 
-function rememberRoom(app, key, channelId) {
-  app.store.setPath(`settings.logging.categories.${key}.channel`, channelId);
-  app.store.setPath(`settings.logChannels.${key}`, channelId);
+function rememberRoom(app, def, channelId) {
+  for (const route of def.routes) app.store.setPath(`settings.logChannels.${route}`, channelId);
+  if (def.category) app.store.setPath(`settings.logging.categories.${def.key}.channel`, channelId);
 }
 
-// Creates every missing category room and points the category at it.
+// Find or create one room. Throws when the room cannot be created or cannot be
+// posted in (the half-made room is removed first).
+async function ensureRoom(app, guild, category, def) {
+  const found = findRoom(app, guild, category.id, def);
+  if (found) {
+    rememberRoom(app, def, found.id);
+    return { channel: found, created: false };
+  }
+  const channel = await guild.channels.create({
+    name: def.name,
+    type: ChannelType.GuildText,
+    parent: category.id,
+    permissionOverwrites: overwritesFor(app, guild),
+    reason: 'Glory logging rooms (/logs)',
+  });
+  if (!canPost(channel, guild.members?.me)) {
+    await channel.delete('Glory logging: the bot cannot post in the room it just made').catch(() => {});
+    const err = new Error(`I made ${def.name} but cannot post in it, so I removed it again.`);
+    err.code = 'ROOM_NOT_POSTABLE';
+    throw err;
+  }
+  rememberRoom(app, def, channel.id);
+  return { channel, created: true };
+}
+
+// Creates every missing room and points every route at its room.
 //
 // Deleting the old split rooms is opt-in (cleanup: true, /logs cleanup:true):
 // creating the rooms must never remove history nobody asked to remove.
@@ -165,26 +234,20 @@ async function ensureLogChannels(app, guild, { categoryId = null, cleanup = fals
   const category = await resolveCategory(app, guild, categoryId);
   const created = [];
   const existed = [];
+  const failed = [];
   const kept = new Set();
 
   for (const def of LOG_ROOMS) {
-    const found = findRoom(app, guild, category.id, def);
-    if (found) {
-      rememberRoom(app, def.key, found.id);
-      kept.add(found.id);
-      existed.push({ key: def.key, channel: found });
-      continue;
+    try {
+      const room = await ensureRoom(app, guild, category, def);
+      kept.add(room.channel.id);
+      (room.created ? created : existed).push({ key: def.key, channel: room.channel });
+    } catch (err) {
+      // One room failing must not stop the rest: the others still get made, and
+      // the logger falls back to the general room for this route.
+      failed.push({ key: def.key, reason: err.message });
+      console.warn(`[logs] ${def.name} could not be set up: ${err.message}`);
     }
-    const channel = await guild.channels.create({
-      name: def.name,
-      type: ChannelType.GuildText,
-      parent: category.id,
-      permissionOverwrites: overwritesFor(app, guild),
-      reason: 'Glory logging categories (/logs)',
-    });
-    rememberRoom(app, def.key, channel.id);
-    kept.add(channel.id);
-    created.push({ key: def.key, channel });
   }
 
   const deleted = [];
@@ -238,18 +301,70 @@ async function ensureLogChannels(app, guild, { categoryId = null, cleanup = fals
         `${deleted.length} old room(s) removed (${deleted.map((d) => d.name).join(', ') || '—'}) in category ${category.id}`,
     );
   }
-  return { created, existed, deleted, skipped, category };
+  return { created, existed, deleted, skipped, failed, category };
+}
+
+// Startup check: every route this setup owns must point at a text channel that
+// exists. Stale ids are repaired with one pass of the setup itself (the only
+// creator), then read back; anything still missing is reported, and the logger
+// sends those to the general room instead of dropping the line.
+async function verifyLogChannels(app, guild) {
+  if (!guild) return { ok: [], repaired: [], missing: [], error: null };
+  const ok = [];
+  const stale = [];
+
+  for (const key of ROUTE_KEYS) {
+    const id = app.settings.logChannel(key);
+    if (id) {
+      const channel = guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
+      if (channel && channel.type === ChannelType.GuildText) {
+        ok.push({ key, id });
+        continue;
+      }
+    }
+    stale.push({ key, id: id || null });
+  }
+  if (!stale.length) return { ok, repaired: [], missing: [], error: null };
+
+  let error = null;
+  try {
+    await ensureLogChannels(app, guild);
+  } catch (err) {
+    error = err.message;
+  }
+
+  const repaired = [];
+  const missing = [];
+  for (const entry of stale) {
+    const id = app.settings.logChannel(entry.key);
+    const channel = id ? guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null)) : null;
+    if (channel && channel.type === ChannelType.GuildText) {
+      repaired.push({ key: entry.key, id: channel.id, previous: entry.id });
+    } else {
+      missing.push({ key: entry.key, id: entry.id });
+    }
+  }
+
+  console.log(
+    `[logs] log rooms checked: ${ok.length} fine, ${repaired.length} repaired, ${missing.length} still missing` +
+      (error ? ` (${error})` : ''),
+  );
+  return { ok, repaired, missing, error };
 }
 
 module.exports = {
   LOG_ROOMS,
   LOG_CHANNELS,
   RETIRED_ROOMS,
+  ROUTE_KEYS,
   ensureLogChannels,
+  ensureRoom,
+  verifyLogChannels,
   resolveCategory,
   staffRoleId,
   assertCanManageChannels,
   logRoomsGate,
   logRoomsRefusal,
+  canPost,
   LOG_ROOM_OWNER_IDS,
 };

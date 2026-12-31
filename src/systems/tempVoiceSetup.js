@@ -117,25 +117,25 @@ async function runSetup(app, guild, { actorId = null } = {}) {
   if (!category) {
     category = await ensureChannel(
       guild,
-      { name: CATEGORY_NAME, type: ChannelType.GuildCategory, label: 'التصنيف', find: { name: CATEGORY_NAME } },
+      { name: CATEGORY_NAME, type: ChannelType.GuildCategory, label: 'Category', find: { name: CATEGORY_NAME } },
       result,
     );
   } else {
-    result.reused.push('التصنيف');
+    result.reused.push('Category');
   }
   result.category = category;
 
   // 2. one creation voice room per type
   const list = types(app);
   for (const type of list) {
-    const name = `إنشاء ${type.label}`;
+    const name = `Create ${type.label}`;
     const channel = await ensureChannel(
       guild,
       {
         name,
         type: ChannelType.GuildVoice,
         parent: category?.id,
-        label: `روم إنشاء ${type.label}`,
+        label: `Create ${type.label}`,
         find: { name, parentId: category?.id },
         // Every overwrite states its type: without it discord.js resolves the
         // target out of cache and throws when it is not there.
@@ -164,7 +164,7 @@ async function runSetup(app, guild, { actorId = null } = {}) {
       name: PANEL_NAME,
       type: ChannelType.GuildText,
       parent: category?.id,
-      label: 'روم اللوحة',
+      label: 'Panel room',
       find: { name: PANEL_NAME, parentId: category?.id },
       permissionOverwrites: [
         { id: guild.id, type: OverwriteType.Role, allow: ['ViewChannel'], deny: ['SendMessages'] },
@@ -184,7 +184,7 @@ async function runSetup(app, guild, { actorId = null } = {}) {
       name: LOG_NAME,
       type: ChannelType.GuildText,
       parent: category?.id,
-      label: 'روم السجل',
+      label: 'Log room',
       find: { name: LOG_NAME, parentId: category?.id },
       permissionOverwrites: [
         { id: guild.id, type: OverwriteType.Role, deny: ['ViewChannel', 'SendMessages'] },
@@ -219,19 +219,19 @@ async function checkHealth(app, guild) {
   const saved = setupSettings(app);
   const missing = [];
   if (!saved.categoryId) return missing;
-  if (!guild.channels.cache.get(String(saved.categoryId))) missing.push({ kind: 'category', label: 'التصنيف' });
+  if (!guild.channels.cache.get(String(saved.categoryId))) missing.push({ kind: 'category', label: 'Category' });
   for (const type of types(app)) {
     const id = saved.creators?.[type.key];
     if (!id) continue;
     if (!guild.channels.cache.get(String(id))) {
-      missing.push({ kind: 'creator', key: type.key, label: `روم إنشاء ${type.label}` });
+      missing.push({ kind: 'creator', key: type.key, label: `Create ${type.label}` });
     }
   }
   if (saved.panelChannelId && !guild.channels.cache.get(String(saved.panelChannelId))) {
-    missing.push({ kind: 'panel', label: 'روم اللوحة' });
+    missing.push({ kind: 'panel', label: 'Panel room' });
   }
   if (saved.logChannelId && !guild.channels.cache.get(String(saved.logChannelId))) {
-    missing.push({ kind: 'log', label: 'روم السجل' });
+    missing.push({ kind: 'log', label: 'Log room' });
   }
   return missing;
 }
@@ -263,13 +263,13 @@ async function warnMissing(app, guild, missing) {
   const container = new ContainerBuilder().setAccentColor(0x2b2d31);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent(
-      `### تحذير\n**قنوات إعداد TempVoice ناقصة:**\n${missing
+      `### Warning\n**TempVoice setup rooms are missing:**\n${missing
         .map((m) => `• ${m.label}`)
-        .join('\n')}\nاضغط **استعادة** لإعادة إنشائها بنفس الإعدادات.`,
+        .join('\n')}\nPress **Restore** to rebuild them with the same settings.`,
     ),
   );
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
-  const button = new ButtonBuilder().setCustomId('tvsetup:restore').setLabel('استعادة').setStyle(ButtonStyle.Primary);
+  const button = new ButtonBuilder().setCustomId('tvsetup:restore').setLabel('Restore').setStyle(ButtonStyle.Primary);
   const emojiId = app.config.emojis?.tvEdit;
   // Resolved by name, like every other application emoji in the build: an id
   // alone renders as an empty box, and an id that does not resolve is dropped.

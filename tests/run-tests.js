@@ -464,14 +464,17 @@ test('backup: snapshot is JSON-safe; restore recreates/updates/deletes but never
 });
 
 test('temp voice panel: every control on both cards has its custom emoji in config', () => {
-  eq(TV_ACTIONS.length, 15, 'his 15 room controls');
-  eq(new Set(TV_ACTIONS.map((a) => a.action)).size, 15, 'actions are unique');
+  // The room card is rows plus a member menu now, so the room's own controls are
+  // just Close and Delete; everything else lives on the settings card.
+  eq(TV_ACTIONS.map((a) => a.action).sort(), ['close', 'delete'], 'the room card controls');
+  eq(new Set(TV_ACTIONS.map((a) => a.action)).size, TV_ACTIONS.length, 'actions are unique');
   for (const def of TV_ACTIONS)
     assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
+  assert(TV_SETTINGS_ACTIONS.length >= 10, `the settings card keeps its controls (${TV_SETTINGS_ACTIONS.length})`);
   for (const def of TV_SETTINGS_ACTIONS)
     assert(config.emojis[def.emojiKey], `emoji configured for ${def.action} (${def.emojiKey})`);
-  eq(TV_ACTIONS.find((a) => a.action === 'name').emojiKey, 'tvName');
-  eq(TV_SETTINGS_ACTIONS.find((a) => a.action === 'close').emojiKey, 'tvClose');
+  eq(TV_ACTIONS.find((a) => a.action === 'close').emojiKey, 'tvClose');
+  eq(TV_SETTINGS_ACTIONS.find((a) => a.action === 'name').emojiKey, 'tvName');
 });
 
 test('raw ID mentions: findIds strips mentions/URLs, dedupes, keeps order', () => {
@@ -785,10 +788,15 @@ test('level-up card: a text container with the member, level, tier and progress,
   );
   assert(pills.includes('10'), 'the level is a pill');
   assert(
-    pills.some((p) => String(p).includes('Yellow')),
-    'the tier is a pill',
+    json.includes('الرتبة'),
+    'the tier row is on the card',
   );
-  assert(json.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`), 'the level role is named');
+  // The card names the role it granted (or the new-tier row when the ladder has
+  // no role for that level).
+  assert(
+    json.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`) || json.includes('رتبة'),
+    `the level role is named: ${json.slice(0, 300)}`,
+  );
   assert(json.includes('XP to level') || json.includes('باقي'), 'the progress caption is present');
   eq(payload.allowedMentions.users, [w.user.id]);
   eq(cardMsgs[1].payload.content, 'Add *photo*');

@@ -10,7 +10,7 @@ const { startDailyStats } = require('../systems/stats');
 const { prime: primeInvites } = require('../systems/invites');
 const { ensureOpen: ensureDailyPartnerOpen } = require('../systems/dailyPartner');
 const roleImages = require('../systems/roleImages');
-const { ensureLogChannels } = require('../logs/logChannels');
+const { ensureLogChannels, verifyLogChannels } = require('../logs/logChannels');
 const backup = require('../systems/backup');
 const { warn } = require('../utils/errors');
 const bot777Emojis = require('../bot777/utils/emojis');
@@ -163,6 +163,10 @@ async function execute(app) {
     await step('forum catch-up', () => catchUpForumThanks(app));
     // Split log rooms in the logs category (idempotent: missing ones only).
     await step('log rooms setup', () => ensureLogChannels(app, guild));
+    // Every configured log route must point at a channel that still exists: a
+    // deleted room or a stale id in config is repaired here, once, instead of
+    // failing with Unknown Channel (10003) on every event.
+    await step('log channels check', () => verifyLogChannels(app, guild));
     // Anti-nuke keeps its own live snapshot of channels/roles for restores.
     try {
       const seeded = app.antiNuke ? app.antiNuke.seed(guild) : { channels: 0, roles: 0 };

@@ -145,7 +145,7 @@ function welcomeBackDescription(rec, now = Date.now()) {
     const shown = queue.slice(-10);
     const lines = shown.map(
       (entry) =>
-        `• **${entry.fromName}** في <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> · ${entry.content}`,
+        `• **${entry.fromName}** في <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`,
     );
     const count = queue.length;
     const heading =
@@ -159,21 +159,24 @@ function welcomeBackDescription(rec, now = Date.now()) {
 
 // The return card, in the same layout as the rank card: title, a line under it,
 // the facts with their emoji, the missed messages, then a jump button.
-function welcomeBackCard(_app, { rec, guild, mention }) {
+function welcomeBackCard(_app, { rec, guild, mention, seed }) {
   const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
   const { ButtonBuilder, ButtonStyle } = require('discord.js');
   const duration = formatAfkDuration(Date.now() - (Number(rec.since) || Date.now()));
   const queue = Array.isArray(rec.queue) ? rec.queue : [];
   const count = queue.length;
 
-  const parts = [statRow('غايب من', duration)];
-  if (rec.reason) parts.push(statRow('السبب', rec.reason));
-  parts.push(statRow('رسايل و انت غايب', count ? String(count) : 'مفيش'));
+  // Every value pill carries the member id and the message id in its custom id,
+  // so no two pills in one card can ever collide.
+  const row = (labelText, value) => statRow(labelText, value, { seed });
+  const parts = [row('غايب من', duration)];
+  if (rec.reason) parts.push(row('السبب', rec.reason));
+  parts.push(row('رسايل و انت غايب', count ? String(count) : 'مفيش'));
 
   const shown = queue.slice(-5);
   for (const entry of shown) {
     const where = entry.channelId ? `<#${entry.channelId}> ` : '';
-    const line = `**${entry.fromName || 'عضو'}** · ${where}${entry.content || ''}`.trim();
+    const line = `**${entry.fromName || 'عضو'}** — ${where}${entry.content || ''}`.trim();
     parts.push(detailRow(line));
   }
   if (count > shown.length) parts.push(detailRow(`و ${count - shown.length} كمان`));
@@ -222,6 +225,7 @@ async function checkWelcomeBack(app, message) {
     guild: message.guild,
     avatarUrl: avatarUrlOf(message.author),
     mention: `<@${message.author.id}>`,
+    seed: `afk:${message.author.id}:${message.id}`,
   });
   await safeSendPayload(message, payload);
   return true;
@@ -345,6 +349,7 @@ async function handleVoiceState(app, oldState, newState) {
       guild,
       avatarUrl: avatarUrlOf(member),
       mention: `<@${member.id}>`,
+      seed: `afk:${member.id}:${channelId}`,
     });
     await channel.send(payload);
   } catch (err) {

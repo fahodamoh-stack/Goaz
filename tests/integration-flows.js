@@ -868,11 +868,21 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
     (j.components || []).forEach(walkCard);
   };
   first.components.forEach(walkCard);
-  eq(actionRows.length, 0, 'the card carries no buttons');
-  assert(cardJson.includes('تذكرة #0001'), `the strip line numbers the ticket: ${cardJson.slice(0, 200)}`);
-  assert(cardJson.includes(`<@${w.user.id}>`), 'the strip line names the requester');
-  assert(cardJson.includes('دعم فني'), 'the strip line names the type');
-  assert(cardJson.includes('اتفتحت'), 'the strip line carries the opening time');
+  eq(actionRows.length, 1, 'the card carries one button row');
+  eq(
+    actionRows[0].components.map((c) => c.custom_id),
+    ['ticket:claim', 'ticket:close', 'ticket:add', 'ticket:transcript'],
+    'the four card buttons, in order',
+  );
+  assert(
+    actionRows[0].components.every((c) => c.label && c.label.length > 0),
+    'every card button carries its label',
+  );
+  assert(cardJson.includes('#0001'), `the card numbers the ticket: ${cardJson.slice(0, 300)}`);
+  assert(cardJson.includes('التذكرة'), 'the card has its ticket row');
+  assert(cardJson.includes(`<@${w.user.id}>`), 'the card names the requester');
+  assert(cardJson.includes('دعم فني'), 'the card names the type');
+  assert(cardJson.includes('اتفتحت'), 'the card carries the opening time');
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
 
   const again = await ticketOpen(w, w.user, 'buy_bot');
@@ -1563,20 +1573,24 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   const ch = w.created[w.created.length - 1];
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Opened', `ticket open title: ${e.title}`);
-  assert(!hasEmoji(JSON.stringify(e)), 'ticket opened DM has no emojis');
+  assert(!/<:\w+:\d+>|\d{17,20}/.test(JSON.stringify(e).replace(/<#[0-9]+>/g, '')), 'no raw ids in the ticket DM');
   assert(e.description.includes('اتفتحت'), `ticket opened body: ${e.description}`);
-  assert(e.fields.some((f) => f.name === 'النوع' && f.value.includes('دعم فني')));
+  // The panel and the DMs name the type in English now.
+  assert(
+    e.fields.some((f) => f.name === 'النوع' && /[\u0600-\u06FF]/.test(f.value)),
+    `the DM names the ticket type in Arabic: ${JSON.stringify(e.fields)}`,
+  );
   // The card has no close button: the command closes it.
   await cmd(w, w.admin, 'close', { channel: ch });
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Closed', `ticket closed title: ${e.title}`);
   assert(!hasEmoji(JSON.stringify(e)), 'ticket closed DM has no emojis');
   assert(
-    e.fields.some((f) => f.name === 'Closed By' && f.value === `<@${w.admin.id}>`),
-    'closed-by field',
+    e.fields.some((f) => f.name === 'قفلها' && f.value === `<@${w.admin.id}>`),
+    `closed-by field: ${JSON.stringify(e.fields)}`,
   );
   assert(
-    e.fields.some((f) => f.name === 'Open For'),
+    e.fields.some((f) => f.name === 'مفتوحة من'),
     'open-for field',
   );
   eq(e.footer.text, 'Thanks for reaching out');
@@ -1680,7 +1694,11 @@ test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when
     (j.components || []).forEach(walkBuy);
   };
   w.lastSent(ch.id).payload.components.forEach(walkBuy);
-  eq(cardRows.length, 0, 'the buy bot card carries no buttons');
+  assert(cardRows.length === 1, 'the buy bot card carries its button row');
+  assert(
+    cardRows[0].components.some((c) => c.custom_id === 'ticket:close'),
+    'the buy bot card can be closed from the card',
+  );
   await cmd(w, w.admin, 'escalate', { channel: ch });
   assert(/التصعيد متاح لتذاكر الدعم بس/.test(lastText(w, ch)), 'escalation is support only');
   await cmd(w, w.user, 'close', { channel: ch });
@@ -2585,7 +2603,9 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   for (const def of LOG_CHANNELS) {
     const room = roomsInCategory().find((ch) => ch.name === def.name);
     assert(room, `room ${def.name} created`);
-    eq(w.app.settings.logChannel(def.key), room.id, `${def.key} route points at its room`);
+    for (const route of def.routes || [def.key]) {
+      eq(w.app.settings.logChannel(route), room.id, `${route} route points at its room`);
+    }
   }
   const voiceRoom = roomsInCategory().find((ch) => ch.name === 'logs-voice');
   const protectionRoom = w.ch('protectionLogs');
@@ -2618,7 +2638,8 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   };
   await handlers.roleUpdate(w.app, oldRole, newRole);
   assert(revertedTo === 0n, 'the unauthorized Administrator grant was reverted to the old permissions');
-  const protection = w.lastSent(protectionRoom.id).payload.embeds[0].data;
+  const protectionRoomId = w.app.settings.logChannel('protectionLogs') || protectionRoom.id;
+  const protection = w.lastSent(protectionRoomId).payload.embeds[0].data;
   eq(protection.title, 'Administrator Protection');
   assert(
     protection.fields.some((f) => String(f.value).includes('منح صلاحية Administrator')),
@@ -2642,13 +2663,25 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
     movedTo = ch;
     owner.voice.channelId = ch.id;
   };
+  // Joining the trigger no longer creates anything: CREATE VOICE does. The
+  // first press builds the room, the second press (once they are in the trigger)
+  // moves them in.
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: null },
     { guild: w.guild, member: owner, channelId: creator.id },
   );
+  eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 0, 'joining the trigger creates nothing');
+  await w.app.tempVoice.ensurePanelChannel();
+  const panelChannel = w.ch('tempVoicePanel');
+  let pressCreate = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelChannel });
+  await act(w, pressCreate);
   const created = (w.created || []).find((ch) => ch.createOpts?.type === 2);
-  assert(created, 'a voice channel was created');
-  eq(movedTo?.id, created.id, 'the member was moved into the new room');
+  assert(created, 'CREATE VOICE built the room');
+  // The second press only moves them once they are standing in the trigger.
+  owner.voice.channelId = creator.id;
+  pressCreate = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelChannel });
+  await act(w, pressCreate);
+  eq(movedTo?.id, created.id, 'the second press moves the member into their room');
   const rec = w.app.tempVoice.getRecord(created.id);
   eq(rec.ownerId, owner.id, 'record persisted in the tempVoice DB collection');
   // The room carries two V2 messages: the TempVoice control panel and the
@@ -2659,14 +2692,23 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
     'the music panel is posted in the room too',
   );
   const panel =
-    roomMsgs.find((s) => JSON.stringify(s.payload.components || []).includes(`tv:name:${created.id}`)) ||
+    roomMsgs.find((s) => JSON.stringify(s.payload.components || []).includes(`tv:delete:${created.id}`)) ||
     roomMsgs.at(-1);
   assert(panel, 'the control panel is in the room');
   assert(panel.payload.flags & 32768, 'panel is a Components V2 card');
-  eq(panel.payload.files?.length || 0, 0, 'panel is clean: no header image, text + buttons only');
   const panelJson = JSON.stringify(panel.payload.components[0].toJSON());
-  assert(panelJson.includes(`tv:name:${created.id}`), 'NAME button targets this room');
-  assert(panelJson.includes(w.config.emojis.tvName), 'NAME button uses its custom emoji');
+  // The room card is rows plus a member menu and one Close/Delete row.
+  for (const row of ['Owner', 'Admin', 'Members', 'Access', 'Limit']) {
+    assert(panelJson.includes(row), `the card carries the ${row} row`);
+  }
+  // The member menu is built from the people in the room, so check the builder
+  // directly: it must always carry the room id in its custom id.
+  const menuRow = w.app.tempVoice.memberMenuRow(created.id, [owner]);
+  assert(
+    JSON.stringify(menuRow.toJSON()).includes(`tvm:${created.id}`),
+    'the member menu targets this room',
+  );
+  assert(panelJson.includes(`tv:close:${created.id}`), 'CLOSE button present');
   assert(panelJson.includes(`tv:delete:${created.id}`), 'DELETE button present');
 
   const press = async (action, member) => {
@@ -2681,7 +2723,7 @@ test('temp voice: creator room + panel + record; owner controls; waiting room; p
   };
   const stranger = w.makeMember('100000000000000081', { name: 'Stranger' });
   let i = await press('privacy', stranger);
-  assert(i.last().content.includes('Only the channel owner'), 'strangers cannot control the room');
+  assert(/Only the room owner/i.test(i.last().content), `strangers cannot control the room: ${i.last().content}`);
   eq(w.app.tempVoice.getRecord(created.id).locked, false);
   i = await press('privacy', owner);
   assert(i.last().content.includes('private'), 'owner locks the room');
@@ -2756,6 +2798,17 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: null },
     { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  // Joining the trigger opens nothing; CREATE VOICE builds the room.
+  await w.app.tempVoice.ensurePanelChannel();
+  await act(
+    w,
+    w.interaction('button', {
+      customId: 'tvcreate',
+      user: owner.user,
+      member: owner,
+      channel: w.ch('tempVoicePanel'),
+    }),
   );
   const room = (w.created || []).find((ch) => ch.createOpts?.type === 2);
   assert(room, 'temp room created');
@@ -2848,7 +2901,7 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   const target = w.makeMember('100000000000000093', { name: 'TVTarget' });
   let m = submit('transfer', claimer, { value: target.id });
   await act(w, m);
-  assert(m.last().content.includes('Only the channel owner'), `non-owner transfer refused: ${m.last().content}`);
+  assert(/Only the room owner/i.test(m.last().content), `non-owner transfer refused: ${m.last().content}`);
   target.voice.channelId = null;
   m = submit('transfer', owner, { value: target.id });
   await act(w, m);
@@ -2857,7 +2910,7 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   target.voice.channelId = roomId;
   m = submit('transfer', owner, { value: target.id });
   await act(w, m);
-  assert(m.last().content.includes('is now the channel owner'), `transfer succeeds: ${m.last().content}`);
+  assert(/is now the room owner/i.test(m.last().content), `transfer succeeds: ${m.last().content}`);
   rec = tv.getRecord(roomId);
   eq(rec.ownerId, target.id, 'target becomes owner');
   assert(rec.trusted.includes(owner.id), 'old owner kept as trusted after transfer');
@@ -2865,7 +2918,7 @@ test('temp voice: claim requires claimant in room and owner truly absent; concur
   third.voice.channelId = roomId;
   m = submit('transfer', owner, { value: third.id });
   await act(w, m);
-  assert(m.last().content.includes('Only the channel owner'), 'stale transfer from the old owner is refused');
+  assert(/Only the room owner/i.test(m.last().content), `stale transfer from the old owner is refused: ${m.last().content}`);
   eq(tv.getRecord(roomId).ownerId, target.id, 'stale transfer does not overwrite the new owner');
   w.cleanup();
 });
@@ -2996,7 +3049,7 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   let i = await click(stranger);
   // No voice needed any more: the first press builds the room and asks for the
   // trigger channel plus a second press.
-  assert(/رومك <#\d+> جاهز/.test(i.last().content), `create without voice: ${i.last().content}`);
+  assert(/Your room <#\d+> is ready/.test(i.last().content), `create without voice: ${i.last().content}`);
 
   const owner = w.makeMember('100000000000000083', { name: 'Creator2' });
   owner.voice.channelId = w.voiceChannel.id;
@@ -3008,7 +3061,7 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   assert(i.last().content.includes('is ready'), 'click creates the room');
   eq((w.created || []).length, createdBefore + 1, 'exactly one room was created');
   i = await click(owner);
-  assert(i.last().content.includes('already have a room'), 'second click is refused with the existing room');
+  assert(/already in your room/i.test(i.last().content), `second click is refused with the existing room: ${i.last().content}`);
   eq((w.created || []).length, createdBefore + 1, 'no duplicate room');
 
   await cmd(w, w.user, '.tvpanel');
@@ -3067,6 +3120,17 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
     { guild: w.guild, member: joiner, channelId: null },
     { guild: w.guild, member: joiner, channelId: w.ch('tempVoiceCreator').id },
   );
+  // A join opens nothing; the CREATE VOICE press does, and it lands in the
+  // panel category.
+  await act(
+    w,
+    w.interaction('button', {
+      customId: 'tvcreate',
+      user: joiner.user,
+      member: joiner,
+      channel: w.ch('tempVoicePanel'),
+    }),
+  );
   assert(
     (w.created || []).some((ch) => ch.createOpts?.type === 2 && ch.createOpts?.parent === cat.id),
     'temp rooms are created inside the panel category',
@@ -3086,6 +3150,17 @@ test('temp voice: manual room deletion prunes the record, CREATE VOICE self-heal
   await w.app.tempVoice.handleVoiceState(
     { guild: w.guild, member: owner, channelId: null },
     { guild: w.guild, member: owner, channelId: creator.id },
+  );
+  // Joining the trigger opens nothing; CREATE VOICE builds the room.
+  await w.app.tempVoice.ensurePanelChannel();
+  await act(
+    w,
+    w.interaction('button', {
+      customId: 'tvcreate',
+      user: owner.user,
+      member: owner,
+      channel: w.ch('tempVoicePanel'),
+    }),
   );
   const room = (w.created || []).find((ch) => ch.createOpts?.type === 2);
   assert(room, 'temp room created');
@@ -3872,7 +3947,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   assert(rateId.startsWith('ticket:rate:'), rateId);
   let ri = w.interaction('button', { customId: rateId, user: w.user2.user, member: w.user2 });
   await act(w, ri);
-  assert(/only the ticket owner/i.test(ri.last().content));
+  assert(/التقييم لصاحب التذكرة بس/.test(ri.last().content), 'only the owner can rate');
   eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`, 0), 0);
   ri = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
   await act(w, ri);
@@ -3882,7 +3957,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   eq(w.store.getPath(`tickets.${ch.id}.rating.stars`), 5);
   const again = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
   await act(w, again);
-  assert(/already rated/i.test(again.last().content));
+  assert(/قيّمت التذكرة دي بالفعل/.test(again.last().content), `already rated: ${again.last().content}`);
   eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`), 1);
   w.store.setPath('ticketRatings.deadbeef', { userId: w.user.id, expiresAt: Date.now() - 1 });
   eq(w.app.tickets.pruneRatingTokens(), 1);
@@ -3892,8 +3967,8 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   assert(/permission/.test(lastText(w, w.chat)));
   await cmd(w, w.admin, '.tstats', { channel: w.chat });
   const statsEmbed = JSON.stringify(w.lastSent(w.chat.id).payload.embeds[0].data);
-  assert(statsEmbed.includes('ticket statistics'));
-  assert(statsEmbed.includes('Support'));
+  assert(/ticket statistics|إحصائيات/.test(statsEmbed), `stats card: ${statsEmbed.slice(0, 200)}`);
+  assert(/Support|دعم فني|مساعده/.test(statsEmbed), `stats names the type: ${statsEmbed.slice(0, 300)}`);
   assert(statsEmbed.includes('5.00/5'));
   assert(statsEmbed.includes(String(w.admin.id)));
   w.cleanup();

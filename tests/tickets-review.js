@@ -193,6 +193,19 @@ test('partner ticket survives a restart sweep (no expiry/delete timer, record ke
   w.cleanup();
 });
 
+const menuOf = (payload) => {
+  let menu = null;
+  const walk = (node) => {
+    const j = node.toJSON ? node.toJSON() : node;
+    if (j.type === 3) menu = j;
+    (j.components || []).forEach(walk);
+  };
+  payload.components.forEach(walk);
+  return menu;
+};
+const optionsOf = (payload) => (menuOf(payload)?.options || []);
+const optionValues = (payload) => optionsOf(payload).map((o) => o.value);
+
 test('/staff refreshes a live saved panel instead of waiting for the hourly pass', async () => {
   const w = await newWorld();
   const owner = w.makeMember(w.guild.ownerId, { name: 'Owner' });
@@ -201,22 +214,21 @@ test('/staff refreshes a live saved panel instead of waiting for the hourly pass
   eq(w.store.getPath('messages.ticketPanel'), panel.id);
   eq(panel.edits?.length || 0, 0);
 
-  // The panel is one button per type now; the value is the custom id suffix.
-  const valuesOf = () =>
-    panel.components[0].toJSON().components.map((c) => String(c.custom_id).replace('ticket:type:', ''));
-  eq(valuesOf(), ['support', 'female_verification', 'partner'], 'staff hidden while closed');
+  // The panel is one select of types now; the value is the type key.
+  const valuesOf = async () => optionValues(await w.app.tickets.panelPayload());
+  eq(await valuesOf(), ['support', 'female_verification', 'partner'], 'staff hidden while closed');
 
   const on = await slash(w, 'staff', owner, { sub: 'on' });
   assert(/OPEN/.test(on.last().content), on.last().content);
   eq(w.app.settings.staffApplicationsOpen, true);
   eq(panel.edits?.length, 1, 'the saved panel is edited in place');
-  eq(valuesOf(), ['support', 'staff', 'female_verification', 'partner'], 'staff option appears without a re-send');
+  eq(await valuesOf(), ['support', 'staff', 'female_verification', 'partner'], 'staff option appears without a re-send');
   eq(w.sentTo(w.chat.id).length, 1, 'no second panel message is sent');
 
   const off = await slash(w, 'staff', owner, { sub: 'off' });
   assert(/CLOSED/.test(off.last().content), off.last().content);
   eq(panel.edits.length, 2, 'turning it off edits the same saved panel again');
-  eq(valuesOf(), ['support', 'female_verification', 'partner']);
+  eq(await valuesOf(), ['support', 'female_verification', 'partner']);
 
   // A non-manager never reaches the refresh.
   const denied = await slash(w, 'staff', w.user, { sub: 'on' });
@@ -241,13 +253,12 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
   eq(w.app.config.emojis.ticketPartner, ids.partner);
   eq(w.app.config.emojis.forumPostThanks, ids.support, 'the support id is shared with another config entry');
 
-  const menuOf = (payload) => payload.components[0].toJSON().components;
   const shape = (payload) =>
-    menuOf(payload).map((b) => [b.label, String(b.custom_id).replace('ticket:type:', ''), b.emoji?.id || null]);
+    optionsOf(payload).map((o) => [o.label, o.value, o.emoji?.id || null]);
 
   // Staff applications closed: three options, order kept.
   let payload = await w.app.tickets.panelPayload();
-  eq(payload.embeds[0].toJSON().title, 'التيكتس');
+  assert(JSON.stringify(payload.components.map((c) => c.toJSON())).includes('التيكتس'), 'the panel names itself');
   eq(shape(payload), [
     ['Support', 'support', ids.support],
     ['Female Verification', 'female_verification', ids.female_verification],
@@ -260,31 +271,25 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
   payload = await w.app.tickets.panelPayload();
   eq(shape(payload), [
     ['Support', 'support', ids.support],
-    ['Staff', 'staff', ids.staff],
+    ['Staff Application', 'staff', ids.staff],
     ['Female Verification', 'female_verification', ids.female_verification],
     ['Partner', 'partner', ids.partner],
   ]);
-  for (const button of menuOf(payload)) {
-    assert(button.emoji?.id, `${button.custom_id} keeps its emoji`);
+  for (const option of optionsOf(payload)) {
+    assert(option.emoji?.id, `${option.value} keeps its emoji`);
   }
 
-  // The panel is text: a title, one intro line and the type names, then the
-  // buttons themselves. No picture, no footer.
-  const embed = payload.embeds[0].toJSON();
-  eq(embed.title, 'التيكتس');
-  assert(/اختار النوع من الأزرار/.test(embed.description), embed.description);
-  assert(/Support/.test(embed.description), 'the type names are listed');
-  eq(embed.footer, undefined, 'no footer');
-  eq(embed.color, 0x2b2d31);
-  eq(payload.files, undefined, 'no picture on the text panel');
+  // The panel is the banner, one title line and one select: no embeds, and the
+  // only file is the banner.
+  eq(payload.embeds, undefined, 'no classic embeds');
+  eq((payload.files || []).map((f) => f.name), ['glory-banner.jpg'], 'the banner is the only file');
+  eq(menuOf(payload).custom_id, 'ticket:select', 'one select, id ticket:select');
   w.cleanup();
 });
 
 test('a configured emoji id is used as given; only an id that does not resolve is dropped', async () => {
   const w = await newWorld();
-  const menuOf = (payload) => payload.components[0].toJSON().components;
-  const typeOf = (payload, value) =>
-    menuOf(payload).find((b) => b.custom_id === `ticket:type:${value}`);
+  const typeOf = (payload, value) => optionsOf(payload).find((o) => o.value === value);
 
   // A valid id that another config entry uses is not "wrong" here: it renders.
   w.app.config.emojis.ticketPartner = w.app.config.emojis.forumPostThanks;
@@ -296,7 +301,10 @@ test('a configured emoji id is used as given; only an id that does not resolve i
   w.app.config.emojis.ticketSupport = '999999999999999999';
   payload = await w.app.tickets.panelPayload();
   const support = typeOf(payload, 'support');
-  eq(support.emoji?.name, '🎫', 'an unknown emoji id falls back to the type Unicode emoji, never the raw id');
+  // An id the bot's application emoji set does not hold is left off entirely:
+  // no raw id and no Unicode stand-in.
+  eq(support.emoji, undefined, 'an unknown emoji id is dropped, never sent raw');
+  assert(!JSON.stringify(support).includes('999999999999999999'), 'no raw id in the option');
   assert(!JSON.stringify(support).includes('999999999999999999'));
   assert(support.label, 'the button still carries its label');
   w.cleanup();

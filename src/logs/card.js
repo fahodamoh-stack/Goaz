@@ -3,6 +3,7 @@
 const { EmbedBuilder } = require('discord.js');
 const { quoteLines } = require('../utils/embedStyle');
 const { logEmoji } = require('./logEmojis');
+const { resolveMemberName, nameWithMention } = require('./memberName');
 
 // The house card for every log line:
 //   * a lowercase title on top (Discord renders embed titles bold),
@@ -124,7 +125,8 @@ async function buildCard(app, ev, ctx = {}) {
 
   if (member || user) {
     const id = member?.id || user?.id;
-    lines.push(`**${L.member}** <@${id}> (\`${id}\`)`);
+    const name = await resolveMemberName(app, guild, member || user);
+    lines.push(`**${L.member}** ${name ? `${name} ` : ''}<@${id}> (\`${id}\`)`);
   }
   if (ctx.channel) {
     const id = ctx.channel.id || ctx.channel;
@@ -132,11 +134,13 @@ async function buildCard(app, ev, ctx = {}) {
   }
   if (ctx.target && (!member || ctx.target.id !== member.id)) {
     const id = ctx.target.id || ctx.target;
-    lines.push(`**${L.target}** <@${id}> (\`${id}\`)`);
+    const name = await resolveMemberName(app, guild, ctx.target);
+    lines.push(`**${L.target}** ${nameWithMention(name, id)}`);
   }
   if (ctx.moderator) {
     const id = ctx.moderator.id || ctx.moderator;
-    lines.push(`**${L.by}** <@${id}>`);
+    const name = await resolveMemberName(app, guild, ctx.moderator);
+    lines.push(`**${L.by}** ${nameWithMention(name, id)}`);
   }
   for (const line of changeLines(ctx.changes)) lines.push(line);
   if (ctx.reason !== undefined) {

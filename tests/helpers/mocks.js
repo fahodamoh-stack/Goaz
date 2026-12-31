@@ -83,6 +83,10 @@ function createWorld({ small = true, memberPerms = {}, debounceMs = 5 } = {}) {
       'ManageChannels',
       'ManageNicknames',
       'SendMessages',
+      // Seeing and joining a category is what the temp voice preflight checks
+      // before it offers to create a room.
+      'ViewChannel',
+      'Connect',
     ]),
     failSend: new Set(),
   };

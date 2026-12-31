@@ -23,13 +23,14 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { label } = require('../ui/fieldEmoji');
+const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
 const { formatStamp } = require('../utils/arabicTime');
+const { arabicDuration } = require('../utils/arabicDuration');
 const { sendLog, logEmbed } = require('../logs/logger');
 const { sendDm, sendTicketDm, formatOpenFor } = require('../moderation/dmEmbeds');
-const { arabicDuration } = require('../utils/arabicDuration');
 const { isTicketStaff, hasRole } = require('../utils/permissions');
 const { warn } = require('../utils/errors');
-const { resolveEmoji, isRawId } = require('../utils/emoji');
+const { applicationEmoji } = require('../utils/emoji');
 const { parsePartnerInvite, REASONS: PARTNER_LINK_REASONS } = require('./partnerLink');
 const {
   TICKET_SCHEMA_VERSION,
@@ -119,8 +120,6 @@ function banner() {
     return null;
   }
 }
-
-// Unicode fallback per ticket type, used when his server has no matching emoji.
 
 // One line per ticket type for the panel body: its emoji from his set (or the
 // Unicode fallback resolved in panelOptions), the label, and the type's own
@@ -241,7 +240,6 @@ class Tickets {
   // including one that another config entry also uses. Only an id that does not
   // resolve at all is dropped.
   async panelOptions() {
-    const guild = this.app.client.guilds.cache.get(this.app.guildId) || null;
     const options = [];
     for (const type of panelTypeKeys()) {
       const def = getType(type);
@@ -250,11 +248,13 @@ class Tickets {
       // Type names stay in his English wording (with their emoji in front);
       // the description line under each option stays Arabic.
       const option = { label: typeNameEn(type), value: type, description: def.description };
-      const emojiId = def.emojiKey ? this.app.config.emojis?.[def.emojiKey] : null;
-      if (emojiId) {
-        const emoji = await resolveEmoji(this.app.client, emojiId, guild);
-        if (emoji && !isRawId(emoji)) option.emoji = emoji;
-      }
+      const emojiRef = def.emojiKey ? this.app.config.emojis?.[def.emojiKey] : null;
+      // The bot's emoji set is its application emojis, not a guild's. The id is
+      // confirmed against that set (by id, or by name when the config names
+      // one); an emoji the set does not hold is left out, never sent as a raw
+      // id or a Unicode stand-in.
+      const emoji = emojiRef ? applicationEmoji(this.app.client, emojiRef) : null;
+      if (emoji) option.emoji = emoji;
       // Only the server's own custom emoji belong on this menu. A type with no
       // configured emoji, or an id that no longer resolves, gets no emoji at
       // all rather than a Unicode stand-in.
@@ -276,11 +276,14 @@ class Tickets {
       .addOptions(
         options.slice(0, 25).map((opt) => {
           const option = { label: String(opt.label).slice(0, 100), value: String(opt.value) };
-          // The resolver hands back the ready-made <:name:id> string; a select
-          // option wants the parsed object, so the emoji actually renders.
-          const match = typeof opt.emoji === 'string' ? opt.emoji.match(/^<(a?):([^:]+):(\d+)>$/) : null;
-          if (match) option.emoji = { name: match[2], id: match[3], animated: Boolean(match[1]) };
-          else if (opt.emoji && typeof opt.emoji === 'object') option.emoji = opt.emoji;
+          // panelOptions already resolved this against the application emoji
+          // set, so it is the parsed object a select option wants.
+          if (opt.emoji && typeof opt.emoji === 'object' && opt.emoji.id && opt.emoji.name) {
+            option.emoji = { name: opt.emoji.name, id: opt.emoji.id, animated: Boolean(opt.emoji.animated) };
+          } else if (typeof opt.emoji === 'string') {
+            const match = opt.emoji.match(/^<(a?):([^:]+):(\d+)>$/);
+            if (match) option.emoji = { name: match[2], id: match[3], animated: Boolean(match[1]) };
+          }
           if (opt.description) option.description = String(opt.description).slice(0, 100);
           return option;
         }),
@@ -475,26 +478,57 @@ class Tickets {
     return [row];
   }
 
-  async ticketMessage(record, { mentions = [] } = {}) {
+  // The card's one button row: claim, close, add a member, the transcript. The
+  // handlers behind these ids are the same ones the commands use, so the
+  // permission rules are identical: claim is staff, close is the owner or the
+  // support team, the transcript is staff.
+  cardButtons(record) {
+    const mk = (id, label, style, disabled = false) =>
+      new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
+    const buttons = [];
+    // A claimed ticket loses its claim button: the staff row already names who
+    // has it, so the row is three buttons.
+    if (!record.claimedBy) buttons.push(mk('ticket:claim', 'استلام', ButtonStyle.Success));
+    buttons.push(
+      mk('ticket:close', 'إغلاق', ButtonStyle.Danger),
+      mk('ticket:add', 'إضافة عضو', ButtonStyle.Secondary),
+      mk('ticket:transcript', 'نسخة المحادثة', ButtonStyle.Secondary),
+    );
+    return new ActionRowBuilder().addComponents(...buttons);
+  }
+
+  // Inside the ticket: one row per fact - number, opener, type, who has it, when
+  // it opened - each with the bot's own emoji, then the Glory banner, then the
+  // one button row. No run-on line and no comma chain: a mention gets its own
+  // row so it still pings.
+  async ticketMessage(record, { mentionLine = '' } = {}) {
+    const guild = this.app.client?.guilds?.cache?.get(record.guildId || this.app.guildId) || null;
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const typeAr = this.typeLabel(record.type);
     const opened = formatStamp(record.createdAt);
-    // Inside the ticket the card is the banner and one strip line, nothing else:
-    // who opened it, the type, when. No buttons here; buttons live on the panel.
-    const line = [
-      `تذكرة #${num}`,
-      `مقدم الطلب <@${record.userId}>`,
-      `النوع ${typeAr}`,
-      `اتفتحت ${opened}`,
-      // The opening pings ride inside the card: a components-v2 message cannot
-      // carry a content field, so the mentions are part of the strip line.
-      ...(mentions.length ? [mentions.join(' ')] : []),
-    ].join('، ');
-    const container = new ContainerBuilder()
-      .setAccentColor(0x2b2d31)
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(line));
+    const claimLabel = label(guild, 'claim', 'الشخص الإداري');
+
+    const parts = [
+      statRow(label(guild, 'ticketNumber', 'التذكرة'), `#${num}`),
+      detailRow(`**${label(guild, 'opener', 'مقدم الطلب')}** — <@${record.userId}>`),
+      statRow(label(guild, 'ticketType', 'النوع'), typeAr),
+    ];
+    if (record.claimedBy) {
+      parts.push(detailRow(`**${claimLabel}** — <@${record.claimedBy}>`));
+    } else if (mentionLine) {
+      // Nobody has it yet: the support team is tagged on this row, so the ping
+      // lands inside a labelled row instead of at the end of a sentence.
+      parts.push(detailRow(`**${claimLabel}** — ${mentionLine} (لسه محدش استلم)`));
+    } else {
+      parts.push(statRow(claimLabel, 'لسه محدش استلم'));
+    }
+    parts.push(statRow(label(guild, 'openedAt', 'اتفتحت'), opened));
+
+    // His order: the rows, then the banner, then the buttons at the very bottom.
+    const container = card({ accent: 0x2b2d31, parts });
     const art = banner();
     if (art) container.addMediaGalleryComponents(art.gallery);
+    container.addActionRowComponents(buttonRow([...this.cardButtons(record).components]));
     const payload = {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
@@ -866,10 +900,11 @@ class Tickets {
       // Ping the ticket owner + every configured section role that actually
       // exists in the guild (R7). Missing roles were already warned above.
       const visibleRoleIds = staffRoles.filter((id) => this.roleExists(guild, id));
-      const contentParts = [`<@${user.id}>`];
-      for (const id of visibleRoleIds) contentParts.push(`<@&${id}>`);
+      // The opener is pinged from their own row inside the card; the section
+      // roles are pinged from the claim row.
+      const contentParts = visibleRoleIds.map((id) => `<@&${id}>`);
       const welcome = await channel.send({
-        ...(await this.ticketMessage(record, { mentions: contentParts })),
+        ...(await this.ticketMessage(record, { mentionLine: contentParts.join(' ') })),
         allowedMentions: { users: [user.id], roles: visibleRoleIds },
       });
       if (welcome?.id) {

@@ -43,15 +43,19 @@ test('/logs creates one room per logging category inside the configured category
     assert(staff && staff.allow.includes('ViewChannel'), `${def.name}: the log-manager role can view`);
     const me = overwrites.find((o) => o.id === w.app.client.user.id);
     assert(me && me.allow.includes('SendMessages'), `${def.name}: the bot can write`);
-    // Routes: both store paths the logging system reads.
-    eq(w.store.getPath(`settings.logChannels.${def.key}`), room.id, `${def.key} mirrored into settings.logChannels`);
-    eq(
-      w.store.getPath(`settings.logging.categories.${def.key}.channel`),
-      room.id,
-      `${def.key} written into settings.logging.categories`,
-    );
-    eq(w.app.settings.logChannel(def.key), room.id, `${def.key} resolves to its room`);
-    eq(toggles.categoryChannel(w.app, def.key), room.id, `the ${def.key} category sends to its room`);
+    // Routes: every store path the logging system reads points at this room.
+    for (const route of def.routes) {
+      eq(w.store.getPath(`settings.logChannels.${route}`), room.id, `${route} mirrored into settings.logChannels`);
+      eq(w.app.settings.logChannel(route), room.id, `${route} resolves to its room`);
+    }
+    if (def.category) {
+      eq(
+        w.store.getPath(`settings.logging.categories.${def.key}.channel`),
+        room.id,
+        `${def.key} written into settings.logging.categories`,
+      );
+      eq(toggles.categoryChannel(w.app, def.key), room.id, `the ${def.key} category sends to its room`);
+    }
   }
   w.cleanup();
 });
@@ -68,8 +72,8 @@ test('/logs the second time reuses the rooms and creates nothing', async () => {
   eq(roomsIn(w, category.id).length, LOG_ROOMS.length, 'no duplicate rooms');
   eq(second.existed.map((e) => e.channel.id).sort(), ids, 'the same rooms are reused');
   eq(
-    LOG_ROOMS.map((def) => w.store.getPath(`settings.logChannels.${def.key}`)).sort(),
-    ids,
+    LOG_ROOMS.flatMap((def) => def.routes.map((route) => w.store.getPath(`settings.logChannels.${route}`))).sort(),
+    LOG_ROOMS.flatMap((def) => def.routes.map(() => ids[LOG_ROOMS.indexOf(def)])).sort(),
     'the routes still point at the first run rooms',
   );
 

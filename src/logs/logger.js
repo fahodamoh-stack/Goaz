@@ -134,7 +134,7 @@ async function healRoute(app, key, staleId) {
     }
     return null;
   } catch (err) {
-    warn('logs', `could not rebuild the ${key} log route`, err);
+    warnOnce(app, key, `could not rebuild the ${key} log route`, err);
     return null;
   }
 }

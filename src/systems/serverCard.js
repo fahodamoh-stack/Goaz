@@ -38,7 +38,7 @@ function serPayload(app, guild, member) {
   // value in a pill, the note as the closing line, then the actions.
   const parts = [
     statRow(label(guild, 'members', 'الأعضاء'), numbers(members)),
-    statRow(label(guild, 'boosts', 'البوستات'), `${numbers(boosts)} · مستوى ${level || 0}`),
+    statRow(label(guild, 'boosts', 'البوستات'), `${numbers(boosts)} بوست — مستوى ${level || 0}`),
     statRow(label(guild, 'created', 'اتعمل في'), created ? formatStamp(created * 1000) : NOT_SET),
     statRow(label(guild, 'owner', 'المالك'), ownerId ? `<@${ownerId}>` : NOT_SET),
     detailRow(AVATAR_NOTE_AR),
@@ -50,7 +50,7 @@ function serPayload(app, guild, member) {
       card({
         accent: 0x8b7bff,
         title: 'هوية السيرفر',
-        subtitle: `**${guild.name || NOT_SET}**${invite ? ` · ${invite}` : ''}`,
+        subtitle: `**${guild.name || NOT_SET}**${invite ? ` — ${invite}` : ''}`,
         parts,
         actionRow: isSuperuserOrOwner(app, member)
           ? buttonRow([

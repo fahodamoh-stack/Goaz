@@ -136,7 +136,12 @@ async function execute(app, interaction) {
       id.startsWith('tvregion:') ||
       id.startsWith('tvbitrate:') ||
       id.startsWith('tvpull:') ||
-      id.startsWith('tvroomtype:')
+      id.startsWith('tvroomtype:') ||
+      id.startsWith('tvm:') ||
+      id.startsWith('tva:') ||
+      id.startsWith('tvs:') ||
+      id.startsWith('tvt:') ||
+      id.startsWith('tvu:')
     )
       return await app.tempVoice.handleInteraction(interaction);
     return null;

@@ -16,7 +16,7 @@ const MAX_TYPES = 5;
 const CHAT_MODES = ['open', 'locked', 'none'];
 // The room name, in one place: this prefix and the room's number —
 // "Glory TempVc #1". The server name is not part of it; a numbered or
-// per-member variant keeps the same shape ("Glory TempVc #2 فهد").
+// per-member variant keeps the same shape ("Glory TempVc #2 Fahd").
 const ROOM_NAME_PREFIX = 'Glory TempVc #';
 const DEFAULT_ROOM_NAME = '੭୧-𝙜֟𝗹𑄝ִ𝗼𝗿𝘆๋';
 
@@ -33,29 +33,28 @@ const PRESETS = {
   private: { limit: 5, locked: true, chat: 'locked', joinMuted: false, waiting: true },
 };
 
-// Five built-in types: عام (public), سكواد (squad), فعالية (event),
-// خاص (private), صامت (quiet). The first one is the default type.
+// Five built-in types: public, squad, event, private and quiet. The first one is the default type.
 const DEFAULT_TYPES = [
   {
     key: 'public',
-    label: 'عام',
+    label: 'Public',
     emojiKey: 'tvName',
     preset: null,
     defaults: { limit: 0, locked: false, chat: 'open', joinMuted: false, waiting: false },
   },
-  { key: 'squad', label: 'سكواد', emojiKey: 'tvTrusted', preset: 'squad', defaults: PRESETS.squad },
-  { key: 'event', label: 'فعالية', emojiKey: 'tvTime', preset: 'event', defaults: PRESETS.event },
-  { key: 'private', label: 'خاص', emojiKey: 'tvPrivacy', preset: 'private', defaults: PRESETS.private },
+  { key: 'squad', label: 'Squad', emojiKey: 'tvTrusted', preset: 'squad', defaults: PRESETS.squad },
+  { key: 'event', label: 'Event', emojiKey: 'tvTime', preset: 'event', defaults: PRESETS.event },
+  { key: 'private', label: 'Private', emojiKey: 'tvPrivacy', preset: 'private', defaults: PRESETS.private },
   {
     key: 'quiet',
-    label: 'صامت',
+    label: 'Quiet',
     emojiKey: 'tvBlock',
     preset: null,
     defaults: { limit: 0, locked: false, chat: 'locked', joinMuted: true, waiting: false },
   },
 ];
 
-const CHAT_LABELS = { open: 'مفتوح', locked: 'مقفل', none: 'مخفي' };
+const CHAT_LABELS = { open: 'Open', locked: 'Locked', none: 'Hidden' };
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 

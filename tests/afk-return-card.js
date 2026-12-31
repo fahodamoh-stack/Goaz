@@ -42,8 +42,8 @@ check('the duration reads in Arabic, once', () => {
 });
 
 check('the missed messages are one line each', () => {
-  assert.ok(texts.includes('**Omar** · <#c1> فينك'));
-  assert.ok(texts.includes('**Salma** · <#c2> محتاجينك'));
+  assert.ok(texts.includes('**Omar** — <#c1> فينك'));
+  assert.ok(texts.includes('**Salma** — <#c2> محتاجينك'));
 });
 
 check('the jump button points at the last mention and is Arabic', () => {
