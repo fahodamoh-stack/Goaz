@@ -144,7 +144,7 @@ function validateTempVoice(config) {
       continue;
     }
     if (!type.key) problems.push(`${label}.key is required`);
-    if (type.emojiKey && !emojis[type.emojiKey]) {
+    if (type.emojiKey && !emojis[String(type.emojiKey)]) {
       problems.push(`${label}.emojiKey "${type.emojiKey}" is not a configured emoji`);
     }
     if (hasValue(type.creationChannelId) && !isSnowflakeLike(type.creationChannelId)) {
@@ -161,7 +161,8 @@ function validateTempVoice(config) {
     }
     for (const key of ['limit', 'timeMinutes']) {
       if (d[key] === undefined) continue;
-      if (!Number.isInteger(d[key]) || d[key] < 0 || d[key] > (key === 'limit' ? 99 : 10080)) {
+      const value = /** @type {any} */ (d[key]);
+      if (!Number.isInteger(value) || value < 0 || value > (key === 'limit' ? 99 : 10080)) {
         problems.push(`${label}.defaults.${key} is out of range`);
       }
     }
