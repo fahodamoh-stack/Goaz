@@ -20,6 +20,7 @@ function loadAll() {
     ...require('./levelCommands'),
     ...require('./shopCommands'),
     ...require('./autoResponder'),
+    ...require('./emojiSet'),
   ];
 }
 
