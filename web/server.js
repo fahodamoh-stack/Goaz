@@ -548,6 +548,7 @@ function loginPage(message = '', theme = DEFAULT_THEME) {
 <title>${BRAND_AR} · Goaz dashboard</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="/style.css"></head><body class="center">
 <main class="login">
   <div class="mark" aria-hidden="true">\u0641</div>

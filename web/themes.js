@@ -3,11 +3,16 @@
 // The looks the web dashboard can wear. Each id matches a block in style.css
 // that sets the full token set, so a theme is a finished look and never a
 // half-applied palette. Adding one means adding a block there and an entry here.
+//
+// The ids are the ones the dashboard has always saved, so a preference stored
+// before this redesign still resolves to a real theme. The names are unchanged
+// too; what changed is that all six are now members of one dark family
+// ("Goaz Nocturne"), which is why every entry is marked dark.
 const THEMES = [
   {
     id: 'midnight',
     name: 'Midnight',
-    description: 'Discord-dark slate with the blurple accent. The default.',
+    description: 'The Nocturne default: charcoal surfaces with an indigo accent.',
     dark: true,
   },
   {
@@ -25,20 +30,20 @@ const THEMES = [
   {
     id: 'aurora',
     name: 'Aurora',
-    description: 'Dark violet with a pink edge for the selected row.',
+    description: 'Dark violet with a soft lilac accent.',
     dark: true,
   },
   {
     id: 'sandstone',
     name: 'Sandstone',
-    description: 'Warm cream panels with a terracotta accent. Easy in daylight.',
-    dark: false,
+    description: 'Warm charcoal with a copper accent. Easier on the eyes at night.',
+    dark: true,
   },
   {
     id: 'paper',
     name: 'Paper',
-    description: 'Plain white and ink with a blue accent. Highest contrast.',
-    dark: false,
+    description: 'Cool slate with the highest contrast and a clear blue accent.',
+    dark: true,
   },
 ];
 

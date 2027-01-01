@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
     <title>فهد اسد السجون · Goaz dashboard</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
@@ -21,23 +22,38 @@
           <span>Theme</span>
           <select id="theme" aria-label="Dashboard theme"></select>
         </label>
-        <span id="who">signed in</span>
-        <a href="/logout">Sign out</a>
+        <div class="account">
+          <span id="who">signed in</span>
+          <a class="signout" href="/logout">Sign out</a>
+        </div>
       </div>
     </header>
     <main class="layout">
-      <nav class="sidebar" id="sections" aria-label="Sections"></nav>
+      <aside class="sidebar">
+        <nav id="sections" aria-label="Sections"></nav>
+      </aside>
       <section class="panel">
         <div class="panel-head">
-          <div>
+          <div class="panel-title">
+            <p class="eyebrow">Dashboard</p>
             <h1 id="title">Dashboard</h1>
             <p class="muted" id="blurb">Loading…</p>
           </div>
-          <input id="search" type="search" placeholder="Search settings" autocomplete="off" />
+          <div class="search">
+            <input
+              id="search"
+              type="search"
+              placeholder="Search settings"
+              autocomplete="off"
+              aria-label="Search settings"
+            />
+          </div>
         </div>
         <p class="note">
-          Changes are written to <code>config.json</code> and apply the next time the bot starts. Values changed from
-          <code>.dash</code> in Discord show a badge and win until you reset them there.
+          <span>
+            Changes are written to <code>config.json</code> and apply the next time the bot starts. Values changed from
+            <code>.dash</code> in Discord show a badge and win until you reset them there.
+          </span>
         </p>
         <div id="rows" class="rows"></div>
       </section>
