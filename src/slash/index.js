@@ -37,7 +37,9 @@ const { isIgnorableDiscordError, warn } = require('../utils/errors');
 const protectionSettings = require('../systems/protectionSettings');
 const { setAvatar, setUsername, setNickname } = require('../systems/botIdentity');
 const { serPayload } = require('../systems/serverCard');
-const { infoEmbed, successEmbed, errorEmbed, warningEmbed, cardEmbed } = require('../utils/embedStyle');
+const { successEmbed, errorEmbed, warningEmbed, cardEmbed } = require('../utils/embedStyle');
+const economy = require('../ui/economyCards');
+const { walletCard } = require('../ui/walletCard');
 const securitySlash = require('./securitySlash');
 const { levelCard } = require('../commands/levelCommands');
 const {
@@ -1070,65 +1072,71 @@ After: ${result.after}`,
     if (sub === 'balance') {
       const target = i.options.getUser('user') || i.user;
       const profile = app.coins.profile(guildId, target.id);
-      // Wallet in text: one fact per line, one number format, Arabic. A value
-      // the profile does not hold reads as not set instead of a zero that
-      // looks like real data.
-      const n = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US') : 'مش متظبط');
-      const embed = infoEmbed(`**${target.username}**`, 'المحفظة').addFields(
-        { name: 'الرصيد', value: `${n(profile.balance)} كوين`, inline: false },
-        { name: 'سلسلة الديلي', value: `${n(profile.dailyStreak)} يوم`, inline: true },
-        { name: 'الشيفتات', value: n(profile.workCount), inline: true },
-        { name: 'أصناف المتجر', value: n(profile.itemsCount), inline: true },
-      );
-      return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+      // The wallet is his own card: title with his emoji, the member on the
+      // line under it, then one row per fact with the value in a pill.
+      return i.reply(economy.ephemeral(await walletCard({ guild: i.guild, name: target.username, profile, user: target })));
     }
 
     if (sub === 'daily') {
       const res = app.coins.claimDaily(guildId, i.user.id);
       if (!res.ok) {
-        return i.reply({
-          embeds: [
-            warningEmbed(
-              `Daily reward already claimed. Try again in **${formatWait(res.retryAfterMs)}**.`,
-              'Daily Cooldown',
-            ),
-          ],
-          flags: EPH,
-          allowedMentions: { parse: [] },
-        });
-      }
-      const bonusNote = res.bonus > 0 ? ` (includes +${res.bonus} streak bonus)` : '';
-      return i.reply({
-        embeds: [
-          successEmbed(
-            `Claimed **${res.amount.toLocaleString()}** coins${bonusNote}.\nStreak: **${res.streak}** day(s) • Balance: **${res.balance.toLocaleString()}**`,
-            'Daily Reward',
+        return i.reply(
+          economy.ephemeral(
+            await economy.waitCard({
+              guild: i.guild,
+              name: i.user.username,
+              user: i.member || i.user,
+              title: 'اليومي',
+              field: 'balance',
+              wait: formatWait(res.retryAfterMs),
+            }),
           ),
-        ],
-        flags: EPH,
-        allowedMentions: { parse: [] },
-      });
+        );
+      }
+      return i.reply(
+        economy.ephemeral(
+          await economy.dailyCard({
+            guild: i.guild,
+            name: i.user.username,
+            user: i.member || i.user,
+            amount: res.amount,
+            bonus: res.bonus,
+            streak: res.streak,
+            balance: res.balance,
+          }),
+        ),
+      );
     }
 
     if (sub === 'work') {
       const res = app.coins.work(guildId, i.user.id);
       if (!res.ok) {
-        return i.reply({
-          embeds: [warningEmbed(`You can work again in **${formatWait(res.retryAfterMs)}**.`, 'Work Cooldown')],
-          flags: EPH,
-          allowedMentions: { parse: [] },
-        });
-      }
-      return i.reply({
-        embeds: [
-          successEmbed(
-            `Completed **${res.job}** and earned **${res.amount.toLocaleString()}** coins.\nTotal shifts: **${res.workCount}** • Balance: **${res.balance.toLocaleString()}**`,
-            'Work Completed',
+        return i.reply(
+          economy.ephemeral(
+            await economy.waitCard({
+              guild: i.guild,
+              name: i.user.username,
+              user: i.member || i.user,
+              title: 'الشيفت',
+              field: 'shifts',
+              wait: formatWait(res.retryAfterMs),
+            }),
           ),
-        ],
-        flags: EPH,
-        allowedMentions: { parse: [] },
-      });
+        );
+      }
+      return i.reply(
+        economy.ephemeral(
+          await economy.workCard({
+            guild: i.guild,
+            name: i.user.username,
+            user: i.member || i.user,
+            job: res.job,
+            amount: res.amount,
+            shifts: res.workCount,
+            balance: res.balance,
+          }),
+        ),
+      );
     }
 
     if (sub === 'transfer') {
@@ -1144,16 +1152,18 @@ After: ${result.after}`,
       if (!res.ok) {
         return i.reply({ embeds: [errorEmbed(res.reason)], flags: EPH, allowedMentions: { parse: [] } });
       }
-      return i.reply({
-        embeds: [
-          successEmbed(
-            `Sent **${res.amount.toLocaleString()}** coins to <@${target.id}>.\nYour new balance: **${res.fromBalance.toLocaleString()}**`,
-            'Transfer Completed',
-          ),
-        ],
-        flags: EPH,
-        allowedMentions: { parse: [] },
-      });
+      return i.reply(
+        economy.ephemeral(
+          await economy.transferCard({
+            guild: i.guild,
+            name: i.user.username,
+            user: i.member || i.user,
+            to: target.username,
+            amount: res.amount,
+            balance: res.fromBalance,
+          }),
+        ),
+      );
     }
 
     if (sub === 'shop') {
@@ -1166,76 +1176,61 @@ After: ${result.after}`,
 
     if (sub === 'inventory') {
       const target = i.options.getUser('user') || i.user;
-      const items = app.coins.inventory(guildId, target.id).filter((id) => i.guild.roles.cache.has(id));
-      const description = items.length
-        ? items.map((roleId, idx) => `**${idx + 1}.** <@&${roleId}>`).join('\n')
-        : 'No shop roles purchased yet.';
-      return i.reply({
-        embeds: [infoEmbed(description, `Inventory — ${target.username}`)],
-        flags: EPH,
-        allowedMentions: { parse: [] },
-      });
+      const entries = [];
+      for (const roleId of app.coins.inventory(guildId, target.id)) {
+        const role = i.guild.roles.cache.get(roleId);
+        if (!role) continue;
+        entries.push({ name: role.name, note: 'معاك' });
+      }
+      // Consumables live in the shop's inventory, not in the role list.
+      const member = target.id === i.user.id ? i.member || (await i.guild.members.fetch(i.user.id).catch(() => null)) : null;
+      const owned = member ? app.shop?.inventory?.(guildId, member.id) || [] : [];
+      for (const entry of owned) {
+        const name = entry.item ? app.shop.nameOf(entry.item, i.guild) : `صنف اتشال (${entry.itemId})`;
+        entries.push({ name, qty: entry.qty });
+      }
+      return i.reply(economy.ephemeral(await economy.inventoryCard({ guild: i.guild, name: target.username, entries, user: target })));
     }
 
     if (sub === 'rewards') {
       const eco = app.coins.profile(guildId, i.user.id);
       const xpInfo = app.levels?.rewardsSummary ? app.levels.rewardsSummary(guildId, i.user.id) : null;
-      const embed = infoEmbed('Your current economy and activity rewards.', 'Rewards').addFields(
-        {
-          name: 'Daily',
-          value:
-            eco.dailyReadyInMs > 0
-              ? `Next in ${formatWait(eco.dailyReadyInMs)} • Streak: ${eco.dailyStreak}`
-              : `Ready • Streak: ${eco.dailyStreak}`,
-          inline: true,
-        },
-        {
-          name: 'Work',
-          value:
-            eco.workReadyInMs > 0
-              ? `Next in ${formatWait(eco.workReadyInMs)} • Shifts: ${eco.workCount}`
-              : `Ready • Shifts: ${eco.workCount}`,
-          inline: true,
-        },
-      );
+      const rows = [
+        ['الديلي', eco.dailyReadyInMs > 0 ? `باقي ${formatWait(eco.dailyReadyInMs)}` : 'جاهز'],
+        ['سلسلة الديلي', `${Number(eco.dailyStreak || 0).toLocaleString('en-US')} يوم`],
+        ['الشيفت', eco.workReadyInMs > 0 ? `باقي ${formatWait(eco.workReadyInMs)}` : 'جاهز'],
+        ['الشيفتات', Number(eco.workCount || 0).toLocaleString('en-US')],
+      ];
+      const notes = [];
       if (xpInfo) {
-        embed.addFields(
-          {
-            name: 'XP Progress',
-            value: xpInfo.isMax
-              ? `Level **${xpInfo.level}** (MAX) • ${xpInfo.xp.toLocaleString()} XP • ${xpInfo.multiplier}x boost`
-              : `Level **${xpInfo.level}** (${xpInfo.pct}%) • ${xpInfo.xp.toLocaleString()} XP • ${xpInfo.multiplier}x boost`,
-            inline: false,
-          },
-          {
-            name: 'Activity',
-            value: `${xpInfo.messages.toLocaleString()} messages • ${xpInfo.voiceMinutes.toLocaleString()} voice min • ${xpInfo.rewardsClaimed} milestone(s) claimed`,
-            inline: false,
-          },
+        rows.push(
+          [
+            'الإكس بي',
+            xpInfo.isMax
+              ? `المستوى ${xpInfo.level} (MAX)`
+              : `المستوى ${xpInfo.level} · ${xpInfo.pct}% · ${xpInfo.xp.toLocaleString()} XP`,
+          ],
+          ['مضاعف الإكس بي', `${xpInfo.multiplier}x`],
+          ['الرسائل', xpInfo.messages.toLocaleString()],
+          ['دقايق الفويس', xpInfo.voiceMinutes.toLocaleString()],
+          ['مكافآت مستلمة', String(xpInfo.rewardsClaimed)],
         );
         if (!xpInfo.isMax && xpInfo.nextRewardCoins > 0) {
-          embed.addFields({
-            name: 'Next Level Reward',
-            value: `Level **${xpInfo.nextLevel}** grants **${xpInfo.nextRewardCoins.toLocaleString()}** coins`,
-            inline: false,
-          });
+          notes.push(`المستوى ${xpInfo.nextLevel} بيدي ${xpInfo.nextRewardCoins.toLocaleString()} كوين.`);
         }
       }
-      return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
+      return i.reply(economy.ephemeral(await economy.rewardsCard({ guild: i.guild, name: i.user.username, rows, notes, user: i.member || i.user })));
     }
 
     if (sub === 'leaderboard') {
       const top = app.coins.leaderboard(guildId, 10);
-      const description = top.length
-        ? top
-            .map((entry, idx) => `**${idx + 1}.** <@${entry.userId}> — **${entry.balance.toLocaleString()}** coins`)
-            .join('\n')
-        : 'No coin balances recorded yet.';
-      return i.reply({
-        embeds: [infoEmbed(description, 'Coins Leaderboard')],
-        flags: EPH,
-        allowedMentions: { parse: [] },
-      });
+      const entries = [];
+      for (const entry of top) {
+        const member = await i.guild.members.fetch(entry.userId).catch(() => null);
+        const name = member?.user?.username || `<@${entry.userId}>`;
+        entries.push({ name, balance: entry.balance });
+      }
+      return i.reply(economy.ephemeral(await economy.leaderboardCard({ guild: i.guild, entries })));
     }
 
     return i.reply({ embeds: [errorEmbed('Unknown coins subcommand.')], flags: EPH });

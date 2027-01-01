@@ -84,4 +84,34 @@ function mixedLatin(text, allow = []) {
   return found;
 }
 
-module.exports = { textsOf, customIdsOf, duplicates, mixedLatin, jsonOf };
+
+
+// A log card is a Components V2 row layout now (a title, then one row per
+// fact); an older surface still sends an embed. This reads either into
+// { title, fields: [{ value }] } so a logging assertion stays about content.
+function logCardData(payload) {
+  if (!payload) return { title: '', fields: [{ value: '' }] };
+  if (payload.embeds) return payload.embeds[0].data;
+  const json = payload.components[0].toJSON();
+  const texts = [];
+  const pills = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.content === 'string') texts.push(node.content);
+    if (typeof node.label === 'string') {
+      texts.push(node.label);
+      if (node.style === 2) pills.push(node.label);
+    }
+    for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
+  };
+  walk(json);
+  // The card has no heading any more: the event is the first row, so its value
+  // pill is the title.
+  const heading = texts.find((text) => text.startsWith('## ')) || '';
+  const title = (heading ? heading.replace(/^## /, '') : pills[0] || '')
+    .replace(/<a?:\w+:\d+>\s*/g, '')
+    .trim();
+  return { title, fields: [{ value: texts.join('\n') }] };
+}
+
+module.exports = { textsOf, customIdsOf, duplicates, mixedLatin, jsonOf, logCardData };

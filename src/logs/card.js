@@ -1,9 +1,10 @@
 'use strict';
 
-const { EmbedBuilder } = require('discord.js');
-const { quoteLines } = require('../utils/embedStyle');
+const { MessageFlags } = require('discord.js');
 const { logEmoji } = require('./logEmojis');
 const { resolveMemberName, nameWithMention } = require('./memberName');
+const { card, statRow, factRow, detailRow } = require('../ui/cardMessage');
+const { personBanner } = require('../ui/personBanner');
 
 // The house card for every log line:
 //   * a lowercase title on top (Discord renders embed titles bold),
@@ -89,31 +90,24 @@ function clip(value, max = 900) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/**
- * One change line: "**name**\n before → after" style, kept inside the quote.
- * `name` is a catalog label or a free string from the handler.
- */
-function changeLines(changes) {
-  const lines = [];
-  for (const change of changes || []) {
-    if (!change) continue;
-    if (typeof change === 'string') {
-      lines.push(change);
-      continue;
-    }
-    if (change.before !== undefined || change.after !== undefined) {
-      lines.push(
-        `**${clip(change.name, 120)}** ${clip(change.before ?? '—', 400)} → ${clip(change.after ?? '—', 400)}`,
-      );
-    } else if (change.value !== undefined) {
-      lines.push(`**${clip(change.name, 120)}** ${clip(change.value)}`);
-    }
-  }
-  return lines;
+// A shortcode that never resolved (":time:") is a name, not an emoji, and it
+// reads as a defect to the member. Text that came from a person keeps its
+// words and loses the shortcode; an emoji this build adds is either a resolved
+// <:name:id> or nothing at all.
+const SHORTCODE = /:[a-zA-Z0-9_~]{2,32}:/g;
+
+function noShortcodes(text) {
+  return String(text)
+    .replace(SHORTCODE, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 /**
- * Build the card payload for one event.
+ * Build the card payload for one event: the same card language as the economy
+ * cards - the member's picture at real size, a title with the bot's emoji, the
+ * member on the line under it, then one row per fact with the label on the
+ * left and the value in a pill on the right. Never one run-together sentence.
  * ctx: { guild, member, user, channel, changes, reason, moderator, extra, count, files, thumbnail }
  */
 async function buildCard(app, ev, ctx = {}) {
@@ -121,56 +115,96 @@ async function buildCard(app, ev, ctx = {}) {
   const guild = ctx.guild || null;
   const member = ctx.member || null;
   const user = ctx.user || member?.user || null;
-  const lines = [];
+  const rows = [];
+  const notes = [];
+  const mentions = [];
 
   if (member || user) {
     const id = member?.id || user?.id;
     const name = await resolveMemberName(app, guild, member || user);
-    lines.push(`**${L.member}** ${name ? `${name} ` : ''}<@${id}> (\`${id}\`)`);
+    // The mention rides on the line under the title, where Discord renders it;
+    // a mention inside a button label would only print its raw id.
+    mentions.push(`<@${id}>`);
+    rows.push([L.member, name || `<@${id}>`, 'member']);
   }
   if (ctx.channel) {
     const id = ctx.channel.id || ctx.channel;
-    lines.push(`**${L.channel}** <#${id}>`);
+    const name = ctx.channel.name ? `#${ctx.channel.name}` : `<#${id}>`;
+    rows.push([L.channel, name, 'channel']);
+    // The channel chip rides on the subject line beside the member: a mention
+    // inside a button label would only print its raw id.
+    mentions.push(`<#${id}>`);
   }
   if (ctx.target && (!member || ctx.target.id !== member.id)) {
     const id = ctx.target.id || ctx.target;
     const name = await resolveMemberName(app, guild, ctx.target);
-    lines.push(`**${L.target}** ${nameWithMention(name, id)}`);
+    mentions.push(`<@${id}>`);
+    rows.push([L.target, name || `<@${id}>`, 'member']);
   }
   if (ctx.moderator) {
     const id = ctx.moderator.id || ctx.moderator;
     const name = await resolveMemberName(app, guild, ctx.moderator);
-    lines.push(`**${L.by}** ${nameWithMention(name, id)}`);
+    mentions.push(`<@${id}>`);
+    rows.push([L.by, name || `<@${id}>`, 'team']);
   }
-  for (const line of changeLines(ctx.changes)) lines.push(line);
+  for (const change of ctx.changes || []) {
+    if (!change) continue;
+    if (typeof change === 'string') {
+      notes.push(noShortcodes(change));
+      continue;
+    }
+    if (change.before !== undefined || change.after !== undefined) {
+      rows.push([
+        clip(change.name, 120),
+        `${clip(change.before ?? '—', 400)} → ${clip(change.after ?? '—', 400)}`,
+        null,
+      ]);
+    } else if (change.value !== undefined) {
+      rows.push([clip(change.name, 120), noShortcodes(clip(change.value)), null]);
+    }
+  }
+  if (ctx.count !== undefined && ctx.count !== null) rows.push([L.count, String(ctx.count), 'rank']);
   if (ctx.reason !== undefined) {
-    lines.push(`**${L.reason}** ${ctx.reason ? clip(ctx.reason, 500) : L.noReason}`);
+    rows.push([L.reason, ctx.reason ? noShortcodes(clip(ctx.reason, 500)) : L.noReason, 'reason']);
   }
-  if (ctx.extra) lines.push(`**${L.details}** ${clip(ctx.extra, 500)}`);
-  lines.push(`**${L.time}** <t:${Math.floor(Date.now() / 1000)}:F>`);
+  if (ctx.extra) notes.push(`${L.details}: ${noShortcodes(clip(ctx.extra, 500))}`);
+  // The time is a Discord timestamp, so it renders in the reader's own clock.
+  notes.push(`<t:${Math.floor(Date.now() / 1000)}:F>`);
 
   const title = titleFor(app, ev);
   const emoji = await logEmoji(app?.client, guild, ev.emoji).catch(() => '');
-  const embed = new EmbedBuilder().setColor(colorFor(ev)).setTitle(emoji ? `${emoji}${title}` : title);
-  const quoted = quoteLines(lines);
-  if (quoted) embed.addFields({ name: '\u200b', value: quoted });
-  try {
-    const thumb =
-      ctx.thumbnail ||
-      (member?.user?.displayAvatarURL
-        ? member.user.displayAvatarURL({ size: 128, forceStatic: false })
-        : user?.displayAvatarURL
-          ? user.displayAvatarURL({ size: 128, forceStatic: false })
-          : guild?.iconURL
-            ? guild.iconURL({ extension: 'png', size: 128, dynamic: false })
-            : null);
-    if (thumb) embed.setThumbnail(thumb);
-  } catch (_) {
-    /* a thumbnail is cosmetic */
-  }
-  const payload = { embeds: [embed], allowedMentions: { parse: [] } };
-  if (Array.isArray(ctx.files) && ctx.files.length) payload.files = ctx.files;
+  const accent = colorFor(ev);
+  // The person's picture: banner + avatar as one generated image. A line with
+  // no member keeps its text only.
+  const art =
+    ctx.banner ||
+    (ctx.thumbnail
+      ? { url: ctx.thumbnail, files: [] }
+      : await personBanner(member || user, { accent, name: `log-${Date.now().toString(36)}` }));
+  const container = card({
+    accent,
+    avatar: art ? art.url : null,
+    intro: mentions.length ? [...new Set(mentions)].join(' · ') : null,
+    parts: [
+      // What happened is the first row, not a heading floating over the card.
+      statRow('الإجراء', emoji ? `${emoji.trim()} ${title}` : title, { guild, field: 'status' }),
+      ...rows.map(([label, value, field]) => factRow(label, value, { guild, field })),
+      ...notes.filter(Boolean).map((note) => detailRow(note)),
+    ],
+  });
+  const payload = { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
+  const files = [...((art && art.files) || []), ...(Array.isArray(ctx.files) ? ctx.files : [])];
+  if (files.length) payload.files = files;
   return payload;
 }
 
-module.exports = { buildCard, titleFor, lowercaseTitle, labelsFor, languageOf, COLORS, LABELS };
+module.exports = {
+  buildCard,
+  titleFor,
+  lowercaseTitle,
+  labelsFor,
+  languageOf,
+  noShortcodes,
+  COLORS,
+  LABELS,
+};

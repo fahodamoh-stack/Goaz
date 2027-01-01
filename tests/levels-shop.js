@@ -261,7 +261,7 @@ test('shop: categories, sections, prices and stock are one catalogue with no cod
   eq(sections[1].items.length, 1);
   const payload = shop.categoryPayload(w.guild, w.user, 'extras');
   const cardJson = JSON.stringify(payload.components.map((c) => c.toJSON()));
-  assert(cardJson.includes('## extras'), 'each section has its own card');
+  assert(/## .*extras/.test(cardJson), 'each section has its own card');
   assert(!payload.files || !payload.files.length, 'a section card carries no attachment');
   assert(cardJson.includes('**Lucky Box**') && cardJson.includes('250 كوين'), 'the item line carries its name and price');
   assert(cardJson.includes('فاضل 2'), 'stock is shown');
@@ -320,8 +320,9 @@ test('shop: a consumable lands in the inventory and can be opened; a role item g
   eq(inventory.length, 1);
   eq([inventory[0].itemId, inventory[0].qty], [box.id, 2]);
   const invJson = JSON.stringify(shop.inventoryPayload(w.guild, w.user).components.map((c) => c.toJSON()));
-  assert(invJson.includes('## المخزون'), 'the inventory card title');
-  assert(invJson.includes('**Coin Box** × 2'), invJson);
+  assert(/## .*الشنطة/.test(invJson), 'the inventory card title');
+  assert(invJson.includes('**Coin Box**'), 'the item is named in its own row');
+  assert(invJson.includes('"label":"× 2"'), 'its count sits in the row pill');
   const before = coins.balance(g, w.user.id);
   const used = await shop.useItem(w.guild, w.user, box.id);
   eq([used.ok, used.coins, used.qty], [true, 250, 1]);
@@ -371,7 +372,7 @@ test('shop components: the panel button, the section picker, the buy button and 
   coins.add(w.guild.id, w.user.id, 6000);
   const panel = await shop.panelPayload(w.guild);
   const panelJson = JSON.stringify(panel.components.map((c) => c.toJSON()));
-  assert(panelJson.includes('## المتجر'), 'the panel carries the Arabic title block');
+  assert(/## .*المتجر/.test(panelJson), 'the panel carries the Arabic title block');
   assert(!panel.files || !panel.files.length, 'the panel carries no attachment');
   assert(panelJson.includes('كوين'), 'the panel lists the items with their prices');
   eq(panelJson.includes('"custom_id":"shop:open"'), true, 'the panel carries its way in');
@@ -379,7 +380,7 @@ test('shop components: the panel button, the section picker, the buy button and 
   const open = w.interaction('button', { customId: 'shop:open', member: w.user });
   await handleShopComponent(w.app, open);
   assert(
-    JSON.stringify(open.last().components.map((c) => c.toJSON())).includes('## roles'),
+    /## .*roles/.test(JSON.stringify(open.last().components.map((c) => c.toJSON()))),
     'the panel opens on the first section',
   );
 
@@ -394,7 +395,7 @@ test('shop components: the panel button, the section picker, the buy button and 
   const inv = w.interaction('button', { customId: 'shop:inv', member: w.user });
   await handleShopComponent(w.app, inv);
   assert(
-    JSON.stringify(inv.last().components.map((c) => c.toJSON())).includes('## المخزون'),
+    /## .*الشنطة/.test(JSON.stringify(inv.last().components.map((c) => c.toJSON()))),
     'the inventory button answers with the inventory card',
   );
   w.cleanup();

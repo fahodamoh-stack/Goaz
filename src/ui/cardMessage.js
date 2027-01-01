@@ -17,6 +17,40 @@ const {
   TextDisplayBuilder,
   SectionBuilder,
 } = require('discord.js');
+const { emojiFor } = require('./fieldEmoji');
+
+// The member's picture, at real size.
+//
+// A section thumbnail is 85x85 and reads as an icon beside a line. A media
+// gallery shows one image at its own shape, capped at 600x350, so the same
+// avatar fills the card instead of sitting in the corner. The URL asks the CDN
+// for 512 px, so the big copy has pixels to spare on a phone.
+const AVATAR_SIZE = 512;
+
+function avatarUrl(user, size = AVATAR_SIZE) {
+  const holder = user && typeof user.displayAvatarURL === 'function' ? user : user?.user;
+  const fn = holder?.displayAvatarURL;
+  if (typeof fn !== 'function') return null;
+  try {
+    const url = fn.call(holder, { size, extension: 'png', forceStatic: false });
+    return typeof url === 'string' && url ? url : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// The member's picture as a card block, or null when there is no avatar.
+function avatarBlock(url) {
+  if (!url) return null;
+  return new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(String(url)));
+}
+
+// A row label with the bot's own emoji in front of it, resolved by id against
+// the fetched application emoji set (fieldEmoji owns that lookup).
+function labelled(guild, field, text) {
+  const emoji = field ? emojiFor(guild, field) : '';
+  return emoji ? `${emoji} **${text}**` : `**${text}**`;
+}
 
 // Every pill is a disabled button, and two components in one message can never
 // share a custom id (50035 COMPONENT_CUSTOM_ID_DUPLICATED). Each id is unique
@@ -48,18 +82,46 @@ function titleBlock(title, subtitle) {
   return parts;
 }
 
-// One fact row: label text with the value pill on the far side.
+// One fact row: label text with the value pill on the far side. Passing a
+// field (with the guild) puts the bot's emoji in front of the label, so the
+// text carries the same emoji set as the title.
 function statRow(label, value, options = {}) {
+  const { guild, field, ...pillOptions } = options;
+  const text = field ? labelled(guild, field, label) : `**${label}**`;
   const section = new SectionBuilder()
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${label}**`))
-    .setButtonAccessory(pill(value, options));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+    .setButtonAccessory(pill(value, pillOptions));
   return section;
+}
+
+// A row whose value has to stay a live mention: a mention inside a button
+// label only prints its raw id, so the value rides in the row's text instead.
+function mentionRow(label, value, options = {}) {
+  const { guild, field } = options;
+  const emoji = field ? emojiFor(guild, field) : '';
+  const head = `${emoji ? `${emoji} ` : ''}**${label}**`;
+  return new TextDisplayBuilder().setContent(`${head} ${value}`.trim());
 }
 
 // A row that carries its own emoji and a one-line description under the name.
 function detailRow(headline, description) {
   const body = description ? `${headline}\n-# ${description}` : headline;
   return new TextDisplayBuilder().setContent(body);
+}
+
+// A fact row: the value in a pill when it fits one, otherwise the same label
+// with the value on its own line under it. A Discord button label is capped at
+// 80 characters, so a long reason can never ride in a pill.
+const PILL_MAX = 60;
+
+function factRow(label, value, options = {}) {
+  const text = String(value ?? '');
+  if (text.length > PILL_MAX) {
+    const { guild, field } = options;
+    const emoji = field ? emojiFor(guild, field) : '';
+    return detailRow(`${emoji ? `${emoji} ` : ''}**${label}**`, text);
+  }
+  return statRow(label, text, options);
 }
 
 function divider() {
@@ -73,9 +135,12 @@ function banner(name) {
   return new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${name}`));
 }
 
-// Assemble a card: accent colour, title block, then the parts in order.
-function card({ accent = 0x2b2d31, title, subtitle, intro, parts = [], actionRow = null }) {
+// Assemble a card: the member's picture, accent colour, title block, then the
+// parts in order. `avatar` is the avatar URL (see avatarUrl).
+function card({ accent = 0x2b2d31, avatar = null, title, subtitle, intro, parts = [], actionRow = null }) {
   const container = new ContainerBuilder().setAccentColor(accent);
+  const picture = avatarBlock(avatar);
+  if (picture) container.addMediaGalleryComponents(picture);
   if (title) container.addTextDisplayComponents(...titleBlock(title, subtitle));
   if (intro) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(intro));
   for (const part of parts) {
@@ -92,4 +157,19 @@ function buttonRow(buttons) {
   return new ActionRowBuilder().addComponents(...buttons);
 }
 
-module.exports = { pill, titleBlock, statRow, detailRow, divider, card, buttonRow, banner };
+module.exports = {
+  pill,
+  titleBlock,
+  statRow,
+  factRow,
+  mentionRow,
+  detailRow,
+  divider,
+  card,
+  buttonRow,
+  banner,
+  labelled,
+  avatarUrl,
+  avatarBlock,
+  AVATAR_SIZE,
+};

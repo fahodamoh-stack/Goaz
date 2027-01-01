@@ -145,44 +145,76 @@ test('/coins slash subcommands: balance, daily, work, transfer, inventory, rewar
       return i.getReply();
     };
 
+    // The economy replies are the owner's card: a title line, the subject under
+    // it, then one row per fact with the value in a pill.
+    const walk = (payload) => {
+      const texts = [];
+      const pills = [];
+      const visit = (node) => {
+        const json = node.toJSON ? node.toJSON() : node;
+        if (json.content) texts.push(json.content);
+        if (json.label && json.style === 2) pills.push(json.label);
+        (json.components || []).forEach(visit);
+        if (json.accessory) visit(json.accessory);
+      };
+      (payload.components || []).forEach(visit);
+      return { texts, pills, json: JSON.stringify((payload.components || []).map((c) => (c.toJSON ? c.toJSON() : c))) };
+    };
+
     const bal0 = await runSub('balance');
-    eq(bal0.embeds[0].toJSON().color, 0x2b2d31);
-    eq(bal0.embeds[0].toJSON().title, 'المحفظة', 'the wallet card is the Arabic one');
+    eq(bal0.flags & 32768, 32768, 'the wallet is a Components V2 card');
+    let shape = walk(bal0);
+    assert(shape.texts.some((t) => t.includes('المحفظة')), 'the wallet title');
     assert(
-      bal0.embeds[0].toJSON().fields[0].value.includes('0 كوين'),
-      bal0.embeds[0].toJSON().fields[0].value,
+      shape.texts.some((t) => t.includes('**الرصيد**')),
+      `the balance row label: ${JSON.stringify(shape.texts)}`,
     );
+    assert(shape.pills.includes('0 كوين'), `the balance pill: ${JSON.stringify(shape.pills)}`);
 
     const d = await runSub('daily');
-    eq(d.embeds[0].toJSON().title, 'daily reward', 'house lowercase title');
+    shape = walk(d);
+    assert(shape.texts.some((t) => t.includes('اليومي')), 'the daily card title');
+    assert(shape.pills.some((v) => v.endsWith('كوين')), 'the reward is a coin pill');
     const dAgain = await runSub('daily');
-    eq(dAgain.embeds[0].toJSON().title, 'daily cooldown');
+    shape = walk(dAgain);
+    assert(
+      shape.texts.some((t) => t.includes('**باقي**')),
+      `the cooldown card names the wait: ${JSON.stringify(shape.texts)}`,
+    );
+    assert(shape.pills.length === 1, 'one fact, one pill');
 
     const wk = await runSub('work');
-    eq(wk.embeds[0].toJSON().title, 'work completed');
+    assert(walk(wk).texts.some((t) => t.includes('الشيفت')), 'the work card title');
 
     const trBad = await runSub('transfer', { user: w.user.user, amount: 10 });
     eq(trBad.embeds[0].toJSON().title, 'error');
 
     const trOk = await runSub('transfer', { user: w.user2.user, amount: 50 });
-    eq(trOk.embeds[0].toJSON().title, 'transfer completed');
+    shape = walk(trOk);
+    assert(shape.texts.some((t) => t.includes('التحويل')), 'the transfer card title');
+    assert(shape.pills.includes('50 كوين'), `the amount pill: ${JSON.stringify(shape.pills)}`);
     eq(w.app.coins.balance(w.guild.id, w.user2.id), 50);
 
     w.app.store.setPath(`inventories.${w.guild.id}.${w.user.id}`, ['1566541164138594324']);
     const inv = await runSub('inventory');
-    assert(inv.embeds[0].toJSON().description.includes('<@&1566541164138594324>'));
+    shape = walk(inv);
+    assert(shape.texts.some((t) => t.includes('الشنطة')), 'the inventory card title');
+    assert(shape.pills.includes('معاك'), 'an owned role sits in its own row');
 
     const rw = await runSub('rewards');
-    eq(rw.embeds[0].toJSON().title, 'rewards');
-    // infoEmbed renders the sections as one blockquoted field, so assert on
-    // the content rather than the field count.
-    const rwText = JSON.stringify(rw.embeds[0].toJSON());
-    assert(rwText.includes('Daily') && rwText.includes('Work'), 'daily/work sections present');
-    assert(rwText.includes('XP Progress') && rwText.includes('Activity'), 'XP sections present');
+    shape = walk(rw);
+    assert(shape.texts.some((t) => t.includes('المكافآت')), 'the rewards card title');
+    assert(
+      shape.texts.some((t) => t.includes('**الديلي**')) && shape.texts.some((t) => t.includes('**الشيفت**')),
+      `daily/work rows: ${JSON.stringify(shape.texts)}`,
+    );
+    assert(shape.texts.some((t) => t.includes('**الإكس بي**')), 'the XP row');
 
     const lb = await runSub('leaderboard');
-    eq(lb.embeds[0].toJSON().title, 'coins leaderboard');
-    assert(lb.embeds[0].toJSON().description.includes(`<@${w.user2.id}>`));
+    const lbShape = walk(lb);
+    assert(lbShape.texts.some((t) => t.includes('الليدربورد')), 'the leaderboard card title');
+    assert(lbShape.pills.some((v) => v.endsWith('كوين')), 'every name has its balance pill');
+    assert(lbShape.pills.length === 2, `two balances, two pills: ${JSON.stringify(lbShape.pills)}`);
   } finally {
     w.cleanup();
   }

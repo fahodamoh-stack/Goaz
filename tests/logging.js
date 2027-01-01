@@ -17,10 +17,36 @@ const fresh = () => {
   return world;
 };
 
+// A card is a Components V2 row layout now; older surfaces still send embeds.
+// This reads either one into { title, fields: [{ value }] }.
+const cardData = (payload) => {
+  if (payload.embeds) return payload.embeds[0].data;
+  const json = payload.components[0].toJSON();
+  const texts = [];
+  const pills = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.content === 'string') texts.push(node.content);
+    if (typeof node.label === 'string') {
+      texts.push(node.label);
+      if (node.style === 2) pills.push(node.label);
+    }
+    for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
+  };
+  walk(json);
+  // The card has no heading any more: the event is the first row, so its value
+  // pill is the title.
+  const heading = texts.find((text) => text.startsWith('## ')) || '';
+  const title = (heading ? heading.replace(/^## /, '') : pills[0] || '')
+    .replace(/<a?:\w+:\d+>\s*/g, '')
+    .trim();
+  return { title, fields: [{ value: texts.join('\n') }] };
+};
+
 const card = (w, channelId) => {
   const sent = w.lastSent(channelId);
   assert(sent, `a card was sent to ${channelId}`);
-  return sent.payload.embeds[0].data;
+  return cardData(sent.payload);
 };
 
 const room = (w, categoryKey) => toggles.categoryChannel(w.app, categoryKey);
@@ -183,7 +209,8 @@ test('card: lowercase title, one quoted body, no footer, member + channel + what
   const data = card(w, room(w, 'messages'));
   eq(data.title, 'رسالة اتمسحت', 'Arabic-first title');
   eq(data.fields.length, 1, 'exactly one quoted body');
-  assert(data.fields[0].value.startsWith('> '), 'the body is quoted');
+  assert(!data.fields[0].value.startsWith('> '), 'the card is rows, not one quoted sentence');
+  assert(data.fields[0].value.includes('العضو'), 'the member is its own row');
   assert(!data.footer, 'no footer');
   assert(!data.timestamp, 'no timestamp block');
   assert(data.fields[0].value.includes(w.user.id), 'the member is named');
@@ -238,7 +265,7 @@ test('messages: delete with attachments logs the delete and the attachment, in t
     attachments: [{ id: '1', name: 'report.pdf', url: 'https://x/y' }],
   });
   await handlers.messageDelete(w.app, msg);
-  const titles = w.sentTo(messagesRoom).map((s) => s.payload.embeds[0].data.title);
+  const titles = w.sentTo(messagesRoom).map((s) => cardData(s.payload).title);
   assert(titles.includes('رسالة اتمسحت'), 'message deleted card');
   assert(titles.includes('مرفق اتمسح'), 'attachment deleted card');
   w.cleanup();
@@ -281,7 +308,7 @@ test('voice: join, move, leave, mute and stream are separate cards in the voice 
     { guild: w.guild, member: w.user, channelId: voice.id, serverMute: false, streaming: false },
     { guild: w.guild, member: w.user, channelId: voice.id, serverMute: true, streaming: true },
   );
-  const titles = w.sentTo(voiceRoom).map((s) => s.payload.embeds[0].data.title);
+  const titles = w.sentTo(voiceRoom).map((s) => cardData(s.payload).title);
   for (const title of ['دخل روم صوتي', 'اتنقل بين الرومات', 'خرج من الروم الصوتي', 'اتكتم', 'بدأ بث']) {
     assert(titles.includes(title), `${title} logged`);
   }
@@ -303,7 +330,7 @@ test('channels and roles: create, update, permission overwrite change, role perm
     { ...role, permissions: { bitfield: 0n } },
     { ...role, permissions: { bitfield: 2048n } },
   );
-  const titles = w.sentTo(roleRoom).map((s) => s.payload.embeds[0].data.title);
+  const titles = w.sentTo(roleRoom).map((s) => cardData(s.payload).title);
   assert(titles.includes('صلاحيات رتبة اتغيرت'), 'role permissions change logged');
   w.cleanup();
 });
@@ -327,7 +354,7 @@ test('threads: create, closed, locked and member join are logged', async () => {
     { guild: w.guild, thread, members: new Map() },
     { guild: w.guild, thread, members: new Map([[w.user.id, {}]]) },
   );
-  const titles = w.sentTo(messagesRoom).map((s) => s.payload.embeds[0].data.title);
+  const titles = w.sentTo(messagesRoom).map((s) => cardData(s.payload).title);
   for (const title of ['ثريد اتفتح', 'ثريد اتقفل', 'ثريد اتقفل نهائي', 'عضو دخل ثريد']) {
     assert(titles.includes(title), `${title} logged`);
   }
@@ -342,7 +369,7 @@ test('actions and mod: emoji diff, automod blocked, ban and unban', async () => 
   const after = new Map([['1', { id: '1', name: 'party', guild: w.guild }]]);
   await handlers.guildEmojisUpdate(w.app, before, after);
   assert(
-    w.sentTo(actionsRoom).some((s) => s.payload.embeds[0].data.title === 'ايموجي اتعمل'),
+    w.sentTo(actionsRoom).some((s) => cardData(s.payload).title === 'ايموجي اتعمل'),
     'emoji created logged',
   );
   await handlers.autoModerationActionExecution(w.app, {
@@ -353,12 +380,12 @@ test('actions and mod: emoji diff, automod blocked, ban and unban', async () => 
     content: 'bad words',
   });
   // AutoMod blocked messages belong to the Messages category, not Actions.
-  const messageTitles = w.sentTo(room(w, 'messages')).map((s) => s.payload.embeds[0].data.title);
+  const messageTitles = w.sentTo(room(w, 'messages')).map((s) => cardData(s.payload).title);
   assert(messageTitles.includes('أوتو مود منع رسالة'), 'automod blocked logged in the messages room');
   await handlers.guildBanAdd(w.app, { guild: w.guild, user: w.user.user, reason: 'spam' });
-  const ban = w.sentTo(modRoom).find((s) => s.payload.embeds[0].data.title === 'عضو اتبند');
+  const ban = w.sentTo(modRoom).find((s) => cardData(s.payload).title === 'عضو اتبند');
   assert(ban, 'ban logged');
-  assert(ban.payload.embeds[0].data.fields[0].value.includes('spam'), 'the reason is on the card');
+  assert(cardData(ban.payload).fields[0].value.includes('spam'), 'the reason is on the card');
   w.cleanup();
 });
 

@@ -16,6 +16,7 @@ process.on('exit', () => {
   }
 });
 const { test, assert, eq, run } = require('./helpers/harness');
+const { logCardData } = require('./helpers/cards');
 const { createWorld } = require('./helpers/mocks');
 const messageCreate = require('../src/events/messageCreate');
 const interactionCreate = require('../src/events/interactionCreate');
@@ -344,14 +345,15 @@ test('permissions: members, bot permissions, hierarchy; failures never add a suc
 test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + moderation logs', async () => {
   const w = await newWorld();
   const u = w.user2;
-  const logs = () => w.sentTo(w.config.channels.moderationLogs).map((s) => s.payload.embeds[0].data);
+  const logs = () => w.sentTo(w.config.channels.moderationLogs).map((s) => logCardData(s.payload));
   let m = await cmd(w, w.mod, `.ban <@${u.id}> being rude`);
   assert(w.bans.has(u.id) && m.reactionsAdded.length === 1);
   const log = logs().at(-1);
   // House style: one quoted body holding every detail.
   const logBody = log.fields.map((f) => f.value).join('\n');
   eq(log.title, 'عضو اتبند', 'the mod category card');
-  for (const f of ['بواسطة', 'العضو', 'السبب', 'الروم', 'الوقت']) assert(logBody.includes(`**${f}**`), f);
+  for (const f of ['بواسطة', 'العضو', 'السبب', 'الروم']) assert(logBody.includes(`**${f}**`), f);
+  assert(/<t:\d{9,11}/.test(logBody), 'الوقت is a Discord timestamp');
   assert(logBody.includes('being rude'));
   await cmd(w, w.mod, `.unban ${u.id}`);
   assert(!w.bans.has(u.id));
@@ -446,7 +448,7 @@ test('channel commands: مسح removes its own command message; ق ف سلو ا�
       transcript.includes('m4'),
     'deleted messages and count in txt',
   );
-  assert(JSON.stringify(clearLog.embeds[0].data.fields).includes('3'), 'count in the log embed');
+  assert(JSON.stringify(logCardData(clearLog).fields).includes('3'), 'count in the log card');
   // Every successful command result carries the `### <command>` heading above
   // the outcome text (owner request).
   eq(lastText(w), 'Deleted 3 message(s).');
@@ -475,7 +477,7 @@ test('role commands: toggle, reasons, logging with dedupe, role-manager permissi
   eq(lastText(w), "You don't have permission!");
   const m = await cmd(w, w.admin, `.رول <@${w.user2.id}> <@&${role}>`);
   assert(w.user2.roles.cache.has(role) && m.reactionsAdded.length === 1);
-  const log = w.lastSent(w.config.channels.moderationLogs).payload.embeds[0].data;
+  const log = logCardData(w.lastSent(w.config.channels.moderationLogs).payload);
   eq(log.title, 'Role Add');
   const before = w.sentTo(w.config.channels.moderationLogs).length;
   const oldRoles = new Map([...w.user2.roles.cache].filter(([id]) => id !== role));
@@ -688,7 +690,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
   assert(
-    w.sentTo(w.chat.id).some((s) => s.payload.embeds?.[0]?.data?.title === 'عضو دخل'),
+    w.sentTo(w.chat.id).some((s) => logCardData(s.payload).title === 'عضو دخل'),
     'join log',
   );
   w.cleanup();
@@ -2397,7 +2399,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   // The panel opens the first section as text: one line per item with its price,
   // then the item picker into the per-item page.
   const sectionJson = JSON.stringify(open.last().components[0].toJSON());
-  assert(sectionJson.includes('## roles'), 'the panel opens the first section');
+  assert(/## .*roles/.test(sectionJson), 'the panel opens the first section');
   assert(
     sectionJson.includes('**Shop 1**') && sectionJson.includes('5,000 كوين'),
     'the section lists the cheapest item with its price',
@@ -2621,13 +2623,13 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   // Logs now land in the split rooms.
   const secret = w.say(w.user, w.chat, 'secret text');
   await handlers.messageDelete(w.app, secret);
-  eq(w.lastSent(deletedRoom.id).payload.embeds[0].data.title, 'رسالة اتمسحت');
+  eq(logCardData(w.lastSent(deletedRoom.id).payload).title, 'رسالة اتمسحت');
   await handlers.voiceStateUpdate(
     w.app,
     { guild: w.guild, member: w.user, channelId: w.chat.id },
     { guild: w.guild, member: w.user, channelId: w.voiceChannel.id },
   );
-  eq(w.lastSent(voiceRoom.id).payload.embeds[0].data.title, 'اتنقل بين الرومات');
+  eq(logCardData(w.lastSent(voiceRoom.id).payload).title, 'اتنقل بين الرومات');
 
   // Administrator protection: granting the bit is logged + reverted.
   let revertedTo = null;
@@ -3415,7 +3417,7 @@ test('event logs: registered events route to their channels', async () => {
   assert(
     w
       .sentTo(toggles.categoryChannel(w.app, 'actions'))
-      .some((s) => s.payload.embeds?.[0]?.data?.title === 'دعوة اتعملت'),
+      .some((s) => logCardData(s.payload).title === 'دعوة اتعملت'),
     'invite log',
   );
   w.cleanup();

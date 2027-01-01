@@ -9,11 +9,11 @@ const {
   MessageFlags,
   StringSelectMenuBuilder,
 } = require('discord.js');
-const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
+const { card, statRow, detailRow, buttonRow, avatarUrl } = require('../ui/cardMessage');
 const { warn } = require('../utils/errors');
 const { assertSafeHttpUrl } = require('../utils/safeFetch');
 const { canSelfAssignRole } = require('../utils/permissions');
-const { emojiFor } = require('../ui/fieldEmoji');
+const { heading } = require('../ui/economyCards');
 const catalog = require('./shopCatalog');
 
 const SCHEMA_VERSION = 2;
@@ -712,15 +712,12 @@ class Shop {
     const buttonLabel = cz && gid && cz.isOverridden(gid, 'shop.button') ? cz.render(gid, 'shop.button') : 'افتح المتجر';
     const rows = items.length
       ? items.map((item) =>
-          detailRow(
-            `${emojiFor(guild, 'price')} **${this.nameOf(item, guild)}**`,
-            `السعر · ${this.money(item.price)} كوين`,
-          ),
+          statRow(this.nameOf(item, guild), `${this.money(item.price)} كوين`, { guild, field: 'price' }),
         )
       : [detailRow('مفيش أصناف متظبطة دلوقتي.')];
     const container = card({
       accent: 0x8b7bff,
-      title,
+      title: heading(guild, 'price', title),
       subtitle: 'اشتري رول بالكوينز',
       intro: 'اختار الصنف، السعر بيتخصم مرة واحدة و الرول بيتضاف على طول.',
       parts: rows,
@@ -814,17 +811,20 @@ class Shop {
     const shown = section.items.slice(0, 10);
     const balance = this.app.coins.balance(guild.id, member.id);
     const parts = shown.map((item) =>
-      detailRow(
-        `${emojiFor(guild, 'price')} **${this.nameOf(item, guild)}**`,
-        `${this.money(item.price)} كوين · ${this.availabilityLine(item)}`,
-      ),
+      statRow(this.nameOf(item, guild), `${this.money(item.price)} كوين`, { guild, field: 'price' }),
     );
     if (!parts.length) parts.push(detailRow('لسه مفيش حاجة في القسم ده.'));
     if (section.items.length > shown.length) {
       parts.push(detailRow(`و ${section.items.length - shown.length} كمان في القسم ده.`));
     }
-    parts.push(statRow(`${emojiFor(guild, 'balance')} محفظتك`, `${this.money(balance)} كوين`));
-    const container = card({ accent: 0x8b7bff, title: section.name, subtitle: `${section.items.length} صنف`, parts });
+    parts.push(statRow('محفظتك', `${this.money(balance)} كوين`, { guild, field: 'balance' }));
+    const container = card({
+      accent: 0x8b7bff,
+      avatar: avatarUrl(member),
+      title: heading(guild, 'price', section.name),
+      subtitle: `${section.items.length} صنف`,
+      parts,
+    });
     if (sections.length > 1) {
       container.addActionRowComponents(
         new ActionRowBuilder().addComponents(
@@ -881,15 +881,16 @@ class Shop {
       purchased: this.purchaseCount(guild.id, member.id, item.id),
     });
     const parts = [
-      statRow(`${emojiFor(guild, 'price')} السعر`, `${this.money(item.price)} كوين`),
-      statRow('المتوفر', this.availabilityLine(item)),
-      statRow(`${emojiFor(guild, 'balance')} محفظتك`, `${this.money(balance)} كوين`),
+      statRow('السعر', `${this.money(item.price)} كوين`, { guild, field: 'price' }),
+      statRow('المتوفر', this.availabilityLine(item), { guild, field: 'items' }),
+      statRow('محفظتك', `${this.money(balance)} كوين`, { guild, field: 'balance' }),
     ];
     if (item.description) parts.push(detailRow(item.description));
     if (blocker) parts.push(detailRow(blocker));
     const container = card({
       accent: 0x8b7bff,
-      title: this.nameOf(item, guild),
+      avatar: avatarUrl(member),
+      title: heading(guild, 'price', this.nameOf(item, guild)),
       subtitle: item.kind === 'role' ? 'رول' : 'حاجة بتتفتح',
       parts,
       actionRow: buttonRow([
@@ -911,16 +912,16 @@ class Shop {
     const parts = [];
     for (const entry of entries) {
       const name = entry.item ? this.nameOf(entry.item, guild) : `صنف اتشال (${entry.itemId})`;
-      const suffix = entry.item?.kind === 'consumable' ? ` × ${entry.qty}` : '';
-      parts.push(
-        detailRow(
-          `${emojiFor(guild, 'shop')} **${name}**${suffix}`,
-          entry.item ? this.availabilityLine(entry.item) : '',
-        ),
-      );
+      const value = entry.item?.kind === 'consumable' ? `× ${entry.qty}` : 'معاك';
+      parts.push(statRow(name, value, { guild, field: 'items' }));
     }
-    if (!parts.length) parts.push(detailRow('مخزونك فاضي. اشتري حاجة من المتجر الأول.'));
-    const container = card({ accent: 0x8b7bff, title: 'المخزون', parts });
+    if (!parts.length) parts.push(detailRow('الشنطة فاضية. اشتري حاجة من المتجر الأول.'));
+    const container = card({
+      accent: 0x8b7bff,
+      avatar: avatarUrl(member),
+      title: heading(guild, 'items', 'الشنطة'),
+      parts,
+    });
     const usable = entries.filter((e) => e.item && e.item.kind === 'consumable');
     if (usable.length) {
       container.addActionRowComponents(

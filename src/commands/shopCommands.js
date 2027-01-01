@@ -2,6 +2,7 @@
 
 const { quick, adminReply, success } = require('../utils/reply');
 const { cardEmbed } = require('../utils/embedStyle');
+const economy = require('../ui/economyCards');
 const { isShopManager } = require('../utils/permissions');
 
 // The shop, from chat.
@@ -49,20 +50,24 @@ async function buyAndReport(app, message, itemId) {
   const name = app.shop.nameOf(result.item, message.guild);
   const line =
     result.kind === 'role'
-      ? `you now hold <@&${result.item.roleId}>.`
-      : `it is in your inventory (${result.qty}). open it with \`.shop use ${result.itemId}\`.`;
-  await adminReply(message, {
-    embeds: [
-      cardEmbed({
-        title: 'purchased',
-        body: [
-          `**${name}** for ${money(result.price)} coins`,
-          line,
-          `**wallet** · ${money(result.balance)} coins`,
-        ].join('\n'),
-      }),
-    ],
-  });
+      ? 'الرول على حسابك دلوقتي.'
+      : `بقى في الشنطة (${result.qty}). افتحه بـ \`.shop use ${result.itemId}\`.`;
+  await adminReply(
+    message,
+    await economy.factCard({
+      guild: message.guild,
+      field: 'price',
+      title: 'تم الشراء',
+      subject: message.author?.username || null,
+      user: message.member || message.author,
+      rows: [
+        ['الصنف', name],
+        ['السعر', `${money(result.price)} كوين`],
+        ['رصيدك', `${money(result.balance)} كوين`],
+      ],
+      notes: [line],
+    }),
+  );
   await success(app, message);
   return result;
 }
@@ -115,12 +120,26 @@ const shop = {
       const item = shopApp.resolve(args.slice(1).join(' '));
       if (!item) return quick(message, 'Item not found.');
       const result = await shopApp.useItem(message.guild, message.member, item.id);
-      const body = result.ok
-        ? result.kind === 'role'
-          ? `you hold <@&${result.item.roleId}> again.`
-          : `you opened **${shopApp.nameOf(result.item, message.guild)}**${result.coins ? ` and got **${money(result.coins)}** coins` : ''}. ${result.qty} left.`
-        : result.reason;
-      await adminReply(message, { embeds: [cardEmbed({ title: 'inventory', body })] });
+      const name = shopApp.nameOf(result.item, message.guild);
+      const rows = result.ok
+        ? [
+            ['الصنف', name],
+            ['الفاضل', `${result.qty}`],
+            ...(result.coins ? [['الكوينز', `${money(result.coins)} كوين`]] : []),
+          ]
+        : [['النتيجة', result.reason]];
+      await adminReply(
+        message,
+        await economy.factCard({
+          guild: message.guild,
+          field: 'items',
+          title: 'الشنطة',
+          subject: message.author?.username || null,
+          user: message.member || message.author,
+          rows,
+          notes: result.ok && result.kind === 'role' ? ['الرول رجع عليك.'] : [],
+        }),
+      );
       if (result.ok) await success(app, message);
       return;
     }

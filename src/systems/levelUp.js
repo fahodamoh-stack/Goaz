@@ -9,6 +9,10 @@ const { resolveEmojiText } = require('../utils/emoji');
 const { warn } = require('../utils/errors');
 const { tierName } = require('../cards/format');
 
+// A number inside an Arabic line is wrapped in an isolate, so bidi cannot move
+// it to the wrong side of the words around it.
+const iso = (value) => `\u2066${value}\u2069`;
+
 class LevelUp {
   constructor(app) {
     this.app = app;
@@ -31,10 +35,12 @@ class LevelUp {
     const rows = [];
     const s = this.app.settings;
     const r = result.rewards || {};
-    const roleName = (id) => guild?.roles?.cache?.get?.(String(id))?.name || null;
-    if (r.levelRole) rows.push({ label: 'الرتبة الجديدة', value: roleName(r.levelRole) || 'رتبة جديدة' });
-    if (r.bonus) rows.push({ label: 'بونص', value: roleName(s.role('levelPermanent')) || 'بونص' });
-    if (r.max) rows.push({ label: 'أقصى مستوى', value: roleName(s.role('max')) || 'أقصى مستوى' });
+    // A role is shown as a real mention (<@&id>) so it reads as the role and
+    // not as a name that may have been renamed since.
+    const roleRef = (id) => (id ? `<@&${id}>` : null);
+    if (r.levelRole) rows.push({ label: 'الرتبة الجديدة', value: roleRef(r.levelRole) || 'رتبة جديدة', mention: Boolean(roleRef(r.levelRole)) });
+    if (r.bonus) rows.push({ label: 'بونص', value: roleRef(s.role('levelPermanent')) || 'بونص', mention: Boolean(roleRef(s.role('levelPermanent'))) });
+    if (r.max) rows.push({ label: 'أقصى مستوى', value: roleRef(s.role('max')) || 'أقصى مستوى', mention: Boolean(roleRef(s.role('max'))) });
     if (result.coins > 0) rows.push({ label: 'كوينز', value: `+${result.coins}` });
     return rows;
   }
@@ -91,7 +97,7 @@ class LevelUp {
       TextDisplayBuilder,
       ThumbnailBuilder,
     } = require('discord.js');
-    const { statRow, divider } = require('../ui/cardMessage');
+    const { statRow, mentionRow, divider } = require('../ui/cardMessage');
 
     const avatarUrl =
       (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
@@ -112,12 +118,10 @@ class LevelUp {
       banner = null;
     }
 
-    if (banner) {
-      files.push(new AttachmentBuilder(banner.buffer, { name: bannerName }));
-      container.addMediaGalleryComponents(
-        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${bannerName}`)),
-      );
-    }
+    // The picture is one generated image: the banner art with the member's
+    // avatar as a circle over its lower-left corner (src/ui/personBanner.js).
+    // A separate banner block plus a floating square avatar is the shape he
+    // called ugly, so there is exactly one image at the top.
 
     // First section: the banner line (text fallback when there is no banner
     // file) with the member's own avatar as the thumbnail beside it.
@@ -128,56 +132,86 @@ class LevelUp {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent('كمل كده'));
     }
 
-    // Name row. A section carries one accessory, so when his avatar is shown as
-    // the thumbnail the name rides beside it as text; without an avatar the row
-    // keeps its value pill.
-    if (avatarUrl) {
-      container.addSectionComponents(
-        new SectionBuilder()
-          .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**الاسم**\n@${username}`))
-          .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setSpoiler(false)),
+    const { personBanner } = require('../ui/personBanner');
+    const art = await personBanner(member, {
+      accent: 0x2b2d31,
+      name: 'levelup-banner',
+      bannerFile: banner ? banner.buffer : null,
+    });
+    if (art) {
+      files.push(...art.files);
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(art.url)),
       );
-    } else {
-      container.addSectionComponents(statRow('العضو', `@${username}`));
+      container.addSeparatorComponents(divider());
     }
 
-    const rows = [statRow('المستوى', `${level}`), statRow('الرتبة', tierName(tier.name, 'ar') || 'مش متظبط')];
+    const roleMentions = [
+      ...new Set(
+        [tier.roleId, result.rewards?.levelRole, result.rewards?.bonus, result.rewards?.max]
+          .filter(Boolean)
+          .map(String),
+      ),
+    ];
+    const rows = [
+      statRow('الاسم', `@${username}`, { guild, field: 'member' }),
+      statRow('المستوى', `${level}`, { guild, field: 'level' }),
+      tier.roleId
+        ? mentionRow('الرتبة', `<@&${tier.roleId}>`, { guild, field: 'rank' })
+        : statRow('الرتبة', tierName(tier.name, 'ar') || 'مش متظبط', { guild, field: 'rank' }),
+    ];
     for (const row of rows) {
       container.addSeparatorComponents(divider());
-      container.addSectionComponents(row);
+      const isText = row && (row.type === 10 || row.data?.type === 10);
+      if (isText) container.addTextDisplayComponents(row);
+      else container.addSectionComponents(row);
     }
 
-    // Progress line: twelve cells, filled to the member's percentage.
-    const cells = 12;
+    // The thin progress line, then the quiet XP footer: what his reference
+    // shows under the rows. The bar uses full blocks and light shade, the two
+    // characters every client draws; the earlier ▰▱ pair came out as tofu.
+    const cells = 14;
     const filled = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
-    const bar = '▰'.repeat(filled) + '▱'.repeat(cells - filled);
+    const bar = '█'.repeat(filled) + '░'.repeat(cells - filled);
     container.addSeparatorComponents(divider());
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(bar));
 
     // The XP is two rows, not one sentence: the totals in one, what is left for
     // the next level in the other, each value in its own pill.
     container.addSeparatorComponents(divider());
-    container.addSectionComponents(statRow('الخبرة', `${nf(prog.current)} من ${nf(prog.next)}`));
+    container.addSectionComponents(
+      statRow('الخبرة', `${iso(nf(prog.current))} من ${iso(nf(prog.next))}`, { guild, field: 'level' }),
+    );
     container.addSeparatorComponents(divider());
     if (prog.isMax) {
-      container.addSectionComponents(statRow('أقصى مستوى', `${pct}%`));
+      container.addSectionComponents(statRow('أقصى مستوى', `${pct}%`, { guild, field: 'level' }));
     } else {
       container.addSectionComponents(
-        statRow('باقي للفل التالي', `${nf(Math.max(0, prog.next - prog.current))}`),
+        statRow('باقي للفل التالي', iso(nf(Math.max(0, prog.next - prog.current))), { guild, field: 'wait' }),
       );
     }
     // One reward per row, label on one side and the value in a pill: no dash
     // and no separator anywhere on the card.
     for (const row of rewardRows) {
       container.addSeparatorComponents(divider());
-      container.addSectionComponents(statRow(row.label, row.value));
+      if (row.mention) {
+        container.addTextDisplayComponents(mentionRow(row.label, row.value, { guild, field: 'rank' }));
+      } else {
+        container.addSectionComponents(statRow(row.label, row.value));
+      }
     }
+
+    // The quiet line his reference ends on: the numbers and the percent.
+    container.addSeparatorComponents(divider());
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`-# ${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`),
+    );
 
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
       files,
-      allowedMentions: { users: [member.id] },
+      allowedMentions: { users: [member.id], roles: roleMentions },
     };
   }
 

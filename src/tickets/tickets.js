@@ -516,8 +516,8 @@ class Tickets {
     const opened = formatStamp(record.createdAt);
     const claimLabel = label(guild, 'claim', 'الشخص الإداري');
 
+    // The number is the title, so it is not repeated as a row.
     const parts = [
-      statRow(label(guild, 'ticketNumber', 'التذكرة'), `#${num}`),
       detailRow(`**${label(guild, 'opener', 'مقدم الطلب')}** — <@${record.userId}>`),
       statRow(label(guild, 'ticketType', 'النوع'), typeAr),
     ];
@@ -532,8 +532,24 @@ class Tickets {
     }
     parts.push(statRow(label(guild, 'openedAt', 'اتفتحت'), opened));
 
-    // His order: the rows, then the banner, then the buttons at the very bottom.
-    const container = card({ accent: 0x2b2d31, parts });
+    // A claimed ticket also states what the claim did to access, as its own
+    // row, instead of one sentence that runs the two facts together.
+    if (record.claimedBy) {
+      parts.push(detailRow(`**${label(guild, 'access', 'الوصول')}** — فريق الدعم مش شايف الروم دلوقتي؛ اللي معاه رتبة التخطي و Add User بس.`));
+    }
+
+    // His order: the picture and the title, the rows, then the buttons at the
+    // very bottom. The picture is the opener's banner with their avatar as a
+    // circle over it, the same block as every other card.
+    const { personBanner } = require('../ui/personBanner');
+    const opener = guild?.members?.cache?.get?.(record.userId) || null;
+    const face = opener ? await personBanner(opener, { accent: 0x2b2d31, name: 'ticket-banner' }) : null;
+    const container = card({
+      accent: 0x2b2d31,
+      avatar: face ? face.url : null,
+      title: label(guild, 'ticket', `التذكرة #${num}`),
+      parts,
+    });
     const art = banner();
     if (art) container.addMediaGalleryComponents(art.gallery);
     container.addActionRowComponents(buttonRow([...this.cardButtons(record).components]));
@@ -542,7 +558,8 @@ class Tickets {
       components: [container],
       allowedMentions: { parse: [] },
     };
-    if (art) payload.files = [art.file];
+    payload.files = [...((face && face.files) || [])];
+    if (art) payload.files.push(art.file);
     return payload;
   }
 

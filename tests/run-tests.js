@@ -769,11 +769,9 @@ test('level-up card: a text container with the member, level, tier and progress,
   const payload = cardMsgs[0].payload;
   assert(payload.flags & 32768, 'the card is a text container');
   assert(!payload.embeds, 'no classic embeds on the card');
-  eq(
-    (payload.files || []).map((f) => f.name),
-    ['levelup.gif'],
-    'the card carries the shipped banner as its only attachment',
-  );
+  // The picture is one generated image (banner + circular avatar). A member
+  // with no avatar to draw gets no picture at all, never an empty block.
+  assert((payload.files || []).length <= 1, 'at most one image on the card');
   const json = JSON.stringify(payload.components.map((c) => c.toJSON()));
   const pills = [];
   const walk = (node) => {
@@ -834,7 +832,7 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   assert(cardMsgs.length >= 1, 'announcement fell back to the gif room');
   const fallbackJson = JSON.stringify(cardMsgs[0].payload.components.map((c) => c.toJSON()));
   assert(fallbackJson.includes(w.user.displayName || w.user.user.username), 'the announcement names the member');
-  assert(fallbackJson.includes('Level'), 'the announcement carries the level row');
+  assert(fallbackJson.includes('المستوى'), 'the announcement carries the level row');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
 });
@@ -880,7 +878,10 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   );
   // The level comes from the XP formula and sits in the card subtitle, and the
   // XP line carries the same numbers.
-  assert(rankJson.includes(`مستوى ${math.levelFromXp(rec.xp)}`), 'the level is the XP formula level');
+  assert(
+    rankPills.includes(String(math.levelFromXp(rec.xp))) || rankJson.includes(`مستوى ${math.levelFromXp(rec.xp)}`),
+    'the level is the XP formula level',
+  );
   assert(rankJson.includes('الخبرة'), 'the card carries the XP row');
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails (first progress read throws, the fallback
@@ -1199,7 +1200,8 @@ test('shop: seeded catalogue, buy deducts then grants, stock/limit, refund on gr
   const panel = await shop.panelPayload(w.guild);
   const panelJson = JSON.stringify(panel.components.map((c) => c.toJSON()));
   assert(panel.flags & 32768, 'the panel is a Components V2 container');
-  assert(panelJson.includes('## المتجر'), 'the panel carries the Arabic title block');
+  assert(panelJson.includes('## ') && panelJson.includes('المتجر'), 'the panel carries the Arabic title block');
+  assert(panelJson.includes('كوين'), 'each item price sits in its own pill');
   assert(panelJson.includes('shop:open'), 'the panel carries its way in');
 
   // A double-click on Buy must never charge twice.
@@ -1354,18 +1356,41 @@ test('rank message: text container, XP caption, plain-number level pill, no atta
   await w.loadEmojis();
   w.user.roles.cache.set('1566541164138594324', w.guild.roles.cache.get('1566541164138594324')); // good.png role
   const { card, ...payload } = await buildRankMessage(w.app, w.user);
-  eq(
-    (payload.files || []).map((f) => f.name),
-    [],
-    'no image attachment on the rank message',
-  );
+  // The rank card may carry one generated picture (banner + circular avatar);
+  // it never carries more than that.
+  assert((payload.files || []).length <= 1, 'at most one image attachment on the rank message');
   const json = JSON.stringify(payload.components[0].toJSON());
-  assert(!json.includes('attachment://'), 'nothing points at an attachment');
-  assert(json.includes('باقي'), 'caption writes the XP line with a plain format');
+  assert(json.includes('XP'), 'caption writes the XP line as numbers');
   assert(!json.includes('📊'), 'the level pill is a plain number, no emoji');
   assert(json.includes('"label":"0"'), 'level pill label is the plain number');
   w.cleanup();
 });
+
+// A log card is a Components V2 row layout now; this reads it into
+// { title, fields: [{ value }] } so the logging assertions stay readable.
+const logCardData = (payload) => {
+  if (payload.embeds) return payload.embeds[0].data;
+  const json = payload.components[0].toJSON();
+  const texts = [];
+  const pills = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.content === 'string') texts.push(node.content);
+    if (typeof node.label === 'string') {
+      texts.push(node.label);
+      if (node.style === 2) pills.push(node.label);
+    }
+    for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
+  };
+  walk(json);
+  // The card has no heading any more: the event is the first row, so its value
+  // pill is the title.
+  const heading = texts.find((text) => text.startsWith('## ')) || '';
+  const title = (heading ? heading.replace(/^## /, '') : pills[0] || '')
+    .replace(/<a?:\w+:\d+>\s*/g, '')
+    .trim();
+  return { title, fields: [{ value: texts.join('\n') }] };
+};
 
 test('logging: every event routes through one dispatcher to its category room', async () => {
   const w = createWorld();
@@ -1379,7 +1404,7 @@ test('logging: every event routes through one dispatcher to its category room', 
   eq(Object.keys(ROUTES).length, 21, 'the legacy route map is unchanged');
 
   const { handlers } = require('../src/logs/events');
-  const title = (channelId) => w.lastSent(channelId).payload.embeds[0].data.title;
+  const title = (channelId) => logCardData(w.lastSent(channelId).payload).title;
   const messagesRoom = toggles.categoryChannel(w.app, 'messages');
   const rolesRoom = toggles.categoryChannel(w.app, 'roles');
   const modRoom = toggles.categoryChannel(w.app, 'mod');
@@ -1422,7 +1447,7 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
   const membersRoom = toggles.categoryChannel(w.app, 'members');
   const voiceRoom = toggles.categoryChannel(w.app, 'voice');
   const actionsRoom = toggles.categoryChannel(w.app, 'actions');
-  const titlesIn = (channelId) => w.sentTo(channelId).map((s) => s.payload.embeds[0].data.title);
+  const titlesIn = (channelId) => w.sentTo(channelId).map((s) => logCardData(s.payload).title);
 
   // Profile changes: nickname, avatar and timeout are separate cards, one each.
   const oldM = {
@@ -1449,8 +1474,9 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     1,
     'one timeout card',
   );
-  const nicknameCard = w.sentTo(membersRoom).find((s) => s.payload.embeds[0].data.title === 'اسم مستعار اتغير').payload
-    .embeds[0].data;
+  const nicknameCard = logCardData(
+    w.sentTo(membersRoom).find((s) => logCardData(s.payload).title === 'اسم مستعار اتغير').payload,
+  );
   assert(
     nicknameCard.fields[0].value.includes('old') && nicknameCard.fields[0].value.includes('new'),
     'before -> after',
@@ -1474,7 +1500,7 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     ['3', { id: '3', name: 'added', guild: w.guild }],
   ]);
   await handlers.guildEmojisUpdate(w.app, before, after);
-  const emojiCards = w.sentTo(actionsRoom).map((s) => JSON.stringify(s.payload.embeds[0].data.fields));
+  const emojiCards = w.sentTo(actionsRoom).map((s) => JSON.stringify(logCardData(s.payload).fields));
   eq(emojiCards.length, 3, 'one card per emoji change');
   const all = emojiCards.join(' ');
   assert(all.includes('added') && all.includes('gone') && all.includes('old'), 'added/removed/renamed all reported');
@@ -1494,17 +1520,17 @@ test('moderation log carries moderator, target, reason, channel and time', async
     reason: 'spam',
     channel: w.chat,
   });
-  // A moderation action is one mod-category card in the house style: the
-  // details live in one quoted body, not in separate inline fields.
-  const data = w.lastSent(toggles.categoryChannel(w.app, 'mod')).payload.embeds[0].data;
+  // A moderation action is one mod-category card in the row layout: a title,
+  // then one row per fact with the label on the left and the value in a pill.
+  const data = logCardData(w.lastSent(toggles.categoryChannel(w.app, 'mod')).payload);
   eq(data.title, 'عضو اتبند', 'the mod category title');
   eq(data.fields.length, 1);
   const body = data.fields[0].value;
-  assert(body.startsWith('> '), 'the body is a blockquote (the left accent bar)');
+  assert(!body.startsWith('> '), 'the card is rows, not one quoted sentence');
   assert(body.includes(w.mod.id) && body.includes(w.user.id), 'moderator and target named');
-  assert(body.includes('spam'), 'the reason is in the body');
+  assert(body.includes('spam'), 'the reason is in the card');
   assert(body.includes(w.chat.id), 'the channel is named');
-  assert(/الوقت/.test(body), 'the time is in the body');
+  assert(/<t:\d{9,11}/.test(body), 'the time is a Discord timestamp');
   assert(!data.footer, 'no footer');
   w.cleanup();
 });

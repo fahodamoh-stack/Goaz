@@ -205,7 +205,8 @@ test('the card names the member: cached, fetched, owner, no nickname, or gone', 
   const ev = catalog.event('messageDelete');
   const nameIn = async (ctx) => {
     const payload = await buildCard(w.app, ev, { guild: w.guild, ...ctx });
-    return payload.embeds[0].data.fields[0].value;
+    // The card is a Components V2 row layout: every string the reader sees.
+    return JSON.stringify(payload.components[0].toJSON());
   };
 
   // Cached member with a nickname.
@@ -244,7 +245,8 @@ test('the card names the member: cached, fetched, owner, no nickname, or gone', 
   const msg = w.say(author, w.chat, 'hello');
   await handlers.messageDelete(w.app, msg);
   const room = w.app.settings.logChannel('messages');
-  const card = w.lastSent(room).payload.embeds[0].data;
+  const sent = w.lastSent(room).payload;
+  const card = sent.components ? sent.components[0].toJSON() : sent.embeds[0].data;
   assert(JSON.stringify(card).includes('Writer Person'), 'the log card shows the member name');
   w.cleanup();
 });
