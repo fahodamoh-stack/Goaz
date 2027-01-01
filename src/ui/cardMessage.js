@@ -55,6 +55,22 @@ function labelled(guild, field, text) {
   return emoji ? `\u200E${emoji} **${text}**` : `\u200E**${text}**`;
 }
 
+// A role may only be mentioned when it is a real role of this guild that the
+// member does not already have by default. At level 1, or when the configured
+// id is @everyone or the guild's own default role, the tier is plain text: the
+// card never pings a whole tier and never pings the base role.
+function roleMention(guild, roleId) {
+  if (!roleId || !guild) return null;
+  const id = String(roleId);
+  if (String(guild.id) === id) return null;
+  const everyone = guild.roles?.everyone || null;
+  if (everyone && String(everyone.id) === id) return null;
+  const role = guild.roles?.cache?.get ? guild.roles.cache.get(id) : null;
+  if (!role) return null;
+  if (String(role.id) === String(guild.id) || role.name === '@everyone') return null;
+  return `<@&${id}>`;
+}
+
 // Every pill is a disabled button, and two components in one message can never
 // share a custom id (50035 COMPONENT_CUSTOM_ID_DUPLICATED). Each id is unique
 // per card instance and carries the caller's seed - the member id and the
@@ -174,6 +190,7 @@ module.exports = {
   factRow,
   mentionRow,
   detailRow,
+  roleMention,
   divider,
   card,
   buttonRow,

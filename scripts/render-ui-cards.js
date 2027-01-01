@@ -670,6 +670,14 @@ async function main() {
     level: 6,
     result: { rewards: { levelRole: world.config.levelSystem.levelRoles['6'] }, coins: 100 },
   });
+  // The same card for a member who has just joined: level 1 is the role
+  // everyone starts with, so no role is mentioned anywhere on it.
+  const level1Card = await world.app.levelUp.buildCard({
+    guild: world.guild,
+    member: world.user,
+    level: 1,
+    result: { rewards: { levelRole: world.config.levelSystem.levelRoles['1'] }, coins: 100 },
+  });
   const rankCard = await buildRankMessage(world.app, world.user);
   for (const role of world.guild.roles.cache.values()) ROLE_NAMES.set(String(role.id), role.name);
 
@@ -696,6 +704,7 @@ async function main() {
   await render(warnCard, path.join(OUT, 'moderation-warn.png')),
   await render(timeoutCard, path.join(OUT, 'moderation-timeout.png')),
   await render(levelCard, path.join(OUT, 'level-up.png')),
+  await render(level1Card, path.join(OUT, 'level-up-level1.png')),
   await render(rankCard, path.join(OUT, 'rank.png')),
   ...(ticketCard ? [await render(ticketCard, path.join(OUT, 'ticket-card.png'))] : []),
   ...(ticketPanel ? [await render(ticketPanel, path.join(OUT, 'ticket-panel.png'))] : []),

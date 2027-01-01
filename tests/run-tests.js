@@ -801,6 +801,29 @@ test('level-up card: a text container with the member, level, tier and progress,
   w.cleanup();
 });
 
+test('level-up: a level-1 card mentions no role, and no card pings one', async () => {
+  const w = createWorld();
+  await w.loadEmojis();
+  const levelCard = await w.app.levelUp.buildCard({
+    guild: w.guild,
+    member: w.user,
+    level: 1,
+    result: { rewards: { levelRole: w.config.levelSystem.levelRoles['1'] }, coins: 0 },
+  });
+  const json = JSON.stringify(levelCard.components.map((c) => c.toJSON()));
+  // Level 1 is the role everyone starts with: it is never mentioned.
+  assert(!json.includes('<@&'), `no role mention on a level-1 card: ${json.slice(0, 400)}`);
+  assert(!json.includes(`<@&${w.guild.id}>`), 'the everyone role is never mentioned');
+  assert(json.includes('الرتبة'), 'the tier row is still on the card, as plain text');
+  eq(levelCard.allowedMentions.roles, [], 'the level card pings no role');
+
+  const rank = await require('../src/systems/rankCard').buildRankMessage(w.app, w.user);
+  const rankJson = JSON.stringify(rank.components.map((c) => c.toJSON()));
+  assert(!rankJson.includes('<@&'), `no role mention on a level-1 rank card: ${rankJson.slice(0, 400)}`);
+  eq(rank.allowedMentions.roles, [], 'the rank card pings no role');
+  w.cleanup();
+});
+
 test('level-up: two levels in one award make one card, pay both rewards and grant the highest role', async () => {
   const w = createWorld();
   await w.loadEmojis();

@@ -31,16 +31,30 @@ class LevelUp {
 
   // Rewards as label/value pairs, so the card can render them as rows with a
   // pill each. A pill holds text, so a reward role goes in by its name.
-  buildRewardRows({ guild, result }) {
+  buildRewardRows({ guild, level, result }) {
+    const { roleMention } = require('../ui/cardMessage');
     const rows = [];
     const s = this.app.settings;
     const r = result.rewards || {};
     // A role is shown as a real mention (<@&id>) so it reads as the role and
     // not as a name that may have been renamed since.
-    const roleRef = (id) => (id ? `<@&${id}>` : null);
-    if (r.levelRole) rows.push({ label: 'الرتبة الجديدة', value: roleRef(r.levelRole) || 'رتبة جديدة', mention: Boolean(roleRef(r.levelRole)) });
-    if (r.bonus) rows.push({ label: 'بونص', value: roleRef(s.role('levelPermanent')) || 'بونص', mention: Boolean(roleRef(s.role('levelPermanent'))) });
-    if (r.max) rows.push({ label: 'أقصى مستوى', value: roleRef(s.role('max')) || 'أقصى مستوى', mention: Boolean(roleRef(s.role('max'))) });
+    // The level-1 ladder role is the one everybody starts with, so it is never
+    // a mention: at level 1 every reward row reads as plain text.
+    const base = String(this.app.config.levelSystem?.levelRoles?.['1'] || '');
+    const roleRef = (id) => (level > 1 && String(id) !== base ? roleMention(guild, id) : null);
+    // When the role is not mentioned (level 1, or the base role) the row still
+    // names it: the role's own name as plain text, never a mention.
+    const nameOf = (id) => {
+      const role = id ? guild?.roles?.cache?.get?.(String(id)) : null;
+      return role ? `@${role.name}` : null;
+    };
+    const row = (label, id, fallback) => {
+      const ref = roleRef(id);
+      return { label, value: ref || nameOf(id) || fallback, mention: Boolean(ref) };
+    };
+    if (r.levelRole) rows.push(row('الرتبة الجديدة', r.levelRole, 'رتبة جديدة'));
+    if (r.bonus) rows.push(row('بونص', s.role('levelPermanent'), 'بونص'));
+    if (r.max) rows.push(row('أقصى مستوى', s.role('max'), 'أقصى مستوى'));
     if (result.coins > 0) rows.push({ label: 'كوينز', value: `+${result.coins}` });
     return rows;
   }
@@ -53,6 +67,7 @@ class LevelUp {
   }
 
   async buildEmbedAnnouncement({ guild, member, level, result }) {
+    const { roleMention } = require('../ui/cardMessage');
     const tier = this.app.levels.math.statusTier(level);
     const statusEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis.statusIcon, guild);
     const lines = await this.buildRewardLines({ guild, level, result });
@@ -60,7 +75,11 @@ class LevelUp {
       { name: 'مستوى جديد', value: `<@${member.id}>\nالمستوى: **${level}**`, inline: false },
       { name: 'المكافآت', value: lines.length ? lines.join('\n') : '—', inline: false },
       // Status role mention is display-only; it is never granted.
-      { name: 'الرتبة', value: `${statusEmoji} <@&${tier.roleId}>`.trim(), inline: false },
+      {
+        name: 'الرتبة',
+        value: `${statusEmoji} ${(level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)) || tier.name || 'مش متظبط'}`.trim(),
+        inline: false,
+      },
     );
   }
 
@@ -82,7 +101,7 @@ class LevelUp {
       : `${nf(prog.current)} / ${nf(prog.next)} · باقي ${nf(Math.max(0, prog.next - prog.current))} للفل ${prog.level + 1}`;
     const username = member.displayName || member.user?.username || 'Member';
 
-    const rewardRows = this.buildRewardRows({ guild, result });
+    const rewardRows = this.buildRewardRows({ guild, level, result });
 
     // The card he sent, rebuilt as Components V2: the banner block with the
     // member's own avatar beside it, then Name / Level / Tier rows with their
@@ -97,7 +116,7 @@ class LevelUp {
       TextDisplayBuilder,
       ThumbnailBuilder,
     } = require('discord.js');
-    const { statRow, mentionRow, divider } = require('../ui/cardMessage');
+    const { statRow, mentionRow, divider, roleMention } = require('../ui/cardMessage');
 
     const avatarUrl =
       (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
@@ -146,18 +165,15 @@ class LevelUp {
       container.addSeparatorComponents(divider());
     }
 
-    const roleMentions = [
-      ...new Set(
-        [tier.roleId, result.rewards?.levelRole, result.rewards?.bonus, result.rewards?.max]
-          .filter(Boolean)
-          .map(String),
-      ),
-    ];
+    // Nothing on this card pings a role: the tier is shown, not announced.
+    const roleMentions = [];
     const rows = [
       statRow('الاسم', `@${username}`, { guild, field: 'member' }),
       statRow('المستوى', `${level}`, { guild, field: 'level' }),
-      tier.roleId
-        ? mentionRow('الرتبة', `<@&${tier.roleId}>`, { guild, field: 'rank' })
+      // Level 1 is the role everyone starts with, so it is never mentioned:
+      // the tier reads as plain text and the card cannot ping the base role.
+      level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)
+        ? mentionRow('الرتبة', roleMention(guild, tier.roleId), { guild, field: 'rank' })
         : statRow('الرتبة', tierName(tier.name, 'ar') || 'مش متظبط', { guild, field: 'rank' }),
     ];
     for (const row of rows) {
@@ -211,7 +227,7 @@ class LevelUp {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
       files,
-      allowedMentions: { users: [member.id], roles: roleMentions },
+      allowedMentions: { users: [member.id], roles: roleMentions, parse: [] },
     };
   }
 

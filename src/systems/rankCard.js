@@ -316,7 +316,7 @@ async function buildRankMessage(app, member) {
     // avatar as a circle over it, then one row per fact with the Arabic label
     // on the left and the value in a pill, the thin progress line, and the XP
     // caption as a quiet line. The tier is a real role mention.
-    const { card, statRow, mentionRow, divider } = require('../ui/cardMessage');
+    const { card, statRow, mentionRow, divider, roleMention } = require('../ui/cardMessage');
     const { label } = require('../ui/fieldEmoji');
     const { personBanner } = require('../ui/personBanner');
     const guild = member.guild;
@@ -348,8 +348,10 @@ async function buildRankMessage(app, member) {
       parts: [
         statRow('الاسم', username, { guild, field: 'member' }),
         statRow('المستوى', `${prog.level}`, { guild, field: 'level' }),
-        tier.roleId
-          ? mentionRow('الرتبة', `<@&${tier.roleId}>`, { guild, field: 'rank' })
+        // Level 1 is the role everyone starts with, so it is plain text here
+        // too: the card never pings the base role.
+        prog.level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)
+          ? mentionRow('الرتبة', roleMention(guild, tier.roleId), { guild, field: 'rank' })
           : statRow('الرتبة', tier.name || 'مش متظبط', { guild, field: 'rank' }),
         statRow('الخبرة', `${iso(nf(prog.current))} / ${iso(nf(prog.next))}`, { guild, field: 'level' }),
         statRow('الكوينز', nf(coins), { guild, field: 'balance' }),
@@ -372,7 +374,7 @@ async function buildRankMessage(app, member) {
       flags: require('discord.js').MessageFlags.IsComponentsV2,
       components: [container],
       files,
-      allowedMentions: { users: [member.id], roles: tier.roleId ? [String(tier.roleId)] : [] },
+      allowedMentions: { users: [member.id], roles: [], parse: [] },
     };
 
   } catch (err) {
