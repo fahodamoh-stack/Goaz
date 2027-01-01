@@ -5,16 +5,16 @@ const { COLOR_MAIN } = require('../../config');
 const db = require('../../database/db');
 
 const TYPES = {
-  cowoncy: { label: 'الكوينز', emoji: () => e('cowoncy'), field: 'cowoncy' },
-  zoo: { label: 'الزو', emoji: () => e('cat'), field: 'zoo' },
-  luck: { label: 'الحظ', emoji: () => e('pray'), field: 'luck' },
-  level: { label: 'اللفل', emoji: () => e('level'), field: 'level' },
+  cowoncy: { label: 'Coins', emoji: () => e('cowoncy'), field: 'cowoncy' },
+  zoo: { label: 'Zoo', emoji: () => e('cat'), field: 'zoo' },
+  luck: { label: 'Luck', emoji: () => e('pray'), field: 'luck' },
+  level: { label: 'Level', emoji: () => e('level'), field: 'level' },
 };
 
 function parseType(args) {
   const a = (args[0] || 'cowoncy').toLowerCase();
   if (['cowoncy', 'cash', 'money', 'coins', 'كوينز'].includes(a)) return 'cowoncy';
-  if (['zoo', 'animals', 'حيوانات', 'زو'].includes(a)) return 'zoo';
+  if (['zoo', 'animals', 'زو'].includes(a)) return 'zoo';
   if (['luck', 'حظ'].includes(a)) return 'luck';
   if (['level', 'lvl', 'لفل'].includes(a)) return 'level';
   return 'cowoncy';
@@ -40,9 +40,9 @@ async function buildPage(client, type, page) {
   }
   const embed = new EmbedBuilder()
     .setColor(COLOR_MAIN)
-    .setTitle(`${e('checklist')} توب ${meta.label}`)
-    .setDescription(lines.length ? lines.join('\n') : 'مفيش بيانات لسه.')
-    .setFooter({ text: `Glory • صفحة ${page + 1}` })
+    .setTitle(`${e('checklist')} Top ${meta.label}`)
+    .setDescription(lines.length ? lines.join('\n') : 'No data yet.')
+    .setFooter({ text: `Glory • page ${page + 1}` })
     .setTimestamp();
   return embed;
 }
@@ -50,7 +50,7 @@ async function buildPage(client, type, page) {
 module.exports = {
   name: 'top',
   aliases: ['leaderboard', 'lb'],
-  description: 'قائمة المتصدرين (cowoncy/zoo/level/luck)',
+  description: 'Leaderboards (cowoncy/zoo/level/luck)',
   category: 'economy',
   async execute(message, args, client) {
     const type = parseType(args);
@@ -60,13 +60,13 @@ module.exports = {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('top_prev')
-          .setLabel('السابق')
+          .setLabel('Previous')
           .setEmoji(btn('page_prev'))
           .setStyle(ButtonStyle.Secondary)
           .setDisabled(page <= 0),
         new ButtonBuilder()
           .setCustomId('top_next')
-          .setLabel('التالي')
+          .setLabel('Next')
           .setEmoji(btn('page_next'))
           .setStyle(ButtonStyle.Secondary),
       );
@@ -74,7 +74,7 @@ module.exports = {
     const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
     collector.on('collect', async (i) => {
       if (i.user.id !== message.author.id)
-        return i.reply({ content: `${e('warning')} الزرار ده مش ليك.`, ephemeral: true });
+        return i.reply({ content: `${e('warning')} That button is not yours.`, ephemeral: true });
       if (i.customId === 'top_prev') page = Math.max(0, page - 1);
       if (i.customId === 'top_next') page += 1;
       const em = await buildPage(client, type, page);

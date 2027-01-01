@@ -7,7 +7,7 @@ const { WHEEL_COOLDOWN_MS, WHEEL_COST } = require('../../config');
 const PRIZES = [
   {
     key: 'coins',
-    label: '500 كوين',
+    label: '500 coins',
     weight: 28,
     run: (id) => {
       db.addCoins(id, 500);
@@ -16,7 +16,7 @@ const PRIZES = [
   },
   {
     key: 'coins2',
-    label: '1500 كوين',
+    label: '1500 coins',
     weight: 12,
     run: (id) => {
       db.addCoins(id, 1500);
@@ -25,7 +25,7 @@ const PRIZES = [
   },
   {
     key: 'lootbox',
-    label: 'صندوق Lootbox',
+    label: 'Lootbox',
     weight: 15,
     run: (id) => {
       db.addItem(id, 'lootbox', 1);
@@ -43,11 +43,11 @@ const PRIZES = [
   },
   {
     key: 'luck',
-    label: 'دفعة حظ +10',
+    label: '+10 luck boost',
     weight: 12,
     run: (id) => {
       const l = db.addLuck(id, 10);
-      return `+10 ${e('pray')} حظ (حظك ${l}/100)`;
+      return `+10 ${e('pray')} luck (your luck ${l}/100)`;
     },
   },
   {
@@ -59,7 +59,7 @@ const PRIZES = [
       return `+3 ${e('essence')} Essence`;
     },
   },
-  { key: 'nothing', label: 'حظ أوفر المرة دي', weight: 15, run: () => `ولا حاجة ${e('warning')}` },
+  { key: 'nothing', label: 'Better luck next time', weight: 15, run: () => `Nothing ${e('warning')}` },
 ];
 
 function pickPrize() {
@@ -75,7 +75,7 @@ function pickPrize() {
 module.exports = {
   name: 'wheel',
   aliases: ['spin', 'عجلة'],
-  description: 'لف عجلة الحظ (مرة يومياً مجاني، أو ادفع 1000 كوين)',
+  description: 'Spin the wheel (one free spin a day, or pay 1000 coins)',
   category: 'economy',
   cooldown: 5000,
   async execute(message, args) {
@@ -90,7 +90,7 @@ module.exports = {
       return message.reply({
         embeds: [
           errorEmbed(
-            `${e('cooldown')} لفّيت العجلة النهاردة. ارجع <t:${ts}:R>\nأو اكتب \`777wheel spin\` عشان تلف بـ **${WHEEL_COST}** ${e('cowoncy')}`,
+            `${e('cooldown')} You spun the wheel today. Come back <t:${ts}:R>\nOr write \`777wheel spin\` to spin for **${WHEEL_COST}** ${e('cowoncy')}`,
           ),
         ],
       });
@@ -106,7 +106,7 @@ module.exports = {
       });
       if (!paid.ok) {
         return message.reply({
-          embeds: [errorEmbed(`معندكش كوينز كفاية. اللفة الإضافية بتكلف **${WHEEL_COST}** ${e('cowoncy')}`)],
+          embeds: [errorEmbed(`Not enough coins. An extra spin costs **${WHEEL_COST}** ${e('cowoncy')}`)],
         });
       }
     } else {
@@ -117,13 +117,13 @@ module.exports = {
           result = prize.run(id);
         });
       } catch {
-        return message.reply({ embeds: [errorEmbed('حصلت مشكلة في العجلة. جرّب تاني.')] });
+        return message.reply({ embeds: [errorEmbed('Something went wrong with the wheel. Try again.')] });
       }
     }
     const embed = mainEmbed()
-      .setTitle(`${e('lottery')} عجلة الحظ`)
-      .setDescription(`🎡 العجلة بتلف...\n\n**وقفت على:** ${prize.label}\n**الجائزة:** ${result}`)
-      .setFooter({ text: free ? 'لفة مجانية يومية' : `لفة مدفوعة (-${WHEEL_COST})` });
+      .setTitle(`${e('lottery')} Wheel of fortune`)
+      .setDescription(`🎡 The wheel is spinning...\n\n**Landed on:** ${prize.label}\n**Prize:** ${result}`)
+      .setFooter({ text: free ? 'Daily free spin' : `Paid spin (-${WHEEL_COST})` });
     return message.reply({ embeds: [embed] });
   },
 };

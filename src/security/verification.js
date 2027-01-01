@@ -48,9 +48,9 @@ const DEFAULTS = Object.freeze({
 });
 
 const MODE_LABEL = Object.freeze({
-  button: 'زر تأكيد',
-  captcha: 'كابتشا (صورة)',
-  passcode: 'كود الدخول',
+  button: 'Confirm button',
+  captcha: 'Captcha (image)',
+  passcode: 'Passcode',
 });
 
 // userId -> { code, at }. In memory on purpose: a restart invalidates the
@@ -157,27 +157,27 @@ function needsVerification(app, member, config = cfg(app)) {
 
 function panelLines(config) {
   const lines = [
-    'اضغط الزر اللي تحت عشان تتحقق وتدخل السيرفر.',
-    `طريقة التحقق: ${MODE_LABEL[config.mode] || MODE_LABEL.button}.`,
-    `عندك ${config.timeoutMinutes} دقيقة قبل ما يتم ${config.timeoutAction === 'kick' ? 'طردك' : 'سحب دخولك'}.`,
+    'Press the button below to verify and join the server.',
+    `Verification method: ${MODE_LABEL[config.mode] || MODE_LABEL.button}.`,
+    `You have ${config.timeoutMinutes} minutes before you are ${config.timeoutAction === 'kick' ? 'kicked' : 'removed'}.`,
   ];
-  if (config.mode === 'passcode') lines.push('الكود بتاعك في الرسالة اللي جاتلك في الخاص.');
+  if (config.mode === 'passcode') lines.push('Your code is in the direct message you received.');
   return lines;
 }
 
 function panelButton(config) {
   if (config.mode === 'captcha') {
-    return new ButtonBuilder().setCustomId('verify:captcha').setLabel('كابتشا').setStyle(ButtonStyle.Primary);
+    return new ButtonBuilder().setCustomId('verify:captcha').setLabel('Captcha').setStyle(ButtonStyle.Primary);
   }
   if (config.mode === 'passcode') {
-    return new ButtonBuilder().setCustomId('verify:passcode').setLabel('كود الدخول').setStyle(ButtonStyle.Primary);
+    return new ButtonBuilder().setCustomId('verify:passcode').setLabel('Passcode').setStyle(ButtonStyle.Primary);
   }
-  return new ButtonBuilder().setCustomId('verify:confirm').setLabel('تأكيد').setStyle(ButtonStyle.Success);
+  return new ButtonBuilder().setCustomId('verify:confirm').setLabel('Confirm').setStyle(ButtonStyle.Success);
 }
 
 function panelPayload(config) {
   return {
-    embeds: [securityCard({ title: 'التحقق', lines: panelLines(config) })],
+    embeds: [securityCard({ title: 'Verification', lines: panelLines(config) })],
     components: [new ActionRowBuilder().addComponents(panelButton(config))],
     allowedMentions: { parse: [] },
   };
@@ -277,13 +277,13 @@ async function onJoin(app, member) {
   await securityEvent(app, {
     title: 'verification started',
     lines: [
-      { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-      { name: 'الطريقة', value: MODE_LABEL[config.mode] || config.mode },
+      { name: 'Member', value: `<@${member.id}> (${member.id})` },
+      { name: 'Method', value: MODE_LABEL[config.mode] || config.mode },
       {
-        name: 'المهلة',
-        value: `${config.timeoutMinutes} دقيقة ثم ${config.timeoutAction === 'kick' ? 'طرد' : 'ترك بدون تحقق'}`,
+        name: 'Deadline',
+        value: `${config.timeoutMinutes} minutes, then ${config.timeoutAction === 'kick' ? 'kick' : 'leave unverified'}`,
       },
-      { name: 'الروم', value: config.channelId ? `<#${config.channelId}>` : 'غير محدد' },
+      { name: 'Room', value: config.channelId ? `<#${config.channelId}>` : 'Not set' },
     ],
   });
   return { gated: true, deadline: record.deadline };
@@ -299,8 +299,8 @@ async function announce(app, member, config) {
         await channel.send({
           embeds: [
             securityCard({
-              title: 'عضو جديد',
-              lines: [`<@${member.id}> محتاج يتحقق خلال ${config.timeoutMinutes} دقيقة.`, ...panelLines(config)],
+              title: 'New member',
+              lines: [`<@${member.id}> has ${config.timeoutMinutes} minutes to verify.`, ...panelLines(config)],
             }),
           ],
           components: [new ActionRowBuilder().addComponents(panelButton(config))],
@@ -316,13 +316,13 @@ async function announce(app, member, config) {
       const dm = await member.user?.createDM?.().catch(() => null);
       if (dm && typeof dm.send === 'function') {
         const lines = [
-          `أهلاً بيك في **${member.guild.name}**.`,
-          `قبل ما تدخل لازم تتحقق: ${MODE_LABEL[config.mode] || config.mode}.`,
-          config.channelId ? `روح على <#${config.channelId}> واضغط الزر.` : 'اضغط الزر في روم التحقق.',
-          `معاك ${config.timeoutMinutes} دقيقة.`,
+          `Welcome to **${member.guild.name}**.`,
+          `Before you join you need to verify: ${MODE_LABEL[config.mode] || config.mode}.`,
+          config.channelId ? `Go to <#${config.channelId}> and press the button.` : 'Press the button in the verification room.',
+          `You have ${config.timeoutMinutes} minutes.`,
         ];
-        if (config.mode === 'passcode' && config.passcode) lines.push(`كود الدخول: \`${config.passcode}\``);
-        await dm.send({ embeds: [securityCard({ title: 'التحقق', lines })], allowedMentions: { parse: [] } });
+        if (config.mode === 'passcode' && config.passcode) lines.push(`Passcode: \`${config.passcode}\``);
+        await dm.send({ embeds: [securityCard({ title: 'Verification', lines })], allowedMentions: { parse: [] } });
       }
     } catch (err) {
       warn('security', 'could not DM the verification instructions', err);
@@ -337,20 +337,20 @@ async function pass(app, interaction, { via = 'button' } = {}) {
   const config = cfg(app);
   const member = interaction.member;
   if (!config.enabled) {
-    await replyCard(interaction, { title: 'التحقق مقفول', lines: ['التحقق مش شغال دلوقتي.'], color: COLORS.warning });
+    await replyCard(interaction, { title: 'Verification is off', lines: ['Verification is not running right now.'], color: COLORS.warning });
     return false;
   }
   if (!member) {
     await replyCard(interaction, {
-      title: 'مش لاقي عضو',
-      lines: ['مقدرتش ألاقي بياناتك في السيرفر.'],
+      title: 'Member not found',
+      lines: ['I could not find your record in the server.'],
       color: COLORS.error,
     });
     return false;
   }
   if (hasVerifiedRole(app, member, config)) {
     clearPending(app, member.guild.id, member.id);
-    await replyCard(interaction, { title: 'متأكد بالفعل', lines: ['انت متحقق بالفعل.'], color: COLORS.success });
+    await replyCard(interaction, { title: 'Already verified', lines: ['You are already verified.'], color: COLORS.success });
     return true;
   }
   const granted = await grantVerified(app, member, config, { reason: `Verification passed (${via})` });
@@ -359,19 +359,19 @@ async function pass(app, interaction, { via = 'button' } = {}) {
   await securityEvent(app, {
     title: 'verification passed',
     lines: [
-      { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-      { name: 'الطريقة', value: MODE_LABEL[via] || via },
-      { name: 'الرتبة', value: config.verifiedRoleId ? `<@&${config.verifiedRoleId}>` : 'مفيش رتبة متظبطة' },
+      { name: 'Member', value: `<@${member.id}> (${member.id})` },
+      { name: 'Method', value: MODE_LABEL[via] || via },
+      { name: 'Role', value: config.verifiedRoleId ? `<@&${config.verifiedRoleId}>` : 'No role set' },
       {
-        name: 'النتيجة',
-        value: granted ? 'تم منح رتبة التحقق' : 'تم التحقق بدون منح رتبة (رتبة التحقق مش متظبطة أو أعلى من البوت)',
+        name: 'Result',
+        value: granted ? 'Verified role granted' : 'Verified without a role (the verified role is not set or sits above the bot)',
       },
     ],
     color: COLORS.success,
   });
   await replyCard(interaction, {
-    title: 'تم التحقق',
-    lines: ['تمام، انت متحقق دلوقتي. أهلاً بيك.'],
+    title: 'Verified',
+    lines: ['You are verified now. Welcome in.'],
     color: COLORS.success,
   });
   return true;
@@ -396,18 +396,18 @@ async function failAttempt(app, interaction, reason) {
     await punish(app, member, `Verification: ${record.attempts} failed attempts (${reason})`, config);
     clearPending(app, guildId, member.id);
     await replyCard(interaction, {
-      title: 'تم استنفاد المحاولات',
+      title: 'Out of attempts',
       lines: [
-        `عدد المحاولات ${record.attempts} من ${config.maxAttempts}.`,
-        config.timeoutAction === 'kick' ? 'تم طردك من السيرفر.' : 'اتسحبت منك صلاحية الدخول.',
+        `Attempts: ${record.attempts} of ${config.maxAttempts}.`,
+        config.timeoutAction === 'kick' ? 'You were kicked from the server.' : 'Your access was removed.',
       ],
       color: COLORS.error,
     });
     return true;
   }
   await replyCard(interaction, {
-    title: 'إجابة غلط',
-    lines: ['الإجابة مش صح.', `فاضل ${config.maxAttempts - record.attempts} محاولة من ${config.maxAttempts}.`],
+    title: 'Wrong answer',
+    lines: ['That answer is not right.', `${config.maxAttempts - record.attempts} attempts left of ${config.maxAttempts}.`],
     color: COLORS.warning,
   });
   return false;
@@ -423,9 +423,9 @@ async function punish(app, member, reason, config = cfg(app)) {
     await securityEvent(app, {
       title: 'verification timed out',
       lines: [
-        { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-        { name: 'الإجراء', value: 'ترك العضو بدون تحقق (بدون طرد)' },
-        { name: 'السبب', value: reason },
+        { name: 'Member', value: `<@${member.id}> (${member.id})` },
+        { name: 'Action', value: 'Member left unverified (no kick)' },
+        { name: 'Reason', value: reason },
       ],
       color: COLORS.warning,
     });
@@ -438,9 +438,9 @@ async function punish(app, member, reason, config = cfg(app)) {
     await securityEvent(app, {
       title: 'verification timeout failed',
       lines: [
-        { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-        { name: 'السبب', value: reason },
-        { name: 'الخطأ', value: 'البوت مش قادر يطرد العضو (صلاحيات أو ترتيب رتب)' },
+        { name: 'Member', value: `<@${member.id}> (${member.id})` },
+        { name: 'Reason', value: reason },
+        { name: 'Error', value: 'The bot cannot kick the member (permissions or role order)' },
       ],
       color: COLORS.error,
     });
@@ -449,9 +449,9 @@ async function punish(app, member, reason, config = cfg(app)) {
   await securityEvent(app, {
     title: 'verification timed out',
     lines: [
-      { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-      { name: 'الإجراء', value: 'طرد' },
-      { name: 'السبب', value: reason },
+      { name: 'Member', value: `<@${member.id}> (${member.id})` },
+      { name: 'Action', value: 'Kick' },
+      { name: 'Reason', value: reason },
     ],
     color: COLORS.error,
   });
@@ -463,12 +463,12 @@ async function punish(app, member, reason, config = cfg(app)) {
 function captchaModal() {
   return new ModalBuilder()
     .setCustomId('verify:modal')
-    .setTitle('كود الكابتشا')
+    .setTitle('Captcha code')
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('code')
-          .setLabel('اكتب الكود اللي في الصورة')
+          .setLabel('Type the code in the image')
           .setStyle(TextInputStyle.Short)
           .setMinLength(4)
           .setMaxLength(8)
@@ -480,12 +480,12 @@ function captchaModal() {
 function passcodeModal() {
   return new ModalBuilder()
     .setCustomId('verify:modal')
-    .setTitle('كود الدخول')
+    .setTitle('Passcode')
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('code')
-          .setLabel('اكتب كود الدخول')
+          .setLabel('Type the passcode')
           .setStyle(TextInputStyle.Short)
           .setMinLength(3)
           .setMaxLength(64)
@@ -496,19 +496,19 @@ function passcodeModal() {
 
 async function issueCaptcha(app, interaction) {
   const member = interaction.member;
-  if (!member) return replyCard(interaction, { title: 'مش لاقي عضو', lines: ['جرّب تاني.'], color: COLORS.error });
+  if (!member) return replyCard(interaction, { title: 'Member not found', lines: ['Try again.'], color: COLORS.error });
   const code = randomCode(5);
   codes.set(pendingKey(member.guild.id, member.id), { code, at: Date.now() });
   const png = renderCaptcha(code);
   const files = png ? [new AttachmentBuilder(png, { name: 'captcha.png' })] : null;
-  const lines = ['اكتب الكود اللي في الصورة بالظبط (حروف كبيرة وصغيرة مش مهمة).'];
-  if (!png) lines.push(`الكود بتاعك: \`${code}\``);
+  const lines = ['Type the code from the image exactly (case does not matter).'];
+  if (!png) lines.push(`Your code: \`${code}\``);
   const openButton = new ButtonBuilder()
     .setCustomId('verify:captcha-open')
-    .setLabel('اكتب الكود')
+    .setLabel('Type the code')
     .setStyle(ButtonStyle.Primary);
   await replyCard(interaction, {
-    title: 'كابتشا',
+    title: 'Captcha',
     lines,
     files,
     components: [new ActionRowBuilder().addComponents(openButton)],
@@ -528,13 +528,13 @@ async function handleInteraction(app, interaction) {
 
   if (id === 'verify:confirm') {
     if (!config.enabled) {
-      await replyCard(interaction, { title: 'التحقق مقفول', lines: ['التحقق مش شغال.'], color: COLORS.warning });
+      await replyCard(interaction, { title: 'Verification is off', lines: ['Verification is not running.'], color: COLORS.warning });
       return true;
     }
     if (config.mode !== 'button') {
       await replyCard(interaction, {
-        title: 'طريقة التحقق مختلفة',
-        lines: [`الطريقة المطلوبة: ${MODE_LABEL[config.mode]}. استخدم الزر المخصص.`],
+        title: 'Different verification method',
+        lines: [`Required method: ${MODE_LABEL[config.mode]}. Use the button for it.`],
         color: COLORS.warning,
       });
       return true;
@@ -546,8 +546,8 @@ async function handleInteraction(app, interaction) {
   if (id === 'verify:captcha') {
     if (config.mode !== 'captcha') {
       await replyCard(interaction, {
-        title: 'طريقة التحقق مختلفة',
-        lines: [`الطريقة المطلوبة: ${MODE_LABEL[config.mode]}.`],
+        title: 'Different verification method',
+        lines: [`Required method: ${MODE_LABEL[config.mode]}.`],
         color: COLORS.warning,
       });
       return true;
@@ -565,16 +565,16 @@ async function handleInteraction(app, interaction) {
   if (id === 'verify:passcode') {
     if (config.mode !== 'passcode') {
       await replyCard(interaction, {
-        title: 'طريقة التحقق مختلفة',
-        lines: [`الطريقة المطلوبة: ${MODE_LABEL[config.mode]}.`],
+        title: 'Different verification method',
+        lines: [`Required method: ${MODE_LABEL[config.mode]}.`],
         color: COLORS.warning,
       });
       return true;
     }
     if (!config.passcode) {
       await replyCard(interaction, {
-        title: 'مفيش كود',
-        lines: ['الإدارة مش مظبطة كود دخول. كلّم الإدارة.'],
+        title: 'No passcode',
+        lines: ['No passcode is set. Ask an admin.'],
         color: COLORS.error,
       });
       return true;
@@ -607,7 +607,7 @@ async function handleInteraction(app, interaction) {
       else await failAttempt(app, interaction, 'wrong passcode');
       return true;
     }
-    await replyCard(interaction, { title: 'مفيش تحقق مطلوب', lines: ['الطريقة الحالية مش محتاجة كود.'] });
+    await replyCard(interaction, { title: 'No verification needed', lines: ['The current method does not need a code.'] });
     return true;
   }
 
@@ -635,13 +635,13 @@ async function handleMessage(app, message) {
   const last = notices.get(key) || 0;
   if (Date.now() - last > NOTICE_EVERY_MS) {
     notices.set(key, Date.now());
-    const where = config.channelId ? `<#${config.channelId}>` : 'روم التحقق';
+    const where = config.channelId ? `<#${config.channelId}>` : 'the verification room';
     try {
       await message.channel.send({
         embeds: [
           securityCard({
-            title: 'لازم تتحقق الأول',
-            lines: [`<@${member.id}> لازم تتحقق في ${where} قبل ما تتكلم.`],
+            title: 'Verify first',
+            lines: [`<@${member.id}> needs to verify in ${where} before talking.`],
             color: COLORS.warning,
           }),
         ],

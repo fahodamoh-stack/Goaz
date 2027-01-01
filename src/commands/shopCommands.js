@@ -50,20 +50,20 @@ async function buyAndReport(app, message, itemId) {
   const name = app.shop.nameOf(result.item, message.guild);
   const line =
     result.kind === 'role'
-      ? 'الرول على حسابك دلوقتي.'
-      : `بقى في الشنطة (${result.qty}). افتحه بـ \`.shop use ${result.itemId}\`.`;
+      ? 'The role is on your account now.'
+      : `It is in your inventory (${result.qty}). Open it with \`.shop use ${result.itemId}\`.`;
   await adminReply(
     message,
     await economy.factCard({
       guild: message.guild,
       field: 'price',
-      title: 'تم الشراء',
+      title: 'Purchase complete',
       subject: message.author?.username || null,
       user: message.member || message.author,
       rows: [
-        ['الصنف', name],
-        ['السعر', `${money(result.price)} كوين`],
-        ['رصيدك', `${money(result.balance)} كوين`],
+        ['Item', name],
+        ['Price', `${money(result.price)} coins`],
+        ['Your balance', `${money(result.balance)} coins`],
       ],
       notes: [line],
     }),
@@ -123,21 +123,21 @@ const shop = {
       const name = shopApp.nameOf(result.item, message.guild);
       const rows = result.ok
         ? [
-            ['الصنف', name],
-            ['الفاضل', `${result.qty}`],
-            ...(result.coins ? [['الكوينز', `${money(result.coins)} كوين`]] : []),
+            ['Item', name],
+            ['Remaining', `${result.qty}`],
+            ...(result.coins ? [['Coins', `${money(result.coins)} coins`]] : []),
           ]
-        : [['النتيجة', result.reason]];
+        : [['Result', result.reason]];
       await adminReply(
         message,
         await economy.factCard({
           guild: message.guild,
           field: 'items',
-          title: 'الشنطة',
+          title: 'Inventory',
           subject: message.author?.username || null,
           user: message.member || message.author,
           rows,
-          notes: result.ok && result.kind === 'role' ? ['الرول رجع عليك.'] : [],
+          notes: result.ok && result.kind === 'role' ? ['The role was returned to you.'] : [],
         }),
       );
       if (result.ok) await success(app, message);

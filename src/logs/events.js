@@ -226,7 +226,7 @@ async function roleUpdate(app, oldRole, newRole) {
     const isOurRevert = revert && Date.now() < revert.until && revert.bits === String(newBits);
     if (!isOurRevert) {
       const executor = await auditExecutor(guild, AuditLogEvent.RoleUpdate, newRole.id);
-      let action = 'تم تسجيل المخالفة — تتم المراجعة يدويًا';
+      let action = 'Logged — reviewed by hand';
       if (gained && typeof newRole.setPermissions === 'function') {
         try {
           await newRole.setPermissions(
@@ -234,13 +234,13 @@ async function roleUpdate(app, oldRole, newRole) {
             'Glory protection: unauthorized Administrator grant reverted',
           );
           recentReverts.set(newRole.id, { bits: String(oldBits), until: Date.now() + 15000 });
-          action = 'تمت إعادة صلاحيات الرتبة إلى ما كانت عليه قبل التغيير';
+          action = 'The role permissions were put back as they were';
         } catch (err) {
           warn('logs', `could not revert Administrator grant on role ${newRole.id}`, err);
-          action = 'تم تسجيل المخالفة — تعذر التراجع التلقائي (صلاحيات البوت/ترتيب الرتب)';
+          action = 'Logged — automatic rollback failed (bot permissions or role order)';
         }
       } else if (!lost) {
-        action = 'تم تسجيل سحب صلاحية Administrator — تتم المراجعة يدويًا';
+        action = 'Administrator removal logged — reviewed by hand';
       }
       out.push(
         await sendLog(app, 'protectionLogs', {
@@ -249,13 +249,13 @@ async function roleUpdate(app, oldRole, newRole) {
               'Administrator Protection',
               [
                 {
-                  name: 'المسؤول عن التغيير',
-                  value: executor ? `<@${executor.id}> (${executor.id})` : 'غير معروف من Audit Log',
+                  name: 'Changed by',
+                  value: executor ? `<@${executor.id}> (${executor.id})` : 'unknown in the audit log',
                 },
-                { name: 'الرتبة', value: `<@&${newRole.id}> (${newRole.name})` },
-                { name: 'نوع المخالفة', value: gained ? 'منح صلاحية Administrator' : 'سحب صلاحية Administrator' },
-                { name: 'الإجراء الذي تم اتخاذه', value: action },
-                { name: 'التاريخ والوقت', value: `<t:${unix()}:F>` },
+                { name: 'Role', value: `<@&${newRole.id}> (${newRole.name})` },
+                { name: 'Violation', value: gained ? 'Administrator granted' : 'Administrator removed' },
+                { name: 'Action taken', value: action },
+                { name: 'When', value: `<t:${unix()}:F>` },
               ],
               0xed4245,
               guild,

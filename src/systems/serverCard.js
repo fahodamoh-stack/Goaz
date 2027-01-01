@@ -5,9 +5,9 @@ const { card, statRow, detailRow, buttonRow } = require('../ui/cardMessage');
 const { label } = require('../ui/fieldEmoji');
 const { formatStamp } = require('../utils/arabicTime');
 
-const NOT_SET = 'مش متظبط';
+const NOT_SET = 'Not set';
 const AVATAR_NOTE_AR =
-  'ديسكورد بيدي حساب البوت صورة واحدة في كل السيرفرات، فالصورة لكل سيرفر مش ممكنة. الطريق الحقيقي: بوت لكل سيرفر من قائمة التوكنز.';
+  'Discord gives a bot account one picture across every server, so a per-server picture is not possible. The real route is one bot per server, from the token list.';
 const { isSuperuserOrOwner } = require('../utils/permissions');
 const { setNickname } = require('./botIdentity');
 const { warn } = require('../utils/errors');
@@ -37,10 +37,10 @@ function serPayload(app, guild, member) {
   // The same card shape as the rest: title block, one row per fact with the
   // value in a pill, the note as the closing line, then the actions.
   const parts = [
-    statRow(label(guild, 'members', 'الأعضاء'), numbers(members)),
-    statRow(label(guild, 'boosts', 'البوستات'), `${numbers(boosts)} بوست — مستوى ${level || 0}`),
-    statRow(label(guild, 'created', 'اتعمل في'), created ? formatStamp(created * 1000) : NOT_SET),
-    statRow(label(guild, 'owner', 'المالك'), ownerId ? `<@${ownerId}>` : NOT_SET),
+    statRow(label(guild, 'members', 'Members'), numbers(members)),
+    statRow(label(guild, 'boosts', 'Boosts'), `${numbers(boosts)} (level ${level || 0})`),
+    statRow(label(guild, 'created', 'Created'), created ? formatStamp(created * 1000) : NOT_SET),
+    statRow(label(guild, 'owner', 'Owner'), ownerId ? `<@${ownerId}>` : NOT_SET),
     detailRow(AVATAR_NOTE_AR),
   ];
 
@@ -48,19 +48,19 @@ function serPayload(app, guild, member) {
     flags: MessageFlags.IsComponentsV2,
     components: [
       card({
-        accent: 0x8b7bff,
-        title: 'هوية السيرفر',
+        accent: require('../ui/tokens').CONTAINER_NEUTRAL,
+        title: 'Server identity',
         subtitle: `**${guild.name || NOT_SET}**${invite ? ` — ${invite}` : ''}`,
         parts,
         actionRow: isSuperuserOrOwner(app, member)
           ? buttonRow([
               new ButtonBuilder()
                 .setCustomId(`ser:nick:${member.id}`)
-                .setLabel('خد اسم السيرفر')
+                .setLabel('Take the server name')
                 .setStyle(ButtonStyle.Primary),
               new ButtonBuilder()
                 .setCustomId(`ser:icon:${member.id}`)
-                .setLabel('صورة السيرفر؟')
+                .setLabel('Server picture?')
                 .setStyle(ButtonStyle.Secondary),
             ])
           : null,

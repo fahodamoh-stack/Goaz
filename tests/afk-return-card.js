@@ -28,17 +28,17 @@ check('it is a Components V2 container with no files', () => {
   assert.ok(!payload.files || payload.files.length === 0);
 });
 
-check('the title is Arabic and the subtitle carries the mention only', () => {
-  assert.strictEqual(texts[0].replace(/\u200E/g, ''), '## نورت');
+check('the title is the house title and the subtitle carries the mention only', () => {
+  assert.strictEqual(texts[0].replace(/\u200E/g, ''), '## Welcome back');
   assert.strictEqual(texts[1], '-# <@u1>');
 });
 
-check('the duration reads in Arabic, once', () => {
-  const durationRow = rows.find((r) => r[0] === '**غايب من**');
+check('the duration reads in full, once', () => {
+  const durationRow = rows.find((r) => r[0] === '**Away for**');
   assert.ok(durationRow, 'no duration row');
-  assert.strictEqual(durationRow[1], 'ساعة و 26 دقيقة و 44 ثانية');
-  assert.ok(!/h |m |s\b/.test(durationRow[1]), 'latin units came back');
-  assert.strictEqual(texts.filter((t) => t.includes('ساعة و 26')).length, 0, 'duration repeated outside its row');
+  assert.strictEqual(durationRow[1], '1 hour 26 minutes 44 seconds');
+  assert.ok(!/\d+[hms]\b/.test(durationRow[1]), 'shorthand units came back');
+  assert.strictEqual(texts.filter((t) => t.includes('1 hour 26')).length, 0, 'duration repeated outside its row');
 });
 
 check('the missed messages are one line each', () => {
@@ -51,7 +51,7 @@ check('the missed messages are one line each', () => {
 
 check('the jump button points at the last mention and is Arabic', () => {
   assert.strictEqual(buttons.length, 1);
-  assert.strictEqual(buttons[0].label, 'روح للرسالة');
+  assert.strictEqual(buttons[0].label, 'Go to message');
   assert.strictEqual(buttons[0].url, 'https://discord.com/channels/g1/c2/m2');
 });
 

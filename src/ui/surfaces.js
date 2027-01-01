@@ -32,7 +32,7 @@ function chrome(card, accent, strength = 0.14) {
 async function renderWelcomeCard(app, { member, memberCount, inviterName, banner, width = 520 }) {
   const theme = themeFor(designOf(app), app.config);
   const scale = Number(app.config.rankCard?.scale || 3);
-  const rtl = true;
+  const rtl = false;
   const pad = Math.round(width * 0.05);
   const avatarSize = Math.round(width * 0.105);
   const bannerH = Math.round(width * 0.24);
@@ -66,13 +66,13 @@ async function renderWelcomeCard(app, { member, memberCount, inviterName, banner
     weight: 'semibold',
     fit: nameFit,
   });
-  card.label('عضو جديد', textX, pad + Math.round(avatarSize * 0.72), { color: BRAND_ACCENT });
+  card.label('New member', textX, pad + Math.round(avatarSize * 0.72), { color: BRAND_ACCENT });
   card.label('GLORY', width - pad, pad + 12, { align: 'end' });
 
   card.divider(pad, pad + avatarSize + 18, width - pad * 2);
 
-  card.text('أهلاً بك في GLORY', pad, titleY, { size: titleSize, weight: 'bold', align: 'start' });
-  card.text('اقرأ القوانين أول حاجة، بعدها ابدأ الكلام مع الناس. لو محتاج مساعدة افتح تذكرة.', pad, bodyY, {
+  card.text('Welcome to GLORY', pad, titleY, { size: titleSize, weight: 'bold', align: 'start' });
+  card.text('Read the rules first, then start talking to people. If you need help, open a ticket.', pad, bodyY, {
     size: bodySize,
     weight: 'regular',
     color: theme.inkSoft,
@@ -80,8 +80,8 @@ async function renderWelcomeCard(app, { member, memberCount, inviterName, banner
     lines: 2,
     fit: width - pad * 2,
   });
-  card.label(`${group(memberCount)} عضو`, pad, metaY, { color: theme.inkMuted });
-  if (inviterName) card.label(`دعوة من ${inviterName}`, width - pad, metaY, { color: theme.inkMuted, align: 'end' });
+  card.label(`${group(memberCount)} members`, pad, metaY, { color: theme.inkMuted });
+  if (inviterName) card.label(`Invited by ${inviterName}`, width - pad, metaY, { color: theme.inkMuted, align: 'end' });
 
   let y = bannerY;
   if (banner) {
@@ -113,12 +113,12 @@ async function renderTicketPanelCard(app, { types, width = 520 }) {
   const dividerY = bodyY + Math.round(bodySize * 2.6);
   const listY = dividerY + 18;
   const height = listY + types.length * rowH + pad - 6;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.16);
 
-  card.label('الدعم', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
-  card.text('افتح تذكرة', pad, titleY, { size: titleSize, weight: 'bold' });
-  card.text('اختار نوع التذكرة من الأزرار تحت، و اكتب مشكلتك مرة واحدة. فريق الدعم بيوصلك في أقرب وقت.', pad, bodyY, {
+  card.label('SUPPORT', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
+  card.text('Open a ticket', pad, titleY, { size: titleSize, weight: 'bold' });
+  card.text('Pick a ticket type from the buttons below and describe the problem once. The support team will reach you as soon as they can.', pad, bodyY, {
     size: bodySize,
     weight: 'regular',
     color: theme.inkSoft,
@@ -178,24 +178,24 @@ async function renderTicketCard(app, { record, requester, typeLabel, teamLabel, 
   const rows = 5;
   const titleSize = Math.round(width * 0.042);
   const height = pad + 22 + titleSize + 20 + rows * 30 + 26 + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.14);
 
-  card.label('تذكرة جديدة', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
+  card.label('NEW TICKET', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
   const ticketNumber = `\u2066#${String(record.number).padStart(4, '0')}\u2069`;
-  card.text(`تذكرة ${ticketNumber}`, pad, pad + 22 + titleSize, {
+  card.text(`Ticket ${ticketNumber}`, pad, pad + 22 + titleSize, {
     size: titleSize,
     weight: 'bold',
   });
 
   let y = pad + 22 + titleSize + 34;
-  y = line(card, y, { label: 'مقدم الطلب', value: requester });
-  y = line(card, y, { label: 'النوع', value: typeLabel });
-  y = line(card, y, { label: 'الحالة', value: 'مفتوحة', valueColor: theme.ink });
-  y = line(card, y, { label: 'الفريق', value: teamLabel });
-  y = line(card, y, { label: 'وقت الفتح', value: new Date(record.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) });
+  y = line(card, y, { label: 'Opened by', value: requester });
+  y = line(card, y, { label: 'Type', value: typeLabel });
+  y = line(card, y, { label: 'State', value: 'open', valueColor: theme.ink });
+  y = line(card, y, { label: 'Team', value: teamLabel });
+  y = line(card, y, { label: 'Opened at', value: new Date(record.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) });
 
-  card.text('اكتب مشكلتك مرة واحدة هنا، بدون منشن. فريق الدعم بيوصلك في أقرب وقت.', pad, y + 4, {
+  card.text('Describe the problem once here, without mentions. Support will reply as soon as they can.', pad, y + 4, {
     size: Math.round(width * 0.024),
     weight: 'regular',
     color: theme.inkMuted,
@@ -217,7 +217,7 @@ function itemName(item, locale) {
 
 // Price in Arabic reading order: the number sits at the reading edge, the unit
 // word follows it, and every surface uses this one format.
-function priceLine(card, sx, baseline, value, { size, color, weight = 'medium', unit = 'كوين' }) {
+function priceLine(card, sx, baseline, value, { size, color, weight = 'medium', unit = 'coins' }) {
   const text = `${group(value)} ${unit}`;
   card.text(text, sx, baseline, { size, weight, color, align: 'start', dir: 'ltr' });
   return card.measure(text, { size, weight });
@@ -238,10 +238,10 @@ async function renderShopPageCard(app, { categories, activeCategory, items, widt
   const stripY = pad + titleSize + 18;
   const gridY = stripY + 30 + 14;
   const height = gridY + items.length * rowH + (items.length - 1) * rowGap + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.16);
 
-  card.text('الأصناف', pad, pad + titleSize * 0.82, { size: titleSize, weight: 'bold' });
+  card.text('ITEMS', pad, pad + titleSize * 0.82, { size: titleSize, weight: 'bold' });
 
   // Category strip: every category visible, one active, all with the article.
   let sx = pad;
@@ -297,7 +297,7 @@ async function renderShopPageCard(app, { categories, activeCategory, items, widt
     const btnH = Math.round(rowH * 0.48);
     const btnSx = width - pad - 12 - btnW;
     card.roundRect(card.box(btnSx, y + (rowH - btnH) / 2, btnW, btnH), 9, BRAND_ACCENT);
-    card.text('شراء', btnSx + btnW / 2, y + (rowH - btnH) / 2 + btnH / 2 + Math.round(width * 0.009), {
+    card.text('Buy', btnSx + btnW / 2, y + (rowH - btnH) / 2 + btnH / 2 + Math.round(width * 0.009), {
       size: Math.round(width * 0.026),
       weight: 'semibold',
       color: '#ffffff',
@@ -317,10 +317,10 @@ async function renderLeaderboardCard(app, { title, subtitle, rows, width = 520 }
   const titleSize = Math.round(width * 0.045);
   const rowH = 46;
   const height = pad + 22 + titleSize + 18 + rows.length * rowH + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.16);
 
-  card.label('الليدر بورد', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
+  card.label('LEADERBOARD', width - pad, pad + 10, { align: 'end', color: BRAND_ACCENT });
   card.text(title, pad, pad + 22 + titleSize, { size: titleSize, weight: 'bold' });
   if (subtitle) {
     card.text(subtitle, pad, pad + 22 + titleSize + 20, {
@@ -481,7 +481,7 @@ function renderHelpCard(app, { groups, prefix, title, subtitle, width = 520 }) {
   const descSize = Math.round(width * 0.0245);
   const catSize = Math.round(width * 0.023);
 
-  const probe = new Card({ width, height: 10, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const probe = new Card({ width, height: 10, scale, rtl: false, theme, accent: BRAND_ACCENT });
   let body = 0;
   const plan = groups.map((group) => {
     const rows = group.commands.map((cmd) => {
@@ -498,7 +498,7 @@ function renderHelpCard(app, { groups, prefix, title, subtitle, width = 520 }) {
   });
 
   const height = pad + titleSize + 12 + 22 + 18 + body + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.16);
 
   let y = pad;
@@ -562,7 +562,7 @@ async function renderLogCard(app, { label, event, member, rows, footer, avatar, 
   const rowH = Math.round(width * 0.062);
   const avatarSize = Math.round(width * 0.1);
   const height = pad + 18 + 26 + 16 + avatarSize + 18 + rows.length * rowH + 34 + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent });
   chrome(card, accent, 0.14);
 
   card.label(label, width - pad, pad + 12, { align: 'end', color: accent });
@@ -640,10 +640,10 @@ async function renderServerCard(app, { guild, icon, stats, actions, note, width 
   const btnH = Math.round(width * 0.075);
   const height =
     pad + 18 + titleSize + 16 + iconSize + 20 + statH + 18 + actions.length * (btnH + 8) + 14 + 26 + pad;
-  const card = new Card({ width, height, scale, rtl: true, theme, accent: BRAND_ACCENT });
+  const card = new Card({ width, height, scale, rtl: false, theme, accent: BRAND_ACCENT });
   chrome(card, BRAND_ACCENT, 0.16);
 
-  card.label('هوية السيرفر', width - pad, pad + 12, { align: 'end', color: BRAND_ACCENT });
+  card.label('SERVER IDENTITY', width - pad, pad + 12, { align: 'end', color: BRAND_ACCENT });
   card.text(guild.name, pad, pad + 18 + titleSize, { size: titleSize, weight: 'bold', fit: contentW });
 
   let y = pad + 18 + titleSize + 16;
@@ -664,7 +664,7 @@ async function renderServerCard(app, { guild, icon, stats, actions, note, width 
     align: 'start',
     fit: contentW - iconSize - 14,
   });
-  card.text(`${group(guild.members)} عضو · ${group(guild.online)} متصل`, pad + iconSize + 14, y + Math.round(iconSize * 0.82), {
+  card.text(`${group(guild.members)} members · ${group(guild.online)} online`, pad + iconSize + 14, y + Math.round(iconSize * 0.82), {
     size: Math.round(width * 0.023),
     weight: 'regular',
     color: theme.inkMuted,

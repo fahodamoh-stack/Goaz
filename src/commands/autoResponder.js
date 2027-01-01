@@ -38,7 +38,7 @@ const autoresponder = {
     if (ADD.has(sub)) {
       const pair = splitPair(body);
       if (!pair) {
-        await adminReply(message, { embeds: [autoReply.usageCard('ناقص الفاصل | بين الكلمة و الرد.')] });
+        await adminReply(message, { embeds: [autoReply.usageCard('The | separator between the word and the reply is missing.')] });
         return success(app, message);
       }
       const res = autoReply.add(app, { trigger: pair.trigger, reply: pair.reply, by: message.author.id });
@@ -61,7 +61,7 @@ const autoresponder = {
     }
 
     await adminReply(message, {
-      embeds: [autoReply.usageCard('اللي أعرفه: add و del و list.')],
+      embeds: [autoReply.usageCard('What I know: add, del and list.')],
     });
     return success(app, message);
   },

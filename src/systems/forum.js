@@ -125,11 +125,11 @@ async function handleThreadCreate(app, thread) {
     const thanked = (app.store.data && app.store.data.forumThanked) || {};
     const postCount = Object.keys(thanked).filter((k) => thanked[k]).length + 1;
 
-    const lines = [`شكرا علي البوستت يحبي <@${ownerId}>${emoji ? ` ${emoji}` : ''}`];
-    lines.push(`بسببك بقينا ${postCount} بوست`);
+    const lines = [`Thanks for the boost, <@${ownerId}>${emoji ? ` ${emoji}` : ''}`];
+    lines.push(`Because of you we are at ${postCount} boosts`);
     if (roleState === 'granted' || roleState === 'already') {
-      lines.push(`اتفضل <@&${boosterRoleId}>`);
-      lines.push('بقيت تلفل أسرع! الـ XP بتاعك بقى ×2');
+      lines.push(`Here is <@&${boosterRoleId}>`);
+      lines.push('You level up faster now! Your XP is doubled');
     }
 
     const rewardLines = [

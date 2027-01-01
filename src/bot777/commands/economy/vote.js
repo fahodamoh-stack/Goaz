@@ -5,12 +5,12 @@ const { mainEmbed } = require('../../utils/embed');
 module.exports = {
   name: 'vote',
   aliases: [],
-  description: 'لينك التصويت',
+  description: 'Vote link',
   category: 'economy',
   async execute(message) {
     const embed = mainEmbed()
-      .setTitle(`${e('vote')} تصويت`)
-      .setDescription('شكراً لدعمك! (حط لينك التصويت هنا لما البوت يبقى على top.gg)\n\nحالياً: مفيش لينك تصويت متسجل.');
+      .setTitle(`${e('vote')} Vote`)
+      .setDescription('Thanks for the support! (put the vote link here once the bot is on top.gg)\n\nRight now: no vote link is set.');
     return message.reply({ embeds: [embed] });
   },
 };

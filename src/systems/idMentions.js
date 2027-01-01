@@ -27,28 +27,28 @@ function findIds(content) {
 }
 
 const CHANNEL_KIND = new Map([
-  [ChannelType.GuildText, 'روم نصي'],
-  [ChannelType.GuildVoice, 'روم صوتي'],
-  [ChannelType.GuildCategory, 'كاتيجوري'],
-  [ChannelType.GuildAnnouncement, 'روم إعلانات'],
-  [ChannelType.AnnouncementThread, 'ثريد إعلانات'],
-  [ChannelType.PublicThread, 'ثريد عام'],
-  [ChannelType.PrivateThread, 'ثريد خاص'],
-  [ChannelType.GuildForum, 'روم منتدى'],
+  [ChannelType.GuildText, 'text room'],
+  [ChannelType.GuildVoice, 'voice room'],
+  [ChannelType.GuildCategory, 'category'],
+  [ChannelType.GuildAnnouncement, 'announcement room'],
+  [ChannelType.AnnouncementThread, 'announcement thread'],
+  [ChannelType.PublicThread, 'public thread'],
+  [ChannelType.PrivateThread, 'private thread'],
+  [ChannelType.GuildForum, 'forum room'],
 ]);
 
 function channelKind(channel) {
   // Category channels are the common case the owner asked about.
-  if (channel.type === ChannelType.GuildCategory || channel.isCategory?.()) return 'كاتيجوري';
-  return CHANNEL_KIND.get(channel.type) || (channel.isVoiceBased?.() ? 'روم صوتي' : 'روم');
+  if (channel.type === ChannelType.GuildCategory || channel.isCategory?.()) return 'category';
+  return CHANNEL_KIND.get(channel.type) || (channel.isVoiceBased?.() ? 'voice room' : 'روم');
 }
 
 // Resolves one ID to a display line, or null when it matches nothing here.
 function describeId(app, guild, id) {
   const role = guild.roles?.cache?.get(id);
   if (role) {
-    if (id === guild.id) return `@everyone — الرول الافتراضي للكل`;
-    return `<@&${id}> — رول **${role.name}**`;
+    if (id === guild.id) return `@everyone — the default role for everyone`;
+    return `<@&${id}> — role **${role.name}**`;
   }
   const channel = guild.channels?.cache?.get(id) || app.client?.channels?.cache?.get(id) || null;
   if (channel) {

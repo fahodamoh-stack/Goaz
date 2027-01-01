@@ -8,14 +8,14 @@ const { HUNT_COST, HUNT_COOLDOWN_MS } = require('../../config');
 module.exports = {
   name: 'hunt',
   aliases: ['h'],
-  description: 'اصطياد حيوانات',
+  description: 'Hunt animals',
   category: 'animals',
   cooldown: HUNT_COOLDOWN_MS,
   async execute(message) {
     const bal = db.getBalance(message.author.id);
     if (bal < HUNT_COST) {
       return message.reply({
-        embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)],
+        embeds: [errorEmbed(`Not enough coins to hunt. A hunt costs **${HUNT_COST}** ${e('cowoncy')}`)],
       });
     }
     const luck = db.getLuck(message.author.id);
@@ -28,15 +28,15 @@ module.exports = {
     );
     if (!res.ok) {
       return message.reply({
-        embeds: [errorEmbed(`معندكش كوينز كفاية للصيد. تكلفة الصيد: **${HUNT_COST}** ${e('cowoncy')}`)],
+        embeds: [errorEmbed(`Not enough coins to hunt. A hunt costs **${HUNT_COST}** ${e('cowoncy')}`)],
       });
     }
 
     const lines = found.map((a) => `${a.rarityEmoji} ${a.emoji} **${a.name}** (${a.rarityName})`);
     const embed = mainEmbed()
-      .setAuthor({ name: `${message.author.username} — صيد`, iconURL: message.author.displayAvatarURL() })
-      .setDescription(`${e('battle')} خرجت تصيد ودفعت **${HUNT_COST}** ${e('cowoncy')}\n\n${lines.join('\n')}`)
-      .setFooter({ text: `الحظ: ${luck}/100 | عدد الحيوانات: ${found.length}` });
+      .setAuthor({ name: `${message.author.username} — hunt`, iconURL: message.author.displayAvatarURL() })
+      .setDescription(`${e('battle')} You went hunting and paid **${HUNT_COST}** ${e('cowoncy')}\n\n${lines.join('\n')}`)
+      .setFooter({ text: `Luck: ${luck}/100 | Animals: ${found.length}` });
     return message.reply({ embeds: [embed] });
   },
 };

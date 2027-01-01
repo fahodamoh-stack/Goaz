@@ -14,7 +14,7 @@ const { scheduleDelete, timings } = require('../utils/reply');
 const { describeError, isIgnorableDiscordError, warn } = require('../utils/errors');
 
 const PAGE_SIZE = 25;
-const NOT_OWNER_TEXT = 'القائمة دي للي طلبها بس.';
+const NOT_OWNER_TEXT = 'This menu is only for the member who opened it.';
 
 function giveable(role, guild, bot) {
   return role.id !== guild.id && !role.managed && role.position < topPosition(bot);
@@ -68,19 +68,19 @@ function buildMenu({ kind, targetId, requesterId, roles, page, guild = null, req
   const pages = pageCount(list.length);
   const p = ((page % pages) + pages) % pages;
   const slice = list.slice(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE);
-  let description = `اختار رول\n<@${targetId}>`;
-  if (pages > 1) description += `\nصفحة ${p + 1} من ${pages}`;
+  let description = `Pick a role\n<@${targetId}>`;
+  if (pages > 1) description += `\nPage ${p + 1} of ${pages}`;
   const embed = new EmbedBuilder().setColor(0x2b2d31).setDescription(description);
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`roleselect:${kind}:${targetId}:${requesterId}:${p}`)
-    .setPlaceholder('اختار رول')
+    .setPlaceholder('Pick a role')
     .addOptions(slice.map((r) => ({ label: String(r.name).slice(0, 100), value: r.id })));
   const buttons = new ActionRowBuilder();
   if (pages > 1) {
     buttons.addComponents(
       new ButtonBuilder()
         .setCustomId(`rolepage:prev:${kind}:${targetId}:${requesterId}:${p}`)
-        .setLabel('السابق')
+        .setLabel('Previous')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`roleindicator:${kind}:${targetId}:${requesterId}`)
@@ -89,14 +89,14 @@ function buildMenu({ kind, targetId, requesterId, roles, page, guild = null, req
         .setDisabled(true),
       new ButtonBuilder()
         .setCustomId(`rolepage:next:${kind}:${targetId}:${requesterId}:${p}`)
-        .setLabel('التالي')
+        .setLabel('Next')
         .setStyle(ButtonStyle.Secondary),
     );
   }
   buttons.addComponents(
     new ButtonBuilder()
       .setCustomId(`roleclose:${kind}:${targetId}:${requesterId}`)
-      .setLabel('إغلاق')
+      .setLabel('Close')
       .setStyle(ButtonStyle.Danger),
   );
   return {
@@ -260,7 +260,7 @@ async function handleInteraction(app, interaction) {
       mode: kind === 'roleremove' ? 'remove' : 'toggle',
     });
     const text = result.ok
-      ? `${result.action === 'add' ? 'تمت إضافة' : 'تمت إزالة'} <@&${role.id}> ${result.action === 'add' ? 'إلى' : 'من'} <@${targetId}>`
+      ? `${result.action === 'add' ? 'Added' : 'Removed'} <@&${role.id}> ${result.action === 'add' ? 'to' : 'from'} <@${targetId}>`
       : result.reason;
     await interaction.update({ content: text, embeds: [], components: [], allowedMentions: { parse: [] } });
     closeAfter();

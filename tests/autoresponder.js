@@ -104,11 +104,11 @@ test('autoresponder: prefix command add / list / del, admin only', async () => {
   const added = await cmd(w, w.admin, '.autoresponder add hello | أهلاً بيك');
   eq(added.reactionsAdded.length, 1, 'success reaction on the command message');
   const addCard = lastCard(w);
-  eq(addCard.title, 'الردود التلقائية');
+  eq(addCard.title.toLowerCase(), 'auto replies');
   const addBody = bodyOf(addCard);
-  assert(addBody.includes('الكلمة') && addBody.includes('hello'), 'the card names the word');
-  assert(addBody.includes('الرد') && addBody.includes('أهلاً بيك'), 'the card shows the reply');
-  assert(bodyOf(addCard).includes('العدد'), 'the card shows how many replies exist');
+  assert(addBody.includes('Word') && addBody.includes('hello'), 'the card names the word');
+  assert(addBody.includes('Reply') && addBody.includes('أهلاً بيك'), 'the card shows the reply');
+  assert(bodyOf(addCard).includes('Count'), 'the card shows how many replies exist');
   eq(addCard.fields.length, 1, 'house style: one quoted body');
 
   const list = await cmd(w, w.admin, '.autoresponder list');
@@ -118,7 +118,7 @@ test('autoresponder: prefix command add / list / del, admin only', async () => {
   assert(bodyOf(listCard).includes('أهلاً بيك'), 'the list shows the reply');
 
   await cmd(w, w.admin, '.autoresponder add hello | رد تاني');
-  eq(lastText(w), 'الكلمة دي متسجلة قبل كده.', 'a duplicate is refused in Arabic');
+  eq(lastText(w), 'That word is already saved.', 'a duplicate is refused');
 
   await cmd(w, w.admin, '.autoresponder add ناقص');
   const usage = lastCard(w);
@@ -127,15 +127,15 @@ test('autoresponder: prefix command add / list / del, admin only', async () => {
 
   await cmd(w, w.admin, '.autoresponder del hello');
   const removedCard = lastCard(w);
-  eq(removedCard.description, 'الرد ده اتشال.', 'the delete card says it is gone');
+  eq(removedCard.description, 'That reply was removed.', 'the delete card says it is gone');
   assert(bodyOf(removedCard).includes('hello'), 'the delete card names the word');
   eq(autoReply.list(w.app).length, 0, 'the store is empty again');
 
   await cmd(w, w.admin, '.autoresponder del hello');
-  eq(lastText(w), 'مفيش كلمة بالاسم ده.');
+  eq(lastText(w), 'No word with that name.');
 
   await cmd(w, w.admin, '.autoresponder');
-  eq(lastCard(w).description, 'مفيش ردود تلقائية لسه.', 'no args shows the empty list card');
+  eq(lastCard(w).description, 'No auto replies yet.', 'no args shows the empty list card');
 
   await cmd(w, w.admin, '.autoresponder nonsense');
   assert(bodyOf(lastCard(w)).includes('add'), 'an unknown subcommand shows the usage card');
@@ -169,13 +169,13 @@ test('autoresponder: slash add / delete / list with the same cards', async () =>
   eq(autoReply.list(w.app).length, 1);
 
   i = await slash(w, 'autoresponder', w.admin, { sub: 'add', trigger: 'سعر', reply: 'تاني' });
-  eq(i.last().embeds[0].toJSON().description, 'الكلمة دي متسجلة قبل كده.');
+  eq(i.last().embeds[0].toJSON().description, 'That word is already saved.');
 
   i = await slash(w, 'autoresponder', w.admin, { sub: 'list' });
   assert(bodyOf(i.last().embeds[0].toJSON()).includes('سعر'), 'the list card shows the word');
 
   i = await slash(w, 'autoresponder', w.admin, { sub: 'delete', trigger: 'سعر' });
-  eq(i.last().embeds[0].toJSON().description, 'الرد ده اتشال.');
+  eq(i.last().embeds[0].toJSON().description, 'That reply was removed.');
   eq(autoReply.list(w.app).length, 0);
   w.cleanup();
 });
@@ -186,16 +186,16 @@ test('autoresponder: cards keep Latin triggers isolated and stay one language pe
   const card = autoReply.listCard(w.app).toJSON();
   const body = bodyOf(card);
   assert(body.includes('\u2066discord\u2069'), 'a Latin trigger is wrapped in an LTR isolate');
-  assert(!/[a-z]/i.test(card.title), 'the card title is Arabic only');
-  eq(card.title, 'الردود التلقائية');
+  assert(!/[\u0600-\u06FF]/.test(card.title), 'the card title is English only');
+  eq(card.title.toLowerCase(), 'auto replies');
 
   const many = autoReply.listCard(w.app).toJSON();
-  assert(bodyOf(many).includes('العدد'), 'the list shows the total');
+  assert(bodyOf(many).includes('Count'), 'the list shows the total');
 
   // A long list is capped, never thrown away or truncated mid-card.
   for (let n = 0; n < 14; n += 1) autoReply.add(w.app, { trigger: `word${n}`, reply: `رد ${n}` });
   const capped = autoReply.listCard(w.app).toJSON();
-  assert(bodyOf(capped).includes('مش ظاهرين'), 'the card says how many are not shown');
+  assert(bodyOf(capped).includes('hidden'), 'the card says how many are not shown');
   assert(capped.fields[0].value.length < 1024, 'the body stays inside one field');
   w.cleanup();
 });

@@ -311,15 +311,15 @@ const tclose = {
   async run({ app, message }) {
     const record = app.tickets.get(message.channel.id);
     if (!record || record.status !== 'open') {
-      return quick(message, 'التذكرة دي مش مفتوحة.');
+      return quick(message, 'This ticket is not open.');
     }
     const who = { user: message.author, member: message.member };
     if (!app.tickets.canCloseTicket(record, who)) {
       return quick(message, "You don't have permission!");
     }
     const cfg = app.config.tickets;
-    const delay = cfg.deleteOnClose ? ` الروم هيتحذف بعد ${cfg.deleteDelaySeconds} ثانية.` : '';
-    await message.channel.send({ content: `قفلها <@${message.author.id}>.${delay}`, allowedMentions: { parse: [] } });
+    const delay = cfg.deleteOnClose ? ` The room is deleted in ${cfg.deleteDelaySeconds} seconds.` : '';
+    await message.channel.send({ content: `Closed by <@${message.author.id}>.${delay}`, allowedMentions: { parse: [] } });
     await app.tickets.performClose(record, message.author.id, message.channel);
     return null;
   },
@@ -343,9 +343,9 @@ const tclaim = {
   usage: 'claim',
   async run({ app, message }) {
     const record = openRecord(app, message);
-    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
-    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, 'الاستلام لفريق الدعم بس.');
-    if (record.claimedBy) return quick(message, `مستلمها <@${record.claimedBy}> بالفعل.`);
+    if (!record) return quick(message, 'This ticket is not open.');
+    if (!app.tickets.isStaffFor(record, message.member)) return quick(message, 'Only the support team can claim.');
+    if (record.claimedBy) return quick(message, `Already claimed by <@${record.claimedBy}>.`);
     const now = Date.now();
     record.claimedBy = message.author.id;
     record.claimedAt = now;
@@ -353,7 +353,7 @@ const tclaim = {
     app.tickets.records.set(record.channelId, record);
     stats.recordClaim(app, record, message.author.id);
     await app.tickets.log('Claimed', record, message.author.id);
-    return okReply(app, message, 'استلمتها.', 'claim');
+    return okReply(app, message, 'Claimed.', 'claim');
   },
 };
 
@@ -365,11 +365,11 @@ const tadd = {
   usage: 'add @member',
   async run({ app, message, args }) {
     const record = openRecord(app, message);
-    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!record) return quick(message, 'This ticket is not open.');
     if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
     const target = await resolveTarget(app, message, args).catch(() => null);
     const member = target?.member || null;
-    if (!member || member.user?.bot) return quick(message, 'مش لاقي العضو.');
+    if (!member || member.user?.bot) return quick(message, 'Member not found.');
     try {
       await message.channel.permissionOverwrites.edit(member.id, {
         ViewChannel: true,
@@ -377,7 +377,7 @@ const tadd = {
         ReadMessageHistory: true,
       });
     } catch {
-      return quick(message, 'مش قادر أضيف العضو ده، ناقصني صلاحية.');
+      return quick(message, 'Could not add that member, a permission is missing.');
     }
     const added = Array.isArray(record.added) ? record.added : [];
     if (!added.includes(member.id)) added.push(member.id);
@@ -385,7 +385,7 @@ const tadd = {
     record.updatedAt = Date.now();
     app.tickets.records.set(record.channelId, record);
     await app.tickets.log('Member Added', record, message.author.id, [{ name: 'Added', value: `<@${member.id}>` }]);
-    return okReply(app, message, `ضفت <@${member.id}> للتذكرة.`, 'add');
+    return okReply(app, message, `Added <@${member.id}> to the ticket.`, 'add');
   },
 };
 
@@ -397,18 +397,18 @@ const tremove = {
   usage: 'remove @member',
   async run({ app, message, args }) {
     const record = openRecord(app, message);
-    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!record) return quick(message, 'This ticket is not open.');
     if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
     const target = await resolveTarget(app, message, args).catch(() => null);
     const member = target?.member || null;
-    if (!member) return quick(message, 'مش لاقي العضو.');
-    if (member.id === record.userId) return quick(message, 'مش ممكن تشيل صاحب التذكرة.');
+    if (!member) return quick(message, 'Member not found.');
+    if (member.id === record.userId) return quick(message, 'You cannot remove the ticket opener.');
     const added = Array.isArray(record.added) ? record.added : [];
-    if (!added.includes(member.id)) return quick(message, 'العضو ده مش مضاف للتذكرة.');
+    if (!added.includes(member.id)) return quick(message, 'That member is not added to this ticket.');
     try {
       await message.channel.permissionOverwrites.delete(member.id);
     } catch {
-      return quick(message, 'مش قادر أشيل العضو ده، ناقصني صلاحية.');
+      return quick(message, 'Could not remove that member, a permission is missing.');
     }
     record.added = added.filter((id) => id !== member.id);
     record.updatedAt = Date.now();
@@ -416,7 +416,7 @@ const tremove = {
     await app.tickets.log('Member Removed', record, message.author.id, [
       { name: 'Removed', value: `<@${member.id}>` },
     ]);
-    return okReply(app, message, `شلت <@${member.id}> من التذكرة.`, 'remove');
+    return okReply(app, message, `Removed <@${member.id}> from the ticket.`, 'remove');
   },
 };
 
@@ -428,12 +428,12 @@ const tesc = {
   usage: 'escalate',
   async run({ app, message }) {
     const record = openRecord(app, message);
-    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
-    if (record.type !== 'support') return quick(message, 'التصعيد متاح لتذاكر الدعم بس.');
+    if (!record) return quick(message, 'This ticket is not open.');
+    if (record.type !== 'support') return quick(message, 'Escalation is only for support tickets.');
     if (!app.tickets.isStaffFor(record, message.member)) return quick(message, "You don't have permission!");
-    if (record.escalated) return quick(message, 'التذكرة مصعّدة بالفعل.');
+    if (record.escalated) return quick(message, 'This ticket is already escalated.');
     const roleId = app.settings.role('escalation');
-    if (!app.tickets.roleExists(message.guild, roleId)) return quick(message, 'رول التصعيد مش متظبط في السيرفر.');
+    if (!app.tickets.roleExists(message.guild, roleId)) return quick(message, 'No escalation role is configured.');
     try {
       await message.channel.permissionOverwrites.edit(roleId, {
         ViewChannel: true,
@@ -441,7 +441,7 @@ const tesc = {
         ReadMessageHistory: true,
       });
     } catch {
-      return quick(message, 'مش قادر أضيف رول التصعيد، ناقصني صلاحية.');
+      return quick(message, 'Could not add the escalation role, a permission is missing.');
     }
     const now = Date.now();
     record.escalated = true;
@@ -451,7 +451,7 @@ const tesc = {
     app.tickets.records.set(record.channelId, record);
     stats.recordEscalated(app, record);
     await app.tickets.log('Escalated', record, message.author.id);
-    return okReply(app, message, 'اتصعّدت.', 'escalate');
+    return okReply(app, message, 'Escalated.', 'escalate');
   },
 };
 
@@ -463,7 +463,7 @@ const trename = {
   usage: 'rename new name',
   async run({ app, message }) {
     const record = openRecord(app, message);
-    if (!record) return quick(message, 'التذكرة دي مش مفتوحة.');
+    if (!record) return quick(message, 'This ticket is not open.');
     if (!app.tickets.canManageTicket(record, { user: message.author, member: message.member })) {
       return quick(message, "You don't have permission!");
     }
@@ -473,18 +473,18 @@ const trename = {
       .slice(1)
       .join(' ')
       .trim();
-    if (!name) return quick(message, 'اكتب الاسم الجديد بعد الأمر.');
+    if (!name) return quick(message, 'Write the new name after the command.');
     const clean = name.replace(/\s+/g, '-').slice(0, 90);
     try {
       await message.channel.setName(clean);
     } catch {
-      return quick(message, 'مش قادر أغير اسم الروم، ناقصني صلاحية.');
+      return quick(message, 'Could not rename the room, a permission is missing.');
     }
     record.channelName = clean;
     record.updatedAt = Date.now();
     app.tickets.records.set(record.channelId, record);
     await app.tickets.log('Renamed', record, message.author.id, [{ name: 'New name', value: clean }]);
-    return okReply(app, message, `اتسمت \`${clean}\`.`, 'rename');
+    return okReply(app, message, `Renamed to \`${clean}\`.`, 'rename');
   },
 };
 
@@ -496,7 +496,7 @@ const ttranscript = {
   usage: 'transcript',
   async run({ app, message }) {
     const record = app.tickets.get(message.channel.id);
-    if (!record) return quick(message, 'دي مش تذكرة.');
+    if (!record) return quick(message, 'This is not a ticket.');
     if (!app.tickets.canManageTicket(record, { user: message.author, member: message.member })) {
       return quick(message, "You don't have permission!");
     }
@@ -504,11 +504,11 @@ const ttranscript = {
     try {
       transcript = await app.tickets.generateTranscript(message.channel);
     } catch {
-      return quick(message, 'مش قادر أطلع نسخة المحادثة.');
+      return quick(message, 'Could not build the transcript.');
     }
     const { AttachmentBuilder } = require('discord.js');
     await message.channel.send({
-      content: 'نسخة المحادثة:',
+      content: 'Transcript:',
       files: [
         new AttachmentBuilder(Buffer.from(transcript.text, 'utf8'), { name: `transcript-${record.channelId}.txt` }),
         new AttachmentBuilder(Buffer.from(transcript.html, 'utf8'), { name: `transcript-${record.channelId}.html` }),

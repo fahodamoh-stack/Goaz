@@ -3,7 +3,7 @@ const { e } = require('../../utils/emojis');
 module.exports = {
   name: 'ping',
   aliases: [],
-  description: 'يعرض سرعة البوت',
+  description: 'Shows the bot latency',
   category: 'utility',
   async execute(message, args, client) {
     const sent = await message.reply({ content: '🏓...' });

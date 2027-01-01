@@ -66,17 +66,17 @@ const verify = {
       const next = verification.setConfig(app, { enabled: sub === 'on' });
       if (next.enabled && !next.channelId) {
         return say(message, {
-          title: 'التحقق شغال بس ناقص روم',
-          lines: ['ظبط روم التحقق: `.verify channel #روم` — بدون روم مفيش مكان يتحقق فيه العضو.'],
+          title: 'Verification is on but has no room',
+          lines: ['Set the verification room: `.verify channel #room` — without a room there is nowhere to verify.'],
           color: COLORS.warning,
         });
       }
       return say(message, {
-        title: next.enabled ? 'التحقق اتشغل' : 'التحقق اتقفل',
+        title: next.enabled ? 'Verification on' : 'Verification off',
         lines: [
-          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
-          `الطريقة: ${verification.MODE_LABEL[next.mode]}`,
-          next.verifiedRoleId ? `رتبة التحقق: <@&${next.verifiedRoleId}>` : 'مفيش رتبة تحقق متظبطة',
+          `State: ${next.enabled ? 'on' : 'off'}`,
+          `Method: ${verification.MODE_LABEL[next.mode]}`,
+          next.verifiedRoleId ? `Verified role: <@&${next.verifiedRoleId}>` : 'No verified role set',
         ],
         color: next.enabled ? COLORS.success : COLORS.warning,
       });
@@ -86,8 +86,8 @@ const verify = {
       const mode = MODE_ARGS[String(args[1] || '').toLowerCase()];
       if (!mode)
         return say(message, {
-          title: 'طريقة غلط',
-          lines: ['اختار: button أو captcha أو passcode.'],
+          title: 'Wrong method',
+          lines: ['Choose: button, captcha or passcode.'],
           color: COLORS.error,
         });
       const next = verification.setConfig(app, { mode });
@@ -100,8 +100,8 @@ const verify = {
         }
       }
       return say(message, {
-        title: 'طريقة التحقق اتغيرت',
-        lines: [`الطريقة: ${verification.MODE_LABEL[mode]}`, 'البانل اتحدث لو الروم متظبط.'],
+        title: 'Verification method changed',
+        lines: [`Method: ${verification.MODE_LABEL[mode]}`, 'The panel was updated if the room is set.'],
         color: COLORS.success,
       });
     }
@@ -109,11 +109,11 @@ const verify = {
     if (sub === 'passcode') {
       const code = String(args[1] || '').trim();
       if (code.length < 3)
-        return say(message, { title: 'كود قصير', lines: ['الكود لازم 3 حروف على الأقل.'], color: COLORS.error });
+        return say(message, { title: 'Code too short', lines: ['The code needs at least 3 characters.'], color: COLORS.error });
       verification.setConfig(app, { passcode: code, mode: 'passcode' });
       return say(message, {
-        title: 'كود الدخول اتظبط',
-        lines: ['الطريقة بقت passcode.', 'الكود بيتبعت للعضو في الخاص مع رسالة التحقق.'],
+        title: 'Passcode set',
+        lines: ['The method is now passcode.', 'The code goes to the member by direct message with the verification notice.'],
         color: COLORS.success,
       });
     }
@@ -121,11 +121,11 @@ const verify = {
     if (sub === 'role') {
       const role = resolveRole(guild, args.slice(1));
       if (!role)
-        return say(message, { title: 'مش لاقي الرتبة', lines: ['منشن الرتبة أو اكتب اسمها.'], color: COLORS.error });
+        return say(message, { title: 'Role not found', lines: ['Mention the role or write its name.'], color: COLORS.error });
       verification.setConfig(app, { verifiedRoleId: role.id });
       return say(message, {
-        title: 'رتبة التحقق اتظبطت',
-        lines: [`الرتبة: <@&${role.id}>`, 'بتتمنح للعضو لما يعدي التحقق.'],
+        title: 'Verified role set',
+        lines: [`Role: <@&${role.id}>`, 'Granted once the member passes verification.'],
         color: COLORS.success,
       });
     }
@@ -133,11 +133,11 @@ const verify = {
     if (sub === 'unverified') {
       const role = resolveRole(guild, args.slice(1));
       if (!role)
-        return say(message, { title: 'مش لاقي الرتبة', lines: ['منشن الرتبة أو اكتب اسمها.'], color: COLORS.error });
+        return say(message, { title: 'Role not found', lines: ['Mention the role or write its name.'], color: COLORS.error });
       verification.setConfig(app, { unverifiedRoleId: role.id });
       return say(message, {
-        title: 'رتبة الانتظار اتظبطت',
-        lines: [`الرتبة: <@&${role.id}>`, 'بتتمنح للعضو لحد ما يتحقق وتتشال بعدها.'],
+        title: 'Waiting role set',
+        lines: [`Role: <@&${role.id}>`, 'Held until the member verifies, then removed.'],
         color: COLORS.success,
       });
     }
@@ -149,14 +149,14 @@ const verify = {
         : null;
       if (!channel)
         return say(message, {
-          title: 'مش لاقي الروم',
-          lines: ['منشن الروم: `.verify channel #روم`.'],
+          title: 'Room not found',
+          lines: ['Mention the room: `.verify channel #room`.'],
           color: COLORS.error,
         });
       verification.setConfig(app, { channelId: channel.id });
       return say(message, {
-        title: 'روم التحقق اتظبط',
-        lines: [`الروم: <#${channel.id}>`, 'استخدم `.verify panel` عشان تبعت البانل.'],
+        title: 'Verification room set',
+        lines: [`Room: <#${channel.id}>`, 'Use `.verify panel` to post the panel.'],
         color: COLORS.success,
       });
     }
@@ -165,8 +165,8 @@ const verify = {
       const minutes = Number(args[1]);
       if (!Number.isFinite(minutes) || minutes < 1) {
         return say(message, {
-          title: 'وقت غلط',
-          lines: ['اكتب عدد دقايق: `.verify timeout 10`.'],
+          title: 'Wrong time',
+          lines: ['Write a number of minutes: `.verify timeout 10`.'],
           color: COLORS.error,
         });
       }
@@ -176,10 +176,10 @@ const verify = {
         ...(action === 'kick' || action === 'leave' ? { timeoutAction: action } : {}),
       });
       return say(message, {
-        title: 'مهلة التحقق اتظبطت',
+        title: 'Verification deadline set',
         lines: [
-          `المهلة: ${next.timeoutMinutes} دقيقة`,
-          `لو ماعداش: ${next.timeoutAction === 'kick' ? 'طرد' : 'ترك بدون تحقق'}`,
+          `Deadline: ${next.timeoutMinutes} minutes`,
+          `If missed: ${next.timeoutAction === 'kick' ? 'kick' : 'leave unverified'}`,
         ],
         color: COLORS.success,
       });
@@ -193,7 +193,7 @@ const verify = {
       if (!role) {
         const t = await resolveTarget(app, message, args.slice(1));
         if (!t)
-          return say(message, { title: 'مش لاقي العضو', lines: ['منشن العضو أو اكتب الآيدي.'], color: COLORS.error });
+          return say(message, { title: 'Member not found', lines: ['Mention the member or write the id.'], color: COLORS.error });
         userId = t.id;
       }
       const target = id || userId;
@@ -202,10 +202,10 @@ const verify = {
       else current.delete(target);
       verification.setConfig(app, { [list]: [...current] });
       return say(message, {
-        title: sub === 'allow' ? 'اتضاف لقائمة التحقق' : 'اتشال من قائمة التحقق',
+        title: sub === 'allow' ? 'Added to the verification allow list' : 'Removed from the allow list',
         lines: [
-          role ? `الرتبة: <@&${target}>` : `العضو: <@${target}>`,
-          sub === 'allow' ? 'الأعضاء دول بيدخلوا من غير تحقق.' : 'بقوا محتاجين تحقق زي أي حد.',
+          role ? `Role: <@&${target}>` : `Member: <@${target}>`,
+          sub === 'allow' ? 'These members join without verifying.' : 'They now verify like everyone else.',
         ],
         color: COLORS.success,
       });
@@ -213,15 +213,15 @@ const verify = {
 
     if (sub === 'panel') {
       if (!config.channelId)
-        return say(message, { title: 'مفيش روم', lines: ['`.verify channel #روم` الأول.'], color: COLORS.error });
+        return say(message, { title: 'No room', lines: ['Set `.verify channel #room` first.'], color: COLORS.error });
       try {
         const channel = guild.channels.cache.get(config.channelId) || (await guild.channels.fetch(config.channelId));
         await verification.sendPanel(app, channel);
       } catch (err) {
         warn('security', 'could not send the verification panel', err);
         return say(message, {
-          title: 'فشل إرسال البانل',
-          lines: ['اتأكد من صلاحيات البوت في الروم.'],
+          title: 'Could not post the panel',
+          lines: ['Check the bot permissions in that room.'],
           color: COLORS.error,
         });
       }
@@ -236,26 +236,26 @@ const verify = {
       if (!roleId) {
         try {
           const role = await guild.roles.create({
-            name: 'متحقق',
+            name: 'Verified',
             color: 0x57f287,
             reason: 'Verification setup',
             permissions: [],
           });
           roleId = role.id;
-          done.push(`رتبة التحقق: <@&${roleId}> (اتعملت)`.replace('<@&', '<@&'));
+          done.push(`Verified role: <@&${roleId}> (created)`.replace('<@&', '<@&'));
         } catch (err) {
           warn('security', 'could not create the verified role', err);
-          done.push('تعذر إنشاء رتبة التحقق (صلاحيات أو حد الرتب)');
+          done.push('Could not create the verified role (permissions or role limit)');
         }
       } else {
-        done.push(`رتبة التحقق: <@&${roleId}>`);
+        done.push(`Verified role: <@&${roleId}>`);
       }
       // 2. verify room.
       let channelId = config.channelId;
       if (!channelId) {
         try {
           const channel = await guild.channels.create({
-            name: 'التحقق',
+            name: 'Verification',
             type: ChannelType.GuildText,
             reason: 'Verification setup',
             permissionOverwrites: [
@@ -263,39 +263,39 @@ const verify = {
             ],
           });
           channelId = channel.id;
-          done.push(`روم التحقق: <#${channelId}> (اتعمل)`);
+          done.push(`Verification room: <#${channelId}> (created)`);
         } catch (err) {
           warn('security', 'could not create the verify room', err);
-          done.push('تعذر إنشاء روم التحقق');
+          done.push('Could not create the verification room');
         }
       } else {
-        done.push(`روم التحقق: <#${channelId}>`);
+        done.push(`Verification room: <#${channelId}>`);
       }
       const next = verification.setConfig(app, { verifiedRoleId: roleId || null, channelId: channelId || null });
       if (next.channelId) {
         try {
           const channel = guild.channels.cache.get(next.channelId) || (await guild.channels.fetch(next.channelId));
           await verification.sendPanel(app, channel);
-          done.push('البانل اتبعت في روم التحقق');
+          done.push('The panel was posted in the verification room');
         } catch (err) {
           warn('security', 'could not send the verification panel', err);
         }
       }
-      done.push('التحقق لسه مقفول — شغله بـ `.verify on`');
-      return say(message, { title: 'تجهيز التحقق', lines: done, color: COLORS.success });
+      done.push('Verification is still off: turn it on with `.verify on`');
+      return say(message, { title: 'Verification setup', lines: done, color: COLORS.success });
     }
 
     // status
     const lines = [
-      `الحالة: ${config.enabled ? 'شغال' : 'مقفول'}`,
-      `الطريقة: ${verification.MODE_LABEL[config.mode]}`,
-      `المهلة: ${config.timeoutMinutes} دقيقة ثم ${config.timeoutAction === 'kick' ? 'طرد' : 'ترك'}`,
-      `رتبة التحقق: ${config.verifiedRoleId ? `<@&${config.verifiedRoleId}>` : 'غير مظبوطة'}`,
-      `روم التحقق: ${config.channelId ? `<#${config.channelId}>` : 'غير مظبوط'}`,
-      `مستنيين تحقق: ${verification.pendingCount(app)}`,
-      `مسموح بدون تحقق: ${config.allowUsers.length} عضو / ${config.allowRoles.length} رتبة`,
+      `State: ${config.enabled ? 'on' : 'off'}`,
+      `Method: ${verification.MODE_LABEL[config.mode]}`,
+      `Deadline: ${config.timeoutMinutes} minutes, then ${config.timeoutAction === 'kick' ? 'kick' : 'leave'}`,
+      `Verified role: ${config.verifiedRoleId ? `<@&${config.verifiedRoleId}>` : 'not set'}`,
+      `Verification room: ${config.channelId ? `<#${config.channelId}>` : 'not set'}`,
+      `Waiting to verify: ${verification.pendingCount(app)}`,
+      `Allowed without verifying: ${config.allowUsers.length} members / ${config.allowRoles.length} roles`,
     ];
-    return say(message, { title: 'حالة التحقق', lines, color: COLORS.neutral });
+    return say(message, { title: 'Verification status', lines, color: COLORS.neutral });
   },
 };
 
@@ -317,11 +317,11 @@ const honey = {
     if (sub === 'on' || sub === 'off') {
       const next = honeypot.setConfig(app, { enabled: sub === 'on' });
       return say(message, {
-        title: next.enabled ? 'روم الفخ اتشغل' : 'روم الفخ اتقفل',
+        title: next.enabled ? 'Honeypot on' : 'Honeypot off',
         lines: [
-          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
-          `الرومات: ${next.channelIds.length ? next.channelIds.map((id) => `<#${id}>`).join(' ') : 'مفيش'}`,
-          `العقاب: ${next.action === 'ban' ? 'حظر' : 'طرد'}`,
+          `State: ${next.enabled ? 'on' : 'off'}`,
+          `Rooms: ${next.channelIds.length ? next.channelIds.map((id) => `<#${id}>`).join(' ') : 'none'}`,
+          `Punishment: ${next.action === 'ban' ? 'ban' : 'kick'}`,
         ],
         color: next.enabled ? COLORS.success : COLORS.warning,
       });
@@ -332,8 +332,8 @@ const honey = {
       const id = idMatch ? idMatch[1] : null;
       if (!id)
         return say(message, {
-          title: 'مش لاقي الروم',
-          lines: ['منشن الروم: `.honeypot add #روم`.'],
+          title: 'Room not found',
+          lines: ['Mention the room: `.honeypot add #room`.'],
           color: COLORS.error,
         });
       const set = new Set(config.channelIds);
@@ -341,10 +341,10 @@ const honey = {
       else set.delete(id);
       const next = honeypot.setConfig(app, { channelIds: [...set] });
       return say(message, {
-        title: sub === 'add' ? 'الروم اتضاف للفخ' : 'الروم اتشال من الفخ',
+        title: sub === 'add' ? 'Room added to the honeypot' : 'Room removed from the honeypot',
         lines: [
-          `الروم: <#${id}>`,
-          `الرومات دلوقتي: ${next.channelIds.length ? next.channelIds.map((c) => `<#${c}>`).join(' ') : 'مفيش'}`,
+          `Room: <#${id}>`,
+          `Rooms now: ${next.channelIds.length ? next.channelIds.map((c) => `<#${c}>`).join(' ') : 'none'}`,
         ],
         color: COLORS.success,
       });
@@ -353,12 +353,12 @@ const honey = {
     if (sub === 'action') {
       const action = ACTION_ARGS[String(args[1] || '').toLowerCase()];
       if (action !== 'kick' && action !== 'ban') {
-        return say(message, { title: 'عقاب غلط', lines: ['اختار kick أو ban.'], color: COLORS.error });
+        return say(message, { title: 'Wrong punishment', lines: ['Choose kick or ban.'], color: COLORS.error });
       }
       honeypot.setConfig(app, { action });
       return say(message, {
-        title: 'عقاب الفخ اتظبط',
-        lines: [`العقاب: ${action === 'ban' ? 'حظر' : 'طرد'}`, 'الرسالة بتتمسح في الحالتين.'],
+        title: 'Honeypot punishment set',
+        lines: [`Punishment: ${action === 'ban' ? 'ban' : 'kick'}`, 'The message is deleted either way.'],
         color: COLORS.success,
       });
     }
@@ -367,20 +367,20 @@ const honey = {
       const count = Math.max(0, Math.min(100, Number(args[1]) || 0));
       honeypot.setConfig(app, { purgeRecent: count });
       return say(message, {
-        title: 'تنظيف إضافي',
-        lines: [`هيتمسح ${count} رسالة قديمة لنفس العضو في روم الفخ.`],
+        title: 'Extra cleanup',
+        lines: [`${count} older messages from the same member will be deleted in the honeypot room.`],
         color: COLORS.success,
       });
     }
 
     return say(message, {
-      title: 'حالة روم الفخ',
+      title: 'Honeypot status',
       lines: [
-        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'}`,
-        `الرومات: ${config.channelIds.length ? config.channelIds.map((id) => `<#${id}>`).join(' ') : 'مفيش'}`,
-        `العقاب: ${config.action === 'ban' ? 'حظر' : 'طرد'}`,
-        `تنظيف إضافي: ${config.purgeRecent} رسالة`,
-        `تنبيه المالك: ${config.alertOwner ? 'مفعل' : 'مقفول'}`,
+        `State: ${config.enabled ? 'on' : 'off'}`,
+        `Rooms: ${config.channelIds.length ? config.channelIds.map((id) => `<#${id}>`).join(' ') : 'none'}`,
+        `Punishment: ${config.action === 'ban' ? 'ban' : 'kick'}`,
+        `Extra cleanup: ${config.purgeRecent} messages`,
+        `Owner alert: ${config.alertOwner ? 'on' : 'off'}`,
       ],
       color: COLORS.neutral,
     });
@@ -408,24 +408,24 @@ const raid = {
         const released = await antiraid.release(app, guild, `by ${message.author.id}`);
         antiraid.setConfig(app, { enabled: false });
         return say(message, {
-          title: 'الحماية من الرايد اتقفلت',
+          title: 'Raid protection off',
           lines: [
-            'الحماية مقفولة دلوقتي.',
+            'Protection is off right now.',
             released.released
-              ? `اتفتح ${released.unlocked} روم ورجعت ${released.restored} دعوة.`
-              : 'مكانش في رايد شغال.',
+              ? `Unlocked ${released.unlocked} rooms and restored ${released.restored} invites.`
+              : 'No raid was running.',
           ],
           color: COLORS.warning,
         });
       }
       const next = antiraid.setConfig(app, { enabled: true });
       return say(message, {
-        title: 'الحماية من الرايد اتشغلت',
+        title: 'Raid protection on',
         lines: [
-          `الحد: ${next.joinThreshold} عضو في ${next.windowSeconds} ثانية`,
-          `عقاب الداخلين: ${next.punishJoiners}`,
-          `قفل الرومات: ${next.lockChannels ? 'مفعل' : 'مقفول'}`,
-          `إيقاف الدعوات: ${next.pauseInvites ? 'مفعل' : 'مقفول'}`,
+          `Threshold: ${next.joinThreshold} members in ${next.windowSeconds} seconds`,
+          `Joiner punishment: ${next.punishJoiners}`,
+          `Lock rooms: ${next.lockChannels ? 'on' : 'off'}`,
+          `Pause invites: ${next.pauseInvites ? 'on' : 'off'}`,
         ],
         color: COLORS.success,
       });
@@ -435,12 +435,12 @@ const raid = {
       const count = Number(args[1]);
       const seconds = Number(args[2]);
       if (!Number.isFinite(count) || count < 2 || !Number.isFinite(seconds) || seconds < 1) {
-        return say(message, { title: 'أرقام غلط', lines: ['مثال: `.antiraid threshold 8 60`.'], color: COLORS.error });
+        return say(message, { title: 'Wrong numbers', lines: ['Example: `.antiraid threshold 8 60`.'], color: COLORS.error });
       }
       const next = antiraid.setConfig(app, { joinThreshold: Math.floor(count), windowSeconds: Math.floor(seconds) });
       return say(message, {
-        title: 'حد الرايد اتظبط',
-        lines: [`${next.joinThreshold} عضو في ${next.windowSeconds} ثانية.`],
+        title: 'Raid threshold set',
+        lines: [`${next.joinThreshold} members in ${next.windowSeconds} seconds.`],
         color: COLORS.success,
       });
     }
@@ -449,15 +449,15 @@ const raid = {
       const action = ACTION_ARGS[String(args[1] || '').toLowerCase()];
       if (!['kick', 'ban', 'timeout', 'none'].includes(action)) {
         return say(message, {
-          title: 'عقاب غلط',
-          lines: ['اختار kick أو ban أو timeout أو none.'],
+          title: 'Wrong punishment',
+          lines: ['Choose kick, ban, timeout or none.'],
           color: COLORS.error,
         });
       }
       antiraid.setConfig(app, { punishJoiners: action });
       return say(message, {
-        title: 'عقاب الرايد اتظبط',
-        lines: [`العقاب: ${action}`],
+        title: 'Raid punishment set',
+        lines: [`Punishment: ${action}`],
         color: COLORS.success,
       });
     }
@@ -465,12 +465,12 @@ const raid = {
     if (sub === 'lock' || sub === 'invites') {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off')
-        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.antiraid lock on`.'], color: COLORS.error });
+        return say(message, { title: 'Choose on or off', lines: ['Example: `.antiraid lock on`.'], color: COLORS.error });
       const patch = sub === 'lock' ? { lockChannels: on === 'on' } : { pauseInvites: on === 'on' };
       antiraid.setConfig(app, patch);
       return say(message, {
-        title: sub === 'lock' ? 'قفل الرومات' : 'إيقاف الدعوات',
-        lines: [`الحالة: ${on === 'on' ? 'مفعل' : 'مقفول'}`],
+        title: sub === 'lock' ? 'Lock rooms' : 'Pause invites',
+        lines: [`State: ${on === 'on' ? 'on' : 'off'}`],
         color: COLORS.success,
       });
     }
@@ -478,11 +478,11 @@ const raid = {
     if (sub === 'now') {
       const state = await antiraid.trigger(app, guild, [message.author.id], 'manual trigger by an admin');
       return say(message, {
-        title: 'رايد اتنفذ يدويًا',
+        title: 'Raid triggered manually',
         lines: [
-          `رومات مقفولة: ${state.lockedChannels.length}`,
-          `دعوات موقوفة: ${state.savedInvites.length}`,
-          `يفتح تلقائي: <t:${Math.floor(state.endsAt / 1000)}:R>`,
+          `Rooms locked: ${state.lockedChannels.length}`,
+          `Invites paused: ${state.savedInvites.length}`,
+          `Auto-unlock: <t:${Math.floor(state.endsAt / 1000)}:R>`,
         ],
         color: COLORS.warning,
       });
@@ -490,15 +490,15 @@ const raid = {
 
     const state = antiraid.getState(app, guild.id);
     return say(message, {
-      title: 'حالة الحماية من الرايد',
+      title: 'Raid protection status',
       lines: [
-        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'}`,
-        `الحد: ${config.joinThreshold} عضو في ${config.windowSeconds} ثانية`,
-        `عقاب الداخلين: ${config.punishJoiners}`,
-        `قفل الرومات: ${config.lockChannels ? 'مفعل' : 'مقفول'}`,
-        `إيقاف الدعوات: ${config.pauseInvites ? 'مفعل' : 'مقفول'}`,
-        `يفتح تلقائي بعد: ${config.autoUnlockMinutes} دقيقة`,
-        state?.active ? `في رايد شغال من ${state.startedAt} — ${state.joiners.length} عضو` : 'مفيش رايد شغال',
+        `State: ${config.enabled ? 'on' : 'off'}`,
+        `Threshold: ${config.joinThreshold} members in ${config.windowSeconds} seconds`,
+        `Joiner punishment: ${config.punishJoiners}`,
+        `Lock rooms: ${config.lockChannels ? 'on' : 'off'}`,
+        `Pause invites: ${config.pauseInvites ? 'on' : 'off'}`,
+        `Auto-unlock after: ${config.autoUnlockMinutes} minutes`,
+        state?.active ? `Raid running since ${state.startedAt}: ${state.joiners.length} members` : 'No raid running',
       ],
       color: state?.active ? COLORS.error : COLORS.neutral,
     });
@@ -524,17 +524,17 @@ const trustCmd = {
       if (role) {
         const r = sub === 'add' ? trust.addRole(app, role.id) : trust.removeRole(app, role.id);
         return say(message, {
-          title: sub === 'add' ? 'رتبة موثوقة' : 'الرتبة اتشالت',
-          lines: [`الرتبة: <@&${role.id}>`, r.changed ? 'تم التغيير.' : 'مكانت متضافة أصلاً.'],
+          title: sub === 'add' ? 'Role trusted' : 'Role removed',
+          lines: [`Role: <@&${role.id}>`, r.changed ? 'Changed.' : 'It was not on the list.'],
           color: COLORS.success,
         });
       }
       const t = await resolveTarget(app, message, args.slice(1));
-      if (!t) return say(message, { title: 'مش لاقي حد', lines: ['منشن عضو أو رتبة.'], color: COLORS.error });
+      if (!t) return say(message, { title: 'Nothing found', lines: ['Mention a member or a role.'], color: COLORS.error });
       const r = sub === 'add' ? trust.addUser(app, t.id) : trust.removeUser(app, t.id);
       return say(message, {
-        title: sub === 'add' ? 'عضو موثوق' : 'العضو اتشال',
-        lines: [`العضو: <@${t.id}>`, r.changed ? 'تم التغيير.' : 'مكانش متضاف أصلاً.'],
+        title: sub === 'add' ? 'Member trusted' : 'Member removed',
+        lines: [`Member: <@${t.id}>`, r.changed ? 'Changed.' : 'They were not on the list.'],
         color: COLORS.success,
       });
     }
@@ -542,13 +542,13 @@ const trustCmd = {
     if (sub === 'staff') {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off')
-        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.trust staff on`.'], color: COLORS.error });
+        return say(message, { title: 'Choose on or off', lines: ['Example: `.trust staff on`.'], color: COLORS.error });
       trust.setIncludeStaff(app, on === 'on');
       return say(message, {
-        title: 'ثقة الإدارة',
+        title: 'Staff trust',
         lines: [
-          `رتب الإدارة ${on === 'on' ? 'بقت موثوقة' : 'مش موثوقة'}.`,
-          'الرتب: admin / support / escalation / levelManager.',
+          `Staff roles are now ${on === 'on' ? 'trusted' : 'not trusted'}.`,
+          'Roles: admin / support / escalation / levelManager.',
         ],
         color: COLORS.success,
       });
@@ -556,12 +556,12 @@ const trustCmd = {
 
     const summary = trust.summary(app);
     return say(message, {
-      title: 'قائمة الموثوقين',
+      title: 'Trusted list',
       lines: [
-        `أعضاء: ${summary.users.length ? summary.users.map((id) => `<@${id}>`).join(' ') : 'مفيش'}`,
-        `رتب: ${summary.roles.length ? summary.roles.map((id) => `<@&${id}>`).join(' ') : 'مفيش'}`,
-        `رتب الإدارة موثوقة: ${summary.includeStaff ? 'أيوه' : 'لأ'}`,
-        'الموثوقين مستثنيين من التحقق والفخ والرايد وكل الفلاتر.',
+        `Members: ${summary.users.length ? summary.users.map((id) => `<@${id}>`).join(' ') : 'none'}`,
+        `Roles: ${summary.roles.length ? summary.roles.map((id) => `<@&${id}>`).join(' ') : 'none'}`,
+        `Staff roles trusted: ${summary.includeStaff ? 'yes' : 'no'}`,
+        'Trusted members skip verification, the honeypot, raid protection and every filter.',
       ],
       color: COLORS.neutral,
     });
@@ -590,15 +590,15 @@ const securityStatus = {
     const t = trust.summary(app);
     const state = antiraid.getState(app, message.guild.id);
     return say(message, {
-      title: 'حالة الحماية',
+      title: 'Protection status',
       lines: [
-        `التحقق: ${v.enabled ? `شغال (${verification.MODE_LABEL[v.mode]})` : 'مقفول'} • مستنيين ${verification.pendingCount(app)}`,
-        `روم الفخ: ${h.enabled ? `شغال (${h.channelIds.length} روم، ${h.action})` : 'مقفول'}`,
-        `مكافحة الرايد: ${a.enabled ? `شغال (${a.joinThreshold}/${a.windowSeconds}ث)` : 'مقفول'}${state?.active ? ' • في رايد الآن' : ''}`,
-        `فلتر الروابط: ${antilink.cfg(app).enabled ? 'شغال' : 'مقفول'}`,
-        `وحش الحماية: ${beast.isActive(app) ? 'شغال' : 'مقفول'}`,
-        `AutoMod: ${automod.cfg(app).enabled ? `شغال (${automod.cfg(app).dryRun ? 'معاينة' : 'تنفيذ'})` : 'مقفول'}`,
-        `الموثوقين: ${t.users.length} عضو • ${t.roles.length} رتبة${t.includeStaff ? ' • رتب الإدارة' : ''}`,
+        `Verification: ${v.enabled ? `on (${verification.MODE_LABEL[v.mode]})` : 'off'} • waiting ${verification.pendingCount(app)}`,
+        `Honeypot: ${h.enabled ? `on (${h.channelIds.length} rooms, ${h.action})` : 'off'}`,
+        `Anti-raid: ${a.enabled ? `on (${a.joinThreshold}/${a.windowSeconds}s)` : 'off'}${state?.active ? ' • raid running now' : ''}`,
+        `Link filter: ${antilink.cfg(app).enabled ? 'on' : 'off'}`,
+        `Protection beast: ${beast.isActive(app) ? 'on' : 'off'}`,
+        `AutoMod: ${automod.cfg(app).enabled ? `on (${automod.cfg(app).dryRun ? 'preview' : 'enforcing'})` : 'off'}`,
+        `Trusted: ${t.users.length} members • ${t.roles.length} roles${t.includeStaff ? ' • staff roles' : ''}`,
       ],
       color: state?.active ? COLORS.error : COLORS.neutral,
     });
@@ -623,11 +623,11 @@ const linkCmd = {
     if (sub === 'on' || sub === 'off') {
       const next = antilink.setConfig(app, { enabled: sub === 'on' });
       return say(message, {
-        title: next.enabled ? 'فلتر الروابط اتشغل' : 'فلتر الروابط اتقفل',
+        title: next.enabled ? 'Link filter on' : 'Link filter off',
         lines: [
-          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
-          `دعوات: ${next.blockInvites ? 'محجوبة' : 'مسموحة'} • نصب: ${next.blockScam ? 'محجوب' : 'مسموح'} • محتوى غير لائق: ${next.blockAdult ? 'محجوب' : 'مسموح'}`,
-          `الإجراء: ${next.action}`,
+          `State: ${next.enabled ? 'on' : 'off'}`,
+          `Invites: ${next.blockInvites ? 'blocked' : 'allowed'} • Scams: ${next.blockScam ? 'blocked' : 'allowed'} • Adult content: ${next.blockAdult ? 'blocked' : 'allowed'}`,
+          `Action: ${next.action}`,
         ],
         color: next.enabled ? COLORS.success : COLORS.warning,
       });
@@ -637,16 +637,16 @@ const linkCmd = {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off') {
         return say(message, {
-          title: 'اختار on أو off',
-          lines: [`مثال: \`.antilink ${sub} on\`.`],
+          title: 'Choose on or off',
+          lines: [`Example: \`.antilink ${sub} on\`.`],
           color: COLORS.error,
         });
       }
       const key = sub === 'invites' ? 'blockInvites' : sub === 'scam' ? 'blockScam' : 'blockAdult';
       const next = antilink.setConfig(app, { [key]: on === 'on' });
       return say(message, {
-        title: `فلتر ${sub} اتظبط`,
-        lines: [`الحالة: ${next[key] ? 'مفعل' : 'مقفول'}`],
+        title: `${sub} filter set`,
+        lines: [`State: ${next[key] ? 'on' : 'off'}`],
         color: COLORS.success,
       });
     }
@@ -655,19 +655,19 @@ const linkCmd = {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off') {
         return say(message, {
-          title: 'اختار on أو off',
-          lines: [`مثال: \`.antilink ${sub} on\`.`],
+          title: 'Choose on or off',
+          lines: [`Example: \`.antilink ${sub} on\`.`],
           color: COLORS.error,
         });
       }
       const key = sub === 'gifs' ? 'allowGifs' : 'allowTickets';
       const next = antilink.setConfig(app, { [key]: on === 'on' });
       return say(message, {
-        title: sub === 'gifs' ? 'قاعدة الجيف' : 'قاعدة التذاكر',
+        title: sub === 'gifs' ? 'GIF rule' : 'Ticket rule',
         lines: [
           sub === 'gifs'
-            ? `الجيف ${next.allowGifs ? 'مسموح دايمًا' : 'بيتعامل كرابط عادي'}`
-            : `روابط التذاكر ${next.allowTickets ? 'مسموحة بالكامل' : 'بتخضع للقواعد'}`,
+            ? `GIFs are ${next.allowGifs ? 'always allowed' : 'treated as a normal link'}`
+            : `Ticket links are ${next.allowTickets ? 'fully allowed' : 'subject to the rules'}`,
         ],
         color: COLORS.success,
       });
@@ -677,8 +677,8 @@ const linkCmd = {
       const role = resolveRole(message.guild, args.slice(1));
       if (!role)
         return say(message, {
-          title: 'مش لاقي الرتبة',
-          lines: ['منشن الرتبة: `.antilink exempt @رتبة`.'],
+          title: 'Role not found',
+          lines: ['Mention the role: `.antilink exempt @role`.'],
           color: COLORS.error,
         });
       const set = new Set(config.exemptRoleIds);
@@ -686,11 +686,11 @@ const linkCmd = {
       else set.delete(role.id);
       const next = antilink.setConfig(app, { exemptRoleIds: [...set] });
       return say(message, {
-        title: sub === 'exempt' ? 'رتبة مسموح لها بالروابط' : 'الرتبة اتشالت',
+        title: sub === 'exempt' ? 'Role allowed to post links' : 'Role removed',
         lines: [
-          `الرتبة: <@&${role.id}>`,
-          'مسموح لها بالروابط العادية، لكن الدعوات لسه ممنوعة عليها.',
-          `عدد الرتب المسموحة: ${next.exemptRoleIds.length}`,
+          `Role: <@&${role.id}>`,
+          'Normal links are allowed, but invites stay blocked for it.',
+          `Allowed roles: ${next.exemptRoleIds.length}`,
         ],
         color: COLORS.success,
       });
@@ -699,10 +699,10 @@ const linkCmd = {
     if (sub === 'action') {
       const action = String(args[1] || '').toLowerCase();
       if (!['delete', 'warn', 'timeout'].includes(action)) {
-        return say(message, { title: 'إجراء غلط', lines: ['اختار delete أو warn أو timeout.'], color: COLORS.error });
+        return say(message, { title: 'Wrong action', lines: ['Choose delete, warn or timeout.'], color: COLORS.error });
       }
       antilink.setConfig(app, { action });
-      return say(message, { title: 'إجراء الروابط اتظبط', lines: [`الإجراء: ${action}`], color: COLORS.success });
+      return say(message, { title: 'Link action set', lines: [`Action: ${action}`], color: COLORS.success });
     }
 
     if (sub === 'allow' || sub === 'deny') {
@@ -712,8 +712,8 @@ const linkCmd = {
         .replace(/\/.*$/, '');
       if (!domain.includes('.')) {
         return say(message, {
-          title: 'دومين غلط',
-          lines: ['مثال: `.antilink allow youtube.com`.'],
+          title: 'Wrong domain',
+          lines: ['Example: `.antilink allow youtube.com`.'],
           color: COLORS.error,
         });
       }
@@ -723,8 +723,8 @@ const linkCmd = {
       else set.add(domain);
       antilink.setConfig(app, { [key]: [...set] });
       return say(message, {
-        title: sub === 'allow' ? 'الدومين اتسمح' : 'الدومين اتحظر',
-        lines: [`الدومين: ${domain}`],
+        title: sub === 'allow' ? 'Domain allowed' : 'Domain blocked',
+        lines: [`Domain: ${domain}`],
         color: COLORS.success,
       });
     }
@@ -733,35 +733,35 @@ const linkCmd = {
       const url = String(args[1] || '');
       if (!url)
         return say(message, {
-          title: 'اكتب رابط',
-          lines: ['مثال: `.antilink check https://discord.gg/abc`.'],
+          title: 'Write a link',
+          lines: ['Example: `.antilink check https://discord.gg/abc`.'],
           color: COLORS.error,
         });
       const hits = antilink.scan(url, config);
       return say(message, {
-        title: 'فحص رابط',
+        title: 'Link check',
         lines: hits.length
           ? [
-              `النوع: ${antilink.KIND_LABEL[hits[0].kind] || hits[0].kind}`,
-              `الدومين: ${hits[0].host}`,
-              'النتيجة: هيتمنع',
+              `Kind: ${antilink.KIND_LABEL[hits[0].kind] || hits[0].kind}`,
+              `Domain: ${hits[0].host}`,
+              'Result: it will be blocked',
             ]
-          : ['النتيجة: مسموح', 'مفيش قاعدة اتطابقت.'],
+          : ['Result: allowed', 'No rule matched.'],
         color: hits.length ? COLORS.error : COLORS.success,
       });
     }
 
     return say(message, {
-      title: 'حالة فلتر الروابط',
+      title: 'Link filter status',
       lines: [
-        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'}`,
-        `دعوات: ${config.blockInvites ? 'محجوبة' : 'مسموحة'}`,
-        `نصب/تصيّد: ${config.blockScam ? 'محجوب' : 'مسموح'}`,
-        `محتوى غير لائق: ${config.blockAdult ? 'محجوب' : 'مسموح'}`,
-        `الإجراء: ${config.action}`,
-        `الجيف: ${config.allowGifs ? 'مسموح دايمًا' : 'كرابط عادي'} • التذاكر: ${config.allowTickets ? 'مسموحة بالكامل' : 'بتخضع للقواعد'}`,
-        `رتب مسموح لها بالروابط: ${config.exemptRoleIds.length} (الدعوات ممنوعة عليها برضه)`,
-        `دومينات مسموحة: ${config.allowDomains.length} • مضافة للحظر: ${config.extraDomains.length}`,
+        `State: ${config.enabled ? 'on' : 'off'}`,
+        `Invites: ${config.blockInvites ? 'blocked' : 'allowed'}`,
+        `Scams/phishing: ${config.blockScam ? 'blocked' : 'allowed'}`,
+        `Adult content: ${config.blockAdult ? 'blocked' : 'allowed'}`,
+        `Action: ${config.action}`,
+        `GIFs: ${config.allowGifs ? 'always allowed' : 'as a normal link'} • Tickets: ${config.allowTickets ? 'fully allowed' : 'subject to the rules'}`,
+        `Roles allowed links: ${config.exemptRoleIds.length} (invites still blocked)`,
+        `Allowed domains: ${config.allowDomains.length} • Added to the block list: ${config.extraDomains.length}`,
       ],
       color: COLORS.neutral,
     });
@@ -790,11 +790,11 @@ const beastCmd = {
         guild: message.guild,
       });
       return say(message, {
-        title: 'وحش الحماية اتشغل',
+        title: 'Protection beast on',
         lines: [
-          'من دلوقتي أي تصرف خطر بيتعاقب فورًا من غير مهلة.',
-          `العقاب: ${config.action}`,
-          state.endsAt ? `بيقفل تلقائي: <t:${Math.floor(state.endsAt / 1000)}:R>` : 'بيقفل بأمر `.beast off`',
+          'From now on any dangerous action is punished immediately, with no grace period.',
+          `Punishment: ${config.action}`,
+          state.endsAt ? `Auto-off: <t:${Math.floor(state.endsAt / 1000)}:R>` : 'Turns off with `.beast off`',
         ],
         color: COLORS.error,
       });
@@ -803,10 +803,10 @@ const beastCmd = {
     if (sub === 'off') {
       const res = await beast.deactivate(app, { reason: `by ${message.author.id}`, by: message.author.id });
       return say(message, {
-        title: 'وحش الحماية اتقفل',
+        title: 'Protection beast off',
         lines: [
-          res.wasActive ? 'اتقفل خلاص، رجعنا للحدود العادية.' : 'كان مقفول أصلاً.',
-          'الحدود لكل مستخدم رجعت شغالة.',
+          res.wasActive ? 'Turned off, back to the normal limits.' : 'It was already off.',
+          'Per-member limits are active again.',
         ],
         color: COLORS.success,
       });
@@ -815,18 +815,18 @@ const beastCmd = {
     if (sub === 'action') {
       const action = String(args[1] || '').toLowerCase();
       if (!['ban', 'kick', 'timeout'].includes(action)) {
-        return say(message, { title: 'عقاب غلط', lines: ['اختار ban أو kick أو timeout.'], color: COLORS.error });
+        return say(message, { title: 'Wrong punishment', lines: ['Choose ban, kick or timeout.'], color: COLORS.error });
       }
       beast.setConfig(app, { action });
-      return say(message, { title: 'عقاب الوحش اتظبط', lines: [`العقاب: ${action}`], color: COLORS.success });
+      return say(message, { title: 'Beast punishment set', lines: [`Punishment: ${action}`], color: COLORS.success });
     }
 
     if (sub === 'duration') {
       const minutes = Math.max(0, Number(args[1]) || 0);
       beast.setConfig(app, { durationMinutes: minutes });
       return say(message, {
-        title: 'مدة الوحش اتظبطت',
-        lines: [minutes ? `بيقفل تلقائي بعد ${minutes} دقيقة.` : 'بيفضل شغال لحد ما تقفله بـ `.beast off`.'],
+        title: 'Beast duration set',
+        lines: [minutes ? `Turns off after ${minutes} minutes.` : 'Stays on until you turn it off with `.beast off`.'],
         color: COLORS.success,
       });
     }
@@ -834,25 +834,25 @@ const beastCmd = {
     if (sub === 'auto') {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off')
-        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.beast auto on`.'], color: COLORS.error });
+        return say(message, { title: 'Choose on or off', lines: ['Example: `.beast auto on`.'], color: COLORS.error });
       beast.setConfig(app, { autoFromRaid: on === 'on' });
       return say(message, {
-        title: 'التشغيل التلقائي',
-        lines: [`هيشتغل مع الرايد: ${on === 'on' ? 'أيوه' : 'لأ'}`],
+        title: 'Auto-start',
+        lines: [`Starts with a raid: ${on === 'on' ? 'yes' : 'no'}`],
         color: COLORS.success,
       });
     }
 
     const state = beast.getState(app);
     return say(message, {
-      title: 'حالة وحش الحماية',
+      title: 'Protection beast status',
       lines: [
-        `الحالة: ${beast.isActive(app) ? 'شغال' : 'مقفول'}`,
-        `العقاب: ${config.action}`,
-        `تايم أوت: ${config.timeoutMinutes} دقيقة`,
-        `بيشتغل مع الرايد: ${config.autoFromRaid ? 'أيوه' : 'لأ'}`,
-        `المدة: ${config.durationMinutes ? `${config.durationMinutes} دقيقة` : 'لحد ما يتقفل يدوي'}`,
-        state?.active ? `السبب: ${state.reason || '—'}` : 'مفيش تفعيل حالي',
+        `State: ${beast.isActive(app) ? 'on' : 'off'}`,
+        `Punishment: ${config.action}`,
+        `Timeout: ${config.timeoutMinutes} minutes`,
+        `Starts with a raid: ${config.autoFromRaid ? 'yes' : 'no'}`,
+        `Duration: ${config.durationMinutes ? `${config.durationMinutes} minutes` : 'until turned off by hand'}`,
+        state?.active ? `Reason: ${state.reason || '—'}` : 'Not active right now',
       ],
       color: beast.isActive(app) ? COLORS.error : COLORS.neutral,
     });
@@ -877,11 +877,11 @@ const automodCmd = {
     if (sub === 'on' || sub === 'off') {
       const next = automod.setConfig(app, { enabled: sub === 'on' });
       return say(message, {
-        title: next.enabled ? 'automod اتشغل' : 'automod اتقفل',
+        title: next.enabled ? 'automod on' : 'automod off',
         lines: [
-          `الحالة: ${next.enabled ? 'شغال' : 'مقفول'}`,
-          `الوضع: ${next.dryRun ? 'معاينة فقط' : 'تنفيذ حقيقي'}`,
-          'التطبيق الفعلي بيتم بأمر `.automod apply`.',
+          `State: ${next.enabled ? 'on' : 'off'}`,
+          `Mode: ${next.dryRun ? 'preview only' : 'live'}`,
+          'Rules are applied for real with `.automod apply`.',
         ],
         color: next.enabled ? COLORS.success : COLORS.warning,
       });
@@ -890,14 +890,14 @@ const automodCmd = {
     if (sub === 'dryrun') {
       const on = String(args[1] || '').toLowerCase();
       if (on !== 'on' && on !== 'off')
-        return say(message, { title: 'اختار on أو off', lines: ['مثال: `.automod dryrun off`.'], color: COLORS.error });
+        return say(message, { title: 'Choose on or off', lines: ['Example: `.automod dryrun off`.'], color: COLORS.error });
       automod.setConfig(app, { dryRun: on === 'on' });
       return say(message, {
-        title: 'وضع المعاينة',
+        title: 'Preview mode',
         lines: [
           on === 'on'
-            ? 'المعاينة شغالة: مفيش أي قاعدة هتتبعت لـ Discord.'
-            : 'التنفيذ الحقيقي شغال: `.automod apply` هيعدل قواعد Discord.',
+            ? 'Preview is on: no rule is sent to Discord.'
+            : 'Live mode: `.automod apply` will change the Discord rules.',
         ],
         color: COLORS.success,
       });
@@ -907,32 +907,32 @@ const automodCmd = {
       const key = String(args[1] || '').toLowerCase();
       if (!automod.RULE_KEYS.includes(key)) {
         return say(message, {
-          title: 'قاعدة غلط',
-          lines: [`اختار: ${automod.RULE_KEYS.join(', ')}`],
+          title: 'Wrong rule',
+          lines: [`Choose: ${automod.RULE_KEYS.join(', ')}`],
           color: COLORS.error,
         });
       }
       const next = automod.toggle(app, key);
       return say(message, {
-        title: 'القاعدة اتغيرت',
-        lines: [`${automod.RULE_LABEL[key]}: ${next[key].enabled ? 'مفعلة' : 'مقفولة'}`],
+        title: 'Rule changed',
+        lines: [`${automod.RULE_LABEL[key]}: ${next[key].enabled ? 'on' : 'off'}`],
         color: COLORS.success,
       });
     }
 
     if (sub === 'preview') {
-      return say(message, { title: 'automod — معاينة', lines: automod.previewLines(app), color: COLORS.neutral });
+      return say(message, { title: 'automod — preview', lines: automod.previewLines(app), color: COLORS.neutral });
     }
 
     if (sub === 'apply') {
       const result = await automod.apply(app, message.guild);
       return say(message, {
-        title: 'automod — تنفيذ',
+        title: 'automod — apply',
         lines: [
-          `الوضع: ${result.dryRun ? 'معاينة فقط — مفيش تغيير اتبعت' : 'تنفيذ حقيقي'}`,
-          `اتعمل: ${result.created.length ? result.created.join(' • ') : 'مفيش'}`,
-          `اتحدث: ${result.updated.length ? result.updated.join(' • ') : 'مفيش'}`,
-          `فشل: ${result.skipped.length ? result.skipped.join(' • ') : 'مفيش'}`,
+          `Mode: ${result.dryRun ? 'preview only, nothing was sent' : 'live'}`,
+          `Created: ${result.created.length ? result.created.join(' • ') : 'none'}`,
+          `Updated: ${result.updated.length ? result.updated.join(' • ') : 'none'}`,
+          `Failed: ${result.skipped.length ? result.skipped.join(' • ') : 'none'}`,
           ...(result.reason ? [result.reason] : []),
         ],
         color: result.skipped.length ? COLORS.warning : COLORS.success,
@@ -942,8 +942,8 @@ const automodCmd = {
     if (sub === 'clear') {
       const res = await automod.clear(app, message.guild);
       return say(message, {
-        title: 'automod — مسح',
-        lines: [`اتمسح: ${res.removed.length ? res.removed.join(' • ') : 'مفيش'}`, ...(res.reason ? [res.reason] : [])],
+        title: 'automod — clear',
+        lines: [`Removed: ${res.removed.length ? res.removed.join(' • ') : 'none'}`, ...(res.reason ? [res.reason] : [])],
         color: COLORS.warning,
       });
     }
@@ -955,11 +955,11 @@ const automodCmd = {
 
     const status = await automod.status(app, message.guild);
     return say(message, {
-      title: 'حالة automod',
+      title: 'automod status',
       lines: [
-        `الحالة: ${config.enabled ? 'شغال' : 'مقفول'} • ${config.dryRun ? 'معاينة' : 'تنفيذ'}`,
-        `العقاب: ${config.action === 'timeout' ? `حجب + تايم أوت ${config.timeoutSeconds}ث` : 'حجب الرسالة'}`,
-        `قواعد Discord: ${status.available ? (status.rules.length ? status.rules.map((r) => `${r.name}${r.enabled ? '' : ' (مقفولة)'}`).join(' • ') : 'مفيش') : 'مش متاح (صلاحيات)'}`,
+        `State: ${config.enabled ? 'on' : 'off'} • ${config.dryRun ? 'preview' : 'live'}`,
+        `Punishment: ${config.action === 'timeout' ? `block + ${config.timeoutSeconds}s timeout` : 'block the message'}`,
+        `Discord rules: ${status.available ? (status.rules.length ? status.rules.map((r) => `${r.name}${r.enabled ? '' : ' (off)'}`).join(' • ') : 'none') : 'not available (permissions)'}`,
         ...automod.previewLines(app).slice(4),
       ],
       color: COLORS.neutral,

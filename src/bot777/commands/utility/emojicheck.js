@@ -7,11 +7,11 @@ const { isOwner } = require('../../utils/permissions');
 module.exports = {
   name: 'emojicheck',
   aliases: ['emoji-check'],
-  description: 'فحص إيموجيات التطبيق (مالك البوت فقط)',
+  description: 'Check the app emojis (bot owner only)',
   category: 'utility',
   async execute(message) {
     if (!isOwner(message.author.id)) {
-      return message.reply({ embeds: [errorEmbed('الأمر ده للمالك بس.')] });
+      return message.reply({ embeds: [errorEmbed('This command is for the owner only.')] });
     }
     await verifyApplicationEmojis(message.client);
     const report = getEmojiReport();

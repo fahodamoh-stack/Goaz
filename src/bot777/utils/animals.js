@@ -3,12 +3,12 @@
 const { e } = require('./emojis');
 
 const RARITIES = [
-  { key: 'common', name: 'شائع', weight: 60, color: 0x95a5a6, emojiKey: 'common', sell: 25, points: 1 },
-  { key: 'uncommon', name: 'غير شائع', weight: 25, color: 0x2ecc71, emojiKey: 'uncommon', sell: 75, points: 2 },
-  { key: 'rare', name: 'نادر', weight: 10, color: 0x3498db, emojiKey: 'rare', sell: 250, points: 5 },
-  { key: 'epic', name: 'ملحمي', weight: 3.5, color: 0x9b59b6, emojiKey: 'epic', sell: 800, points: 12 },
-  { key: 'mythical', name: 'أسطوري', weight: 1.2, color: 0xe67e22, emojiKey: 'mythical', sell: 2500, points: 30 },
-  { key: 'legendary', name: 'خرافي', weight: 0.3, color: 0xf1c40f, emojiKey: 'legendary', sell: 10000, points: 100 },
+  { key: 'common', name: 'Common', weight: 60, color: 0x95a5a6, emojiKey: 'common', sell: 25, points: 1 },
+  { key: 'uncommon', name: 'Uncommon', weight: 25, color: 0x2ecc71, emojiKey: 'uncommon', sell: 75, points: 2 },
+  { key: 'rare', name: 'Rare', weight: 10, color: 0x3498db, emojiKey: 'rare', sell: 250, points: 5 },
+  { key: 'epic', name: 'Epic', weight: 3.5, color: 0x9b59b6, emojiKey: 'epic', sell: 800, points: 12 },
+  { key: 'mythical', name: 'Legendary', weight: 1.2, color: 0xe67e22, emojiKey: 'mythical', sell: 2500, points: 30 },
+  { key: 'legendary', name: 'Mythic', weight: 0.3, color: 0xf1c40f, emojiKey: 'legendary', sell: 10000, points: 100 },
 ];
 
 const ANIMALS = {

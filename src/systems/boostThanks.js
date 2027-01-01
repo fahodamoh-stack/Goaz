@@ -10,7 +10,7 @@ const { MessageFlags } = require('discord.js');
 const { emojiFor, label } = require('../ui/fieldEmoji');
 const { card, statRow, detailRow } = require('../ui/cardMessage');
 
-const NOT_SET = 'مش متظبط';
+const NOT_SET = 'not set';
 
 // Discord's own boost milestones. The next tier line only appears while there
 // is a next tier to reach.
@@ -24,7 +24,7 @@ function num(value) {
 function nextTierLine(currentBoosts) {
   const target = TIER_REQUIREMENTS.find((needed) => currentBoosts < needed);
   if (!target) return null;
-  return `${target - currentBoosts} بوست كمان`;
+  return `${target - currentBoosts} more boosts`;
 }
 
 function perkNames(app, guild) {
@@ -59,14 +59,14 @@ function buildBoostThanks(app, guild, member) {
       : perks.split(' · ').map((perk, i) => `${emojiFor(guild, ['boosts', 'rank', 'level', 'status'][i % 4])} ${perk}`);
 
   const parts = [detailRow(perkLines.join('\n'))];
-  parts.push(statRow(label(guild, 'level', 'مستوى البوست'), tier ? String(tier) : NOT_SET));
-  parts.push(statRow(label(guild, 'boosts', 'إجمالي البوستات'), num(boosts)));
-  if (next) parts.push(statRow(label(guild, 'rank', 'المستوى الجاي'), next));
+  parts.push(statRow(label(guild, 'level', 'Boost level'), tier ? String(tier) : NOT_SET));
+  parts.push(statRow(label(guild, 'boosts', 'Total boosts'), num(boosts)));
+  if (next) parts.push(statRow(label(guild, 'rank', 'Next level'), next));
 
   const container = card({
     accent: 0x8b7bff,
-    title: 'شكراً على البوست',
-    subtitle: `**${name}** بوست السيرفر`,
+    title: 'Thanks for the boost',
+    subtitle: `**${name}** boosted the server`,
     parts,
   });
 

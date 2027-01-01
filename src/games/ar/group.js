@@ -83,7 +83,7 @@ function rpsResult(a, b) {
   return 'b';
 }
 
-const RPS_AR = { rock: 'حجر', paper: 'ورقة', scissors: 'مقص' };
+const RPS_AR = { rock: 'Rock', paper: 'Paper', scissors: 'Scissors' };
 
 module.exports = function createGroupGames(api) {
   const { rng = Math.random } = api;
@@ -96,35 +96,35 @@ module.exports = function createGroupGames(api) {
     minPlayers: 2,
     maxPlayers: 20,
     lobbyText:
-      'العجلة بتدور وتختار لاعب، واللي توقف عنده يطرد واحد أو ينسحب. آخر اتنين بيفضلوا، وبعدها العجلة تحدد الفايز.',
+      'The wheel spins and picks a player; whoever it lands on eliminates someone or steps out. The last two remain, then the wheel picks the winner.',
     async start(session) {
       session.state = { phase: 'spin', round: 0, out: [], spinner: null };
-      await api.post(session, api.embed('🎡 الروليت', 'العجلة بتدور… استنوا شوية.'));
+      await api.post(session, api.embed('🎡 Roulette', 'The wheel is spinning… hold on.'));
       api.schedule(session, 2000, () => spin(session));
     },
     async onComponent(session, ctx) {
       if (session.state.phase !== 'pick') return false;
       if (ctx.action === 'out') {
         if (ctx.userId !== session.state.spinner) {
-          await ctx.ephemeral('الاختيار لصاحب الدور بس.');
+          await ctx.ephemeral('Only the current pick can choose.');
           return true;
         }
         const spinner = session.state.spinner;
         eliminate(session, spinner);
         session.state.out.push(spinner);
         await ctx.ack();
-        await api.post(session, api.embed('🎡 الروليت', `${mention(spinner)} انسحب بنفسه وطلع من اللعبة.`));
+        await api.post(session, api.embed('🎡 Roulette', `${mention(spinner)} stepped out of the game.`));
         api.schedule(session, 1800, () => spin(session));
         return true;
       }
       if (ctx.action !== 'target') return false;
       if (ctx.userId !== session.state.spinner) {
-        await ctx.ephemeral('الاختيار لصاحب الدور بس.');
+        await ctx.ephemeral('Only the current pick can choose.');
         return true;
       }
       const target = String(ctx.values[0] || '');
       if (!session.players.includes(target) || target === session.state.spinner) {
-        await ctx.ephemeral('اختار لاعب موجود في اللعبة.');
+        await ctx.ephemeral('Pick a player who is still in the game.');
         return true;
       }
       eliminate(session, target);
@@ -133,8 +133,8 @@ module.exports = function createGroupGames(api) {
       await api.post(
         session,
         api.embed(
-          '🎡 الروليت',
-          `${mention(session.state.spinner)} طرد ${mention(target)}.\nفاضل: ${session.players.length} لاعبين.`,
+          '🎡 Roulette',
+          `${mention(session.state.spinner)} eliminated ${mention(target)}.\nLeft: ${session.players.length} players.`,
         ),
       );
       api.schedule(session, 1800, () => spin(session));
@@ -149,7 +149,7 @@ module.exports = function createGroupGames(api) {
       eliminate(session, target);
       await api.post(
         session,
-        api.embed('🎡 الروليت', `الوقت خلص على ${mention(spinner)}، فالعجلة طردت ${mention(target)} لوحدها.`),
+        api.embed('🎡 Roulette', `${mention(spinner)} ran out of time, so the wheel eliminated ${mention(target)}.`),
       );
       api.schedule(session, 1800, () => spin(session));
     },
@@ -161,8 +161,8 @@ module.exports = function createGroupGames(api) {
       const winner = data.pick(session.players, rng);
       const result = api.award(session, winner);
       await api.finish(session, {
-        title: '🎡 الروليت — خلصت',
-        description: `العجلة وقفت على ${mention(winner)}!\n${api.rewardLine(result)}\n\n${session.state.out
+        title: '🎡 Roulette — finished',
+        description: `The wheel stopped on ${mention(winner)}!\n${api.rewardLine(result)}\n\n${session.state.out
           .map((id) => `• ${mention(id)}`)
           .join('\n')}`,
       });
@@ -175,7 +175,7 @@ module.exports = function createGroupGames(api) {
     api.sessions.touch(session);
     const menu = new StringSelectMenuBuilder()
       .setCustomId(api.cid(session, 'target'))
-      .setPlaceholder('اختار مين يطلع من اللعبة')
+      .setPlaceholder('Pick who leaves the game')
       .addOptions(
         session.players
           .filter((p) => p !== spinner)
@@ -184,12 +184,12 @@ module.exports = function createGroupGames(api) {
       );
     const row = new ActionRowBuilder().addComponents(menu);
     const outRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(api.cid(session, 'out')).setLabel('انسحب أنا').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(api.cid(session, 'out')).setLabel('Step out').setStyle(ButtonStyle.Danger),
     );
     await api.post(session, {
       ...api.embed(
-        '🎡 الروليت',
-        `الجولة ${session.state.round}\nالعجلة اختارت ${mention(spinner)}!\nيا ${mention(spinner)} اختار مين يطلع، أو انسحب أنت.`,
+        '🎡 Roulette',
+        `Round ${session.state.round}\nThe wheel picked ${mention(spinner)}!\n${mention(spinner)}, choose who leaves, or step out yourself.`,
       ),
       components: [row, outRow],
     });
@@ -199,11 +199,11 @@ module.exports = function createGroupGames(api) {
   // ---------------------------------------------------------------- chairs
   const chairs = {
     code: 'chairs',
-    name: 'الكراسي الموسيقية',
+    name: 'Musical chairs',
     aliases: ['كراسي', 'كرسي', 'chairs'],
     minPlayers: 2,
     maxPlayers: 20,
-    lobbyText: 'الموسيقى بتشتغل والكراسي أقل من اللاعبين بواحد. أول ما الموسيقى تقف، اللي واقف من غير كرسي يطلع.',
+    lobbyText: 'Music plays and there is one chair fewer than players. When it stops, whoever is left standing is out.',
     async start(session) {
       session.state = { phase: 'music', round: 0, seats: 0, seated: [], out: [] };
       await beginRound(session);
@@ -211,15 +211,15 @@ module.exports = function createGroupGames(api) {
     async onComponent(session, ctx) {
       if (ctx.action !== 'seat' || session.state.phase !== 'music') return false;
       if (!session.players.includes(ctx.userId)) {
-        await ctx.ephemeral('أنت مش في اللعبة دي.');
+        await ctx.ephemeral('You are not in this game.');
         return true;
       }
       if (session.state.seated.includes(ctx.userId)) {
-        await ctx.ephemeral('أنت قاعد على كرسي بالفعل.');
+        await ctx.ephemeral('You are already on a chair.');
         return true;
       }
       if (session.state.seated.length >= session.state.seats) {
-        await ctx.ephemeral('الكراسي خلصت!');
+        await ctx.ephemeral('No chairs left!');
         return true;
       }
       session.state.seated.push(ctx.userId);
@@ -243,14 +243,14 @@ module.exports = function createGroupGames(api) {
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(api.cid(session, 'seat'))
-        .setLabel('اقعد على الكرسي')
+        .setLabel('Take a chair')
         .setEmoji('🪑')
         .setStyle(ButtonStyle.Primary),
     );
     await api.post(session, {
       ...api.embed(
-        '🪑 الكراسي الموسيقية',
-        `الجولة ${session.state.round}\nالكراسي: **${session.state.seats}** • اللاعبين: **${session.players.length}**\n\n🎵 الموسيقى شغالة… اضغط بسرعة قبل ما تقف!`,
+        '🪑 Musical chairs',
+        `Round ${session.state.round}\nChairs: **${session.state.seats}** • Players: **${session.players.length}**\n\n🎵 Music is playing… اضغط بسرعة قبل ما تقف!`,
       ),
       components: [row],
     });
@@ -271,16 +271,16 @@ module.exports = function createGroupGames(api) {
       const winner = session.players[0];
       const result = api.award(session, winner);
       await api.finish(session, {
-        title: '🪑 الكراسي الموسيقية — خلصت',
-        description: `${standing.length ? `الموسيقى وقفت و${standing.map(mention).join(' و ')} مالاقوش كراسي.\n\n` : ''}الفايز: ${mention(winner)}\n${api.rewardLine(result)}`,
+        title: '🪑 Musical chairs — finished',
+        description: `${standing.length ? `The music stopped and ${standing.map(mention).join(' and ')} found no chair.\n\n` : ''}الفايز: ${mention(winner)}\n${api.rewardLine(result)}`,
       });
       return;
     }
     await api.post(
       session,
       api.embed(
-        '🪑 الكراسي الموسيقية',
-        `⏹️ الموسيقى وقفت!\n${standing.length ? `طلع: ${standing.map(mention).join('، ')}` : 'الكل لحق ياخد كرسي!'}\n\nفاضل: ${session.players.length} لاعبين.`,
+        '🪑 Musical chairs',
+        `⏹️ The music stopped!\n${standing.length ? `Out: ${standing.map(mention).join(', ')}` : 'Everyone found a chair!'}\n\nLeft: ${session.players.length} لاعبين.`,
       ),
     );
     api.schedule(session, 3000, () => beginRound(session));
@@ -289,11 +289,11 @@ module.exports = function createGroupGames(api) {
   // ---------------------------------------------------------------- bomb
   const bomb = {
     code: 'bomb',
-    name: 'القنبلة',
+    name: 'The bomb',
     aliases: ['قنبله', 'قنبلة', 'bomb'],
     minPlayers: 2,
     maxPlayers: 15,
-    lobbyText: 'القنبلة مع واحد فيكم. جاوب صح وسلمها قبل ما تنفجر. اللي تنفجر في إيده يطلع.',
+    lobbyText: 'One of you holds the bomb. Answer right and pass it on before it goes off. Whoever holds it when it blows is out.',
     async start(session) {
       session.state = { phase: 'pass', holder: null, out: [], round: 0, question: null };
       session.state.holder = data.pick(session.players, rng);
@@ -303,7 +303,7 @@ module.exports = function createGroupGames(api) {
       if (ctx.action !== 'ans' || session.state.phase !== 'pass') return false;
       const holder = session.state.holder;
       if (ctx.userId !== holder) {
-        await ctx.ephemeral(`القنبلة مع ${mention(holder)} مش معاك.`);
+        await ctx.ephemeral(`The bomb is with ${mention(holder)}, not you.`);
         return true;
       }
       const question = session.state.question;
@@ -311,7 +311,7 @@ module.exports = function createGroupGames(api) {
       const correct = answerMatches(chosen, question.answer, { kind: question.kind });
       await ctx.ack();
       if (!correct) {
-        await boom(session, `❌ إجابة غلط.`);
+        await boom(session, `❌ Wrong answer.`);
         return true;
       }
       const others = session.players.filter((p) => p !== holder);
@@ -319,13 +319,13 @@ module.exports = function createGroupGames(api) {
       session.state.holder = next;
       await api.post(
         session,
-        api.embed('💣 القنبلة', `✅ ${mention(holder)} جاوب صح وسلم القنبلة لـ ${mention(next)}!`),
+        api.embed('💣 The bomb', `✅ ${mention(holder)} answered right and passed the bomb to ${mention(next)}!`),
       );
       api.schedule(session, 1200, () => ask(session));
       return true;
     },
     async onTimeout(session) {
-      if (session.state.phase === 'pass') await boom(session, '⏰ الوقت خلص والقنبلة انفجرت.');
+      if (session.state.phase === 'pass') await boom(session, '⏰ Time is up and the bomb went off.');
     },
   };
 
@@ -348,8 +348,8 @@ module.exports = function createGroupGames(api) {
     });
     await api.post(session, {
       ...api.embed(
-        '💣 القنبلة',
-        `${mention(session.state.holder)} ماسك القنبلة!\n\n${question.prompt}\n\nجاوب صح عشان تسلمها. الوقت قصير.`,
+        '💣 The bomb',
+        `${mention(session.state.holder)} is holding the bomb!\n\n${question.prompt}\n\nAnswer right to pass it on. The clock is short.`,
       ),
       components: [row],
     });
@@ -367,8 +367,8 @@ module.exports = function createGroupGames(api) {
       const winner = session.players[0];
       const result = api.award(session, winner);
       await api.finish(session, {
-        title: '💣 القنبلة — خلصت',
-        description: `${prefix}\n💥 القنبلة انفجرت في ${mention(holder)}.\n\nالفايز: ${mention(winner)}\n${api.rewardLine(result)}`,
+        title: '💣 The bomb — finished',
+        description: `${prefix}\n💥 The bomb went off on ${mention(holder)}.\n\nWinner: ${mention(winner)}\n${api.rewardLine(result)}`,
       });
       return;
     }
@@ -376,8 +376,8 @@ module.exports = function createGroupGames(api) {
     await api.post(
       session,
       api.embed(
-        '💣 القنبلة',
-        `${prefix}\n💥 انفجرت في ${mention(holder)} وطلع من اللعبة.\nالقنبلة بقت مع ${mention(session.state.holder)}.`,
+        '💣 The bomb',
+        `${prefix}\n💥 It went off on ${mention(holder)}, who is out.\nThe bomb is now with ${mention(session.state.holder)}.`,
       ),
     );
     api.schedule(session, 1500, () => ask(session));
@@ -386,11 +386,11 @@ module.exports = function createGroupGames(api) {
   // ---------------------------------------------------------------- xo
   const xo = {
     code: 'xo',
-    name: 'بطولة XO',
+    name: 'XO tournament',
     aliases: ['xo', 'اكس', 'اكساو'],
     minPlayers: 2,
     maxPlayers: 8,
-    lobbyText: 'بطولة خروج المغلوب. كل جولة اتنين ضد بعض، والفايز يكمل لحد ما يفضل واحد.',
+    lobbyText: 'A knockout tournament. Two play each round and the winner goes on until one is left.',
     async start(session) {
       session.state = { phase: 'between', bracket: makeBracket(session.players, rng), board: [], turn: 0, match: null };
       await beginMatch(session);
@@ -399,17 +399,17 @@ module.exports = function createGroupGames(api) {
       if (ctx.action !== 'cell' || session.state.phase !== 'match') return false;
       const { match, board, marks } = session.state;
       if (!match.includes(ctx.userId)) {
-        await ctx.ephemeral('أنت مش في الماتش ده.');
+        await ctx.ephemeral('You are not in this match.');
         return true;
       }
       const turnUser = match[session.state.turn];
       if (ctx.userId !== turnUser) {
-        await ctx.ephemeral('دور الخصم دلوقتي.');
+        await ctx.ephemeral('It is the opponent turn.');
         return true;
       }
       const idx = Number(ctx.values[0]);
       if (!Number.isInteger(idx) || idx < 0 || idx > 8 || board[idx]) {
-        await ctx.ephemeral('المربع ده مشغول.');
+        await ctx.ephemeral('That square is taken.');
         return true;
       }
       board[idx] = marks[ctx.userId];
@@ -427,7 +427,7 @@ module.exports = function createGroupGames(api) {
         api.sessions.touch(session);
         await api.post(session, {
           ...xoRender(session),
-          ...api.embed('❌⭕ بطولة XO', `تعادل! ${mention(match[0])} ضد ${mention(match[1])} — جولة تانية.`),
+          ...api.embed('❌⭕ XO tournament', `A draw! ${mention(match[0])} against ${mention(match[1])} — one more round.`),
         });
         return true;
       }
@@ -435,7 +435,7 @@ module.exports = function createGroupGames(api) {
       session.state.bracket.winners.push(winner);
       session.state.phase = 'between';
       api.sessions.touch(session);
-      await api.post(session, api.embed('❌⭕ بطولة XO', `${mention(winner)} كسب الماتش وطلع للدور اللي بعده.`));
+      await api.post(session, api.embed('❌⭕ XO tournament', `${mention(winner)} won the match and moves on.`));
       api.schedule(session, 1500, () => beginMatch(session));
       return true;
     },
@@ -448,7 +448,7 @@ module.exports = function createGroupGames(api) {
       session.state.phase = 'between';
       await api.post(
         session,
-        api.embed('❌⭕ بطولة XO', `الوقت خلص على ${mention(turnUser)}، و${mention(winner)} كمل للدور اللي بعده.`),
+        api.embed('❌⭕ XO tournament', `${mention(turnUser)} ran out of time, and ${mention(winner)} moves on.`),
       );
       api.schedule(session, 1200, () => beginMatch(session));
     },
@@ -476,7 +476,7 @@ module.exports = function createGroupGames(api) {
     }
     return {
       ...api.embed(
-        '❌⭕ بطولة XO',
+        '❌⭕ XO tournament',
         `${match[0] ? mention(match[0]) : '؟'} (X) ضد ${match[1] ? mention(match[1]) : '؟'} (O)\n\n${boardLines(board)}\n\nالدور على ${turnUser ? mention(turnUser) : '…'}`,
       ),
       components: rows,
@@ -491,8 +491,8 @@ module.exports = function createGroupGames(api) {
       const champion = bracket.winners[0];
       const result = api.award(session, champion);
       await api.finish(session, {
-        title: '❌⭕ بطولة XO — خلصت',
-        description: `الفايز بالبطولة: ${mention(champion)}\n${api.rewardLine(result)}`,
+        title: '❌⭕ XO tournament — finished',
+        description: `Tournament winner: ${mention(champion)}\n${api.rewardLine(result)}`,
       });
       return;
     }
@@ -514,11 +514,11 @@ module.exports = function createGroupGames(api) {
   // ---------------------------------------------------------------- rps
   const rps = {
     code: 'rps',
-    name: 'حجر ورقة مقص',
+    name: 'Rock paper scissors',
     aliases: ['حجر', 'rps', 'حجرورقةمقص'],
     minPlayers: 2,
     maxPlayers: 8,
-    lobbyText: 'بطولة حجر ورقة مقص. اختيارك مخفي لحد ما الخصم يختار، وأول واحد يكسب جولتين يعدي.',
+    lobbyText: 'A rock paper scissors bracket. Your pick stays hidden until the opponent picks, and the first to two rounds goes through.',
     async start(session) {
       session.state = {
         phase: 'between',
@@ -534,7 +534,7 @@ module.exports = function createGroupGames(api) {
       if (ctx.action !== 'pick' || session.state.phase !== 'pick') return false;
       const { match } = session.state;
       if (!match.includes(ctx.userId)) {
-        await ctx.ephemeral('أنت مش في الماتش ده.');
+        await ctx.ephemeral('You are not in this match.');
         return true;
       }
       const pick = String(ctx.values[0]);
@@ -585,7 +585,7 @@ module.exports = function createGroupGames(api) {
       const result = api.award(session, champion);
       await api.finish(session, {
         title: '✊✋✌️ حجر ورقة مقص — خلصت',
-        description: `الفايز بالبطولة: ${mention(champion)}\n${api.rewardLine(result)}`,
+        description: `Tournament winner: ${mention(champion)}\n${api.rewardLine(result)}`,
       });
       return;
     }
@@ -656,7 +656,7 @@ module.exports = function createGroupGames(api) {
     session.state.phase = 'between';
     session.state.bracket.winners.push(winner);
     api.sessions.touch(session);
-    await api.post(session, api.embed('✊✋✌️ حجر ورقة مقص', `${mention(winner)} كسب الماتش وطلع للدور اللي بعده.`));
+    await api.post(session, api.embed('✊✋✌️ حجر ورقة مقص', `${mention(winner)} won the match and moves on.`));
     api.schedule(session, 1500, () => beginRpsMatch(session));
   }
 

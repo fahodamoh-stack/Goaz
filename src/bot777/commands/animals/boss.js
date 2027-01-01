@@ -7,13 +7,13 @@ const { ANIMAL_INFO, rarityInfo } = require('../../utils/animals');
 module.exports = {
   name: 'boss',
   aliases: [],
-  description: 'حارب البوس',
+  description: 'Fight the boss',
   category: 'animals',
   cooldown: 60000,
   async execute(message) {
     const team = db.db.prepare('SELECT * FROM teams WHERE user_id=?').get(message.author.id);
     const ids = [team?.slot1, team?.slot2, team?.slot3].filter(Boolean);
-    if (!ids.length) return message.reply({ embeds: [errorEmbed('جهّز فريقك الأول: `777team set 1 <animal>`')] });
+    if (!ids.length) return message.reply({ embeds: [errorEmbed('Set up your team first: `777team set 1 <animal>`')] });
     let power = 0;
     for (const id of ids) {
       const info = ANIMAL_INFO[id];
@@ -31,7 +31,7 @@ module.exports = {
           mainEmbed()
             .setTitle(`${e('boss')} Boss Fight`)
             .setDescription(
-              `${e('battle')} قوة فريقك: **${power}**\n${e('boss')} HP البوس: **${bossHp}**\n\n${e('success')} كسبت!\n+${coins} ${e('cowoncy')}\n+1 ${e('crate')} Crate`,
+              `${e('battle')} Your team power: **${power}**\n${e('boss')} Boss HP: **${bossHp}**\n\n${e('success')} You won!\n+${coins} ${e('cowoncy')}\n+1 ${e('crate')} Crate`,
             ),
         ],
       });
@@ -41,7 +41,7 @@ module.exports = {
         mainEmbed()
           .setTitle(`${e('boss')} Boss Fight`)
           .setDescription(
-            `${e('battle')} قوة فريقك: **${power}**\n${e('boss')} HP البوس: **${bossHp}**\n\n${e('error')} البوس غلبك. قوّي فريقك وجرّب تاني!`,
+            `${e('battle')} Your team power: **${power}**\n${e('boss')} Boss HP: **${bossHp}**\n\n${e('error')} The boss beat you. Strengthen your team and try again!`,
           ),
       ],
     });

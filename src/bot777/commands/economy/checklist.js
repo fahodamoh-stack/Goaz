@@ -6,7 +6,7 @@ const db = require('../../database/db');
 module.exports = {
   name: 'checklist',
   aliases: ['tasks'],
-  description: 'قائمة المهام اليومية',
+  description: 'The daily quest list',
   category: 'economy',
   async execute(message) {
     const u = db.getUser(message.author.id);

@@ -305,7 +305,7 @@ test('solo: first correct answer wins, wrong answers are ignored, lock releases'
   eq(w.games.locks.peek(GUILD, channel.id), null, 'channel lock released');
   eq(w.coins.balance(GUILD, 'u3'), 10, 'winner paid from the shared wallet');
   eq(w.games.points.stats(GUILD, 'u3').wins, 1);
-  assert(channel.allText().includes('فوز'), 'win message posted');
+  assert(/— win/.test(channel.allText()), 'win message posted');
 
   // The same answer a second time must not pay twice.
   eq(await w.games.handleText(commandMessage(channel, 'u4', answer, 'راكان')), false);
@@ -369,7 +369,7 @@ test('roulette: lobby, spin, elimination, last two, winner paid', async () => {
   eq(w.coins.balance(GUILD, winner), 10, 'winner paid');
   eq(w.games.points.stats(GUILD, winner).wins, 1);
   eq(w.games.points.stats(GUILD, target).losses, 1, 'eliminated players recorded a loss');
-  assert(channel.text().includes('خلصت'), 'end message posted');
+  assert(/— finished/.test(channel.text()), 'end message posted');
   eq(w.games.locks.peek(GUILD, channel.id), null, 'lock released');
 });
 
@@ -846,9 +846,9 @@ test('who: the next hint lands before the deadline', async () => {
   await w.games.handleText(commandMessage(channel, 'u1', '!من-هو', 'نورة'));
   const session = w.games.sessions.inChannel(GUILD, channel.id);
   assert(session.state.hints.length === 3, 'three hints');
-  assert(!channel.text().includes('تلميح 2'), 'only the first hint at the start');
+  assert(!channel.text().includes('Hint 2'), 'only the first hint at the start');
   await tick(w); // the 12s hint timer, earlier than the 40s round timer
-  assert(channel.text().includes('تلميح 2'), 'second hint shown');
+  assert(channel.text().includes('Hint 2'), 'second hint shown');
   eq(w.games.sessions.inChannel(GUILD, channel.id), session, 'still running');
 });
 

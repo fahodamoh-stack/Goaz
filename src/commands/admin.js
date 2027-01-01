@@ -142,46 +142,46 @@ const clr = {
       return reply(
         entries.length
           ? entries.map((e, n) => `${n + 1}. <@&${e.roleId}> -> \`${e.emojiId}\``).join('\n')
-          : 'بانل الألوان فاضي. ضيف رول بـ `clr add <role> <emoji>`.',
+          : 'The colour panel is empty. Add a role with `clr add <role> <emoji>`.',
       );
     }
 
     const rest = args.slice(1);
     if (action === 'remove') {
       const role = resolveRole(message.guild, rest);
-      if (!role) return quick(message, 'مش لاقي الرول ده.');
-      if (!panel.remove(role.id)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
+      if (!role) return quick(message, 'That role was not found.');
+      if (!panel.remove(role.id)) return quick(message, `<@&${role.id}> is not on the colour panel.`);
       const refreshed = await panel.syncPanel();
       if (refreshed === 'none')
-        return reply(`شيلت <@&${role.id}> من بانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
-      return reply(`شيلت <@&${role.id}> من بانل الألوان وتم تحديث البانل.`);
+        return reply(`Removed <@&${role.id}> from the colour panel. No panel is posted yet; post one with \`.color\`.`);
+      return reply(`Removed <@&${role.id}> from the colour panel and updated it.`);
     }
 
     if (action === 'add' || action === 'emoji') {
       if (rest.length < 2) return quick(message, `Usage: \`clr ${action} <role> <emoji>\``);
       const role = resolveRole(message.guild, rest.slice(0, -1));
-      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      if (!role) return quick(message, 'That role was not found.');
       const parsed = parseEmojiInput(rest[rest.length - 1]);
-      if (!parsed) return quick(message, 'الإيموجي ده مش صالح.');
+      if (!parsed) return quick(message, 'That emoji is not valid.');
       const emojiId = parsed.type === 'unicode' ? parsed.value : parsed.id || parsed.value;
       if (parsed.type !== 'unicode') {
         const resolved = await resolveEmoji(app.client, emojiId, message.guild);
-        if (isRawId(resolved)) return quick(message, 'مش عارف الإيموجي ده — ارفعه كـ application emoji الأول.');
+        if (isRawId(resolved)) return quick(message, 'Unknown emoji: upload it as an application emoji first.');
       }
       if (action === 'add') {
         if (isPrivilegedRole(role, app))
           return quick(message, 'This role is protected and cannot be used in a self-service panel.');
-        if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> موجود بالفعل في بانل الألوان.`);
+        if (!panel.add(role.id, emojiId)) return quick(message, `<@&${role.id}> is already on the colour panel.`);
         const refreshed = await panel.syncPanel();
         if (refreshed === 'none')
-          return reply(`ضفت <@&${role.id}> لبانل الألوان. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
-        return reply(`ضفت <@&${role.id}> لبانل الألوان وتم تحديث البانل.`);
+          return reply(`Added <@&${role.id}> to the colour panel. No panel is posted yet; post one with \`.color\`.`);
+        return reply(`Added <@&${role.id}> to the colour panel and updated it.`);
       }
-      if (!panel.setEmoji(role.id, emojiId)) return quick(message, `<@&${role.id}> مش موجود في بانل الألوان.`);
+      if (!panel.setEmoji(role.id, emojiId)) return quick(message, `<@&${role.id}> is not on the colour panel.`);
       const refreshed = await panel.syncPanel();
       if (refreshed === 'none')
-        return reply(`حدثت إيموجي <@&${role.id}>. مفيش بانل متبعت دلوقتي، ابعت واحد بـ \`.color\`.`);
-      return reply(`حدثت إيموجي <@&${role.id}> وتم تحديث البانل.`);
+        return reply(`Updated the emoji for <@&${role.id}>. No panel is posted yet; post one with \`.color\`.`);
+      return reply(`Updated the emoji for <@&${role.id}> and the panel.`);
     }
 
     return quick(message, 'Usage: `clr [add <role> <emoji> | remove <role> | emoji <role> <emoji> | list]`');
@@ -666,15 +666,15 @@ const tvsetup = {
       return fail(message, err, 'TempVoice setup');
     }
     const lines = [
-      `**التصنيف:** ${r.category ? `<#${r.category.id}>` : '—'}`,
-      `**رومات الإنشاء:** ${Object.values(r.creators)
+      `**Category:** ${r.category ? `<#${r.category.id}>` : '—'}`,
+      `**Create rooms:** ${Object.values(r.creators)
         .map((id) => `<#${id}>`)
         .join(' ')}`,
-      `**روم اللوحة:** ${r.panel ? `<#${r.panel.id}>` : '—'}`,
-      `**روم السجل:** ${r.log ? `<#${r.log.id}>` : '—'}`,
+      `**Panel room:** ${r.panel ? `<#${r.panel.id}>` : '—'}`,
+      `**Log room:** ${r.log ? `<#${r.log.id}>` : '—'}`,
       '',
-      `تم إنشاء **${r.created.length}** وإعادة استخدام **${r.reused.length}**.`,
-      'لو انحذفت أي قناة من قنوات الإعداد بعد كدا، البوت ينشر تحذير مع زر **استعادة** بدل ما يبني كل حاجة من جديد.',
+      `Created **${r.created.length}** and reused **${r.reused.length}**.`,
+      'If a setup channel is deleted later, the bot posts a warning with a **Restore** button instead of rebuilding everything.',
     ];
     await app.tempVoice.ensurePanelChannel().catch(() => {});
     await adminReply(message, { embeds: [resultEmbed(message, lines.join('\n'), 'tvsetup')] });
@@ -699,7 +699,7 @@ const tvlog = {
         embeds: [
           resultEmbed(
             message,
-            `**سجل TempVoice**\n${lines.join('\n')}\n\nغيّر أي حدث بـ \`.tvlog <event> on|off\`.`,
+            `**TempVoice log**\n${lines.join('\n')}\n\nSwitch any event with \`.tvlog <event> on|off\`.`,
             'tvlog',
           ),
         ],
@@ -712,7 +712,7 @@ const tvlog = {
     if (!['on', 'off'].includes(state)) return quick(message, 'Usage: `.tvlog <event> on|off`.');
     const on = setTempVoiceLogEvent(app, key, state === 'on');
     await adminReply(message, {
-      embeds: [resultEmbed(message, `سجل **${key}** أصبح **${on ? 'on' : 'off'}**.`, 'tvlog')],
+      embeds: [resultEmbed(message, `The **${key}** log is now **${on ? 'on' : 'off'}**.`, 'tvlog')],
     });
     await success(app, message);
   },
@@ -735,20 +735,20 @@ const tvstats = {
       : '—';
     const top = data.members
       .slice(0, 8)
-      .map((m) => `<@${m.id}> — ${tempVoiceHours(m.ms)} ساعة · ${m.rooms} روم`)
+      .map((m) => `<@${m.id}> — ${tempVoiceHours(m.ms)}h · ${m.rooms} rooms`)
       .join('\n');
     await adminReply(message, {
       embeds: [
         resultEmbed(
           message,
           [
-            `**إجمالي الرومات:** ${data.totalRooms} · **جلسات مفتوحة الآن:** ${data.liveSessions}`,
-            `**أكثر ساعة:** ${busiest}`,
+            `**Total rooms:** ${data.totalRooms} · **Sessions open now:** ${data.liveSessions}`,
+            `**Busiest hour:** ${busiest}`,
             '',
-            `**الرومات في آخر ${days} يوم:**`,
+            `**Rooms in the last ${days} days:**`,
             perDay,
             '',
-            '**أعلى الأعضاء بالساعات:**',
+            '**Top members by hours:**',
             top || '—',
           ].join('\n'),
           'tvstats',

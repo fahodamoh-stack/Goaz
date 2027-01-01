@@ -93,33 +93,33 @@ async function handleMessage(app, message) {
   if (config.action === 'ban') {
     try {
       await message.guild.members.ban(message.author.id, { reason, deleteMessageSeconds: 3600 });
-      result = 'تم الحظر';
+      result = 'banned';
       ok = true;
     } catch (err) {
       warn('security', `could not ban honeypot offender ${message.author.id}`, err);
-      result = 'تعذر الحظر (صلاحيات أو ترتيب رتب)';
+      result = 'ban failed (permissions or role order)';
     }
   } else if (member) {
     try {
       await member.kick(reason);
-      result = 'تم الطرد';
+      result = 'kicked';
       ok = true;
     } catch (err) {
       warn('security', `could not kick honeypot offender ${message.author.id}`, err);
-      result = 'تعذر الطرد (صلاحيات أو ترتيب رتب)';
+      result = 'kick failed (permissions or role order)';
     }
   } else {
-    result = 'العضو مش موجود في السيرفر';
+    result = 'member is not in the server';
   }
 
   await securityEvent(app, {
     title: 'honeypot triggered',
     lines: [
-      { name: 'العضو', value: `<@${message.author.id}> (${message.author.id})` },
-      { name: 'الروم', value: `<#${message.channelId}>` },
-      { name: 'الإجراء', value: `${config.action === 'ban' ? 'حظر' : 'طرد'} — ${result}` },
-      { name: 'الرسالة', value: String(message.content || '(بدون نص)').slice(0, 300) },
-      { name: 'الرسالة اتمسحت', value: config.deleteMessage ? 'أيوه' : 'لأ' },
+      { name: 'Member', value: `<@${message.author.id}> (${message.author.id})` },
+      { name: 'Room', value: `<#${message.channelId}>` },
+      { name: 'Action', value: `${config.action === 'ban' ? 'ban' : 'kick'} — ${result}` },
+      { name: 'Message', value: String(message.content || '(no text)').slice(0, 300) },
+      { name: 'Message deleted', value: config.deleteMessage ? 'yes' : 'no' },
     ],
     color: COLORS.error,
   });
@@ -128,9 +128,9 @@ async function handleMessage(app, message) {
     await alertOwner(app, message.guild, {
       title: 'honeypot',
       lines: [
-        `عضو دخل روم الفخ <#${message.channelId}>.`,
-        `العضو: <@${message.author.id}> (${message.author.id})`,
-        `الإجراء: ${result}`,
+        `A member entered the honeypot room <#${message.channelId}>.`,
+        `Member: <@${message.author.id}> (${message.author.id})`,
+        `Action: ${result}`,
       ],
     });
   }
@@ -140,8 +140,8 @@ async function handleMessage(app, message) {
     await message.channel.send({
       embeds: [
         securityCard({
-          title: 'فخ',
-          lines: [`<@${message.author.id}> دخل روم الفخ — ${result}.`],
+          title: 'Honeypot',
+          lines: [`<@${message.author.id}> entered the honeypot room: ${result}.`],
           color: COLORS.error,
         }),
       ],

@@ -9,7 +9,7 @@ const { parseTargetAmount, resolveTarget } = require('../../utils/coinAdmin');
 module.exports = {
   name: 'addcoins',
   aliases: ['addcoin'],
-  description: 'إضافة كوينز لعضو (لإدارة الكوينز فقط)',
+  description: 'Add coins to a member (coin admins only)',
   category: 'economy',
   async execute(message, args, client) {
     if (!isCoinAdmin(message.member, message.author.id)) {
@@ -30,9 +30,9 @@ module.exports = {
     });
 
     const embed = successEmbed(
-      'تمت الإضافة',
-      `${e('coins_pile')} ${lang.coinsAdded(amount, user.id, newBal)}\n\n${e('info')} بواسطة: <@${message.author.id}>`,
-    ).addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
+      'Added',
+      `${e('coins_pile')} ${lang.coinsAdded(amount, user.id, newBal)}\n\n${e('info')} by: <@${message.author.id}>`,
+    ).addFields({ name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
     return message.reply({ embeds: [embed] });
   },
 };

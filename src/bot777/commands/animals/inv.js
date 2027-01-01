@@ -13,7 +13,7 @@ const ITEM_NAMES = {
 module.exports = {
   name: 'inv',
   aliases: ['inventory', 'bag'],
-  description: 'يعرض الحقيبة',
+  description: 'Shows your bag',
   category: 'animals',
   async execute(message) {
     const items = db.db
@@ -22,19 +22,19 @@ module.exports = {
     const animals = db.getAnimals(message.author.id);
     const totalAnimals = animals.reduce((s, a) => s + a.count, 0);
     const embed = mainEmbed()
-      .setAuthor({ name: `حقيبة ${message.author.username}`, iconURL: message.author.displayAvatarURL() })
+      .setAuthor({ name: `${message.author.username}'s bag`, iconURL: message.author.displayAvatarURL() })
       .addFields(
         {
-          name: `${e('cowoncy')} الكوينز`,
+          name: `${e('cowoncy')} Coins`,
           value: `${db.getBalance(message.author.id).toLocaleString()}`,
           inline: true,
         },
-        { name: `${e('cat')} الحيوانات`, value: `${totalAnimals}`, inline: true },
+        { name: `${e('cat')} Animals`, value: `${totalAnimals}`, inline: true },
       );
     const lines = items.length
       ? items.map((r) => `${ITEM_NAMES[r.item] || r.item}: **${r.count}**`).join('\n')
-      : 'مفيش عناصر.';
-    embed.addFields({ name: `${e('lootbox')} العناصر`, value: lines, inline: false });
+      : 'No items.';
+    embed.addFields({ name: `${e('lootbox')} Items`, value: lines, inline: false });
     return message.reply({ embeds: [embed] });
   },
 };

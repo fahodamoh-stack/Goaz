@@ -51,6 +51,9 @@ const emojiCache = new Map();
 for (const [name, id] of Object.entries(config.emojis || {})) {
   emojiCache.set(String(id), { id: String(id), name, animated: false, toString: () => `<:${name}:${id}>` });
 }
+// The application emoji set is a collection, not a plain map: it can be searched
+// by name, which is how the Nocturne set is resolved.
+emojiCache.find = (fn) => [...emojiCache.values()].find(fn);
 const client = { application: { emojis: { cache: emojiCache, fetch: async () => emojiCache } } };
 setEmojiSource(client, config.emojis || {});
 
@@ -108,11 +111,20 @@ const emojiImages = new Map();
 async function loadEmojiArt() {
   if (!EMOJI_DIR || !fs.existsSync(EMOJI_DIR)) return 0;
   let loaded = 0;
+  let seq = 0;
   for (const name of fs.readdirSync(EMOJI_DIR)) {
-    const match = /^(\d{15,25})\.png$/.exec(name);
-    if (!match) continue;
+    const numeric = /^(\d{15,25})\.png$/.exec(name);
+    // A file named after the emoji (goaz_tier.png) is a set that has not been
+    // uploaded yet: it gets a stand-in id so the render can show the real art.
+    const byName = /^([A-Za-z0-9_]+)\.png$/.exec(name);
+    const id = numeric ? numeric[1] : byName ? `9${String((seq += 1)).padStart(16, '0')}` : null;
+    if (!id) continue;
     try {
-      emojiImages.set(match[1], await loadImage(path.join(EMOJI_DIR, name)));
+      emojiImages.set(id, await loadImage(path.join(EMOJI_DIR, name)));
+      if (!numeric) {
+        const label = byName[1];
+        emojiCache.set(id, { id, name: label, animated: false, toString: () => `<:${label}:${id}>` });
+      }
       loaded += 1;
     } catch (_) {
       /* the emoji falls back to its box */
@@ -223,7 +235,8 @@ function runsOf(text) {
 function drawLine(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 400, align = 'left' } = {}) {
   const clean = stripBold(readable(text));
   const runs = runsOf(clean);
-  const emojiSize = Math.round(size * 1.15);
+  // Discord draws a custom emoji at about 1.35x the text size.
+  const emojiSize = Math.round(size * 1.35);
   // Each run is measured in the face it will be drawn in, so the cursor never
   // drifts and a run can never land on top of the one before it.
   const widths = runs.map((run) => {
@@ -258,7 +271,7 @@ function drawLine(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 40
 
 function measureLine(ctx, text, size = 14, weight = 400) {
   const parts = segments(stripBold(readable(text)));
-  const emojiSize = Math.round(size * 1.15);
+  const emojiSize = Math.round(size * 1.35);
   ctx.font = `${weight} ${size}px "${family(String(text))}"`;
   return parts.reduce((sum, part) => sum + (part.emoji ? emojiSize + 4 : ctx.measureText(part.text || '').width), 0);
 }
@@ -329,8 +342,9 @@ function blocksOf(payload) {
   return { blocks, accent: container.accent_color || 0x8b7bff };
 }
 
-const ROW_H = 46;
-const PILL_H = 32;
+// A section holding a 32px button accessory is 40px tall in the client.
+const ROW_H = 40;
+const PILL_H = 30;
 
 function layout(ctx, blocks) {
   const heights = [];
@@ -557,26 +571,16 @@ async function main() {
   displayAvatarURL: () => 'attachment://avatar.png',
 };
 
-  const { personBanner } = require('../src/ui/personBanner');
-  const realBanner = personBanner;
+  const { setRenderAssets } = require('../src/ui/profileHeader');
   const realAvatar = AVATAR_FILE || path.join(ROOT, 'assets', 'hunter.png');
   // The cards draw the member's own picture; in a render a real photo stands in
   // for it so he judges a finished card, not a placeholder blob.
-  require('../src/ui/personBanner').personBanner = (who, options = {}) =>
-    realBanner(who, { ...options, avatarFile: realAvatar, bannerFile: options.bannerFile || null });
-  const art = await personBanner(member, {
-    accent: 0x8b7bff,
-    name: 'card-banner',
-    avatarFile: realAvatar,
-    bannerFile: path.join(ROOT, 'assets', 'glory-banner.jpg'),
-  });
-  if (art) attachments.set('card-banner.png', await loadImage(art.buffer));
-  const banner = art ? art.url : null;
+  setRenderAssets({ avatarFile: realAvatar, bannerFile: path.join(ROOT, 'assets', 'glory-banner.jpg') });
+  const art = null;
 
   const wallet = await economy.walletCard({
   guild,
   user: member,
-  avatar: banner,
   name: 'fahd',
   profile: { balance: 30, dailyStreak: 3, workCount: 12, itemsCount: 2 },
 });
@@ -584,7 +588,6 @@ async function main() {
   const inventory = await economy.inventoryCard({
   guild,
   user: member,
-  avatar: banner,
   name: 'fahd',
   entries: [
     { name: 'رول أسود', note: 'معاك' },
@@ -595,9 +598,8 @@ async function main() {
   const shop = await economy.shopSectionCard({
   guild,
   user: member,
-  avatar: banner,
   name: 'fahd',
-  title: 'رولز',
+  title: 'Roles',
   items: [
     { name: 'رول أسود', price: 5000 },
     { name: 'رول أزرق', price: 3000 },
@@ -608,7 +610,6 @@ async function main() {
   const daily = await economy.dailyCard({
   guild,
   user: member,
-  avatar: banner,
   name: 'fahd',
   amount: 100,
   bonus: 20,
@@ -662,8 +663,13 @@ async function main() {
   const world = createWorld();
   await world.loadEmojis();
   const rec = world.app.levels.user(world.guild.id, world.user.id);
-  rec.xp = world.app.levels.math.xpForLevel(6);
+  // A card mid-progress: level 6, 38% of the way to 7, so the track and the
+  // percent are both visible in the render.
+  const xpAt6 = world.app.levels.math.xpForLevel(6);
+  const xpAt7 = world.app.levels.math.xpForLevel(7);
+  rec.xp = Math.round(xpAt6 + (xpAt7 - xpAt6) * 0.38);
   rec.messages = 1420;
+  rec.voiceMs = 3 * 60 * 60 * 1000;
   const levelCard = await world.app.levelUp.buildCard({
     guild: world.guild,
     member: world.user,

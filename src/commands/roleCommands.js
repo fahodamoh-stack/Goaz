@@ -104,17 +104,17 @@ const rr = {
         mode: action === 'single' ? 'single' : 'multi',
       });
       if (!res.ok) return quick(message, res.reason);
-      return reply(`بانل الرتب اتبعت هنا. ضيف رولات بـ \`rr add <role> <emoji>\`.`);
+      return reply(`The role panel was sent here. Add roles with \`rr add <role> <emoji>\`.`);
     }
 
     if (action === 'list') {
       const list = panels.panels();
-      if (!list.length) return reply('مفيش بانلات رتب دلوقتي. اعمل واحد بـ `rr`.');
+      if (!list.length) return reply('No role panels yet. Make one with `rr`.');
       return reply(
         list
           .map((p, n) => {
-            const entries = p.entries.length ? p.entries.map((e) => `${e.emojiId} <@&${e.roleId}>`).join(', ') : 'فاضي';
-            const where = p.missing ? ' — الرسالة اتمسحت' : '';
+            const entries = p.entries.length ? p.entries.map((e) => `${e.emojiId} <@&${e.roleId}>`).join(', ') : 'empty';
+            const where = p.missing ? ' — the message was deleted' : '';
             return `**${n + 1}.** ${p.title} • <#${p.channelId}> • \`${p.messageId}\` • ${p.mode}${where}\n${entries}`;
           })
           .join('\n\n'),
@@ -123,29 +123,29 @@ const rr = {
 
     if (action === 'refresh') {
       const res = await panels.refreshAll();
-      return reply(`حدثت ${res.updated}/${res.total} بانل.`);
+      return reply(`Updated ${res.updated}/${res.total} panels.`);
     }
 
     if (action === 'delete') {
       const res = await panels.removePanel(args[1]);
-      return quick(message, res.ok ? 'اتمسح البانل و رسالته.' : res.reason);
+      return quick(message, res.ok ? 'The panel and its message were deleted.' : res.reason);
     }
 
     const rest = args.slice(1);
     if (action === 'add') {
       if (rest.length < 2) return quick(message, 'Usage: `rr add <role> <emoji>`');
       const role = resolveRole(message.guild, rest.slice(0, -1));
-      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      if (!role) return quick(message, 'Role not found.');
       const res = await panels.addEntry(undefined, role.id, rest[rest.length - 1]);
       if (!res.ok) return quick(message, res.reason);
-      return reply(`ضفت ${rest[rest.length - 1]} → <@&${role.id}> و البانل اتحدث.`);
+      return reply(`Added ${rest[rest.length - 1]} → <@&${role.id}> and updated the panel.`);
     }
 
     if (action === 'remove') {
       const role = resolveRole(message.guild, rest);
-      if (!role) return quick(message, 'مش لاقي الرول ده.');
+      if (!role) return quick(message, 'Role not found.');
       const res = await panels.removeEntry(undefined, role.id);
-      return quick(message, res.ok ? `شيلت <@&${role.id}> من البانل.` : res.reason);
+      return quick(message, res.ok ? `Removed <@&${role.id}> from the panel.` : res.reason);
     }
 
     return quick(

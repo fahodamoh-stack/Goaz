@@ -121,7 +121,7 @@ class Shop {
   // Prices and balances print through one formatter, so every surface matches.
   money(value) {
     const n = Number(value);
-    return Number.isFinite(n) ? n.toLocaleString('en-US') : 'مش متظبط';
+    return Number.isFinite(n) ? n.toLocaleString('en-US') : 'Not set';
   }
 
   nextItemId(name, kind) {
@@ -687,14 +687,14 @@ class Shop {
 
   availabilityLine(item) {
     const parts = [];
-    parts.push(item.stock === null ? 'متوفر' : `فاضل ${item.stock}`);
-    if (item.limit !== null) parts.push(`حد ${item.limit} للعضو`);
-    if (item.kind === 'consumable') parts.push('بيتفتح');
+    parts.push(item.stock === null ? 'In stock' : `${item.stock} left`);
+    if (item.limit !== null) parts.push(`limit ${item.limit} per member`);
+    if (item.kind === 'consumable') parts.push('opens');
     return parts.join(' · ');
   }
 
   itemLines(item, guild) {
-    const lines = [`**${this.nameOf(item, guild)}** · ${this.money(item.price)} كوين`];
+    const lines = [`**${this.nameOf(item, guild)}** · ${this.money(item.price)} coins`];
     const extra = [this.availabilityLine(item)];
     if (item.description) extra.push(item.description);
     lines.push(extra.join(' · '));
@@ -708,18 +708,18 @@ class Shop {
     const items = this.items();
     const cz = this.app.customize;
     const gid = guild?.id;
-    const title = cz && gid && cz.isOverridden(gid, 'shop.panelTitle') ? cz.render(gid, 'shop.panelTitle') : 'المتجر';
-    const buttonLabel = cz && gid && cz.isOverridden(gid, 'shop.button') ? cz.render(gid, 'shop.button') : 'افتح المتجر';
+    const title = cz && gid && cz.isOverridden(gid, 'shop.panelTitle') ? cz.render(gid, 'shop.panelTitle') : 'Shop';
+    const buttonLabel = cz && gid && cz.isOverridden(gid, 'shop.button') ? cz.render(gid, 'shop.button') : 'Open the shop';
     const rows = items.length
       ? items.map((item) =>
-          statRow(this.nameOf(item, guild), `${this.money(item.price)} كوين`, { guild, field: 'price' }),
+          statRow(this.nameOf(item, guild), `${this.money(item.price)} coins`, { guild, field: 'price' }),
         )
-      : [detailRow('مفيش أصناف متظبطة دلوقتي.')];
+      : [detailRow('No items are set up yet.')];
     const container = card({
       accent: 0x8b7bff,
       title: heading(guild, 'price', title),
-      subtitle: 'اشتري رول بالكوينز',
-      intro: 'اختار الصنف، السعر بيتخصم مرة واحدة و الرول بيتضاف على طول.',
+      subtitle: 'Buy roles with coins',
+      intro: 'Pick an item; the price is taken once and the role is added right away.',
       parts: rows,
       actionRow: buttonRow([
         new ButtonBuilder().setCustomId('shop:open').setLabel(buttonLabel).setStyle(ButtonStyle.Primary),
@@ -790,7 +790,7 @@ class Shop {
     if (!sections.length)
       return {
         flags: MessageFlags.IsComponentsV2,
-        components: [card({ accent: 0x8b7bff, title: 'المتجر', intro: 'المتجر فاضي.' })],
+        components: [card({ accent: 0x8b7bff, title: 'Shop', intro: 'The shop is empty.' })],
       };
     const index = (((Number(page) || 0) % sections.length) + sections.length) % sections.length;
     return this.categoryPayload(guild, member, sections[index].key);
@@ -804,25 +804,25 @@ class Shop {
     if (!section) {
       return {
         flags: MessageFlags.IsComponentsV2,
-        components: [card({ accent: 0x8b7bff, title: 'المتجر', intro: 'المتجر فاضي.' })],
+        components: [card({ accent: 0x8b7bff, title: 'Shop', intro: 'The shop is empty.' })],
         allowedMentions: { parse: [] },
       };
     }
     const shown = section.items.slice(0, 10);
     const balance = this.app.coins.balance(guild.id, member.id);
     const parts = shown.map((item) =>
-      statRow(this.nameOf(item, guild), `${this.money(item.price)} كوين`, { guild, field: 'price' }),
+      statRow(this.nameOf(item, guild), `${this.money(item.price)} coins`, { guild, field: 'price' }),
     );
-    if (!parts.length) parts.push(detailRow('لسه مفيش حاجة في القسم ده.'));
+    if (!parts.length) parts.push(detailRow('Nothing in this section yet.'));
     if (section.items.length > shown.length) {
-      parts.push(detailRow(`و ${section.items.length - shown.length} كمان في القسم ده.`));
+      parts.push(detailRow(`and ${section.items.length - shown.length} more in this section.`));
     }
-    parts.push(statRow('محفظتك', `${this.money(balance)} كوين`, { guild, field: 'balance' }));
+    parts.push(statRow('Your balance', `${this.money(balance)} coins`, { guild, field: 'balance' }));
     const container = card({
       accent: 0x8b7bff,
       avatar: avatarUrl(member),
       title: heading(guild, 'price', section.name),
-      subtitle: `${section.items.length} صنف`,
+      subtitle: `${section.items.length} items`,
       parts,
     });
     if (sections.length > 1) {
@@ -830,12 +830,12 @@ class Shop {
         new ActionRowBuilder().addComponents(
           new StringSelectMenuBuilder()
             .setCustomId('shop:cat')
-            .setPlaceholder('اختار القسم')
+            .setPlaceholder('Choose a section')
             .addOptions(
               sections.slice(0, MAX_SELECT).map((sec) => ({
                 label: sec.name.slice(0, 100),
                 value: sec.key,
-                description: `${sec.items.length} صنف`.slice(0, 100),
+                description: `${sec.items.length} items`.slice(0, 100),
                 default: sec.key === section.key,
               })),
             ),
@@ -847,12 +847,12 @@ class Shop {
         new ActionRowBuilder().addComponents(
           new StringSelectMenuBuilder()
             .setCustomId('shop:pick')
-            .setPlaceholder('اختار الصنف')
+            .setPlaceholder('Choose an item')
             .addOptions(
               section.items.slice(0, MAX_SELECT).map((item) => ({
                 label: this.nameOf(item, guild).slice(0, 100),
                 value: item.id,
-                description: `${this.money(item.price)} كوين · ${this.availabilityLine(item)}`.slice(0, 100),
+                description: `${this.money(item.price)} coins · ${this.availabilityLine(item)}`.slice(0, 100),
                 ...(item.emoji ? { emoji: item.emoji } : {}),
               })),
             ),
@@ -868,7 +868,7 @@ class Shop {
     if (!item) {
       return {
         flags: MessageFlags.IsComponentsV2,
-        components: [card({ accent: 0x8b7bff, title: 'المتجر', intro: 'الصنف ده مش موجود في المتجر خلاص.' })],
+        components: [card({ accent: 0x8b7bff, title: 'Shop', intro: 'That item is no longer in the shop.' })],
         allowedMentions: { parse: [] },
       };
     }
@@ -881,9 +881,9 @@ class Shop {
       purchased: this.purchaseCount(guild.id, member.id, item.id),
     });
     const parts = [
-      statRow('السعر', `${this.money(item.price)} كوين`, { guild, field: 'price' }),
-      statRow('المتوفر', this.availabilityLine(item), { guild, field: 'items' }),
-      statRow('محفظتك', `${this.money(balance)} كوين`, { guild, field: 'balance' }),
+      statRow('Price', `${this.money(item.price)} coins`, { guild, field: 'price' }),
+      statRow('Available', this.availabilityLine(item), { guild, field: 'items' }),
+      statRow('Your balance', `${this.money(balance)} coins`, { guild, field: 'balance' }),
     ];
     if (item.description) parts.push(detailRow(item.description));
     if (blocker) parts.push(detailRow(blocker));
@@ -891,16 +891,16 @@ class Shop {
       accent: 0x8b7bff,
       avatar: avatarUrl(member),
       title: heading(guild, 'price', this.nameOf(item, guild)),
-      subtitle: item.kind === 'role' ? 'رول' : 'حاجة بتتفتح',
+      subtitle: item.kind === 'role' ? 'Role' : 'Consumable',
       parts,
       actionRow: buttonRow([
         new ButtonBuilder()
           .setCustomId(`shop:buy:${item.id}`)
-          .setLabel(owned ? 'معاك' : 'اشتري')
+          .setLabel(owned ? 'Owned' : 'Buy')
           .setStyle(ButtonStyle.Primary)
           .setDisabled(Boolean(owned)),
-        new ButtonBuilder().setCustomId(`shop:back:${item.category}`).setLabel('رجوع').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('shop:inv').setLabel('المخزون').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`shop:back:${item.category}`).setLabel('Back').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('shop:inv').setLabel('Inventory').setStyle(ButtonStyle.Secondary),
       ]),
     });
     return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
@@ -911,15 +911,15 @@ class Shop {
     const entries = this.inventory(guild.id, member.id);
     const parts = [];
     for (const entry of entries) {
-      const name = entry.item ? this.nameOf(entry.item, guild) : `صنف اتشال (${entry.itemId})`;
-      const value = entry.item?.kind === 'consumable' ? `× ${entry.qty}` : 'معاك';
+      const name = entry.item ? this.nameOf(entry.item, guild) : `removed item (${entry.itemId})`;
+      const value = entry.item?.kind === 'consumable' ? `× ${entry.qty}` : 'owned';
       parts.push(statRow(name, value, { guild, field: 'items' }));
     }
-    if (!parts.length) parts.push(detailRow('الشنطة فاضية. اشتري حاجة من المتجر الأول.'));
+    if (!parts.length) parts.push(detailRow('Your inventory is empty. Buy something from the shop first.'));
     const container = card({
       accent: 0x8b7bff,
       avatar: avatarUrl(member),
-      title: heading(guild, 'items', 'الشنطة'),
+      title: heading(guild, 'items', 'Inventory'),
       parts,
     });
     const usable = entries.filter((e) => e.item && e.item.kind === 'consumable');
@@ -928,12 +928,12 @@ class Shop {
         new ActionRowBuilder().addComponents(
           new StringSelectMenuBuilder()
             .setCustomId('shop:use')
-            .setPlaceholder('افتح حاجة من المخزون')
+            .setPlaceholder('Open something from your inventory')
             .addOptions(
               usable.slice(0, MAX_SELECT).map((entry) => ({
                 label: this.nameOf(entry.item, guild).slice(0, 100),
                 value: entry.itemId,
-                description: `${entry.qty} في مخزونك`.slice(0, 100),
+                description: `${entry.qty} in your inventory`.slice(0, 100),
               })),
             ),
         ),

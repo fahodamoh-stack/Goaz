@@ -14,7 +14,7 @@ const MAX_TRIGGER = 80;
 const MAX_REPLY = 1500;
 const LIST_ROWS = 10;
 const PREVIEW = 60;
-const CARD_TITLE = 'الردود التلقائية';
+const CARD_TITLE = 'Auto replies';
 
 // Latin text inside an Arabic card keeps its own direction (the bidi isolate
 // the other cards use), so a trigger like "discord" cannot flip the line.
@@ -47,14 +47,14 @@ function add(app, { trigger, reply, by = null } = {}) {
     .replace(/\s+/g, ' ')
     .trim();
   const answer = String(reply ?? '').trim();
-  if (!word) return { ok: false, reason: 'اكتب الكلمة اللي البوت يرد عليها.' };
-  if (!answer) return { ok: false, reason: 'اكتب الرد.' };
-  if (word.length > MAX_TRIGGER) return { ok: false, reason: `الكلمة طويلة، الحد ${MAX_TRIGGER} حرف.` };
-  if (answer.length > MAX_REPLY) return { ok: false, reason: `الرد طويل، الحد ${MAX_REPLY} حرف.` };
+  if (!word) return { ok: false, reason: 'Write the word the bot replies to.' };
+  if (!answer) return { ok: false, reason: 'Write the reply.' };
+  if (word.length > MAX_TRIGGER) return { ok: false, reason: `The word is too long, the limit is ${MAX_TRIGGER} characters.` };
+  if (answer.length > MAX_REPLY) return { ok: false, reason: `The reply is too long, the limit is ${MAX_REPLY} characters.` };
   const rows = list(app);
   const existing = rows.find((row) => norm(row.trigger) === norm(word));
-  if (existing) return { ok: false, reason: 'الكلمة دي متسجلة قبل كده.', entry: existing };
-  if (rows.length >= MAX_ENTRIES) return { ok: false, reason: `وصلت للحد، الحد ${MAX_ENTRIES} رد.` };
+  if (existing) return { ok: false, reason: 'That word is already saved.', entry: existing };
+  if (rows.length >= MAX_ENTRIES) return { ok: false, reason: `You hit the limit, the cap is ${MAX_ENTRIES} replies.` };
   const entry = { trigger: word, reply: answer, by: by ? String(by) : null, at: Date.now() };
   save(app, [...rows, entry]);
   return { ok: true, entry };
@@ -62,10 +62,10 @@ function add(app, { trigger, reply, by = null } = {}) {
 
 function remove(app, trigger) {
   const wanted = norm(trigger);
-  if (!wanted) return { ok: false, reason: 'اكتب الكلمة اللي عايز تشيلها.' };
+  if (!wanted) return { ok: false, reason: 'Write the word you want to remove.' };
   const rows = list(app);
   const entry = rows.find((row) => norm(row.trigger) === wanted) || null;
-  if (!entry) return { ok: false, reason: 'مفيش كلمة بالاسم ده.' };
+  if (!entry) return { ok: false, reason: 'No word with that name.' };
   save(
     app,
     rows.filter((row) => norm(row.trigger) !== wanted),
@@ -121,7 +121,7 @@ function preview(text) {
 }
 
 function countSection(count) {
-  return { heading: 'العدد', text: String(count) };
+  return { heading: 'Count', text: String(count) };
 }
 
 // One language per line: the Latin command sits alone on its line and the
@@ -131,16 +131,16 @@ function usageCard(intro) {
     title: CARD_TITLE,
     intro,
     sections: [
-      { heading: 'إضافة', text: [`\u2066.autoresponder add\u2069`, 'الكلمة الأول، بعدين |، بعدين الرد.'] },
-      { heading: 'حذف', text: [`\u2066.autoresponder del\u2069`, 'الكلمة اللي عايز تشيلها.'] },
-      { heading: 'عرض الكل', text: [`\u2066.autoresponder list\u2069`, 'كل الردود اللي متسجلة.'] },
+      { heading: 'Add', text: [`\u2066.autoresponder add\u2069`, 'The word first, then |, then the reply.'] },
+      { heading: 'Remove', text: [`\u2066.autoresponder del\u2069`, 'The word you want to remove.'] },
+      { heading: 'List', text: [`\u2066.autoresponder list\u2069`, 'Every saved reply.'] },
     ],
   });
 }
 
 function listCard(app) {
   const rows = list(app);
-  if (!rows.length) return usageCard('مفيش ردود تلقائية لسه.');
+  if (!rows.length) return usageCard('No auto replies yet.');
   const shown = rows.slice(0, LIST_ROWS);
   const hidden = rows.length - shown.length;
   const sections = shown.map((row, index) => ({
@@ -148,12 +148,12 @@ function listCard(app) {
     text: preview(row.reply),
   }));
   sections.push({
-    heading: 'العدد',
-    text: hidden ? `${rows.length} · ${hidden} منهم مش ظاهرين` : String(rows.length),
+    heading: 'Count',
+    text: hidden ? `${rows.length} · ${hidden} hidden` : String(rows.length),
   });
   return buildEmbed('info', {
     title: CARD_TITLE,
-    intro: 'البوت بيرد أول ما الكلمة تيجي في رسالة. لو أكتر من كلمة اتطابقت، الأطول هي اللي بيرد.',
+    intro: 'The bot replies as soon as the word shows up in a message. When more than one word matches, the longest one answers.',
     sections,
   });
 }
@@ -162,8 +162,8 @@ function addedCard(app, entry) {
   return buildEmbed('info', {
     title: CARD_TITLE,
     sections: [
-      { heading: 'الكلمة', text: isolate(entry.trigger) },
-      { heading: 'الرد', text: entry.reply },
+      { heading: 'Word', text: isolate(entry.trigger) },
+      { heading: 'Reply', text: entry.reply },
       countSection(list(app).length),
     ],
   });
@@ -172,10 +172,10 @@ function addedCard(app, entry) {
 function removedCard(app, entry) {
   return buildEmbed('info', {
     title: CARD_TITLE,
-    intro: 'الرد ده اتشال.',
+    intro: 'That reply was removed.',
     sections: [
-      { heading: 'الكلمة', text: isolate(entry.trigger) },
-      { heading: 'الرد', text: entry.reply },
+      { heading: 'Word', text: isolate(entry.trigger) },
+      { heading: 'Reply', text: entry.reply },
       countSection(list(app).length),
     ],
   });

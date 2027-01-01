@@ -213,7 +213,7 @@ test('verification: captcha mode issues an image captcha, rejects a wrong code a
     await w.app.security.handleInteraction(wrong);
     assert(!member.roles.cache.has(VERIFIED_ROLE), 'wrong captcha grants nothing');
     eq(verification.getPending(w.app, w.guild.id, member.id).attempts, 1, 'attempt counted');
-    assert(String(wrong.last().embeds[0].data.title).includes('إجابة غلط'), 'wrong answer card');
+    assert(String(wrong.last().embeds[0].data.title).toLowerCase().includes('wrong answer'), 'wrong answer card');
 
     const right = w.interaction('modal', {
       customId: 'verify:modal',
@@ -575,7 +575,7 @@ test('commands: .security, .trust, .honeypot and .antiraid answer with house car
     await runCmd('security');
     const status = w.sentTo(w.chat.id).pop();
     eq(status.payload.embeds[0].data.footer, undefined, 'status card has no footer');
-    assert(JSON.stringify(status.payload).includes('حالة الحماية'), 'status card content');
+    assert(JSON.stringify(status.payload).toLowerCase().includes('protection status'), 'status card content');
 
     await runCmd('trust', ['add', `<@${w.user.id}>`]);
     assert(trust.isTrustedId(w.app, w.user.id), 'trust add works through the command');
@@ -889,7 +889,7 @@ test('commands: .antilink check, .beast on/off and .automod preview answer with 
     };
 
     await runCmd('antilink', ['check', 'https://discord.gg/x']);
-    assert(JSON.stringify(w.sentTo(w.chat.id).pop().payload).includes('هيتمنع'), 'check reports a blocked link');
+    assert(JSON.stringify(w.sentTo(w.chat.id).pop().payload).includes('will be blocked'), 'check reports a blocked link');
 
     await runCmd('beast', ['on']);
     eq(beast.isActive(w.app), true, 'beast on through the command');

@@ -141,17 +141,17 @@ async function trigger(app, guild, joiners, reason, config = cfg(app)) {
   await securityEvent(app, {
     title: 'anti-raid triggered',
     lines: [
-      { name: 'السبب', value: reason },
-      { name: 'عدد الداخلين', value: String(state.joiners.length) },
+      { name: 'Reason', value: reason },
+      { name: 'Joiners', value: String(state.joiners.length) },
       {
-        name: 'الإجراء',
+        name: 'Action',
         value: [
-          config.pauseInvites ? 'تم إيقاف الدعوات' : 'الدعوات زي ما هي',
-          config.lockChannels ? `تم قفل ${state.lockedChannels.length} روم` : 'الرومات زي ما هي',
-          config.punishJoiners === 'none' ? 'بدون عقاب' : `عقاب الداخلين: ${config.punishJoiners}`,
+          config.pauseInvites ? 'Invites paused' : 'Invites unchanged',
+          config.lockChannels ? `Locked ${state.lockedChannels.length} rooms` : 'Rooms unchanged',
+          config.punishJoiners === 'none' ? 'No punishment' : `Joiner punishment: ${config.punishJoiners}`,
         ].join(' • '),
       },
-      { name: 'يفتح تلقائي', value: `<t:${Math.floor(state.endsAt / 1000)}:R>` },
+      { name: 'Auto-unlock', value: `<t:${Math.floor(state.endsAt / 1000)}:R>` },
     ],
     color: COLORS.error,
   });
@@ -160,10 +160,10 @@ async function trigger(app, guild, joiners, reason, config = cfg(app)) {
     await alertOwner(app, guild, {
       title: 'anti-raid',
       lines: [
-        'في هجوم دخول على السيرفر.',
-        `السبب: ${reason}`,
-        `تم قفل ${state.lockedChannels.length} روم وإيقاف ${state.savedInvites.length} دعوة.`,
-        `يفتح تلقائي بعد ${config.autoUnlockMinutes} دقيقة، أو استخدم \`.antiraid off\` عشان تفتحه الآن.`,
+        'A join attack is hitting the server.',
+        `Reason: ${reason}`,
+        `Locked ${state.lockedChannels.length} rooms and paused ${state.savedInvites.length} invites.`,
+        `Auto-unlocks after ${config.autoUnlockMinutes} minutes, or use \`.antiraid off\` to open it now.`,
       ],
     });
   }
@@ -333,9 +333,9 @@ async function release(app, guild, reason = 'manual release') {
   await securityEvent(app, {
     title: 'anti-raid released',
     lines: [
-      { name: 'السبب', value: reason },
-      { name: 'الرومات اللي اتفتحت', value: String(unlocked) },
-      { name: 'الدعوات اللي رجعت', value: String(restored) },
+      { name: 'Reason', value: reason },
+      { name: 'Rooms unlocked', value: String(unlocked) },
+      { name: 'Invites restored', value: String(restored) },
     ],
     color: COLORS.success,
   });

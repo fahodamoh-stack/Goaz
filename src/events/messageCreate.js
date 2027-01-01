@@ -40,19 +40,19 @@ async function handleTextPlay(app, message, query) {
   const member = message.member;
   const channel = member?.voice?.channel;
   if (!channel) {
-    await message.reply({ content: 'ادخل روم صوت الأول.', allowedMentions: { parse: [] } }).catch(() => {});
+    await message.reply({ content: 'Join a voice room first.', allowedMentions: { parse: [] } }).catch(() => {});
     return true;
   }
   const me = message.guild.members.me;
   const perms = channel.permissionsFor(me);
   if (!perms?.has('Connect') || !perms?.has('Speak')) {
     await message
-      .reply({ content: 'معنديش صلاحية أدخل/أتكلم في الروم ده.', allowedMentions: { parse: [] } })
+      .reply({ content: 'I cannot join or speak in that room.', allowedMentions: { parse: [] } })
       .catch(() => {});
     return true;
   }
   const statusMsg = await message
-    .reply({ content: `${emojiMark(app, 'statusIcon')}جاري التشغيل...`, allowedMentions: { parse: [] } })
+    .reply({ content: `${emojiMark(app, 'statusIcon')}Starting...`, allowedMentions: { parse: [] } })
     .catch(() => null);
   const requester = { id: message.author.id, name: message.author.username };
   const player = players.getOrCreate(message.guild.id, { textChannelId: message.channelId });
@@ -65,39 +65,39 @@ async function handleTextPlay(app, message, query) {
         const reason = skipped[0] ? skipped[0].reason : 'unknown';
         const msg =
           reason === 'duplicate'
-            ? 'الأغنية دي موجودة بالفعل في الكيو.'
+            ? 'That track is already in the queue.'
             : reason === 'full'
-              ? `الكيو مليان (${config.queueLimit}).`
-              : 'معرفتش أضيف اللينك ده.';
+              ? `The queue is full (${config.queueLimit}).`
+              : 'I could not add that link.';
         if (statusMsg?.edit) await statusMsg.edit({ content: msg }).catch(() => {});
         else await message.channel.send({ content: msg }).catch(() => {});
         return true;
       }
-      const label = playlistTitle ? `بلاي ليست **${playlistTitle}**` : `**${added[0].title}**`;
+      const label = playlistTitle ? `playlist **${playlistTitle}**` : `**${added[0].title}**`;
       const ok = emojiMark(app, 'check');
-      const text = added.length === 1 ? `${ok}تمت إضافة ${label}` : `${ok}تمت إضافة **${added.length}** من ${label}`;
+      const text = added.length === 1 ? `${ok}Added ${label}` : `${ok}Added **${added.length}** from ${label}`;
       if (statusMsg?.edit) await statusMsg.edit({ content: text }).catch(() => {});
       else await message.channel.send({ content: text }).catch(() => {});
       return true;
     }
     const results = await engine.search(query, { limit: config.searchResultsLimit, requester });
     if (!results.length) {
-      if (statusMsg?.edit) await statusMsg.edit({ content: 'ملقتش نتائج. جرّب اسم تاني أو لينك.' }).catch(() => {});
+      if (statusMsg?.edit) await statusMsg.edit({ content: 'No results. Try another name or a link.' }).catch(() => {});
       return true;
     }
     const track = results[0];
     const { added, skipped } = await player.enqueue([track], { channel, textChannelId: message.channelId });
     if (added.length === 0) {
       const reason = skipped[0] ? skipped[0].reason : 'unknown';
-      const msg = reason === 'duplicate' ? 'الأغنية دي موجودة بالفعل في الكيو.' : 'الكيو مليان.';
+      const msg = reason === 'duplicate' ? 'That track is already in the queue.' : 'The queue is full.';
       if (statusMsg?.edit) await statusMsg.edit({ content: msg }).catch(() => {});
       return true;
     }
     if (statusMsg?.edit)
-      await statusMsg.edit({ content: `${emojiMark(app, 'check')}شغال: **${track.title}**` }).catch(() => {});
+      await statusMsg.edit({ content: `${emojiMark(app, 'check')}Playing: **${track.title}**` }).catch(() => {});
     return true;
   } catch (err) {
-    const msg = err instanceof UserError ? err.message : 'حصل خطأ وأنا بشغل الأغنية.';
+    const msg = err instanceof UserError ? err.message : 'Something went wrong while playing the track.';
     const bad = emojiMark(app, 'caution');
     if (statusMsg?.edit) await statusMsg.edit({ content: `${bad}${msg}` }).catch(() => {});
     else await message.channel.send({ content: `${bad}${msg}` }).catch(() => {});

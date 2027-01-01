@@ -294,104 +294,102 @@ async function renderRankCard(app, member) {
   };
 }
 
-// Final rank message: Components V2 container — stat sections with disabled
-// pill buttons on the right, mentioning only the member. (The banner image
-// on top was removed at the owner's request: it rendered as an empty black
-// box because its background asset is not in the repo.) Safe fallback =
-// classic embed with the bar image.
-
+// Final rank message: the Nocturne profile card.
+//
+// One generated picture carries the identity - the member's banner with their
+// avatar as a circle tucked into its lower-left corner, the name, the tier chip,
+// the level as the hero numeral, and the painted progress track - and the card
+// under it carries the facts as rows: English label on the left, value in a pill
+// on the right. Nothing on this card pings a role unless the tier is a real role
+// above the base one, and allowedMentions never parses anything.
 async function buildRankMessage(app, member) {
-  const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id] } };
+  const guild = member.guild;
+  const mention = { content: `<@${member.id}>`, allowedMentions: { users: [member.id], parse: [] } };
   try {
-    const rec = app.levels.user(member.guild.id, member.id);
+    const rec = app.levels.user(guild.id, member.id);
     const prog = app.levels.math.progress(rec.xp);
     const tier = app.levels.math.statusTier(prog.level);
     const nf = (n) => Number(n).toLocaleString('en-US');
-    const username = member.user?.username || member.displayName || member.id;
-    // The footer is numbers only. A Latin digit run inside an Arabic sentence
-    // gets reordered by bidi, so the words live in the rows and the line keeps
-    // the counts and the percent.
-    const caption = `${nf(prog.current)} / ${nf(prog.next)} XP · ${prog.pct}%`;
-    // The same card as the level-up card: the member's banner with their
-    // avatar as a circle over it, then one row per fact with the Arabic label
-    // on the left and the value in a pill, the thin progress line, and the XP
-    // caption as a quiet line. The tier is a real role mention.
-    const { card, statRow, mentionRow, divider, roleMention } = require('../ui/cardMessage');
-    const { label } = require('../ui/fieldEmoji');
-    const { personBanner } = require('../ui/personBanner');
-    const guild = member.guild;
-    const { arabicDuration } = require('../utils/arabicDuration');
+    const displayName = member.displayName || member.user?.username || member.id;
     const messages = Number(rec.messages) || 0;
-    const voiceMs = Number(rec.voiceMs) || 0;
-    const voiceMinutes = Math.floor(voiceMs / 60000);
-    const coins = Number(app.coins?.balance?.(member.guild.id, member.id)) || 0;
-    const cells = 14;
-    const filled = Math.max(0, Math.min(cells, Math.round((Number(prog.pct) / 100) * cells)));
-    const bar = '█'.repeat(filled) + '░'.repeat(cells - filled);
-    const accent = hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0);
-    let bannerFile = null;
-    const hasOwnBanner = typeof member.bannerURL === 'function' && Boolean(member.bannerURL());
-    if (!hasOwnBanner) {
-      try {
-        const name = app.config?.assets?.levelUpBanner || 'levelup.gif';
-        bannerFile = app.assets?.readImage?.(name)?.buffer || null;
-      } catch (_) {
-        bannerFile = null;
-      }
-    }
-    const art = await personBanner(member, { accent, name: 'rank-banner', bannerFile });
-    const files = art ? [...art.files] : [];
+    const voiceMinutes = Math.floor((Number(rec.voiceMs) || 0) / 60000);
+    const coins = Number(app.coins?.balance?.(guild.id, member.id)) || 0;
+    const rank = typeof app.levels.rankOf === 'function' ? app.levels.rankOf(guild.id, member.id) : null;
+    const tracked = typeof app.levels.trackedCount === 'function' ? app.levels.trackedCount(guild.id) : null;
 
-    const container = card({
+    const { card, statRow } = require('../ui/cardMessage');
+    const { MessageFlags } = require('discord.js');
+    const { profileHeader } = require('../ui/profileHeader');
+    const { themeFor, tierAccent } = require('../cards/theme');
+    const { tierName } = require('../cards/format');
+
+    const accent = tierAccent(tier.color);
+    const accentInt = require('../ui/tokens').CONTAINER_NEUTRAL;
+    const fonts = themeFor(app.config.rankCard?.design || 'ascend', app.config).fonts;
+    const tierLabel = tierName(tier.name, 'en') || 'Unranked';
+    const chips = rank ? [`#${nf(rank)}`] : [];
+
+    const art = await profileHeader({
+      member,
+      name: displayName,
+      handle: member.user?.username ? `@${member.user.username}` : '',
       accent,
-      avatar: art ? art.url : null,
-      parts: [
-        statRow('الاسم', username, { guild, field: 'member' }),
-        statRow('المستوى', `${prog.level}`, { guild, field: 'level' }),
-        // Level 1 is the role everyone starts with, so it is plain text here
-        // too: the card never pings the base role.
-        prog.level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)
-          ? mentionRow('الرتبة', roleMention(guild, tier.roleId), { guild, field: 'rank' })
-          : statRow('الرتبة', tier.name || 'مش متظبط', { guild, field: 'rank' }),
-        statRow('الخبرة', `${iso(nf(prog.current))} / ${iso(nf(prog.next))}`, { guild, field: 'level' }),
-        statRow('الكوينز', nf(coins), { guild, field: 'balance' }),
-        statRow('الرسايل', nf(messages), { guild, field: 'members' }),
-        statRow('الفويس', voiceMinutes ? `${iso(nf(voiceMinutes))} دقيقة` : voiceMs ? arabicDuration(voiceMs) : '0 دقيقة', {
+      fonts,
+      tier: { label: tierLabel, color: accent },
+      chips,
+      eyebrow: 'Level',
+      value: String(prog.level),
+      caption: prog.isMax ? 'Max level' : `${prog.pct}%`,
+      progress: prog.pct,
+      attachmentName: 'rank-card',
+    });
+
+    // Every row is label left and value in the pill on the right, with no
+    // exception: a mention would print as a raw id inside a button, so the tier
+    // is named in its pill and the card pings nobody.
+    const parts = [
+      statRow('Tier', tierLabel, { guild, field: 'tier' }),
+      statRow('XP', `${nf(prog.current)} / ${nf(prog.next)}`, { guild, field: 'level' }),
+      statRow('Coins', nf(coins), { guild, field: 'balance' }),
+      statRow('Messages', nf(messages), { guild, field: 'members' }),
+      statRow(
+        'Voice',
+        voiceMinutes >= 60
+          ? `${nf(Math.floor(voiceMinutes / 60))}h${voiceMinutes % 60 ? ` ${nf(voiceMinutes % 60)}m` : ''}`
+          : `${nf(voiceMinutes)}m`,
+        {
           guild,
           field: 'voice',
-        }),
-      ],
-    });
-    container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(
-      new (require('discord.js').TextDisplayBuilder)().setContent(bar),
-    );
-    container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(
-      new (require('discord.js').TextDisplayBuilder)().setContent(`-# ${caption}`),
-    );
+        },
+      ),
+    ];
+    if (rank) {
+      const of = tracked && tracked > 1 ? ` / ${nf(tracked)}` : '';
+      parts.push(statRow('Rank', `#${nf(rank)}${of}`, { guild, field: 'rank' }));
+    }
+
+    const container = card({ accent: accentInt, avatar: art ? art.url : null, parts, separators: false });
     return {
-      flags: require('discord.js').MessageFlags.IsComponentsV2,
+      flags: MessageFlags.IsComponentsV2,
       components: [container],
-      files,
+      files: art ? [...art.files] : [],
       allowedMentions: { users: [member.id], roles: [], parse: [] },
     };
-
   } catch (err) {
-    warn('rank', 'rank-card render failed, using bar fallback', err);
-    const rec = app.levels.user(member.guild.id, member.id);
-    // Text fallback: no bar image, no attachment. The same numbers, in fields.
+    warn('rank', 'rank-card render failed, using text fallback', err);
+    const rec = app.levels.user(guild.id, member.id);
+    // Text fallback: no picture, no attachment. The same numbers, in fields.
     const prog = app.levels.math.progress(rec.xp);
     const tier = app.levels.math.statusTier(prog.level);
     const nf = (n) => Number(n).toLocaleString('en-US');
     const embed = new EmbedBuilder()
       .setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0))
-      .setTitle('رانك')
+      .setTitle('Rank')
       .addFields(
-        { name: 'العضو', value: `<@${member.id}>`, inline: false },
-        { name: 'المستوى', value: String(prog.level), inline: true },
-        { name: 'الرتبة', value: tier.name || 'مش متظبط', inline: true },
-        { name: 'الخبرة', value: `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`, inline: false },
+        { name: 'Member', value: `<@${member.id}>`, inline: false },
+        { name: 'Level', value: String(prog.level), inline: true },
+        { name: 'Tier', value: tier.name || 'Unranked', inline: true },
+        { name: 'XP', value: `${nf(prog.current)} / ${nf(prog.next)} · ${prog.pct}%`, inline: false },
       );
     return { ...mention, embeds: [embed], fallback: true };
   }

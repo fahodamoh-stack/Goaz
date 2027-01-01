@@ -9,7 +9,7 @@
 // the field says so instead of inventing one.
 const { EmbedBuilder } = require('discord.js');
 
-const NOT_SET = 'مش متظبط';
+const NOT_SET = 'not set';
 
 // Numbers go through one formatter so every surface prints them the same way.
 function num(value) {
@@ -34,22 +34,22 @@ function rankFields({ member, level, tier, xp, xpNext, voicePoints, rankText }) 
   const name = member?.displayName || member?.user?.username || NOT_SET;
   const handle = member?.user?.username ? ` (@${member.user.username})` : '';
   const fields = [
-    { name: 'العضو', value: `**${name}**${handle}`, inline: false },
-    { name: 'المستوى', value: level === undefined || level === null ? NOT_SET : String(level), inline: true },
-    { name: 'الرتبة', value: tier || NOT_SET, inline: true },
+    { name: 'Member', value: `**${name}**${handle}`, inline: false },
+    { name: 'Level', value: level === undefined || level === null ? NOT_SET : String(level), inline: true },
+    { name: 'Tier', value: tier || NOT_SET, inline: true },
   ];
   const xpLine =
-    xpNext === undefined || xpNext === null ? `${num(xp)} خبرة` : `${num(xp)} / ${num(xpNext)} · ${Math.round((Number(xp) / Number(xpNext || 1)) * 100)}%`;
-  fields.push({ name: 'الخبرة', value: xpLine, inline: false });
+    xpNext === undefined || xpNext === null ? `${num(xp)} XP` : `${num(xp)} / ${num(xpNext)} · ${Math.round((Number(xp) / Number(xpNext || 1)) * 100)}%`;
+  fields.push({ name: 'XP', value: xpLine, inline: false });
   if (voicePoints !== undefined && voicePoints !== null) {
-    fields.push({ name: 'نقاط الصوت', value: num(voicePoints), inline: true });
+    fields.push({ name: 'Voice points', value: num(voicePoints), inline: true });
   }
-  if (rankText) fields.push({ name: 'الترتيب', value: rankText, inline: true });
+  if (rankText) fields.push({ name: 'Rank', value: rankText, inline: true });
   return fields;
 }
 
 function buildRankEmbed(app, data) {
-  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('رانك');
+  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Rank');
   embed.addFields(...rankFields(data));
   return { embeds: [embed], allowedMentions: { parse: [] } };
 }
@@ -58,9 +58,9 @@ function buildLevelUpEmbed(app, { member, level, tier, xp, xpNext, grantedRoleId
   const fields = rankFields({ member, level, tier, xp, xpNext });
   if (grantedRoleId) {
     const name = roleName(guild, grantedRoleId);
-    fields.push({ name: 'الرتبة الجديدة', value: name === NOT_SET ? NOT_SET : `<@&${grantedRoleId}>`, inline: false });
+    fields.push({ name: 'New tier', value: name === NOT_SET ? NOT_SET : `<@&${grantedRoleId}>`, inline: false });
   }
-  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('لفل جديد').addFields(...fields);
+  const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Level up').addFields(...fields);
   return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 

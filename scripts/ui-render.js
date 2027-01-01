@@ -41,24 +41,24 @@ const PREFIX = '.';
 // The real command registry, grouped the way members see it.
 // Arabic one-liners written from each command's own English description; the
 // command behaviour is not extended beyond what the registry says.
-const AR_DESCRIPTIONS = {
-  info: 'بيشرح أنظمة السيرفر و كل الأوامر اللي الأعضاء بيستخدموها.',
-  a: 'بيجيب صورة العضو، و لو مكتبتش حد بيجيب صورتك.',
-  bost: 'بياخد رول البوستر و يضاعف الإكس بي.',
-  i: 'بيوضح كام عضو دخل من اللينك بتاعك.',
-  m: 'مساعد الميوزك: التشغيل بالنص، أوامر السلاش، و البانل.',
-  top: 'بيعرض ليدر بورد الإكس بي للشات و للفويس.',
+const EN_DESCRIPTIONS = {
+  info: 'Explains the server systems and every command members use.',
+  a: 'Shows a member avatar, yours when you name nobody.',
+  bost: 'Takes the booster role and doubles XP.',
+  i: 'Shows how many members joined from your link.',
+  m: 'The music helper: text playback, slash commands and the panel.',
+  top: 'Shows the XP leaderboard for chat and voice.',
 };
 
-const AR_CATEGORIES = {
-  General: 'عام',
-  Music: 'الميوزك',
-  Levels: 'المستويات',
-  Admin: 'الإدارة',
-  Moderation: 'الإشراف',
-  Tickets: 'التيكتس',
-  Roles: 'الرتب',
-  Channels: 'الرومات',
+const EN_CATEGORIES = {
+  General: 'General',
+  Music: 'Music',
+  Levels: 'Levels',
+  Admin: 'Admin',
+  Moderation: 'Moderation',
+  Tickets: 'Tickets',
+  Roles: 'Roles',
+  Channels: 'Channels',
 };
 
 function helpGroups() {
@@ -76,20 +76,20 @@ function helpGroups() {
   for (const cmd of registry.list) {
     const audience = cmd.audience || (cmd.access || cmd.userPerm ? 'admin' : 'public');
     if (audience !== 'public') continue;
-    const arabic = AR_DESCRIPTIONS[cmd.name];
-    if (!arabic) return;
-    const category = AR_CATEGORIES[cmd.category] || cmd.category;
+    const text = EN_DESCRIPTIONS[cmd.name] || cmd.description;
+    if (!text) continue;
+    const category = EN_CATEGORIES[cmd.category] || cmd.category;
     if (!byCat.has(category)) byCat.set(category, []);
-    byCat.get(category).push({ ...cmd, description: arabic });
+    byCat.get(category).push({ ...cmd, description: text });
   }
   return [...byCat.entries()].map(([name, commands]) => ({ name, commands }));
 }
 
 const TYPES = [
-  { key: 'support', label: 'دعم فني', description: 'أي مشكلة في السيرفر أو في البوت', iconKey: 'ticketSupport' },
-  { key: 'staff', label: 'تقديم إدارة', description: 'تقديم على فريق الإدارة', iconKey: 'ticketStaff' },
-  { key: 'female_verification', label: 'توثيق بنات', description: 'توثيق الحساب بصوت', iconKey: 'ticketFemaleVerify' },
-  { key: 'partner', label: 'شراكة', description: 'بارتنر أو شراكة بين سيرفرين', iconKey: 'ticketPartner' },
+  { key: 'support', label: 'Support', description: 'Any problem with the server or the bot', iconKey: 'ticketSupport' },
+  { key: 'staff', label: 'Staff application', description: 'Apply to join the staff team', iconKey: 'ticketStaff' },
+  { key: 'female_verification', label: 'Account verification', description: 'Verify the account with voice', iconKey: 'ticketFemaleVerify' },
+  { key: 'partner', label: 'Partnership', description: 'A partner or a link between two servers', iconKey: 'ticketPartner' },
 ];
 
 // Stand-ins for the server's shop rows: the display names come through the
@@ -102,7 +102,7 @@ const SHOP = [
   { name: 'Diamond', nameAr: 'رتبة البداية', price: 25000 },
 ];
 
-const CATEGORIES = ['الكل', 'الرتب', 'الأدوات', 'الميزات'];
+const CATEGORIES = ['All', 'Roles', 'Tools', 'Features'];
 
 const LEADERBOARD = [
   { name: 'Omar', value: 6400 },
@@ -140,20 +140,20 @@ const LEADERBOARD = [
       await renderTicketCard(app, {
         record: { number: 42, createdAt: Date.now() - 7 * 60 * 1000 },
         requester: '@Fahd',
-        typeLabel: 'دعم فني',
+        typeLabel: 'Support',
         teamLabel: 'Support',
         width,
       }),
     );
     fs.writeFileSync(
       path.join(OUT, `shop-page-${suffix}.png`),
-      await renderShopPageCard(app, { categories: CATEGORIES, activeCategory: 'الكل', items: SHOP, width }),
+      await renderShopPageCard(app, { categories: CATEGORIES, activeCategory: 'All', items: SHOP, width }),
     );
     fs.writeFileSync(
       path.join(OUT, `leaderboard-${suffix}.png`),
       await renderLeaderboardCard(app, {
-        title: 'أفضل نقاط الكتابة',
-        subtitle: 'آخر تحديث من رسايل السيرفر',
+        title: 'Top chat XP',
+        subtitle: 'Last updated from the server messages',
         rows: LEADERBOARD,
         width,
       }),
@@ -169,8 +169,8 @@ const LEADERBOARD = [
       renderHelpCard(app, {
         groups: HELP_GROUPS,
         prefix: PREFIX,
-        title: 'الأوامر',
-        subtitle: 'البريفكس . · كل أمر و اللي بيعمله',
+        title: 'Commands',
+        subtitle: 'Prefix . · every command and what it does',
         width,
       }),
     );

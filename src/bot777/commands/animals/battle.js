@@ -7,16 +7,16 @@ const { huntAnimals, rarityInfo, ANIMAL_INFO } = require('../../utils/animals');
 module.exports = {
   name: 'battle',
   aliases: ['b'],
-  description: 'حارب بحيوانك',
+  description: 'Battle with your animal',
   category: 'animals',
   cooldown: 15000,
   async execute(message) {
     const team = db.db.prepare('SELECT * FROM teams WHERE user_id=?').get(message.author.id);
     const animalId = team?.slot1 || team?.slot2 || team?.slot3;
     if (!animalId)
-      return message.reply({ embeds: [errorEmbed('معندكش فريق. حط حيوان في فريقك: `777team set 1 <animal>`')] });
+      return message.reply({ embeds: [errorEmbed('You have no team. Put an animal in it: `777team set 1 <animal>`')] });
     const info = ANIMAL_INFO[animalId];
-    if (!info) return message.reply({ embeds: [errorEmbed('حيوان الفريق مش معروف.')] });
+    if (!info) return message.reply({ embeds: [errorEmbed('That team animal is not known.')] });
 
     const luck = db.getLuck(message.author.id);
     const enemy = huntAnimals(luck)[0];
@@ -29,15 +29,15 @@ module.exports = {
       const coins = 50 + (rarityInfo(enemy.rarityKey).sell || 25);
       // Coins + XP are credited together.
       db.grantBattleReward(message.author.id, { coins, xp: 10 });
-      rewardText = `\n\n${e('success')} كسبت! +${coins} ${e('cowoncy')} +10 XP`;
+      rewardText = `\n\n${e('success')} You won! +${coins} ${e('cowoncy')} +10 XP`;
     } else {
-      rewardText = `\n\n${e('error')} خسرت المرة دي. جرّب تاني!`;
+      rewardText = `\n\n${e('error')} You lost this one. Try again!`;
     }
 
     const embed = mainEmbed()
-      .setTitle(`${e('battle')} معركة`)
+      .setTitle(`${e('battle')} Battle`)
       .setDescription(
-        `${e(info.id)} **${info.name}** (قوتك: ${playerPower})\n⚔️ ضد\n${enemy.emoji} **${enemy.name}** (قوته: ${enemyPower})${rewardText}`,
+        `${e(info.id)} **${info.name}** (your power: ${playerPower})\n⚔️ vs\n${enemy.emoji} **${enemy.name}** (their power: ${enemyPower})${rewardText}`,
       );
     return message.reply({ embeds: [embed] });
   },

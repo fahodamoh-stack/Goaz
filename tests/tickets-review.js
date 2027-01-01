@@ -123,7 +123,7 @@ test('partner form: a whitespace-only server name never creates a channel', asyn
     members: '10',
     active: 'yes',
   });
-  assert(/اسم السيرفر مطلوب/.test(String(i.last().content || '')), `got: ${i.last().content}`);
+  assert(/server name is required/i.test(String(i.last().content || '')), `got: ${i.last().content}`);
   eq((w.created || []).length, before, 'no channel for an empty server name');
   eq(w.app.tickets.findOpenFor(w.guild, w.user.id), null);
   w.cleanup();
@@ -258,7 +258,7 @@ test('ticket panel: the select menu is the panel — four sections in order, emo
 
   // Staff applications closed: three options, order kept.
   let payload = await w.app.tickets.panelPayload();
-  assert(JSON.stringify(payload.components.map((c) => c.toJSON())).includes('التيكتس'), 'the panel names itself');
+  assert(JSON.stringify(payload.components.map((c) => c.toJSON())).includes('Tickets'), 'the panel names itself');
   eq(shape(payload), [
     ['Support', 'support', ids.support],
     ['Female Verification', 'female_verification', ids.female_verification],

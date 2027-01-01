@@ -130,8 +130,8 @@ async function handleAfkSet(app, message) {
   const parsed = parseAfkFor(app, message.content);
   if (!parsed) return false;
   const rec = setAfk(app, message.guild.id, message.author.id, parsed.reason, message.channelId || message.channel?.id);
-  const name = message.member?.displayName || message.author.username || 'عضو';
-  const text = rec.reason ? `**${name}** مش هنا دلوقتي\nالسبب · ${rec.reason}` : `**${name}** مش هنا دلوقتي`;
+  const name = message.member?.displayName || message.author.username || 'Member';
+  const text = rec.reason ? `**${name}** is away right now\nReason · ${rec.reason}` : `**${name}** is away right now`;
   await safeSend(message, resultEmbed(message, text, 'afk'));
   await success(app, message);
   return true;
@@ -139,19 +139,19 @@ async function handleAfkSet(app, message) {
 
 // "You were AFK for …" + the messages missed while away.
 function welcomeBackDescription(rec, now = Date.now()) {
-  let description = `كنت غايب · ${formatAfkDuration(now - (Number(rec.since) || now))}`;
+  let description = `Away for · ${formatAfkDuration(now - (Number(rec.since) || now))}`;
   const queue = Array.isArray(rec.queue) ? rec.queue : [];
   if (queue.length) {
     const shown = queue.slice(-10);
     const lines = shown.map(
       (entry) =>
-        `• **${entry.fromName}** في <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`,
+        `• **${entry.fromName}** in <#${entry.channelId}> <t:${Math.floor(entry.at / 1000)}:R> — ${entry.content}`,
     );
     const count = queue.length;
     const heading =
-      count === 1 ? 'رسالة واحدة و انت غايب:' : count === 2 ? 'رسالتين و انت غايب:' : `${count} رسايل و انت غايب:`;
+      count === 1 ? '1 message while you were away:' : count === 2 ? '2 messages while you were away:' : `${count} messages while you were away:`;
     let section = `\n\n**${heading}**\n${lines.join('\n')}`;
-    if (queue.length > shown.length) section += `\nو ${queue.length - shown.length} كمان`;
+    if (queue.length > shown.length) section += `\nand ${queue.length - shown.length} more`;
     description += section;
   }
   return description;
@@ -169,23 +169,23 @@ function welcomeBackCard(_app, { rec, guild, mention, seed }) {
   // Every value pill carries the member id and the message id in its custom id,
   // so no two pills in one card can ever collide.
   const row = (labelText, value) => statRow(labelText, value, { seed });
-  const parts = [row('غايب من', duration)];
-  if (rec.reason) parts.push(row('السبب', rec.reason));
-  parts.push(row('رسايل و انت غايب', count ? String(count) : 'مفيش'));
+  const parts = [row('Away for', duration)];
+  if (rec.reason) parts.push(row('Reason', rec.reason));
+  parts.push(row('Messages while away', count ? String(count) : 'None'));
 
   const shown = queue.slice(-5);
   for (const entry of shown) {
     const where = entry.channelId ? `<#${entry.channelId}> ` : '';
-    const line = `**${entry.fromName || 'عضو'}** — ${where}${entry.content || ''}`.trim();
+    const line = `**${entry.fromName || 'Member'}** — ${where}${entry.content || ''}`.trim();
     parts.push(detailRow(line));
   }
-  if (count > shown.length) parts.push(detailRow(`و ${count - shown.length} كمان`));
+  if (count > shown.length) parts.push(detailRow(`and ${count - shown.length} more`));
 
   const last = [...queue].reverse().find((entry) => entry.messageId && entry.channelId);
   const actionRow = last
     ? buttonRow([
         new ButtonBuilder()
-          .setLabel('روح للرسالة')
+          .setLabel('Go to message')
           .setStyle(ButtonStyle.Link)
           .setURL(`https://discord.com/channels/${guild?.id || '@me'}/${last.channelId}/${last.messageId}`),
       ])
@@ -196,7 +196,7 @@ function welcomeBackCard(_app, { rec, guild, mention, seed }) {
     components: [
       card({
         accent: 0x2b2d31,
-        title: 'نورت',
+        title: 'Welcome back',
         subtitle: mention || '',
         parts,
         actionRow,
@@ -261,10 +261,10 @@ function displayNameOf(message, userId) {
 
 const timesLine = (n) => {
   const count = Number(n) || 0;
-  if (count === 1) return 'منشن مرة واحدة';
-  if (count === 2) return 'منشن مرتين';
-  if (count >= 3 && count <= 10) return `منشن ${count} مرات`;
-  return `منشن ${count} مرة`;
+  if (count === 1) return 'mentioned once';
+  if (count === 2) return 'mentioned twice';
+  if (count >= 3 && count <= 10) return `mentioned ${count} times`;
+  return `mentioned ${count} times`;
 };
 
 // Every AFK person mentioned or replied to in this message is counted and
@@ -309,18 +309,18 @@ async function notifyAfkMentions(app, message) {
   let description;
   if (entries.length === 1) {
     const e = entries[0];
-    title = `${e.name} مش هنا`;
+    title = `${e.name} is away`;
     description = [
-      `السبب · ${e.rec.reason || 'مش متظبط'}`,
+      `Reason · ${e.rec.reason || 'Not set'}`,
       `${timesLine(e.rec.mentions)}`,
-      `غايب من · ${forHowLong(e.rec)}`,
+      `Away for · ${forHowLong(e.rec)}`,
     ].join('\n');
   } else {
-    title = `${entries.length} أعضاء مش هنا`;
+    title = `${entries.length} members away`;
     description = entries
       .map(
         (e) =>
-          `• **${e.name}** · ${e.rec.reason || 'مش متظبط'} · ${timesLine(e.rec.mentions)} · غايب من ${forHowLong(e.rec)}`,
+          `• **${e.name}** · ${e.rec.reason || 'Not set'} · ${timesLine(e.rec.mentions)} · away for ${forHowLong(e.rec)}`,
       )
       .join('\n');
   }

@@ -125,7 +125,7 @@ const TIER_NAMES = {
 };
 
 function localeOf(config) {
-  const raw = config?.rankCard?.locale || config?.locale || 'ar';
+  const raw = config?.rankCard?.locale || config?.locale || 'en';
   return raw === 'en' ? 'en' : 'ar';
 }
 

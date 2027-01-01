@@ -9,7 +9,7 @@ const { parseTargetAmount, resolveTarget } = require('../../utils/coinAdmin');
 module.exports = {
   name: 'setcoins',
   aliases: ['setcoin'],
-  description: 'تعيين رصيد عضو (لإدارة الكوينز فقط)',
+  description: 'Set a member balance (coin admins only)',
   category: 'economy',
   async execute(message, args, client) {
     if (!isCoinAdmin(message.member, message.author.id)) {
@@ -30,9 +30,9 @@ module.exports = {
     });
 
     const embed = successEmbed(
-      'تم التعيين',
-      `${e('coins_pile')} ${lang.coinsSet(amount, user.id)}\n\n${e('info')} بواسطة: <@${message.author.id}>`,
-    ).addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
+      'Set',
+      `${e('coins_pile')} ${lang.coinsSet(amount, user.id)}\n\n${e('info')} by: <@${message.author.id}>`,
+    ).addFields({ name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
     return message.reply({ embeds: [embed] });
   },
 };

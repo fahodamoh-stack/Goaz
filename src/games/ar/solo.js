@@ -24,7 +24,7 @@ module.exports = function createSoloGames({ rng = Math.random } = {}) {
       make() {
         const item = data.pick(data.WORDS, rng);
         return {
-          prompt: `رتب الأحرف وطلّع الكلمة:\n\n**${letters(item.word, rng)}**\n\nتلميح: ${item.hint}`,
+          prompt: `Unscramble the word:\n\n**${letters(item.word, rng)}**\n\nHint: ${item.hint}`,
           answer: item.word,
           kind: 'text',
           seconds: 30,
@@ -37,7 +37,7 @@ module.exports = function createSoloGames({ rng = Math.random } = {}) {
       aliases: ['عواصم', 'عاصمه', 'capitals'],
       make() {
         const item = data.pick(data.CAPITALS, rng);
-        return { prompt: `عاصمة **${item.country}** ايه؟`, answer: item.capital, kind: 'text', seconds: 20 };
+        return { prompt: `What is the capital of **${item.country}**?`, answer: item.capital, kind: 'text', seconds: 20 };
       },
     },
     flags: {
@@ -46,7 +46,7 @@ module.exports = function createSoloGames({ rng = Math.random } = {}) {
       aliases: ['اعلام', 'علم', 'flags'],
       make() {
         const item = data.pick(data.FLAGS, rng);
-        return { prompt: `علم أي دولة ده؟ ${item.flag}`, answer: item.country, kind: 'text', seconds: 20 };
+        return { prompt: `Which country is this flag? ${item.flag}`, answer: item.country, kind: 'text', seconds: 20 };
       },
     },
     math: {
@@ -55,7 +55,7 @@ module.exports = function createSoloGames({ rng = Math.random } = {}) {
       aliases: ['رياضيات', 'حساب', 'math'],
       make() {
         const item = data.mathQuestion('medium', rng);
-        return { prompt: `احسب بسرعة:\n\n**${item.prompt}**`, answer: item.answer, kind: 'number', seconds: 20 };
+        return { prompt: `Work it out:\n\n**${item.prompt}**`, answer: item.answer, kind: 'number', seconds: 20 };
       },
     },
     fastest: {

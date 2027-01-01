@@ -43,36 +43,36 @@ function commandGroups(app, registry, staff) {
 // The guide posts as message text, not an embed: one command per line with its
 // Arabic description under it, grouped by category, one language throughout.
 const AR_DESCRIPTIONS = {
-  info: 'بيشرح أنظمة السيرفر و كل الأوامر اللي الأعضاء بيستخدموها.',
-  a: 'بيجيب صورة العضو، و لو مكتبتش حد بيجيب صورتك.',
-  bost: 'بياخد رول البوستر و يضاعف الإكس بي.',
-  i: 'بيوضح كام عضو دخل من اللينك بتاعك.',
-  m: 'مساعد الميوزك: التشغيل بالنص، أوامر السلاش، و البانل.',
-  top: 'بيعرض ليدر بورد الإكس بي للشات و للفويس.',
+  info: 'Explains the server systems and every command members can use.',
+  a: 'Shows a member picture; without a name it shows yours.',
+  bost: 'Takes the booster role and doubles your XP.',
+  i: 'Shows how many members joined from your link.',
+  m: 'Music helper: play by text, slash commands, and the panel.',
+  top: 'Shows the XP leaderboard for chat and voice.',
 };
 
 const AR_CATEGORIES = {
-  General: 'عام',
-  Music: 'الميوزك',
-  Levels: 'المستويات',
-  Admin: 'الإدارة',
-  Moderation: 'الإشراف',
-  Tickets: 'التيكتس',
-  Roles: 'الرتب',
-  Channels: 'الرومات',
-  Shop: 'المتجر',
-  Economy: 'الاقتصاد',
+  General: 'General',
+  Music: 'Music',
+  Levels: 'Levels',
+  Admin: 'Admin',
+  Moderation: 'Moderation',
+  Tickets: 'Tickets',
+  Roles: 'Roles',
+  Channels: 'Channels',
+  Shop: 'Shop',
+  Economy: 'Economy',
 };
 
 const AR_SYSTEMS = [
-  { heading: 'المستويات', text: 'الشات و الفويس بيجيبوا إكس بي. كارتك في روم الرانك، و الليدر بورد `.top`.' },
-  { heading: 'الكوينز و المتجر', text: 'الكلام و اللفل بيجيبوا كوينز. رتب المتجر في بانل المتجر.' },
-  { heading: 'التيكتس', text: 'افتح تيكت من بانل التيكتس لو محتاج مساعدة الإدارة، و هما بيردوا جواه.' },
-  { heading: 'الميوزك', text: '`.play` بيشغل تراك، و أزرار البانل بتتحكم فيه. القائمة كلها `.m`.' },
-  { heading: 'الفويس المؤقت', text: 'ادخل روم الإنشاء و هيبقى لك روم فويس لوحدك ببانل بتاعه.' },
-  { heading: 'الشريك', text: 'حط اللينك بتاعك في روم الشريك تدخل قائمة الشركاء اليومية.' },
-  { heading: 'الدعوات و البوست', text: '`.i` بيوريك الدخلات من لينكك. `.bost` بياخد رول البوستر و ضاعف الإكس بي.' },
-  { heading: 'الغياب', text: 'اكتب `afk <السبب>`، و البوت بيرد على اللي بيعملك منشن لحد ما ترجع.' },
+  { heading: 'Levels', text: 'Chat and voice earn XP. Your card is in the rank room, and `.top` shows the leaderboard.' },
+  { heading: 'Coins and shop', text: 'Talking and levelling pay coins. Shop roles are in the shop panel.' },
+  { heading: 'Tickets', text: 'Open a ticket from the ticket panel when you need staff help; they answer inside it.' },
+  { heading: 'Music', text: '`.play` starts a track and the panel buttons control it. The whole list is under `.m`.' },
+  { heading: 'Temp voice', text: 'Join the create room and you get your own voice room with its own panel.' },
+  { heading: 'Partner', text: 'Drop your link in the partner room to enter the daily partner list.' },
+  { heading: 'Invites and boost', text: '`.i` shows joins from your link. `.bost` takes the booster role and doubles XP.' },
+  { heading: 'Away', text: 'Write `afk <reason>` and the bot answers anyone who mentions you until you are back.' },
 ];
 
 // Arabic line for a command, or null when his wording is still needed.
@@ -88,7 +88,7 @@ function guideText(app, registry, staff) {
   const prefix = app.settings.prefix;
   // Same title block as the cards: big title, small line under it. Help stays
   // a scannable list, so the rest is plain lines, one command each.
-  const lines = [staff ? '## أوامر الإدارة' : '## الأوامر', `-# البريفكس \`${prefix}\` · كل أمر و اللي بيعمله`, ''];
+  const lines = [staff ? '## Admin commands' : '## Commands', `-# Prefix \`${prefix}\` · every command and what it does`, ''];
   if (!staff) {
     for (const section of AR_SYSTEMS) lines.push(`**${section.heading}**\n${section.text}`, '');
   }
@@ -100,7 +100,7 @@ function guideText(app, registry, staff) {
       if (line) rows.push(line);
     }
     if (!rows.length) continue;
-    lines.push(`**أوامر ${AR_CATEGORIES[category] || category}**`, ...rows, '');
+    lines.push(`**${AR_CATEGORIES[category] || category} commands**`, ...rows, '');
   }
   return lines.join('\n').trim();
 }
@@ -109,8 +109,8 @@ function detailText(app, cmd) {
   const prefix = app.settings.prefix;
   const description = AR_DESCRIPTIONS[cmd.name] || cmd.description || '';
   const lines = [`## \`${prefix}${cmd.name}\``, description];
-  if (cmd.usage) lines.push(`**الاستخدام:** \`${prefix}${cmd.usage}\``);
-  if (cmd.aliases?.length) lines.push(`**أسماء تانية:** ${cmd.aliases.join(' · ')}`);
+  if (cmd.usage) lines.push(`**Usage:** \`${prefix}${cmd.usage}\``);
+  if (cmd.aliases?.length) lines.push(`**Also called:** ${cmd.aliases.join(' · ')}`);
   return lines.join('\n');
 }
 
@@ -128,7 +128,7 @@ async function sendGuide(message, content) {
 
 // Kept for the buttons on help messages sent before the split.
 function helpPages(app, registry) {
-  return [{ title: 'أوامر الإدارة', description: guideText(app, registry, true) }];
+  return [{ title: 'Admin commands', description: guideText(app, registry, true) }];
 }
 
 async function helpPayload(app, registry) {
@@ -326,8 +326,8 @@ const boost = {
       .setTitle('Booster')
       .setDescription(
         [
-          already ? `انت معاك رول البوستر أصلاً <@&${roleId}>` : `اتفضل <@&${roleId}>`,
-          'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+          already ? `You already hold the booster role <@&${roleId}>` : `Here you go <@&${roleId}>`,
+          'You level faster now: your XP is ×2.',
         ].join('\n'),
       )
       .setFooter({ text: 'Glory' });
@@ -376,7 +376,7 @@ const top = {
       if (!list.length) return embed.setDescription('—');
       const fieldFor = (e, idx) => ({
         name: `#${idx + 1}${e.userId === message.author.id ? ' (You)' : ''}`,
-        value: `<@${e.userId}>\nمستوى: ${e.level} · خبرة: ${getPoints(e)}`,
+        value: `<@${e.userId}>\nlevel: ${e.level} · XP: ${getPoints(e)}`,
         inline: false,
       });
       list.slice(0, 5).forEach((e, i) => embed.addFields(fieldFor(e, i)));
@@ -404,7 +404,7 @@ const top = {
       for (const row of rows) {
         embed.addFields({
           name: `#${row.rank}`,
-          value: `**${row.name}** · مستوى ${row.entry.level} · خبرة ${thousands(getPoints(row.entry))}`,
+          value: `**${row.name}** · level ${row.entry.level} · XP ${thousands(getPoints(row.entry))}`,
           inline: false,
         });
       }
@@ -413,8 +413,8 @@ const top = {
 
     const sent = await message.channel.send({
       embeds: [
-        board('أفضل نقاط الكتابة', byText, (e) => e.xp),
-        board('أفضل نقاط الصوت', byVoice, (e) => e.voicePoints),
+        board('Top chat XP', byText, (e) => e.xp),
+        board('Top voice XP', byVoice, (e) => e.voicePoints),
       ],
       allowedMentions: { parse: [] },
     });

@@ -162,13 +162,13 @@ function assertSafe(name, payload) {
     assert.ok(!('content' in ticketCard), 'the ticket card still carries content');
   });
 
-  await check('the ticket card carries one button row with the four Arabic labels', () => {
+  await check('the ticket card carries one button row with the four labels', () => {
     const rows = ticketCard.components[0].toJSON().components.filter((c) => c.type === 1);
     assert.strictEqual(rows.length, 1, 'one button row');
     const buttons = rows[0].components;
     assert.deepStrictEqual(
       buttons.map((b) => b.label),
-      ['استلام', 'إغلاق', 'إضافة عضو', 'نسخة المحادثة'],
+      ['Claim', 'Close', 'Add member', 'Transcript'],
     );
     assert.deepStrictEqual(
       buttons.map((b) => b.custom_id),
@@ -177,15 +177,21 @@ function assertSafe(name, payload) {
   });
 
   await check('the ticket card shows the claim state in the staff row', async () => {
-    const unclaimed = textsOf(ticketCard).join('\n');
-    assert.ok(unclaimed.includes('لسه محدش استلم'), unclaimed);
+    // The fixture above tags the support team, so the claim row carries the
+    // mention. Without one, the same row says the ticket is unclaimed.
+    const plain = await tickets.ticketMessage(
+      { number: 7, userId: 'u1', type: 'support', createdAt: Date.now(), channelId: 'c1' },
+      {},
+    );
+    const unclaimed = textsOf(plain).join('\n');
+    assert.ok(unclaimed.includes('Unclaimed'), unclaimed);
     const claimed = await tickets.ticketMessage(
       { number: 7, userId: 'u1', type: 'support', createdAt: Date.now(), channelId: 'c1', claimedBy: 'u2' },
       {},
     );
     const text = textsOf(claimed).join('\n');
     assert.ok(text.includes('<@u2>'), 'the claimer is named');
-    assert.ok(!text.includes('لسه محدش استلم'), 'the unclaimed line is gone once claimed');
+    assert.ok(!text.includes('Unclaimed'), 'the unclaimed line is gone once claimed');
   });
 
   // 7. the emoji resolver itself
@@ -213,8 +219,10 @@ function assertSafe(name, payload) {
 
   await check('a field with no configured emoji falls back to Unicode, never a broken id', () => {
     setEmojiSource(client, { coins: '999999999999999999' });
-    assert.strictEqual(emojiFor(guild, 'balance'), '💰');
-    assert.strictEqual(emojiFor(guild, 'boosts'), '🚀');
+    // A field with no emoji of the bot's own carries none: a generic Unicode
+    // glyph is not the icon set and makes the card look assembled from parts.
+    assert.strictEqual(emojiFor(guild, 'balance'), '');
+    assert.strictEqual(emojiFor(guild, 'boosts'), '');
     setEmojiSource(null, null);
   });
 

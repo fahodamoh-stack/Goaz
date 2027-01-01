@@ -40,7 +40,7 @@ module.exports = function createChatGames(api) {
     name: 'وودل',
     aliases: ['woodle', 'ووردل'],
     mode: 'chat',
-    lobbyText: 'خمن الكلمة، والمربعات تقول لك وين غلطت: 🟩 مكان صح، 🟨 الحرف موجود في مكان تاني، ⬛ مش موجود.',
+    lobbyText: 'Guess the word; the squares show what landed: 🟩 right place, 🟨 in the word elsewhere, ⬛ not in the word.',
     start(session) {
       const word = data.pick(data.WOODLE_WORDS, rng);
       session.state = { phase: 'guess', word, rows: [], tries: 6, startedAt: api.now() };
@@ -49,14 +49,14 @@ module.exports = function createChatGames(api) {
     },
     render(session) {
       const s = session.state;
-      const body = [`الكلمة **${lettersOf(s.word).length}** حروف، عندكم **${s.tries}** محاولات.`];
+      const body = [`The word has **${lettersOf(s.word).length}** letters, you get **${s.tries}** tries.`];
       if (s.rows.length) {
         body.push('');
         for (const row of s.rows) body.push(`${row.marks}  ${row.guess} — <@${row.userId}>`);
       } else {
-        body.push('', 'اكتب تخمينك في الشات.');
+        body.push('', 'Type your guess in chat.');
       }
-      return api.card({ title: 'woodle', intro: 'خمن الكلمة حرف حرف.', body });
+      return api.card({ title: 'woodle', intro: 'Guess the word letter by letter.', body });
     },
     async onMessage(session, message, content) {
       const guess = normalize(content).replace(/\s+/g, '');
@@ -69,8 +69,8 @@ module.exports = function createChatGames(api) {
       if (guess === lettersOf(session.state.word).join('')) {
         const result = api.award(session, message.author.id);
         await api.finish(session, {
-          title: 'woodle — فوز',
-          intro: `الكلمة كانت **${session.state.word}**.`,
+          title: 'woodle — win',
+          intro: `The word was **${session.state.word}**.`,
           body: [`${marks}  ${guess} — <@${message.author.id}>`, '', api.rewardLine(result)],
           color: api.colors.success,
         });
@@ -78,8 +78,8 @@ module.exports = function createChatGames(api) {
       }
       if (session.state.tries <= 0) {
         await api.finish(session, {
-          title: 'woodle — خلصت',
-          intro: `المحاولات خلصت. الكلمة كانت **${session.state.word}**.`,
+          title: 'woodle — out of tries',
+          intro: `No tries left. The word was **${session.state.word}**.`,
           body: session.state.rows.map((row) => `${row.marks}  ${row.guess}`),
           color: api.colors.warning,
         });
@@ -90,8 +90,8 @@ module.exports = function createChatGames(api) {
     },
     async onTimeout(session) {
       await api.finish(session, {
-        title: 'woodle — الوقت خلص',
-        intro: `الكلمة كانت **${session.state.word}**.`,
+        title: 'woodle — out of time',
+        intro: `The word was **${session.state.word}**.`,
         body: session.state.rows.map((row) => `${row.marks}  ${row.guess}`),
         color: api.colors.warning,
       });
@@ -103,7 +103,7 @@ module.exports = function createChatGames(api) {
     name: 'خمن الرقم',
     aliases: ['خمن-الرقم', 'خمن', 'guessnumber', 'خمن-رقم'],
     mode: 'chat',
-    lobbyText: 'البوت اختار رقم سري. كل واحد عنده 5 محاولات، والبوت يقول لك أعلى ولا أوطى.',
+    lobbyText: 'The bot picked a secret number. Everyone gets 5 tries and the bot says higher or lower.',
     start(session) {
       const max = 100;
       session.state = {
@@ -124,8 +124,8 @@ module.exports = function createChatGames(api) {
         .join('\n');
       return api.card({
         title: 'خمن الرقم',
-        intro: `الرقم بين **1** و **${s.max}**.`,
-        body: [`كل واحد عنده **${s.tries}** محاولات. اكتب رقم في الشات.`, players ? '' : null, players || null].filter(
+        intro: `The number is between **1** and **${s.max}**.`,
+        body: [`Everyone gets **${s.tries}** tries. Type a number in chat.`, players ? '' : null, players || null].filter(
           (x) => x !== null,
         ),
       });
@@ -145,9 +145,9 @@ module.exports = function createChatGames(api) {
         await message.react('✅').catch(() => {});
         const result = api.award(session, userId);
         await api.finish(session, {
-          title: 'خمن الرقم — فوز',
-          intro: `الرقم كان **${session.state.target}**.`,
-          body: [`<@${userId}> وصله في **${used + 1}** محاولة.`, api.rewardLine(result)],
+          title: 'Guess the number — win',
+          intro: `The number was **${session.state.target}**.`,
+          body: [`<@${userId}> got there in **${used + 1}** tries.`, api.rewardLine(result)],
           color: api.colors.success,
         });
         return true;
@@ -156,7 +156,7 @@ module.exports = function createChatGames(api) {
       if (used + 1 >= session.state.tries) {
         await message.channel
           .send({
-            content: `<@${userId}> خلصت محاولاته الخمسة.`,
+            content: `<@${userId}> is out of tries.`,
             allowedMentions: { parse: [] },
           })
           .catch(() => {});
@@ -166,7 +166,7 @@ module.exports = function createChatGames(api) {
     async onTimeout(session) {
       await api.finish(session, {
         title: 'خمن الرقم — الوقت خلص',
-        intro: `الرقم كان **${session.state.target}**.`,
+        intro: `The number was **${session.state.target}**.`,
         body: ['محدش وصله في الوقت.'],
         color: api.colors.warning,
       });

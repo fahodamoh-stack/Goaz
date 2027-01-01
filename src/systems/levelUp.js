@@ -32,7 +32,6 @@ class LevelUp {
   // Rewards as label/value pairs, so the card can render them as rows with a
   // pill each. A pill holds text, so a reward role goes in by its name.
   buildRewardRows({ guild, level, result }) {
-    const { roleMention } = require('../ui/cardMessage');
     const rows = [];
     const s = this.app.settings;
     const r = result.rewards || {};
@@ -40,8 +39,10 @@ class LevelUp {
     // not as a name that may have been renamed since.
     // The level-1 ladder role is the one everybody starts with, so it is never
     // a mention: at level 1 every reward row reads as plain text.
-    const base = String(this.app.config.levelSystem?.levelRoles?.['1'] || '');
-    const roleRef = (id) => (level > 1 && String(id) !== base ? roleMention(guild, id) : null);
+    // No row ever mentions a role: a button label cannot carry a mention, so a
+    // mention would print as a raw id. The row names the role instead, and the
+    // card pings nobody.
+    const roleRef = () => null;
     // When the role is not mentioned (level 1, or the base role) the row still
     // names it: the role's own name as plain text, never a mention.
     const nameOf = (id) => {
@@ -52,34 +53,35 @@ class LevelUp {
       const ref = roleRef(id);
       return { label, value: ref || nameOf(id) || fallback, mention: Boolean(ref) };
     };
-    if (r.levelRole) rows.push(row('الرتبة الجديدة', r.levelRole, 'رتبة جديدة'));
-    if (r.bonus) rows.push(row('بونص', s.role('levelPermanent'), 'بونص'));
-    if (r.max) rows.push(row('أقصى مستوى', s.role('max'), 'أقصى مستوى'));
-    if (result.coins > 0) rows.push({ label: 'كوينز', value: `+${result.coins}` });
+    if (r.levelRole) rows.push(row('New role', r.levelRole, 'New role'));
+    if (r.bonus) rows.push(row('Bonus', s.role('levelPermanent'), 'Bonus'));
+    if (r.max) rows.push(row('Max level', s.role('max'), 'Max level'));
+    if (result.coins > 0) rows.push({ label: 'Coins', value: `+${result.coins}` });
     return rows;
   }
 
   async buildRewardLines({ guild, result }) {
     const emoji = await resolveEmojiText(this.app.client, this.app.config.emojis.coins, guild);
     return this.buildRewardRows({ guild, result }).map((row) =>
-      row.label === 'كوينز' ? `${row.label} ${row.value} ${emoji}`.trim() : `${row.label} ${row.value}`,
+      row.label === 'Coins' ? `${row.label} ${row.value} ${emoji}`.trim() : `${row.label} ${row.value}`,
     );
   }
 
   async buildEmbedAnnouncement({ guild, member, level, result }) {
-    const { roleMention } = require('../ui/cardMessage');
     const tier = this.app.levels.math.statusTier(level);
     const statusEmoji = await resolveEmojiText(this.app.client, this.app.config.emojis.statusIcon, guild);
     const lines = await this.buildRewardLines({ guild, level, result });
+    const tierRef = level > 1 && tier.min > 1 ? roleMention(guild, tier.roleId) : null;
     return new EmbedBuilder().setColor(hexToRgb(tier.color).reduce((a, c) => a * 256 + c, 0)).addFields(
-      { name: 'مستوى جديد', value: `<@${member.id}>\nالمستوى: **${level}**`, inline: false },
-      { name: 'المكافآت', value: lines.length ? lines.join('\n') : '—', inline: false },
-      // Status role mention is display-only; it is never granted.
       {
-        name: 'الرتبة',
-        value: `${statusEmoji} ${(level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)) || tier.name || 'مش متظبط'}`.trim(),
+        name: 'Level up',
+        value: `${member.displayName || member.user?.username || member.id}\n<@${member.id}> · level **${level}**`,
         inline: false,
       },
+      { name: 'Rewards', value: lines.length ? lines.join('\n') : '—', inline: false },
+      // The status role is display-only; it is never granted, and at level 1 it
+      // is the base role, so it reads as plain text.
+      { name: 'Tier', value: `${statusEmoji} ${tierRef || tier.name || 'Unranked'}`.trim(), inline: false },
     );
   }
 
@@ -89,145 +91,69 @@ class LevelUp {
   // the owner dropped the bar from the level-up card). The member's highest-role
   // image sits at the bottom and the member's name is the last line, right
   // under that image. No buttons — the whole card is read-only.
-  async buildCard({ guild, member, level, result }) {
+  async buildCard({ guild, member, level, result, prev = null }) {
     const math = this.app.levels.math;
     const tier = math.statusTier(level);
     const rec = this.app.levels.user(guild.id, member.id);
     const prog = math.progress(Number(rec?.messages) || 0);
     const nf = (n) => Number(n).toLocaleString('en-US');
-    const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
-    const _caption = prog.isMax
-      ? `${nf(prog.current)} / ${nf(prog.next)} · ${pct}%`
-      : `${nf(prog.current)} / ${nf(prog.next)} · باقي ${nf(Math.max(0, prog.next - prog.current))} للفل ${prog.level + 1}`;
-    const username = member.displayName || member.user?.username || 'Member';
-
+    const displayName = member.displayName || member.user?.username || 'Member';
     const rewardRows = this.buildRewardRows({ guild, level, result });
 
-    // The card he sent, rebuilt as Components V2: the banner block with the
-    // member's own avatar beside it, then Name / Level / Tier rows with their
-    // values on the far side, the progress line, and the XP caption at the
-    // bottom. Nothing is drawn; the bar is block glyphs in a text line.
-    const {
-      AttachmentBuilder,
-      ContainerBuilder,
-      MediaGalleryBuilder,
-      MediaGalleryItemBuilder,
-      SectionBuilder,
-      TextDisplayBuilder,
-      ThumbnailBuilder,
-    } = require('discord.js');
-    const { statRow, mentionRow, divider, roleMention } = require('../ui/cardMessage');
+    const { card, statRow } = require('../ui/cardMessage');
+    const { MessageFlags } = require('discord.js');
+    const { profileHeader } = require('../ui/profileHeader');
+    const { themeFor, tierAccent } = require('../cards/theme');
+    const { tierName } = require('../cards/format');
 
-    const avatarUrl =
-      (typeof member.displayAvatarURL === 'function' && member.displayAvatarURL({ size: 256 })) ||
-      (typeof member.user?.displayAvatarURL === 'function' && member.user.displayAvatarURL({ size: 256 })) ||
-      null;
+    const accent = tierAccent(tier.color);
+    const accentInt = require('../ui/tokens').CONTAINER_NEUTRAL;
+    const fonts = themeFor(this.app.config.rankCard?.design || 'ascend', this.app.config).fonts;
+    const tierLabel = tierName(tier.name, 'en') || 'Unranked';
+    const previous = Number(prev) > 0 ? Number(prev) : Math.max(1, Number(level) - 1);
 
-    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
-    const files = [];
-
-    // The banner: one static file from assets/, his art, never generated and
-    // never rendered per member. When the file is missing the card falls back
-    // to the text banner so nothing breaks.
-    const bannerName = this.app.config?.assets?.levelUpBanner || 'levelup.gif';
-    let banner;
-    try {
-      banner = this.app.assets?.readImage?.(bannerName) || null;
-    } catch (_) {
-      banner = null;
-    }
-
-    // The picture is one generated image: the banner art with the member's
-    // avatar as a circle over its lower-left corner (src/ui/personBanner.js).
-    // A separate banner block plus a floating square avatar is the shape he
-    // called ugly, so there is exactly one image at the top.
-
-    // First section: the banner line (text fallback when there is no banner
-    // file) with the member's own avatar as the thumbnail beside it.
-    // Plain Arabic on two lines: the level sits on the title line, and nothing
-    // in front of the second line, so no placeholder can garble the bidi.
-    if (!banner) {
-      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## مستوى جديد ${level}`));
-      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('كمل كده'));
-    }
-
-    const { personBanner } = require('../ui/personBanner');
-    const art = await personBanner(member, {
-      accent: 0x2b2d31,
-      name: 'levelup-banner',
-      bannerFile: banner ? banner.buffer : null,
+    // The picture is the card's identity: the member's banner with their avatar
+    // tucked into its lower-left corner, the new level as the hero numeral, the
+    // tier chip and the painted progress track. No second image, no text bar.
+    const art = await profileHeader({
+      member,
+      name: displayName,
+      accent,
+      fonts,
+      tier: { label: tierLabel, color: accent },
+      chips: previous && previous !== Number(level) ? [`from ${previous}`] : [],
+      eyebrow: 'Level up',
+      value: String(level),
+      caption: prog.isMax ? 'Max level' : `${prog.pct}%`,
+      progress: prog.pct,
+      attachmentName: 'levelup-card',
     });
-    if (art) {
-      files.push(...art.files);
-      container.addMediaGalleryComponents(
-        new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(art.url)),
-      );
-      container.addSeparatorComponents(divider());
-    }
 
-    // Nothing on this card pings a role: the tier is shown, not announced.
-    const roleMentions = [];
-    const rows = [
-      statRow('الاسم', `@${username}`, { guild, field: 'member' }),
-      statRow('المستوى', `${level}`, { guild, field: 'level' }),
-      // Level 1 is the role everyone starts with, so it is never mentioned:
-      // the tier reads as plain text and the card cannot ping the base role.
-      level > 1 && tier.min > 1 && roleMention(guild, tier.roleId)
-        ? mentionRow('الرتبة', roleMention(guild, tier.roleId), { guild, field: 'rank' })
-        : statRow('الرتبة', tierName(tier.name, 'ar') || 'مش متظبط', { guild, field: 'rank' }),
+    // Every row is label left and value in the pill on the right; the tier is
+    // named in its pill, so the card pings no role at all.
+    const parts = [
+      statRow('Tier', tierLabel, { guild, field: 'tier' }),
+      statRow('XP', `${nf(prog.current)} / ${nf(prog.next)}`, { guild, field: 'level' }),
     ];
-    for (const row of rows) {
-      container.addSeparatorComponents(divider());
-      const isText = row && (row.type === 10 || row.data?.type === 10);
-      if (isText) container.addTextDisplayComponents(row);
-      else container.addSectionComponents(row);
-    }
-
-    // The thin progress line, then the quiet XP footer: what his reference
-    // shows under the rows. The bar uses full blocks and light shade, the two
-    // characters every client draws; the earlier ▰▱ pair came out as tofu.
-    const cells = 14;
-    const filled = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
-    const bar = '█'.repeat(filled) + '░'.repeat(cells - filled);
-    container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(bar));
-
-    // The XP is two rows, not one sentence: the totals in one, what is left for
-    // the next level in the other, each value in its own pill.
-    container.addSeparatorComponents(divider());
-    container.addSectionComponents(
-      statRow('الخبرة', `${iso(nf(prog.current))} من ${iso(nf(prog.next))}`, { guild, field: 'level' }),
-    );
-    container.addSeparatorComponents(divider());
     if (prog.isMax) {
-      container.addSectionComponents(statRow('أقصى مستوى', `${pct}%`, { guild, field: 'level' }));
+      parts.push(statRow('Max level', `${prog.pct}%`, { guild, field: 'level' }));
     } else {
-      container.addSectionComponents(
-        statRow('باقي للفل التالي', iso(nf(Math.max(0, prog.next - prog.current))), { guild, field: 'wait' }),
-      );
+      parts.push(statRow('To next level', nf(Math.max(0, prog.next - prog.current)), { guild, field: 'wait' }));
     }
-    // One reward per row, label on one side and the value in a pill: no dash
-    // and no separator anywhere on the card.
     for (const row of rewardRows) {
-      container.addSeparatorComponents(divider());
-      if (row.mention) {
-        container.addTextDisplayComponents(mentionRow(row.label, row.value, { guild, field: 'rank' }));
-      } else {
-        container.addSectionComponents(statRow(row.label, row.value));
-      }
+      parts.push(statRow(row.label, row.value, { guild, field: row.label === 'Coins' ? 'balance' : 'reward' }));
     }
 
-    // The quiet line his reference ends on: the numbers and the percent.
-    container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`-# ${nf(prog.current)} / ${nf(prog.next)} XP · ${pct}%`),
-    );
+    // No closing line: the rows already carry the numbers, and a second copy of
+    // the XP under them only loosens the card.
+    const container = card({ accent: accentInt, avatar: art ? art.url : null, parts, separators: false });
 
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
-      files,
-      allowedMentions: { users: [member.id], roles: roleMentions, parse: [] },
+      files: art ? [...art.files] : [],
+      // Nothing on this card pings a role: the tier is shown, not announced.
+      allowedMentions: { users: [member.id], roles: [], parse: [] },
     };
   }
 
@@ -241,7 +167,7 @@ class LevelUp {
 
     let payload;
     try {
-      payload = await this.buildCard({ guild, member, level, result });
+      payload = await this.buildCard({ guild, member, level, result, prev });
     } catch (err) {
       // Fallback: fields-only embed (title + three fields) if the card render fails.
       warn('levelup', 'level-up card render failed, sending fields only', err);

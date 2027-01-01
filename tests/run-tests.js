@@ -779,23 +779,14 @@ test('level-up card: a text container with the member, level, tier and progress,
     (node.components || []).forEach(walk);
   };
   payload.components.map((c) => c.toJSON()).forEach(walk);
-  const memberName = w.user.displayName || w.user.user.username;
-  assert(
-    json.includes(`@${memberName}`) || pills.includes(`@${memberName}`) || pills.includes(memberName),
-    `the member is named on the card: ${pills}`,
-  );
-  assert(pills.includes('10'), 'the level is a pill');
-  assert(
-    json.includes('الرتبة'),
-    'the tier row is on the card',
-  );
-  // The card names the role it granted (or the new-tier row when the ladder has
-  // no role for that level).
-  assert(
-    json.includes(`<@&${w.config.levelSystem.levelRoles['10']}>`) || json.includes('رتبة'),
-    `the level role is named: ${json.slice(0, 300)}`,
-  );
-  assert(json.includes('XP to level') || json.includes('باقي'), 'the progress caption is present');
+  // The member's identity - name, handle, level and tier - is drawn into the one
+  // generated picture, so the text carries the facts as rows, each with a pill.
+  eq((payload.files || []).length, 1, 'exactly one picture on the card');
+  assert(pills.length >= 3, `every row carries a pill: ${pills}`);
+  assert(pills.includes('Yellow'), `the tier is a pill: ${pills}`);
+  assert(json.includes('XP'), 'the XP row is on the card');
+  assert(json.includes('To next level'), 'the progress row is present');
+  assert(!json.includes('<@&'), 'no role mention on the level card');
   eq(payload.allowedMentions.users, [w.user.id]);
   eq(cardMsgs[1].payload.content, 'Add *photo*');
   w.cleanup();
@@ -814,7 +805,7 @@ test('level-up: a level-1 card mentions no role, and no card pings one', async (
   // Level 1 is the role everyone starts with: it is never mentioned.
   assert(!json.includes('<@&'), `no role mention on a level-1 card: ${json.slice(0, 400)}`);
   assert(!json.includes(`<@&${w.guild.id}>`), 'the everyone role is never mentioned');
-  assert(json.includes('الرتبة'), 'the tier row is still on the card, as plain text');
+  assert(json.includes('Tier'), 'the tier row is still on the card');
   eq(levelCard.allowedMentions.roles, [], 'the level card pings no role');
 
   const rank = await require('../src/systems/rankCard').buildRankMessage(w.app, w.user);
@@ -838,7 +829,7 @@ test('level-up: two levels in one award make one card, pay both rewards and gran
   const cards = w.sentTo(w.config.channels.levelUpGif);
   eq(cards.length, 1, 'one card for both levels');
   const body = JSON.stringify(cards[0].payload.components.map((c) => c.toJSON()));
-  assert(body.includes('"label":"2"'), 'the card shows the new level pill');
+  eq((cards[0].payload.files || []).length, 1, 'the new level is drawn into the picture');
   assert(body.includes('+200'), 'the card shows both coin rewards');
   w.cleanup();
 });
@@ -854,8 +845,8 @@ test('level-up announcement falls back to the gif room when the embed room is mi
   const cardMsgs = w.sentTo(w.config.channels.levelUpGif);
   assert(cardMsgs.length >= 1, 'announcement fell back to the gif room');
   const fallbackJson = JSON.stringify(cardMsgs[0].payload.components.map((c) => c.toJSON()));
-  assert(fallbackJson.includes(w.user.displayName || w.user.user.username), 'the announcement names the member');
-  assert(fallbackJson.includes('المستوى'), 'the announcement carries the level row');
+  eq((cardMsgs[0].payload.files || []).length, 1, 'the announcement carries the member picture');
+  assert(fallbackJson.includes('Tier') || fallbackJson.includes('XP'), 'the announcement carries the rows');
   eq(w.sentTo('999999999999999999').length, 0);
   w.cleanup();
 });
@@ -895,17 +886,17 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   };
   msg.components.map((c) => c.toJSON()).forEach(walkRank);
   const rankJson = JSON.stringify(msg.components.map((c) => c.toJSON()));
-  assert(
-    rankJson.includes(w.user.displayName || w.user.user.username),
-    `the rank card names the member: ${rankPills}`,
-  );
+  eq((msg.files || []).length, 1, 'the rank card carries one picture with the member on it');
+  assert(rankPills.length >= 4, `every row carries a pill: ${rankPills}`);
   // The level comes from the XP formula and sits in the card subtitle, and the
   // XP line carries the same numbers.
+  // The level is drawn into the picture; the rows carry the XP pair the formula
+  // produced, so the numbers on the card are still the live ones.
   assert(
-    rankPills.includes(String(math.levelFromXp(rec.xp))) || rankJson.includes(`مستوى ${math.levelFromXp(rec.xp)}`),
-    'the level is the XP formula level',
+    rankPills.some((p) => /\d[\d,]* \/ \d/.test(p)),
+    `the XP row carries the formula numbers: ${rankPills}`,
   );
-  assert(rankJson.includes('الخبرة'), 'the card carries the XP row');
+  assert(rankJson.includes('XP'), 'the card carries the XP row');
   eq(msg.allowedMentions.users, [w.user.id]);
   // fallback when rendering fails (first progress read throws, the fallback
   // path's own read succeeds)
@@ -920,7 +911,7 @@ test('rank card: palette from asset pixels, fallback colors, single png without 
   w.app.levels.math.progress = origProgress;
   assert(fb.fallback, 'the render failure takes the text fallback');
   const fbJson = JSON.stringify(fb.embeds[0].toJSON());
-  assert(fbJson.includes('**الخبرة**'), 'the fallback writes the XP line');
+  assert(fbJson.includes('**XP**'), 'the fallback writes the XP line');
   eq(
     (fb.files || []).map((f) => f.name),
     [],
@@ -1030,11 +1021,11 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
   eq(await handleThreadCreate(w.app, thread), true);
   assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted to the poster');
   const desc = sent[0].embeds[0].data.description;
-  assert(desc.startsWith('شكرا علي البوستت يحبي'), 'thanks line first');
+  assert(desc.startsWith('Thanks for the boost'), 'thanks line first');
   assert(desc.includes(`<@${w.user2.id}>`), 'mentions the poster');
-  assert(desc.includes('بسببك بقينا 1 بوست'), 'post count shown');
-  assert(desc.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented with a mention');
-  assert(desc.includes('بقيت تلفل أسرع'), 'x2 XP explained');
+  assert(desc.includes('Because of you we are at 1 boosts'), 'post count shown');
+  assert(desc.includes(`Here is <@&${w.config.forum.boosterRoleId}>`), 'role presented with a mention');
+  assert(desc.includes('You level up faster'), 'x2 XP explained');
   const fields = sent[0].embeds[0].data.fields;
   eq(
     fields.map((f) => f.name),
@@ -1047,7 +1038,7 @@ test('forum thanks: grants booster role, 5000 coins, level 10 and explains the x
 
   const thread2 = { ...thread, id: 'tb2' };
   eq(await handleThreadCreate(w.app, thread2), true);
-  assert(sent[1].embeds[0].data.description.includes('اتفضل'), 'role line still shown for existing holders');
+  assert(sent[1].embeds[0].data.description.includes('Here is'), 'role line still shown for existing holders');
   eq(w.app.coins.balance(w.guild.id, w.user2.id), 11000, 'another 5000 for the second post');
   w.cleanup();
 });
@@ -1113,7 +1104,7 @@ test('daily stats: joins/leaves/messages tracked, embed sent once to the stats c
   const sent = w.lastSent(w.config.channels.dailyStats);
   assert(sent, 'stats embed sent to the daily stats channel');
   const e = sent.payload.embeds[0].data;
-  assert(e.title.includes('إحصائيات اليوم'), `title: ${e.title}`);
+  assert(e.title.includes('Today stats'), `title: ${e.title}`);
   assert(
     e.fields.some((f) => f.value === '2'),
     'joins counted',
@@ -1130,7 +1121,7 @@ test('daily stats: joins/leaves/messages tracked, embed sent once to the stats c
     e.fields.some((f) => f.value === '2'),
     'active members counted',
   );
-  const top = e.fields.find((f) => f.name.includes('أنشط'));
+  const top = e.fields.find((f) => f.name.includes('Most active'));
   assert(top.value.includes(`<@${w.user.id}>`), 'most active member listed first');
   assert(top.value.indexOf(w.user.id) < top.value.indexOf(w.user2.id), 'top members sorted by activity');
   eq(await sendDailyStats(w.app, w.guild), false, 'second send on the same day is suppressed');
@@ -1223,8 +1214,8 @@ test('shop: seeded catalogue, buy deducts then grants, stock/limit, refund on gr
   const panel = await shop.panelPayload(w.guild);
   const panelJson = JSON.stringify(panel.components.map((c) => c.toJSON()));
   assert(panel.flags & 32768, 'the panel is a Components V2 container');
-  assert(panelJson.includes('## ') && panelJson.includes('المتجر'), 'the panel carries the Arabic title block');
-  assert(panelJson.includes('كوين'), 'each item price sits in its own pill');
+  assert(panelJson.includes('## ') && panelJson.includes('Shop'), 'the panel carries its title block');
+  assert(panelJson.includes('coins'), 'each item price sits in its own pill');
   assert(panelJson.includes('shop:open'), 'the panel carries its way in');
 
   // A double-click on Buy must never charge twice.
@@ -1302,7 +1293,7 @@ test('tickets panel: one button per type in order, staff hidden when off, no pic
   const lines = strip[0].components.filter((c) => c.type === 10);
   eq(lines.length, 1, 'exactly one title line');
   eq(lines[0].content.trim().split('\n').length, 1, 'the title line is a single line');
-  assert(lines[0].content.includes('التيكتس'), 'the title line names the panel');
+  assert(lines[0].content.includes('Tickets'), 'the title line names the panel');
   eq(strip[0].components.filter((c) => c.type === 12).length, 1, 'one banner gallery above the select');
   assert(!/999999999999999999/.test(JSON.stringify(payload)), 'no raw emoji id in the payload');
   w.cleanup();
@@ -1435,13 +1426,13 @@ test('logging: every event routes through one dispatcher to its category room', 
   const actionsRoom = toggles.categoryChannel(w.app, 'actions');
 
   await handlers.messageDelete(w.app, w.say(w.user, w.chat, 'deleted text'));
-  eq(title(messagesRoom), 'رسالة اتمسحت', 'message delete lands in the messages category');
+  eq(title(messagesRoom), 'message deleted', 'message delete lands in the messages category');
   await handlers.roleCreate(w.app, w.guild.roles.cache.get(w.config.roles.admin));
-  eq(title(rolesRoom), 'رتبة اتعملت', 'role create lands in the roles category');
+  eq(title(rolesRoom), 'role created', 'role create lands in the roles category');
   await handlers.guildBanAdd(w.app, { guild: w.guild, user: w.user.user, reason: 'r' });
-  eq(title(modRoom), 'عضو اتبند', 'ban lands in the mod category');
+  eq(title(modRoom), 'member banned', 'ban lands in the mod category');
   await handlers.guildMemberAdd(w.app, w.user);
-  eq(title(membersRoom), 'عضو دخل', 'join lands in the members category');
+  eq(title(membersRoom), 'member joined', 'join lands in the members category');
   await handlers.inviteCreate(w.app, {
     guild: w.guild,
     code: 'abc123',
@@ -1449,7 +1440,7 @@ test('logging: every event routes through one dispatcher to its category room', 
     channel: w.chat,
     maxUses: 5,
   });
-  eq(title(actionsRoom), 'دعوة اتعملت', 'invite create lands in the actions category');
+  eq(title(actionsRoom), 'invite created', 'invite create lands in the actions category');
   w.cleanup();
 });
 
@@ -1489,16 +1480,16 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     user: { ...oldM.user, username: 'newname', avatar: 'abc' },
   };
   await handlers.guildMemberUpdate(w.app, oldM, newM);
-  eq(titlesIn(membersRoom).filter((t) => t === 'اسم مستعار اتغير').length, 1, 'one nickname card');
-  eq(titlesIn(membersRoom).filter((t) => t === 'صورة العضو اتغيرت').length, 1, 'one avatar card');
+  eq(titlesIn(membersRoom).filter((t) => t === 'nickname updated').length, 1, 'one nickname card');
+  eq(titlesIn(membersRoom).filter((t) => t === 'server avatar changed').length, 1, 'one avatar card');
   // A timeout is a mod action, so its card belongs to the mod category.
   eq(
-    titlesIn(toggles.categoryChannel(w.app, 'mod')).filter((t) => t === 'عضو اتاخد تايم أوت').length,
+    titlesIn(toggles.categoryChannel(w.app, 'mod')).filter((t) => t === 'member timed out').length,
     1,
     'one timeout card',
   );
   const nicknameCard = logCardData(
-    w.sentTo(membersRoom).find((s) => logCardData(s.payload).title === 'اسم مستعار اتغير').payload,
+    w.sentTo(membersRoom).find((s) => logCardData(s.payload).title === 'nickname updated').payload,
   );
   assert(
     nicknameCard.fields[0].value.includes('old') && nicknameCard.fields[0].value.includes('new'),
@@ -1511,7 +1502,7 @@ test('logging: member profile, voice flags and emoji changes each log once', asy
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: false, selfDeaf: false },
     { guild: w.guild, member: w.user, channelId: w.chat.id, serverMute: true, selfDeaf: false },
   );
-  eq(titlesIn(voiceRoom), ['اتكتم'], 'only the mute card');
+  eq(titlesIn(voiceRoom), ['server muted'], 'only the mute card');
 
   // Emoji changes: one added, one renamed, one removed.
   const before = new Map([
@@ -1546,7 +1537,7 @@ test('moderation log carries moderator, target, reason, channel and time', async
   // A moderation action is one mod-category card in the row layout: a title,
   // then one row per fact with the label on the left and the value in a pill.
   const data = logCardData(w.lastSent(toggles.categoryChannel(w.app, 'mod')).payload);
-  eq(data.title, 'عضو اتبند', 'the mod category title');
+  eq(data.title, 'member banned', 'the mod category title');
   eq(data.fields.length, 1);
   const body = data.fields[0].value;
   assert(!body.startsWith('> '), 'the card is rows, not one quoted sentence');
@@ -1570,9 +1561,9 @@ test('forum thanks embed for threads under the forum channel only', async () => 
   };
   eq(await handleThreadCreate(w.app, thread), true);
   eq(sent[0].embeds[0].data.color, 0xffc817, 'embed border uses the Yellow tier color at level 10');
-  assert(sent[0].embeds[0].data.description.startsWith('شكرا علي البوستت يحبي'));
+  assert(sent[0].embeds[0].data.description.startsWith('Thanks for the boost'));
   assert(sent[0].embeds[0].data.description.includes(`<@${w.user.id}>`));
-  assert(sent[0].embeds[0].data.description.includes('بسببك بقينا 1 بوست'));
+  assert(sent[0].embeds[0].data.description.includes('Because of you we are at 1 boosts'));
   assert(sent[0].content.includes(w.user.id));
   eq(await handleThreadCreate(w.app, { ...thread, parentId: '1' }), false);
   w.cleanup();
@@ -2355,7 +2346,7 @@ test('badwords: third warning note is truthful and does not claim a wipe/role re
   const third = await sendWarning('badword three');
   assert(third.includes('Warn #3'), `third warning tagged: ${third}`);
   assert(!third.includes('تصفير الكوينز'), `no fake wipe claim: ${third}`);
-  assert(third.includes('بدون تصفير بيانات'), `truthful note: ${third}`);
+  assert(third.includes('no automatic data reset'), `truthful note: ${third}`);
   w.cleanup();
 });
 

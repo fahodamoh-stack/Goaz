@@ -16,7 +16,7 @@ const stampFormat = new Intl.DateTimeFormat('en-GB', {
 
 function formatStamp(value) {
   const ms = value instanceof Date ? value.getTime() : Number(value);
-  if (!Number.isFinite(ms)) return 'مش متظبط';
+  if (!Number.isFinite(ms)) return 'not set';
   const parts = stampFormat.formatToParts(new Date(ms)).reduce((acc, p) => {
     acc[p.type] = p.value;
     return acc;

@@ -13,6 +13,28 @@ const dispatch = require('../src/logs/dispatch');
 const { logModeration } = require('../src/moderation/moderation');
 const { handlers } = require('../src/logs/events');
 
+// A log card is a Components V2 row layout now: a row per fact, its label in
+// the text and its value in the pill on the right. This reads either shape into
+// { title, body } where the title is the action row's value.
+const cardOf = (payload) => {
+  if (payload.embeds) {
+    const data = payload.embeds[0].data;
+    return { title: data.title, body: (data.fields || []).map((f) => f.value).join('\n'), data };
+  }
+  const json = payload.components[0].toJSON();
+  const labels = [];
+  const pills = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.content === 'string') labels.push(node.content);
+    if (typeof node.label === 'string') pills.push(node.label);
+    (node.components || []).forEach(walk);
+    if (node.accessory) walk(node.accessory);
+  };
+  walk(json);
+  return { title: pills[0] || '', body: pills.join('\n'), labels, pills, data: { title: pills[0] || '', fields: [] } };
+};
+
 const fresh = () => {
   const w = createWorld();
   dispatch._resetDedupe();
@@ -40,15 +62,15 @@ test('mod actions: ban, kick, timeout, warn and their removals all land in the m
   await act(w, { command: 'unwarn', target: w.user2.user });
   await act(w, { command: 'untimeout', target: w.admin.user });
   await act(w, { command: 'unban', target: w.user.user });
-  const titles = w.sentTo(modRoom).map((s) => s.payload.embeds[0].data.title);
+  const titles = w.sentTo(modRoom).map((s) => cardOf(s.payload).title);
   for (const title of [
-    'عضو اتبند',
-    'عضو اتطرد',
-    'عضو اتاخد تايم أوت',
-    'عضو اتاخد تحذير',
-    'التحذير اتشال',
-    'التايم أوت اتفك',
-    'الباند اتفك',
+    'member banned',
+    'member kicked',
+    'member timed out',
+    'member warned',
+    'warning removed',
+    'timeout removed',
+    'member unbanned',
   ]) {
     assert(titles.includes(title), `${title} logged in the mod category`);
   }
@@ -61,9 +83,9 @@ test('mod actions: the reason is on the card, and an action with no reason says 
   const modRoom = toggles.categoryChannel(w.app, 'mod');
   await act(w, { command: 'ban', reason: 'raiding' });
   await act(w, { command: 'kick', target: w.user2.user, reason: null });
-  const cards = w.sentTo(modRoom).map((s) => s.payload.embeds[0].data.fields[0].value);
+  const cards = w.sentTo(modRoom).map((s) => cardOf(s.payload).body);
   assert(cards[0].includes('raiding'), 'the reason is in the body');
-  assert(cards[1].includes('بدون سبب'), 'a missing reason is stated, not left blank');
+  assert(/no reason/i.test(cards[1]), 'a missing reason is stated, not left blank');
   w.cleanup();
 });
 
@@ -233,7 +255,7 @@ test('commands: .modstats reports the window, the counts and the no-reason share
   const body = data.description || (data.fields || []).map((f) => f.value).join('\n');
   assert(body.includes('7'), 'the window is shown');
   assert(body.includes('2'), 'the action count is shown');
-  assert(/بدون سبب/.test(body), 'the no-reason share is shown');
+  assert(/with no reason/.test(body), 'the no-reason share is shown');
   assert(body.includes(w.mod.id), 'the moderator is named');
   const year = await send('.modstats 365');
   const yearData = year.embeds?.[0]?.data || {};
@@ -260,9 +282,9 @@ test('commands: .logexport attaches the CSV file and refuses a bad range', async
   fs.rmSync(payload.files[0].attachment, { force: true });
 
   const bad = await send('.logexport mod 2099-01-01 2020-01-01');
-  assert(/بعد تاريخ النهاية/.test(bad.content || ''), 'a reversed range is refused');
+  assert(/after the end date/.test(bad.content || ''), 'a reversed range is refused');
   const unknown = await send('.logexport nope 2020-01-01 2020-02-01');
-  assert(/فئة غير معروفة/.test(unknown.content || ''), 'an unknown category is refused');
+  assert(/Unknown category/.test(unknown.content || ''), 'an unknown category is refused');
   w.cleanup();
 });
 
@@ -344,8 +366,8 @@ test('stats card: the Needs a reason filter carries its own count and lists who 
   const reasonCard = view.buildStatsCard(w.app, { days: 7, filter: 'needsReason', now });
   eq(reasonCard.stats.total, 5);
   const body = reasonCard.embeds[0].data.fields[0].value;
-  assert(reasonCard.embeds[0].data.title.includes('محتاج سبب'), 'the title names the filter');
-  assert(/وفاضل|بدون سبب/.test(body), 'the body counts them');
+  assert(reasonCard.embeds[0].data.title.includes('Needs a reason'), 'the title names the filter');
+  assert(/more|with no reason/.test(body), 'the body counts them');
   assert(body.includes('100000000000000002') && body.includes('100000000000000003'), 'every moderator who did it');
   w.cleanup();
 });
@@ -407,7 +429,7 @@ test('stats card: the .modstats text command still renders the card with its fil
   const m = w.say(w.admin, w.chat, '.modstats 30 bans');
   await messageCreate.execute(w.app, m);
   const payload = w.lastSent(w.chat.id).payload;
-  assert(payload.embeds[0].data.title.includes(view.filterFor('ban').labelAr), 'the filter argument is honoured');
+  assert(payload.embeds[0].data.title.includes(view.filterFor('ban').label.toLowerCase()), 'the filter argument is honoured');
   const buttons = payload.components.flatMap((row) => row.toJSON().components);
   eq(buttons.length, view.FILTERS.length, 'the text command carries the same filters');
   eq(buttons.find((b) => b.custom_id === 'logstats:ban:30').style, 1, 'the requested filter is active');
@@ -453,17 +475,17 @@ test('stats card: the body is a short summary - window and totals, compact pairs
   const card = view.buildStatsCard(w.app, { days: 30, filter: 'all', now });
   const body = card.embeds[0].data.fields[0].value;
   const lines = body.split('\n');
-  assert(lines[0].includes('30 يوم') && lines[0].includes('أكشن'), 'the window and the total on one short line');
-  assert(lines[1].includes('بدون سبب') && lines[1].includes('٪'), 'the reason side on the next line');
+  assert(lines[0].includes('30 days') && lines[0].includes('actions'), 'the window and the total on one short line');
+  assert(lines[1].includes('with no reason') && lines[1].includes('%'), 'the reason side on the next line');
   // Per-moderator lines are compact pairs, not the raw event names repeated.
   assert(!body.includes('timeoutRemoved'), 'no raw event names in the body');
   assert(!body.includes('warnRemoved'), 'no raw event names in the body');
-  assert(/باند \d/.test(body) || /تحذير \d/.test(body), 'counts are compact pairs');
+  assert(/Ban \d/.test(body) || /Warn \d/.test(body), 'counts are compact pairs');
   const withoutMentions = body.replace(/<@!?\d+>/g, '').replace(/<t:\d+:R>/g, '');
   assert(!/\b\d{15,25}\b/.test(withoutMentions), 'no raw snowflake ids outside mentions');
   const reasonlessLines = lines.filter((l) => l.startsWith('<@'));
   assert(reasonlessLines.length <= 3 + 12, 'the reasonless list is shortened');
-  assert(/وفاضل \d+/.test(body), 'the rest are counted, not listed');
+  assert(/and \d+ more/.test(body), 'the rest are counted, not listed');
   w.cleanup();
 });
 

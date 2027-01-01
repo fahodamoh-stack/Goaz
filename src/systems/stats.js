@@ -55,14 +55,14 @@ async function sendDailyStats(app, guild, dateStr = todayKey()) {
     .slice(0, 5);
   const embed = new EmbedBuilder()
     .setColor(0x2b2d31)
-    .setTitle('إحصائيات اليوم')
+    .setTitle('Today stats')
     .addFields(
-      { name: 'دخلوا النهارده', value: String(rec.joins || 0), inline: true },
-      { name: 'طلعوا النهارده', value: String(rec.leaves || 0), inline: true },
-      { name: 'رسايل النهارده', value: String(rec.messages || 0), inline: true },
-      { name: 'أعضاء نشطين', value: String(Object.keys(active).length), inline: true },
+      { name: 'Joined today', value: String(rec.joins || 0), inline: true },
+      { name: 'Left today', value: String(rec.leaves || 0), inline: true },
+      { name: 'Messages today', value: String(rec.messages || 0), inline: true },
+      { name: 'Active members', value: String(Object.keys(active).length), inline: true },
       {
-        name: 'أنشط الأعضاء',
+        name: 'Most active members',
         value: top.length ? top.map(([userId, count]) => `<@${userId}> — ${count}`).join('\n') : '—',
         inline: false,
       },

@@ -9,7 +9,7 @@ const { warn } = require('../utils/errors');
 // place) in the same room. The same link never enters twice on the same day.
 const LINK_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg)\/([A-Za-z0-9-]+)/i;
 const OPENING_TEXT =
-  '🎉 افتتاح يومي جديد! أول لينك سيرفر النهارده هو شريك اليوم 🤝 ابعت لينك السيرفر بتاعك وانتظر دورك في الصف.';
+  '🎉 A new day opens! The first server link today is the partner of the day 🤝 Send your server link and wait your turn in the queue.';
 
 function dayKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
@@ -45,7 +45,7 @@ async function resolveChannel(app) {
 }
 
 function queueText(rec) {
-  const lines = ['📋 **صف شركاء اليوم**', ''];
+  const lines = ['📋 **Today partner queue**', ''];
   rec.entries.forEach((entry, i) => lines.push(`**${i + 1}.** <@${entry.userId}> — ${entry.link}`));
   return lines.join('\n');
 }
@@ -102,7 +102,7 @@ async function handleMessage(app, message) {
 
     const existingIdx = rec.entries.findIndex((e) => e.code === code);
     if (existingIdx >= 0) {
-      await quick(message, `اللينك ده موجود أصلاً في صف النهارده (رقم ${existingIdx + 1}).`);
+      await quick(message, `That link is already in today queue (number ${existingIdx + 1}).`);
       return true;
     }
 
@@ -114,7 +114,7 @@ async function handleMessage(app, message) {
     });
     saveDay(app, key, rec);
     await refreshQueue(app, message.channel, key, rec);
-    await quick(message, `تمام ✅ انت رقم **${rec.entries.length}** في صف شركاء النهارده.`);
+    await quick(message, `Done ✅ you are number **${rec.entries.length}** in today partner queue.`);
     return true;
   } catch (err) {
     warn('dailyPartner', 'daily partner message handling failed', err);

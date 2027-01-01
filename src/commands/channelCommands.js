@@ -92,7 +92,7 @@ const clear = {
         });
       if (lines.length) {
         const header = [
-          `Bulk delete (مسح)`,
+          `Bulk delete`,
           `Channel: #${message.channel?.name || message.channelId} (${message.channelId})`,
           `Moderator: ${message.author?.tag || message.author?.id} (${message.author?.id})`,
           `Time: ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC`,
@@ -185,7 +185,7 @@ const slow = {
       return fail(message, err, 'Slowmode');
     }
     await finish(ctx, {
-      text: seconds ? `اتظبط السلو مود على ${arabicDuration(seconds * 1000)} في <#${channel.id}>` : `اتشال السلو مود من <#${channel.id}>`,
+      text: seconds ? `Slowmode set to ${arabicDuration(seconds * 1000)} in <#${channel.id}>` : `Slowmode removed from <#${channel.id}>`,
       command: 'سلو',
       reason: arabicDuration(seconds * 1000),
     });

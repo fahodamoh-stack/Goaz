@@ -1,23 +1,96 @@
 'use strict';
 
-// Goaz design tokens.
+// Goaz design tokens - "Goaz Nocturne".
 //
-// One neutral surface, restrained status colours, and one set of copy, spacing
-// and limit rules. Every user-facing card, panel, button and error message
-// reads its values from here, so the bot renders like one product and a single
-// change lands everywhere.
+// One dark, precise surface, restrained status colours, and one set of copy,
+// spacing and limit rules. Every user-facing card, panel, button, canvas card
+// and error message reads its values from here, so the bot renders like one
+// product and a single change lands everywhere.
+//
+// The palette is centralised twice on purpose: NOCTURNE holds the hex values
+// that canvas drawing needs, COLORS holds the integer equivalents Discord's
+// embed accent and container accent take. Nothing else in the codebase should
+// carry a literal colour.
+
+const NOCTURNE = Object.freeze({
+  // Depth: void behind everything, then four surfaces from back to front.
+  void: '#090B10',
+  background: '#0D1017',
+  surface: '#121722',
+  surfaceRaised: '#171F2B',
+  surfaceElevated: '#1D2735',
+  surfaceInset: '#0B0F16',
+  // Hairlines. A border is never brighter than the text it separates.
+  border: '#27303D',
+  borderSubtle: '#202936',
+  borderStrong: '#354257',
+  // Type.
+  textPrimary: '#F3F5FA',
+  textSecondary: '#A5AFBF',
+  textMuted: '#748094',
+  textDisabled: '#515D6E',
+  // One accent, one support, one soft fill. Aqua and gold are reserved for
+  // state that means something (streak, top rank, reward).
+  accentPrimary: '#9295FF',
+  accentSecondary: '#777DE6',
+  accentSoft: '#34365C',
+  accentAqua: '#69D5D0',
+  accentGold: '#E5B96F',
+  // Status.
+  success: '#63C99B',
+  warning: '#E7B968',
+  danger: '#E87979',
+  info: '#7EACED',
+});
+
+// Geometry, in layout points. Cards 18, nested panels 14, controls 10, badges 8.
+const RADIUS = Object.freeze({ card: 18, panel: 14, control: 10, badge: 8, pill: 999 });
+
+// Type scale. Hero numerals, then headings, then labels; nothing else invents a
+// size. Kept as numbers so canvas cards and text cards stay in step.
+const TYPE_SCALE = Object.freeze({
+  hero: 40,
+  heroSmall: 32,
+  heading: 22,
+  subheading: 15,
+  body: 13,
+  label: 11,
+  micro: 9.5,
+});
+
+// Spacing steps. Composition comes from these, not from eye-placed offsets.
+const SPACE = Object.freeze({ xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 });
+
+function hexToInt(hex) {
+  const m = String(hex || '')
+    .replace('#', '')
+    .match(/^([0-9a-f]{6})$/i);
+  return m ? parseInt(m[1], 16) : 0x121722;
+}
 
 const COLORS = Object.freeze({
   // Neutral surface: every card, panel, list and music interface.
-  surface: 0x2b2d31,
+  surface: hexToInt(NOCTURNE.surface),
   // A quieter surface for nested/secondary blocks.
-  surfaceAlt: 0x232428,
+  surfaceAlt: hexToInt(NOCTURNE.surfaceInset),
+  // The one accent, for cards that carry no status.
+  accent: hexToInt(NOCTURNE.accentPrimary),
+  accentSoft: hexToInt(NOCTURNE.accentSoft),
   // Status colours: used only when the message carries that status, never for
   // decoration. Discord draws them as the embed's left border.
-  success: 0x57f287,
-  warning: 0xfee75c,
-  danger: 0xed4245,
+  success: hexToInt(NOCTURNE.success),
+  warning: hexToInt(NOCTURNE.warning),
+  danger: hexToInt(NOCTURNE.danger),
+  info: hexToInt(NOCTURNE.info),
+  gold: hexToInt(NOCTURNE.accentGold),
+  aqua: hexToInt(NOCTURNE.accentAqua),
 });
+
+// Discord draws a Components V2 container's accent as a 4px strip down the
+// card's full height. When the card's identity lives in its header picture, the
+// strip is noise: this is the client's own container background, so an accent
+// set to it disappears and leaves one accent on the card.
+const CONTAINER_NEUTRAL = 0x2b2d31;
 
 const VARIANT_COLORS = Object.freeze({
   info: COLORS.surface,
@@ -200,7 +273,13 @@ function footerText(branding = BRANDING) {
 }
 
 module.exports = {
+  NOCTURNE,
+  RADIUS,
+  TYPE_SCALE,
+  SPACE,
+  hexToInt,
   COLORS,
+  CONTAINER_NEUTRAL,
   VARIANT_COLORS,
   LIMITS,
   COPY,

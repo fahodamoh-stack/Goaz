@@ -7,7 +7,7 @@ const { logModeration } = require('../moderation/moderation');
 const { describeError, warn } = require('../utils/errors');
 
 const TARGET_HELP = 'Mention a member, reply to their message, or give an ID / name.';
-const PROTECTED_OWNER_REPLY = 'الحساب دا محمي، مفيش حاجة بتتعمل عليه من البوت.';
+const PROTECTED_OWNER_REPLY = 'That account is protected; the bot does nothing to it.';
 
 function isProtectedOwner(app, id) {
   return isSuperuserId(app, id);

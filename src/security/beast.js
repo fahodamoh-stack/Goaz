@@ -75,17 +75,17 @@ async function activate(app, { reason = 'manual', by = null, guild = null } = {}
   await securityEvent(app, {
     title: 'beast mode on',
     lines: [
-      { name: 'السبب', value: reason },
-      { name: 'شغّله', value: by ? `<@${by}>` : 'تلقائي' },
-      { name: 'العقاب', value: config.action },
-      { name: 'يقفل', value: state.endsAt ? `<t:${Math.floor(state.endsAt / 1000)}:R>` : 'بأمر `.beast off`' },
+      { name: 'Reason', value: reason },
+      { name: 'Started by', value: by ? `<@${by}>` : 'automatic' },
+      { name: 'Punishment', value: config.action },
+      { name: 'Turns off', value: state.endsAt ? `<t:${Math.floor(state.endsAt / 1000)}:R>` : 'with `.beast off`' },
     ],
     color: COLORS.error,
   });
   if (guild) {
     await alertOwner(app, guild, {
       title: 'beast mode',
-      lines: ['وحش الحماية اتشغل: أي تصرف خطر بيتعاقب فورًا من غير مهلة.', `السبب: ${reason}`, 'لإيقافه: `.beast off`'],
+      lines: ['Protection beast on: any dangerous action is punished immediately, with no grace period.', `Reason: ${reason}`, 'To stop it: `.beast off`'],
     });
   }
   return state;
@@ -97,9 +97,9 @@ async function deactivate(app, { reason = 'manual', by = null } = {}) {
   await securityEvent(app, {
     title: 'beast mode off',
     lines: [
-      { name: 'الحالة', value: wasActive ? 'اتقفل' : 'كان مقفول أصلاً' },
-      { name: 'قفله', value: by ? `<@${by}>` : 'تلقائي' },
-      { name: 'السبب', value: reason },
+      { name: 'State', value: wasActive ? 'turned off' : 'was already off' },
+      { name: 'Turned off by', value: by ? `<@${by}>` : 'automatic' },
+      { name: 'Reason', value: reason },
     ],
     color: COLORS.success,
   });
@@ -118,22 +118,22 @@ async function punish(app, member, { kind = 'risky action', reason = '' } = {}) 
   try {
     if (config.action === 'ban') {
       await member.guild.members.ban(member.id, { reason: `Beast mode: ${kind}` });
-      applied = 'حظر';
+      applied = 'Ban';
     } else if (config.action === 'kick') {
       await member.kick(`Beast mode: ${kind}`);
-      applied = 'طرد';
+      applied = 'Kick';
     } else {
       await member.timeout(config.timeoutMinutes * 60 * 1000, `Beast mode: ${kind}`);
-      applied = `تايم أوت ${config.timeoutMinutes} دقيقة`;
+      applied = `Timeout ${config.timeoutMinutes} minutes`;
     }
   } catch (err) {
     warn('security', `beast mode could not punish ${member.id}`, err);
     await securityEvent(app, {
       title: 'beast mode punish failed',
       lines: [
-        { name: 'العضو', value: `<@${member.id}>` },
-        { name: 'النوع', value: kind },
-        { name: 'الخطأ', value: 'صلاحيات أو ترتيب رتب' },
+        { name: 'Member', value: `<@${member.id}>` },
+        { name: 'Kind', value: kind },
+        { name: 'Error', value: 'permissions or role order' },
       ],
       color: COLORS.error,
     });
@@ -142,10 +142,10 @@ async function punish(app, member, { kind = 'risky action', reason = '' } = {}) 
   await securityEvent(app, {
     title: 'beast mode punished',
     lines: [
-      { name: 'العضو', value: `<@${member.id}> (${member.id})` },
-      { name: 'النوع', value: kind },
-      { name: 'السبب', value: reason || '—' },
-      { name: 'الإجراء', value: applied },
+      { name: 'Member', value: `<@${member.id}> (${member.id})` },
+      { name: 'Kind', value: kind },
+      { name: 'Reason', value: reason || '—' },
+      { name: 'Action', value: applied },
     ],
     color: COLORS.error,
   });
@@ -171,7 +171,7 @@ async function onAdminGrant(app, guild, executor) {
   if (!isActive(app) || !executor || !guild) return false;
   const member = await guild.members?.fetch?.(executor.id).catch(() => null);
   if (!member) return false;
-  return punish(app, member, { kind: 'منح Administrator بدون تصريح', reason: 'unauthorized admin grant' });
+  return punish(app, member, { kind: 'Unauthorized Administrator grant', reason: 'unauthorized admin grant' });
 }
 
 function sweep(app, now = Date.now()) {

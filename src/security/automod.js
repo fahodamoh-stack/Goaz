@@ -31,10 +31,10 @@ const RULE_PREFIX = 'goaz';
 const RULE_KEYS = Object.freeze(['keyword', 'mentions', 'links', 'profanity']);
 
 const RULE_LABEL = Object.freeze({
-  keyword: 'كلمات ممنوعة',
-  mentions: 'سبام المنشن',
-  links: 'سبام الروابط',
-  profanity: 'الشتيمة (preset)',
+  keyword: 'Banned words',
+  mentions: 'Mention spam',
+  links: 'Link spam',
+  profanity: 'Profanity (preset)',
 });
 
 const DEFAULTS = Object.freeze({
@@ -201,9 +201,9 @@ function previewLines(app) {
   const config = cfg(app);
   const specs = plan(app);
   const lines = [
-    `الحالة: ${config.enabled ? 'شغال' : 'مقفول'} • ${config.dryRun ? 'معاينة فقط (dry run)' : 'تنفيذ حقيقي'}`,
-    `العقاب: ${config.action === 'timeout' ? `حجب + تايم أوت ${config.timeoutSeconds} ثانية` : 'حجب الرسالة'}`,
-    `رتب مستثناة: ${trust.roles(app).length}`,
+    `State: ${config.enabled ? 'on' : 'off'} • ${config.dryRun ? 'preview only (dry run)' : 'live'}`,
+    `Punishment: ${config.action === 'timeout' ? `block + ${config.timeoutSeconds}s timeout` : 'block the message'}`,
+    `Exempt roles: ${trust.roles(app).length}`,
     '',
   ];
   for (const key of RULE_KEYS) {
@@ -211,13 +211,13 @@ function previewLines(app) {
     const on = config[key].enabled && Boolean(spec);
     const detail =
       key === 'keyword'
-        ? `${keywordWords(app, config).length} كلمة`
+        ? `${keywordWords(app, config).length} words`
         : key === 'mentions'
-          ? `أكتر من ${config.mentions.limit} منشن`
+          ? `more than ${config.mentions.limit} mentions`
           : key === 'links'
-            ? 'regex للروابط'
-            : 'preset الشتيمة';
-    lines.push(`${on ? 'مفعل' : 'مقفول'} — ${RULE_LABEL[key]} (${detail})`);
+            ? 'link regex'
+            : 'profanity preset';
+    lines.push(`${on ? 'on' : 'off'} — ${RULE_LABEL[key]} (${detail})`);
   }
   return lines;
 }
@@ -245,7 +245,7 @@ async function apply(app, guild) {
       created: [],
       updated: [],
       skipped: [],
-      reason: 'البوت مش قادر يوصل لـ AutoMod (محتاج Manage Server أو Discord رافض)',
+      reason: 'The bot cannot reach AutoMod (needs Manage Server, or Discord refused)',
     };
   }
   const created = [];
@@ -276,9 +276,9 @@ async function apply(app, guild) {
   await securityEvent(app, {
     title: 'automod applied',
     lines: [
-      { name: 'اتعمل', value: created.length ? created.join(' • ') : 'مفيش' },
-      { name: 'اتحدث', value: updated.length ? updated.join(' • ') : 'مفيش' },
-      { name: 'فشل', value: skipped.length ? skipped.join(' • ') : 'مفيش' },
+      { name: 'Created', value: created.length ? created.join(' • ') : 'none' },
+      { name: 'Updated', value: updated.length ? updated.join(' • ') : 'none' },
+      { name: 'Failed', value: skipped.length ? skipped.join(' • ') : 'none' },
     ],
     color: skipped.length ? COLORS.warning : COLORS.success,
   });
@@ -337,8 +337,8 @@ function panelPayload(app) {
     );
   }
   const second = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('secam:preview').setLabel('معاينة').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('secam:apply').setLabel('تنفيذ').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('secam:preview').setLabel('Preview').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('secam:apply').setLabel('Apply').setStyle(ButtonStyle.Danger),
   );
   return {
     embeds: [securityCard({ title: 'automod', lines: previewLines(app), color: COLORS.neutral })],
@@ -356,7 +356,7 @@ async function handleInteraction(app, interaction) {
   const member = interaction.member;
   if (!member || !isAdmin(member, app)) {
     await interaction
-      .reply({ content: 'الأمر ده للإدارة بس.', flags: 64, allowedMentions: { parse: [] } })
+      .reply({ content: 'This command is for admins only.', flags: 64, allowedMentions: { parse: [] } })
       .catch(() => {});
     return true;
   }
@@ -370,7 +370,7 @@ async function handleInteraction(app, interaction) {
   }
   if (action === 'preview') {
     await interaction.reply({
-      embeds: [securityCard({ title: 'automod — معاينة', lines: previewLines(app) })],
+      embeds: [securityCard({ title: 'automod — preview', lines: previewLines(app) })],
       flags: 64,
       allowedMentions: { parse: [] },
     });
@@ -379,16 +379,16 @@ async function handleInteraction(app, interaction) {
   if (action === 'apply') {
     const result = await apply(app, interaction.guild);
     const lines = [
-      `الوضع: ${result.dryRun ? 'معاينة فقط — مفيش أي تغيير اتبعت' : 'تنفيذ حقيقي'}`,
-      `اتعمل: ${result.created.length ? result.created.join(' • ') : 'مفيش'}`,
-      `اتحدث: ${result.updated.length ? result.updated.join(' • ') : 'مفيش'}`,
-      `فشل: ${result.skipped.length ? result.skipped.join(' • ') : 'مفيش'}`,
+      `Mode: ${result.dryRun ? 'preview only, nothing was sent' : 'live'}`,
+      `Created: ${result.created.length ? result.created.join(' • ') : 'none'}`,
+      `Updated: ${result.updated.length ? result.updated.join(' • ') : 'none'}`,
+      `Failed: ${result.skipped.length ? result.skipped.join(' • ') : 'none'}`,
     ];
     if (result.reason) lines.push(result.reason);
     await interaction.reply({
       embeds: [
         securityCard({
-          title: 'automod — تنفيذ',
+          title: 'automod — apply',
           lines,
           color: result.skipped.length ? COLORS.warning : COLORS.success,
         }),

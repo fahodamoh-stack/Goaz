@@ -178,9 +178,9 @@ test('.top shows the XP leaderboard; .xp add/set/reset is the admin path and is 
   const inRankRoom = w.say(w.user, w.ch('rankRoom'), '.top');
   await handleCommand(w.app, inRankRoom);
   const board = lastCard(w, w.config.channels.rankRoom);
-  eq(board.title, 'أفضل نقاط الكتابة');
+  eq(board.title, 'top chat XP');
   const boardText = board.fields[0].value;
-  assert(boardText.indexOf('خبرة 900') < boardText.indexOf('خبرة 500'), 'highest XP first');
+  assert(boardText.indexOf('XP 900') < boardText.indexOf('XP 500'), 'highest XP first');
   assert(boardText.indexOf('#1') < boardText.indexOf('#2'), 'the leader is first');
 
   // A regular member cannot use the admin path.
@@ -263,9 +263,9 @@ test('shop: categories, sections, prices and stock are one catalogue with no cod
   const cardJson = JSON.stringify(payload.components.map((c) => c.toJSON()));
   assert(/## .*extras/.test(cardJson), 'each section has its own card');
   assert(!payload.files || !payload.files.length, 'a section card carries no attachment');
-  assert(cardJson.includes('**Lucky Box**') && cardJson.includes('250 كوين'), 'the item line carries its name and price');
-  assert(cardJson.includes('فاضل 2'), 'stock is shown');
-  assert(cardJson.includes('حد 1 للعضو'), 'the limit is shown');
+  assert(cardJson.includes('**Lucky Box**') && cardJson.includes('250 coins'), 'the item line carries its name and price');
+  assert(cardJson.includes('2 left'), 'stock is shown');
+  assert(cardJson.includes('limit 1 per member'), 'the limit is shown');
   // Admin edit/restock/remove all work from data, not code.
   eq(shop.updateItem(added.item.id, { price: 300 }).price, 300);
   eq(shop.restock(added.item.id, 3).stock, 5);
@@ -320,7 +320,7 @@ test('shop: a consumable lands in the inventory and can be opened; a role item g
   eq(inventory.length, 1);
   eq([inventory[0].itemId, inventory[0].qty], [box.id, 2]);
   const invJson = JSON.stringify(shop.inventoryPayload(w.guild, w.user).components.map((c) => c.toJSON()));
-  assert(/## .*الشنطة/.test(invJson), 'the inventory card title');
+  assert(/## .*Inventory/.test(invJson), 'the inventory card title');
   assert(invJson.includes('**Coin Box**'), 'the item is named in its own row');
   assert(invJson.includes('"label":"× 2"'), 'its count sits in the row pill');
   const before = coins.balance(g, w.user.id);
@@ -372,9 +372,9 @@ test('shop components: the panel button, the section picker, the buy button and 
   coins.add(w.guild.id, w.user.id, 6000);
   const panel = await shop.panelPayload(w.guild);
   const panelJson = JSON.stringify(panel.components.map((c) => c.toJSON()));
-  assert(/## .*المتجر/.test(panelJson), 'the panel carries the Arabic title block');
+  assert(/## .*Shop/.test(panelJson), 'the panel carries the Arabic title block');
   assert(!panel.files || !panel.files.length, 'the panel carries no attachment');
-  assert(panelJson.includes('كوين'), 'the panel lists the items with their prices');
+  assert(panelJson.includes('coins'), 'the panel lists the items with their prices');
   eq(panelJson.includes('"custom_id":"shop:open"'), true, 'the panel carries its way in');
 
   const open = w.interaction('button', { customId: 'shop:open', member: w.user });
@@ -395,7 +395,7 @@ test('shop components: the panel button, the section picker, the buy button and 
   const inv = w.interaction('button', { customId: 'shop:inv', member: w.user });
   await handleShopComponent(w.app, inv);
   assert(
-    /## .*الشنطة/.test(JSON.stringify(inv.last().components.map((c) => c.toJSON()))),
+    /## .*Inventory/.test(JSON.stringify(inv.last().components.map((c) => c.toJSON()))),
     'the inventory button answers with the inventory card',
   );
   w.cleanup();

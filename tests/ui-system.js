@@ -11,12 +11,12 @@ const ui = require('../src/ui');
 const { tokens, card, components, feedback } = ui;
 
 test('tokens: neutral surface for info, restrained status colours only', () => {
-  eq(tokens.colorFor('info'), 0x2b2d31, 'info is the neutral surface');
-  eq(tokens.colorFor('list'), 0x2b2d31, 'lists are neutral');
-  eq(tokens.colorFor('success'), 0x57f287);
-  eq(tokens.colorFor('warning'), 0xfee75c);
-  eq(tokens.colorFor('error'), 0xed4245);
-  eq(tokens.colorFor('nonsense'), 0x2b2d31, 'an unknown variant falls back to neutral');
+  eq(tokens.colorFor('info'), tokens.COLORS.surface, 'info is the neutral surface');
+  eq(tokens.colorFor('list'), tokens.COLORS.surface, 'lists are neutral');
+  eq(tokens.colorFor('success'), tokens.COLORS.success);
+  eq(tokens.colorFor('warning'), tokens.COLORS.warning);
+  eq(tokens.colorFor('error'), tokens.COLORS.danger);
+  eq(tokens.colorFor('nonsense'), tokens.COLORS.surface, 'an unknown variant falls back to neutral');
 });
 
 test('tokens: titles lose decorative emoji, keep application emoji, stop shouting', () => {
@@ -42,7 +42,7 @@ test('tokens: text is clamped to Discord limits instead of failing to send', () 
 test('card: one neutral card shape, no branding footer, no timestamp', () => {
   const [embed] = card.info({ title: 'Queue', body: '3 tracks' });
   const data = embed.toJSON();
-  eq(data.color, 0x2b2d31);
+  eq(data.color, tokens.COLORS.surface);
   eq(data.title, 'queue');
   eq(data.footer, undefined, 'no footer on an ordinary card');
   eq(data.timestamp, undefined, 'no timestamp on an ordinary card');
@@ -52,13 +52,13 @@ test('card: one neutral card shape, no branding footer, no timestamp', () => {
 
 test('card: status variants carry the status colour and a title', () => {
   const err = card.error({ intro: 'That channel is gone.' })[0].toJSON();
-  eq(err.color, 0xed4245);
+  eq(err.color, tokens.COLORS.danger);
   eq(err.title, 'error', 'status titles are lowercase house style');
   const ok = card.success({ intro: 'Saved.' })[0].toJSON();
-  eq(ok.color, 0x57f287);
+  eq(ok.color, tokens.COLORS.success);
   eq(ok.title, 'done');
   const warn = card.warning({ intro: 'This expires in 5 minutes.' })[0].toJSON();
-  eq(warn.color, 0xfee75c);
+  eq(warn.color, tokens.COLORS.warning);
 });
 
 test('card: long-form cards keep the body in the description (rules layout)', () => {
@@ -66,7 +66,7 @@ test('card: long-form cards keep the body in the description (rules layout)', ()
   const data = embed.toJSON();
   eq(data.title, 'rules');
   eq(data.description, 'Intro line.\n\n> **One**\n> text');
-  eq(data.color, 0x2b2d31);
+  eq(data.color, tokens.COLORS.surface);
   eq(data.footer, undefined);
 });
 

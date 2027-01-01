@@ -46,11 +46,11 @@ const logcat = {
   async run({ app, message, args }) {
     const key = (args[0] || '').toLowerCase();
     if (!key) {
-      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('فئات اللوجات').setDescription(categoryLines(app));
+      const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle('Log categories').setDescription(categoryLines(app));
       return adminReply(message, { embeds: [embed] });
     }
     const category = catalog.category(key);
-    if (!category) return quick(message, `فئة غير معروفة. المتاح: ${catalog.CATEGORIES.map((c) => c.key).join(', ')}`);
+    if (!category) return quick(message, `Unknown category. Available: ${catalog.CATEGORIES.map((c) => c.key).join(', ')}`);
     const action = (args[1] || '').toLowerCase();
 
     if (!action) {
@@ -60,9 +60,9 @@ const logcat = {
         .join('\n');
       const embed = new EmbedBuilder()
         .setColor(0x2b2d31)
-        .setTitle(`فئة ${category.labelAr}`)
+        .setTitle(`Category ${category.labelAr}`)
         .setDescription(
-          `${lines}\n\n**الروم** ${toggles.categoryChannel(app, key) ? `<#${toggles.categoryChannel(app, key)}>` : '—'}`,
+          `${lines}\n\n**Room** ${toggles.categoryChannel(app, key) ? `<#${toggles.categoryChannel(app, key)}>` : '—'}`,
         );
       return adminReply(message, { embeds: [embed] });
     }
@@ -72,7 +72,7 @@ const logcat = {
       return success(app, message);
     }
     const channel = channelFromToken(message.guild, args[1]);
-    if (!channel) return quick(message, 'منشن الروم أو اكتب on / off.');
+    if (!channel) return quick(message, 'Mention the room or write on / off.');
     toggles.setCategoryChannel(app, key, channel.id);
     return success(app, message);
   },
@@ -88,17 +88,17 @@ const logevent = {
   async run({ app, message, args }) {
     if (!args.length) {
       const total = catalog.EVENT_IDS.length;
-      return quick(message, `اللوجات المتاحة: ${total}. اكتب .logcat لعرض الفئات.`);
+      return quick(message, `Events available: ${total}. Write .logcat to see the categories.`);
     }
     const id = args[0];
     const ev = catalog.event(id);
-    if (!ev) return quick(message, `حدث غير معروف: ${id}`);
+    if (!ev) return quick(message, `Unknown event: ${id}`);
     const action = (args[1] || '').toLowerCase();
     if (action === 'reset') {
       toggles.resetEvent(app, id);
       return success(app, message);
     }
-    if (action !== 'on' && action !== 'off') return quick(message, 'اكتب on أو off أو reset.');
+    if (action !== 'on' && action !== 'off') return quick(message, 'Write on, off or reset.');
     toggles.setEventEnabled(app, id, action === 'on');
     return success(app, message);
   },
@@ -118,8 +118,8 @@ const logstatus = {
       .join('\n');
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('حالة اللوجات')
-      .setDescription(`**نشط** ${active}/${catalog.EVENT_IDS.length}\n\n${categoryLines(app)}\n\n${legacy}`);
+      .setTitle('Log status')
+      .setDescription(`**Active** ${active}/${catalog.EVENT_IDS.length}\n\n${categoryLines(app)}\n\n${legacy}`);
     return adminReply(message, { embeds: [embed] });
   },
 };
@@ -170,23 +170,23 @@ const logexport = {
     const key = (args[0] || '').toLowerCase();
     const category = catalog.category(key);
     if (!category) {
-      return quick(message, `فئة غير معروفة. المتاح: ${catalog.CATEGORIES.map((c) => c.key).join(', ')}`);
+      return quick(message, `Unknown category. Available: ${catalog.CATEGORIES.map((c) => c.key).join(', ')}`);
     }
     const from = parseDate(args[1]);
     const to = parseDate(args[2], true);
     if ((args[1] && from == null) || (args[2] && to == null)) {
-      return quick(message, 'التاريخ بصيغة YYYY-MM-DD.');
+      return quick(message, 'The date goes as YYYY-MM-DD.');
     }
-    if (from != null && to != null && from > to) return quick(message, 'تاريخ البداية بعد تاريخ النهاية.');
+    if (from != null && to != null && from > to) return quick(message, 'The start date is after the end date.');
     let result;
     try {
       result = writeCsvExport(app, { category: key, from, to });
     } catch (err) {
-      return quick(message, `تعذر إنشاء الملف: ${err.message}`);
+      return quick(message, `Could not create the file: ${err.message}`);
     }
-    const range = from == null && to == null ? 'كل المسجل' : `${args[1] || 'البداية'} → ${args[2] || 'الآن'}`;
+    const range = from == null && to == null ? 'everything logged' : `${args[1] || 'start'} → ${args[2] || 'now'}`;
     return adminReply(message, {
-      content: `**${category.labelAr}** · ${range} · ${result.count} سطر
+      content: `**${category.labelAr}** · ${range} · ${result.count} rows
 \`${result.filename}\``,
       files: [{ attachment: result.path, name: result.filename }],
     });

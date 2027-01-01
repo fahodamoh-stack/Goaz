@@ -7,7 +7,7 @@ const { RARITIES, ANIMALS } = require('../../utils/animals');
 module.exports = {
   name: 'zoodex',
   aliases: ['owodex', 'dex'],
-  description: 'يعرض الحيوانات اللي اكتشفتها',
+  description: 'Shows the animals you have discovered',
   category: 'animals',
   async execute(message) {
     const rows = db.getAnimals(message.author.id);
@@ -15,7 +15,7 @@ module.exports = {
     const totalAll = Object.values(ANIMALS).flat().length;
     const embed = mainEmbed()
       .setAuthor({ name: `Zoodex — ${message.author.username}`, iconURL: message.author.displayAvatarURL() })
-      .setDescription(`${e('checklist')} اكتشفت **${owned.size}/${totalAll}** حيوان`);
+      .setDescription(`${e('checklist')} Discovered **${owned.size}/${totalAll}** animals`);
 
     for (const r of RARITIES) {
       const list = ANIMALS[r.key];

@@ -59,60 +59,60 @@ async function success(app, message) {
   }
 }
 
-// House style: a bold Arabic title, then the outcome as short lines. The
-// command key stays the fallback, so a new command never posts an empty title.
-const AR_TITLES = {
-  afk: 'الغياب',
-  color: 'اللون',
-  games: 'الألعاب',
-  lvl: 'المستوى',
-  top: 'الليدر بورد',
-  rank: 'الرانك',
-  shop: 'المتجر',
-  coins: 'المحفظة',
-  daily: 'الديلي',
-  ticket: 'التيكتس',
-  tickets: 'التيكتس',
-  warn: 'إنذار',
-  warns: 'الإنذارات',
-  ban: 'حظر',
-  unban: 'فك الحظر',
-  kick: 'طرد',
-  timeout: 'تايم أوت',
-  mute: 'كتم',
-  unmute: 'فك الكتم',
-  role: 'الرتب',
-  clear: 'تنظيف',
-  purge: 'تنظيف',
-  slow: 'الوضع البطيء',
-  slowmode: 'الوضع البطيء',
-  lock: 'قفل الروم',
-  unlock: 'فتح الروم',
-  channel: 'الرومات',
-  welcome: 'الترحيب',
-  logs: 'السجلات',
-  rules: 'القوانين',
-  dash: 'لوحة التحكم',
-  panels: 'البانلات',
-  setprefix: 'البريفكس',
-  autorole: 'الرتب التلقائية',
-  embed: 'الإمبد',
-  say: 'رسالة',
-  nick: 'الاسم',
-  boost: 'البوست',
-  bost: 'البوست',
-  invite: 'الدعوات',
-  invites: 'الدعوات',
-  stats: 'الإحصائيات',
-  help: 'الأوامر',
-  info: 'الأوامر',
-  music: 'الميوزك',
-  m: 'الميوزك',
+// House style: a bold title, then the outcome as short lines. The command key
+// stays the fallback, so a new command never posts an empty title.
+const TITLES = {
+  afk: 'Away',
+  color: 'Colour',
+  games: 'Games',
+  lvl: 'Level',
+  top: 'Leaderboard',
+  rank: 'Rank',
+  shop: 'Shop',
+  coins: 'Wallet',
+  daily: 'Daily',
+  ticket: 'Tickets',
+  tickets: 'Tickets',
+  warn: 'Warning',
+  warns: 'Warnings',
+  ban: 'Ban',
+  unban: 'Unban',
+  kick: 'Kick',
+  timeout: 'Timeout',
+  mute: 'Mute',
+  unmute: 'Unmute',
+  role: 'Roles',
+  clear: 'Clear',
+  purge: 'Purge',
+  slow: 'Slowmode',
+  slowmode: 'Slowmode',
+  lock: 'Lock',
+  unlock: 'Unlock',
+  channel: 'Channels',
+  welcome: 'Welcome',
+  logs: 'Logs',
+  rules: 'Rules',
+  dash: 'Dashboard',
+  panels: 'Panels',
+  setprefix: 'Prefix',
+  autorole: 'Auto roles',
+  embed: 'Embed',
+  say: 'Message',
+  nick: 'Nickname',
+  boost: 'Boost',
+  bost: 'Boost',
+  invite: 'Invites',
+  invites: 'Invites',
+  stats: 'Stats',
+  help: 'Commands',
+  info: 'Commands',
+  music: 'Music',
+  m: 'Music',
 };
 
 function titleFor(command) {
-  if (!command) return 'تم';
-  return AR_TITLES[String(command).toLowerCase()] || String(command);
+  if (!command) return 'Done';
+  return TITLES[String(command).toLowerCase()] || String(command);
 }
 
 // Neutral command completion card: concise Arabic title, clean outcome text,
@@ -124,7 +124,7 @@ function resultEmbed(message, text, command) {
   // One fact per line: a caller that passes several lines gets one field each,
   // so the card keeps the same rhythm as the rest of the bot.
   const lines = raw.split('\n').map((line) => line.trim()).filter(Boolean);
-  const description = truncateText(lines.length ? lines.join('\n') : 'تم.', LIMITS.description);
+  const description = truncateText(lines.length ? lines.join('\n') : 'Done.', LIMITS.description);
   const footerParts = ['Glory'];
   if (user.username) footerParts.push(user.username);
   return new EmbedBuilder()
@@ -145,7 +145,7 @@ function resultCard(message, text, command) {
   const { MessageFlags } = require('discord.js');
   const raw = String(text ?? '').trim();
   const lines = raw.split('\n').map((line) => line.trim()).filter(Boolean);
-  const parts = (lines.length ? lines : ['تم.']).map((line) => {
+  const parts = (lines.length ? lines : ['Done.']).map((line) => {
     const bare = line.replace(/\*\*/g, '');
     const match = bare.match(SEPARATOR);
     if (match && match[2].length <= 60) return statRow(match[1].trim(), match[2].trim());
@@ -159,4 +159,4 @@ function resultCard(message, text, command) {
   };
 }
 
-module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed, resultCard, titleFor, AR_TITLES };
+module.exports = { quick, adminReply, success, scheduleDelete, timings, resultEmbed, resultCard, titleFor, TITLES, AR_TITLES: TITLES };

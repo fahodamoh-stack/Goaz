@@ -5,7 +5,7 @@ const { describeError, warn } = require('../utils/errors');
 const { canSelfAssignRole } = require('../utils/permissions');
 const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('./panelView');
 
-const PANEL_TITLE = '🎨 Colors — الالوان';
+const PANEL_TITLE = '🎨 Colors';
 
 class ReactionRoles {
   constructor(app) {

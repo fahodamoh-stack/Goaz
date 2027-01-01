@@ -8,7 +8,7 @@ const { HUNT_COST } = require('../../config');
 module.exports = {
   name: 'autohunt',
   aliases: ['ah'],
-  description: 'صيد تلقائي لعدد من المرات (777autohunt 10)',
+  description: 'Hunt automatically a number of times (777autohunt 10)',
   category: 'animals',
   cooldown: 30000,
   async execute(message, args) {
@@ -17,7 +17,7 @@ module.exports = {
     const bal = db.getBalance(message.author.id);
     if (bal < cost)
       return message.reply({
-        embeds: [errorEmbed(`محتاج **${cost}** ${e('cowoncy')} عشان ${count} صيدة. رصيدك: ${bal}.`)],
+        embeds: [errorEmbed(`You need **${cost}** ${e('cowoncy')} for ${count} hunts. Your balance: ${bal}.`)],
       });
     const luck = db.getLuck(message.author.id);
     let total = 0;
@@ -35,15 +35,15 @@ module.exports = {
     const res = db.huntBatch(message.author.id, cost, hunted);
     if (!res.ok)
       return message.reply({
-        embeds: [errorEmbed(`محتاج **${cost}** ${e('cowoncy')} عشان ${count} صيدة. رصيدك: ${bal}.`)],
+        embeds: [errorEmbed(`You need **${cost}** ${e('cowoncy')} for ${count} hunts. Your balance: ${bal}.`)],
       });
     const lines =
       Object.entries(summary)
         .map(([k, v]) => `${e(k)} ${k}: **${v}**`)
-        .join('\n') || 'ولا حاجة';
+        .join('\n') || 'Nothing';
     const embed = mainEmbed()
       .setTitle(`${e('battle')} Auto Hunt ×${count}`)
-      .setDescription(`صرفت **${cost}** ${e('cowoncy')} وصِدت **${total}** حيوان.\n\n${lines}`);
+      .setDescription(`Spent **${cost}** ${e('cowoncy')} and caught **${total}** animals.\n\n${lines}`);
     return message.reply({ embeds: [embed] });
   },
 };

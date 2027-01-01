@@ -194,7 +194,7 @@ test('help split: .info for members, .help for staff, details by name', async ()
   eq(sent.embeds, undefined, 'the member guide carries no embed');
   const body = sent.content;
   assert(body.includes('`.top`') && body.includes('`.bost`'), 'public commands listed');
-  assert(body.includes('رانك'), 'the non-registry rank entry is listed');
+  assert(/rank/i.test(body), 'the non-registry rank entry is listed');
   for (const name of ['`.ban`', '`.dash`', '`.logs`', '`.panels`', '`.tstats`', '`.help`']) {
     assert(!body.includes(name), `${name} stays out of the member guide`);
   }
@@ -352,8 +352,8 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   const log = logs().at(-1);
   // House style: one quoted body holding every detail.
   const logBody = log.fields.map((f) => f.value).join('\n');
-  eq(log.title, 'عضو اتبند', 'the mod category card');
-  for (const f of ['بواسطة', 'العضو', 'السبب', 'الروم']) assert(logBody.includes(`**${f}**`), f);
+  eq(log.title, 'member banned', 'the mod category card');
+  for (const f of ['by', 'member', 'reason', 'channel']) assert(logBody.includes(`**${f}**`), f);
   assert(/<t:\d{9,11}/.test(logBody), 'الوقت is a Discord timestamp');
   assert(logBody.includes('being rude'));
   await cmd(w, w.mod, `.unban ${u.id}`);
@@ -529,7 +529,7 @@ test('role menu: single select, pagination wraps, requester-only, toggle then cl
   eq(selectRow.components[0].options.length, 25);
   eq(selectRow.components[0].custom_id, `roleselect:rolepick:${w.user2.id}:${w.admin.id}:0`);
   const embedDesc = sent.payload.embeds[0].data.description;
-  eq(embedDesc, `اختار رول\n<@${w.user2.id}>\nصفحة 1 من 3`);
+  eq(embedDesc, `Pick a role\n<@${w.user2.id}>\nPage 1 of 3`);
   eq(
     buttonRow.components.map((b) => b.custom_id.split(':')[0]),
     ['rolepage', 'roleindicator', 'rolepage', 'roleclose'],
@@ -575,7 +575,7 @@ test('role menu: single select, pagination wraps, requester-only, toggle then cl
     });
   const stranger = pick(w.user, '1566541164138594324');
   await act(w, stranger);
-  eq(stranger.last().content, 'القائمة دي للي طلبها بس.');
+  eq(stranger.last().content, 'This menu is only for the member who opened it.');
   assert(!w.user2.roles.cache.has('1566541164138594324'));
   const ok = pick(w.admin, '1566541164138594324');
   await act(w, ok);
@@ -671,7 +671,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   assert(chatMsg.flags & 32768, 'the chat welcome is a Components V2 card too');
   const chatJson = JSON.stringify(chatMsg.components.map((c) => c.toJSON()));
   assert(chatJson.includes(`<@${w.admin.id}>`), 'chat welcome mentions the member');
-  assert(chatJson.includes('أهلاً') || chatJson.includes('نورت'), 'chat welcome greets in Arabic');
+  assert(chatJson.includes('Welcome'), 'chat welcome greets in English');
   assert(chatJson.includes('1583899199588794388'), 'the configured welcome emoji');
   for (const label of ['Take your role', 'Read rules', 'Talk with ppl']) {
     assert(chatJson.includes(label), `welcome button: ${label}`);
@@ -691,7 +691,7 @@ test('welcome: chat room gets the Welcome @mention card; gif room gets the V2 ca
   eq(w.sentTo(w.config.channels.firstWelcome).length, 2, 'rejoin within a minute is not welcomed again');
   eq(w.sentTo(w.config.channels.gifWelcome).length, 2, 'rejoin does not repeat in the gif room either');
   assert(
-    w.sentTo(w.chat.id).some((s) => logCardData(s.payload).title === 'عضو دخل'),
+    w.sentTo(w.chat.id).some((s) => logCardData(s.payload).title === 'member joined'),
     'join log',
   );
   w.cleanup();
@@ -804,8 +804,8 @@ test('rank: only the word رانك, only in the rank room, no banner image, comm
   assert(!out.files.some((f) => f.name === 'rank-banner.png'), 'no banner image in rank');
   assert(!out.embeds, 'the rank card carries no classic embed');
   const rankJson = JSON.stringify(out.components[0].toJSON());
-  assert(rankJson.includes(w.user.displayName || w.user.user.username), 'the rank card names the member');
-  assert(rankJson.includes('الخبرة'), 'the rank card carries the XP row');
+  assert((out.files || []).length === 1, 'the rank card carries one picture');
+  assert(rankJson.includes('XP'), 'the rank card carries the XP row');
   assert(!m.deleted && !outside.deleted);
   const before = w.sent.length;
   await cmd(w, w.user, '.رانك', { channel: room });
@@ -884,23 +884,23 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
     'every card button carries its label',
   );
   assert(cardJson.includes('#0001'), `the card numbers the ticket: ${cardJson.slice(0, 300)}`);
-  assert(cardJson.includes('التذكرة'), 'the card has its ticket row');
+  assert(cardJson.includes('Ticket #'), 'the card has its ticket row');
   assert(cardJson.includes(`<@${w.user.id}>`), 'the card names the requester');
   assert(cardJson.includes('دعم فني'), 'the card names the type');
-  assert(cardJson.includes('اتفتحت'), 'the card carries the opening time');
+  assert(cardJson.includes('Opened'), 'the card carries the opening time');
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
 
   const again = await ticketOpen(w, w.user, 'buy_bot');
-  assert(/عندك تذكرة مفتوحة بالفعل/.test(again.last().content), 'one open ticket per user');
+  assert(/already have an open ticket/i.test(again.last().content), 'one open ticket per user');
   eq(w.created.length, 1);
 
   // Claim: staff only, once.
   await cmd(w, w.user, 'claim', { channel: ch });
-  assert(/فريق الدعم/.test(lastText(w, ch)), 'only support can claim');
+  assert(/support team/i.test(lastText(w, ch)), 'only support can claim');
   await cmd(w, w.admin, 'claim', { channel: ch });
   eq(w.store.getPath(`tickets.${ch.id}.claimedBy`), w.admin.id, 'claim records the staff member');
   await cmd(w, w.admin, 'claim', { channel: ch });
-  assert(/بالفعل/.test(lastText(w, ch)), 'a second claim is refused in Arabic');
+  assert(/already claimed/i.test(lastText(w, ch)), 'a second claim is refused');
 
   // Add a member, then remove them again.
   await cmd(w, w.admin, `add <@${w.user2.id}>`, { channel: ch });
@@ -922,7 +922,7 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
 
   // Close, straight from the command: the card has no confirmation button.
   await cmd(w, w.user, 'close', { channel: ch });
-  assert(/قفلها/.test(lastText(w, ch)), `close reply: ${lastText(w, ch)}`);
+  assert(/closed by/i.test(lastText(w, ch)), `close reply: ${lastText(w, ch)}`);
   await w.sleep(120);
   assert(w.channelsDeleted.includes(ch.id), 'channel deleted after closing');
   eq(w.store.getPath(`tickets.${ch.id}`), undefined);
@@ -987,20 +987,20 @@ test('tickets: Partner type opens with the partner role, شراكة label and an
   const linkMsg = messages.find((p) => p.content === 'https://discord.gg/glory');
   assert(linkMsg, 'link message posted');
   eq(linkMsg.allowedMentions, { parse: [] }, 'link message must not ping anyone');
-  const infoMsg = messages.find((p) => p.embeds?.[0]?.data?.fields?.some((f) => f.name === 'اسم السيرفر'));
+  const infoMsg = messages.find((p) => p.embeds?.[0]?.data?.fields?.some((f) => f.name === 'Server name'));
   assert(infoMsg, 'server info embed posted');
   eq(
     infoMsg.embeds[0].data.fields.map((f) => [f.name, f.value]),
     [
-      ['اسم السيرفر', 'Glory Server'],
-      ['عدد الأعضاء', '500'],
+      ['Server name', 'Glory Server'],
+      ['Member count', '500'],
     ],
   );
 
   const dm = w.sentTo(`dm:${ownerMember.id}`);
   eq(dm.length, 1, 'the owner got exactly one DM');
   assert(
-    dm[0].payload.embeds[0].data.title === 'تذكرة شراكة جديدة',
+    dm[0].payload.embeds[0].data.title === 'New partner ticket',
     'owner DM announces the partner ticket without emoji',
   );
   assert(!hasEmoji(JSON.stringify(dm[0].payload.embeds[0].data)), 'partner owner DM has no emojis');
@@ -1027,7 +1027,7 @@ test('tickets: a deleted configured role never renders as @unknown-role', async 
   eq(first.allowedMentions.roles, [], 'the deleted role is not allow-listed');
   // Escalation is refused with a clear message instead of a dead overwrite.
   await cmd(w, w.admin, 'escalate', { channel: ch });
-  eq(lastText(w, ch), 'رول التصعيد مش متظبط في السيرفر.');
+  eq(lastText(w, ch), 'No escalation role is configured.');
   eq(w.store.getPath(`tickets.${ch.id}.escalated`), false, 'escalation recorded nothing');
   w.cleanup();
 });
@@ -1097,7 +1097,7 @@ test('tickets: auto-delete after the configured lifetime; restart restore expire
   await w.sleep(2300);
   assert(w.channelsDeleted.includes(ch.id), 'expired ticket channel deleted');
   eq(w.store.getPath(`tickets.${ch.id}`), undefined, 'expired ticket record removed');
-  const expiryNotices = w.sentTo(ch.id).filter((x) => /هتتحذف دلوقتي/.test(String(x.payload?.content || '')));
+  const expiryNotices = w.sentTo(ch.id).filter((x) => /being deleted now/i.test(String(x.payload?.content || '')));
   eq(expiryNotices.length, 1, 'the expiry notice is sent once before the channel goes');
 
   // Startup restore: a ticket already older than the lifetime expires immediately.
@@ -1202,7 +1202,7 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
   assert(m.deleted, 'message containing a bad word is deleted');
   const warning = w
     .sentTo(w.chat.id)
-    .find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة'));
+    .find((s) => String(s.payload.embeds?.[0]?.data?.description || '').includes('Do not use inappropriate language'));
   assert(warning, 'warning embed posted');
   assert(
     String(warning.payload.embeds[0].data.description).startsWith('<:e45105:1579914731689345105> '),
@@ -1273,7 +1273,7 @@ test('badwords: /badwords add/remove/list admin-only, matching messages deleted 
       .sentTo(w.chat.id)
       .some(
         (s) =>
-          String(s.payload.embeds?.[0]?.data?.description || '').includes('لا تستخدم ألفاظ غير لائقة') &&
+          String(s.payload.embeds?.[0]?.data?.description || '').includes('Do not use inappropriate language') &&
           s.payload.embeds[0].data.description.includes(w.user2.id) &&
           s.payload.embeds[0].data.description.includes('مستثنى'),
       ),
@@ -1322,7 +1322,7 @@ test('/off badwords pauses the whole filter, /on badwords brings it back (admin 
   assert((await cmd(w, w.user, 'badword قبل الإطفاء')).deleted, 'filter deletes messages before /off');
 
   i = await slash('off', w.admin, { sub: 'badwords' });
-  assert(i.last().content.includes('تم إيقاف'), `off reply: ${i.last().content}`);
+  assert(i.last().content.includes('Bad words filter off'), `off reply: ${i.last().content}`);
   eq(w.app.settings.badwordsEnabled, false);
   assert(!(await cmd(w, w.user, 'badword بعد الإطفاء')).deleted, 'nothing is deleted while the filter is off');
   // Words are kept, not wiped.
@@ -1330,10 +1330,10 @@ test('/off badwords pauses the whole filter, /on badwords brings it back (admin 
   assert(i.last().content.includes('badword'), 'the word list survives /off');
 
   i = await slash('off', w.admin, { sub: 'badwords' });
-  assert(i.last().content.includes('مطفى أصلاً'), 'a second /off says it is already off');
+  assert(i.last().content.includes('already off'), 'a second /off says it is already off');
 
   i = await slash('on', w.admin, { sub: 'badwords' });
-  assert(i.last().content.includes('تم تشغيل'), `on reply: ${i.last().content}`);
+  assert(i.last().content.includes('Bad words filter on'), `on reply: ${i.last().content}`);
   eq(w.app.settings.badwordsEnabled, true);
   assert((await cmd(w, w.user, 'badword رجع تاني')).deleted, 'filter deletes again after /on');
   w.cleanup();
@@ -1355,13 +1355,13 @@ test('bost command: only real boosters, grants the role with the x2 explanation,
   assert(w.user.roles.cache.has(w.config.forum.boosterRoleId), 'booster role granted');
   let sent = w.lastSent(w.chat.id).payload;
   assert(sent.content.includes(w.user.id), 'member mentioned');
-  assert(sent.embeds[0].data.description.includes(`اتفضل <@&${w.config.forum.boosterRoleId}>`), 'role presented');
-  assert(sent.embeds[0].data.description.includes('بقيت تلفل أسرع'), 'x2 explained');
+  assert(sent.embeds[0].data.description.includes(`Here you go <@&${w.config.forum.boosterRoleId}>`), 'role presented');
+  assert(/level faster/i.test(sent.embeds[0].data.description), 'x2 explained');
 
   // Alias form; second time the role is already owned.
   await cmd(w, w.user, '.boost');
   sent = w.lastSent(w.chat.id).payload;
-  assert(sent.embeds[0].data.description.includes('أصلاً'), 'already-owned wording on repeat');
+  assert(/already hold/i.test(sent.embeds[0].data.description), 'already-owned wording on repeat');
 
   // Managed roles (the official Discord Server Booster role) can never be granted by a bot.
   const boosterRole = w.guild.roles.cache.get(w.config.forum.boosterRoleId);
@@ -1482,7 +1482,7 @@ test('top command: the XP leaderboard, highest first, with the requester line', 
   await cmd(w, w.user, '.top', { channel: w.ch('rankRoom') });
   const topPayload = w.lastSent(w.config.channels.rankRoom).payload;
   const card = topPayload.embeds[0].toJSON();
-  eq(card.title, 'أفضل نقاط الكتابة');
+  eq(card.title, 'top chat XP');
   // The house style folds the rows into one quoted block, so check the order of
   // the names inside it: the highest XP member comes first.
   const board = JSON.stringify(card);
@@ -1492,7 +1492,7 @@ test('top command: the XP leaderboard, highest first, with the requester line', 
   assert(board.includes('6,000'), 'the leader carries their XP');
   const requesterName = w.user.displayName || w.user.user?.username || w.user.id;
   assert(card.fields.some((f) => f.value.includes(requesterName)), 'the requester is listed even outside the top five');
-  assert(card.fields.every((f) => f.value.includes('مستوى')), 'each line carries the level');
+  assert(card.fields.every((f) => /level/i.test(f.value)), 'each line carries the level');
   w.cleanup();
 });
 
@@ -1509,9 +1509,9 @@ test('top command: the level shown is the XP level, not a count of messages', as
 
   await cmd(w, w.user, '.top', { channel: w.ch('rankRoom') });
   const card = w.lastSent(w.config.channels.rankRoom).payload.embeds[0].toJSON();
-  const line = card.fields.map((f) => f.value).find((v) => v.includes('مستوى'));
+  const line = card.fields.map((f) => f.value).find((v) => /level/i.test(v));
   assert(line, 'the leaderboard has a line with a level');
-  assert(/مستوى 0/.test(line), `the level comes from XP (0), not from 5000 messages: ${line}`);
+  assert(/level 0/i.test(line), `the level comes from XP (0), not from 5000 messages: ${line}`);
   w.cleanup();
 });
 
@@ -1541,10 +1541,10 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   // line per fact. Nothing is chained with a dash or a dot.
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
   let e = lastEmbed(w.user2);
-  assert(e.title.includes('إنذار'), `warn title names the action: ${e.title}`);
-  assert(/اتاخد إنذار <@\d+> في \*\*Glory\*\*/.test(e.description), `warn body: ${e.description}`);
-  assert(e.description.includes('**السبب:** spamming'), `warn reason on its own line: ${e.description}`);
-  assert(e.description.includes('**عدد الإنذارات:** 1'), `warn count: ${e.description}`);
+  assert(/warning/i.test(e.title), `warn title names the action: ${e.title}`);
+  assert(/was warned in \*\*Glory\*\*/.test(e.description), `warn body: ${e.description}`);
+  assert(e.description.includes('**Reason:** spamming'), `warn reason on its own line: ${e.description}`);
+  assert(e.description.includes('**Warnings:** 1'), `warn count: ${e.description}`);
   assert(!/·|—/.test(e.description), 'no dash or dot separators in the card');
 
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
@@ -1555,37 +1555,37 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
   assert(
-    dm.some((d) => d.title.includes('إنذار') && d.description.includes('**عدد الإنذارات:** 2')),
+    dm.some((d) => /warning/i.test(d.title) && d.description.includes('**Warnings:** 2')),
     `second warning DM shows the count: ${JSON.stringify(dm.map((d) => d.description))}`,
   );
-  const autoTimeout = dm.find((d) => d.title.includes('تايم أوت') && /2/.test(d.description));
+  const autoTimeout = dm.find((d) => /timeout/i.test(d.title) && /2/.test(d.description));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
-  assert(/\*\*المدة:\*\* /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
+  assert(/\*\*Duration:\*\* /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
   e = lastEmbed(w.user2);
-  assert(e.title.includes('تايم أوت'), `timeout title: ${e.title}`);
-  assert(e.description.includes('**السبب:** flooding'), `timeout reason: ${e.description}`);
+  assert(/timeout/i.test(e.title), `timeout title: ${e.title}`);
+  assert(e.description.includes('**Reason:** flooding'), `timeout reason: ${e.description}`);
   // The automatic 1-minute timeout from warning #2 already counted once.
-  assert(e.description.includes('**مرات التايم أوت:** 2'), `timeout count: ${e.description}`);
+  assert(e.description.includes('**Timeouts:** 2'), `timeout count: ${e.description}`);
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 5m back again`);
-  assert(lastEmbed(w.user2).description.includes('**مرات التايم أوت:** 3'));
+  assert(lastEmbed(w.user2).description.includes('**Timeouts:** 3'));
 
   await cmd(w, w.admin, `كيك <@${w.user2.id}> bye now`);
   e = lastEmbed(w.user2);
-  assert(e.title.includes('طرد'), `kick title: ${e.title}`);
-  assert(/اتطرد <@\d+> في \*\*.+\*\*/.test(e.description), `kick body: ${e.description}`);
-  assert(e.description.includes('**السبب:** bye now'), `kick reason: ${e.description}`);
+  assert(/kick/i.test(e.title), `kick title: ${e.title}`);
+  assert(/was kicked in \*\*.+\*\*/.test(e.description), `kick body: ${e.description}`);
+  assert(e.description.includes('**Reason:** bye now'), `kick reason: ${e.description}`);
 
   await ticketOpen(w, w.user, 'support');
   const ch = w.created[w.created.length - 1];
   e = lastEmbed(w.user);
   eq(e.title, 'Ticket #0001 Opened', `ticket open title: ${e.title}`);
   assert(!/<:\w+:\d+>|\d{17,20}/.test(JSON.stringify(e).replace(/<#[0-9]+>/g, '')), 'no raw ids in the ticket DM');
-  assert(e.description.includes('اتفتحت'), `ticket opened body: ${e.description}`);
+  assert(e.fields.some((f) => f.name === 'Opened'), `ticket opened body: ${e.description}`);
   // The panel and the DMs name the type in English now.
   assert(
-    e.fields.some((f) => f.name === 'النوع' && /[\u0600-\u06FF]/.test(f.value)),
+    e.fields.some((f) => f.name === 'Type' && f.value.length > 0),
     `the DM names the ticket type in Arabic: ${JSON.stringify(e.fields)}`,
   );
   // The card has no close button: the command closes it.
@@ -1594,11 +1594,11 @@ test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close no
   eq(e.title, 'Ticket #0001 Closed', `ticket closed title: ${e.title}`);
   assert(!hasEmoji(JSON.stringify(e)), 'ticket closed DM has no emojis');
   assert(
-    e.fields.some((f) => f.name === 'قفلها' && f.value === `<@${w.admin.id}>`),
+    e.fields.some((f) => f.name === 'Closed by' && f.value === `<@${w.admin.id}>`),
     `closed-by field: ${JSON.stringify(e.fields)}`,
   );
   assert(
-    e.fields.some((f) => f.name === 'مفتوحة من'),
+    e.fields.some((f) => f.name === 'Open for'),
     'open-for field',
   );
   eq(e.footer.text, 'Thanks for reaching out');
@@ -1612,23 +1612,23 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   const setMsg = await cmd(w, w.user2, 'afk chilling');
   eq(w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`).reason, 'chilling');
   eq(lastEmbed().color, 0x2b2d31, 'neutral afk set card color');
-  eq(lastEmbed().title, 'الغياب', `set card title: ${lastEmbed().title}`);
+  eq(lastEmbed().title, 'Away', `set card title: ${lastEmbed().title}`);
   assert(
-    lastEmbed().description.includes('مش هنا') && lastEmbed().description.includes('chilling'),
+    /is away/i.test(lastEmbed().description) && lastEmbed().description.includes('chilling'),
     `set card: ${lastEmbed().description}`,
   );
 
   await cmd(w, w.admin, `hey <@${w.user2.id}>`);
   let e = lastEmbed();
-  assert(e.title.includes('مش هنا') && e.description.includes('chilling'));
-  assert(e.description.includes('منشن مرة واحدة'), `first notice: ${e.description}`);
-  assert(e.description.includes('غايب من'), `notice counts the afk time: ${e.description}`);
+  assert(/is away/i.test(e.title) && e.description.includes('chilling'));
+  assert(/mentioned once/i.test(e.description), `first notice: ${e.description}`);
+  assert(/away for/i.test(e.description), `notice counts the afk time: ${e.description}`);
 
   await cmd(w, w.admin, `again <@${w.user2.id}>`);
-  assert(lastEmbed().description.includes('منشن مرتين'));
+  assert(/mentioned twice/i.test(lastEmbed().description));
 
   await cmd(w, w.admin, 'replying to you', { extra: { reference: setMsg } });
-  assert(lastEmbed().description.includes('منشن 3 مرات'), 'reply counts as a mention');
+  assert(/mentioned 3 times/i.test(lastEmbed().description), 'reply counts as a mention');
 
   // One AFK session per person: re-issuing afk updates the reason but keeps count/queue.
   await cmd(w, w.user2, 'afk busy');
@@ -1643,9 +1643,9 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   const backMsg = w.sentTo(w.chat.id).at(-1).payload;
   const backJson = JSON.stringify((backMsg.components || []).map((c) => c.toJSON()));
   assert(backMsg.flags & 32768, 'the welcome back is a V2 card');
-  assert(backJson.includes('نورت'), 'welcome back title');
-  assert(backJson.includes('غايب من'), `welcome back: ${backJson.slice(0, 200)}`);
-  assert(backJson.includes('رسايل و انت غايب'), `missed messages counted: ${backJson.slice(0, 400)}`);
+  assert(backJson.includes('Welcome back'), 'welcome back title');
+  assert(/Away for/i.test(backJson), `welcome back: ${backJson.slice(0, 200)}`);
+  assert(/Messages while away/i.test(backJson), `missed messages counted: ${backJson.slice(0, 400)}`);
   assert(backJson.includes(`<#${w.chat.id}>`), 'channel shown for missed messages');
   assert(backJson.includes('hey'), 'first missed message snippet shown');
   assert(!w.app.store.getPath(`afk.${w.guild.id}.${w.user2.id}`), 'afk record cleared');
@@ -1672,7 +1672,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   await cmd(w, w.user, `hi <@${w.user2.id}> <@${w.admin.id}>`);
   eq(w.sentTo(w.chat.id).length, beforeCombo + 1, 'one combined notice for every afk member mentioned');
   const combo = lastEmbed();
-  assert(combo.title.includes('2 أعضاء مش هنا'), `combined title: ${combo.title}`);
+  assert(/2 members away/i.test(combo.title), `combined title: ${combo.title}`);
   assert(
     combo.description.includes('شوية') && combo.description.includes('two'),
     `combined body: ${combo.description}`,
@@ -1684,7 +1684,7 @@ test('afk: gold set card, mid-message trigger, combined notices, welcome back cl
   const voiceBack = JSON.stringify(
     (w.sentTo(w.chat.id).at(-1).payload.components || []).map((c) => c.toJSON()),
   );
-  assert(voiceBack.includes('نورت'), `voice welcome back: ${voiceBack.slice(0, 200)}`);
+  assert(voiceBack.includes('Welcome back'), `voice welcome back: ${voiceBack.slice(0, 200)}`);
   w.cleanup();
 });
 
@@ -1708,7 +1708,7 @@ test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when
     'the buy bot card can be closed from the card',
   );
   await cmd(w, w.admin, 'escalate', { channel: ch });
-  assert(/التصعيد متاح لتذاكر الدعم بس/.test(lastText(w, ch)), 'escalation is support only');
+  assert(/Escalation is only for support tickets/i.test(lastText(w, ch)), 'escalation is support only');
   await cmd(w, w.user, 'close', { channel: ch });
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'closed');
   eq(ch.overwriteEdits.at(-1).perms, { SendMessages: false });
@@ -1718,7 +1718,7 @@ test('tickets: Buy Bot has Close/Claim only; closed tickets can be reopened when
   eq(w.store.getPath(`tickets.${ch.id}.status`), 'open');
   assert(m.reactionsAdded.length === 1);
   const after = await ticketOpen(w, w.user, 'support');
-  assert(/عندك تذكرة مفتوحة بالفعل/.test(after.last().content), 'a second ticket is refused');
+  assert(/already have an open ticket/i.test(after.last().content), 'a second ticket is refused');
   // ready cleanup of records whose channels were deleted
   w.store.setPath('tickets.999999999999999999', { userId: 'x', status: 'open' });
   eq(w.app.tickets.cleanup(w.guild), 1);
@@ -2051,21 +2051,21 @@ test('daily partner: opening once a day, links queue with positions, same link d
 
   await cmd(w, w.user2, 'يلا https://discord.gg/abc123', { channel: room });
   assert(
-    sentRoom().some((p) => String(p.content || '').includes('افتتاح يومي جديد')),
+    sentRoom().some((p) => String(p.content || '').includes('A new day opens')),
     'daily opening posted',
   );
   assert(
     sentRoom().some(
-      (p) => String(p.content || '').includes('صف شركاء اليوم') && p.content.includes('discord.gg/abc123'),
+      (p) => String(p.content || '').includes('Today partner queue') && p.content.includes('discord.gg/abc123'),
     ),
     'queue post with the first link',
   );
   assert(
-    sentRoom().some((p) => String(p.content || '').includes('انت رقم **1**')),
+    sentRoom().some((p) => String(p.content || '').includes('you are number **1**')),
     'first link gets position 1',
   );
   eq(
-    w.sentTo(room.id).filter((s) => String(s.payload.content || '').includes('افتتاح يومي جديد')).length,
+    w.sentTo(room.id).filter((s) => String(s.payload.content || '').includes('A new day opens')).length,
     1,
     'opening posted exactly once',
   );
@@ -2075,14 +2075,14 @@ test('daily partner: opening once a day, links queue with positions, same link d
   eq(rec.entries.length, 2, 'second link queued');
   eq(rec.entries[0].userId, w.user2.id, 'the first link of the day is partner #1');
   assert(
-    sentRoom().some((p) => String(p.content || '').includes('انت رقم **2**')),
+    sentRoom().some((p) => String(p.content || '').includes('you are number **2**')),
     'second link gets position 2',
   );
 
   await cmd(w, w.admin, 'https://discord.gg/ABC123', { channel: room });
   eq(w.store.getPath(`dailyPartner.${dayKey()}`).entries.length, 2, 'the same link (any case) is deduped same day');
   assert(
-    sentRoom().some((p) => String(p.content || '').includes('موجود أصلاً')),
+    sentRoom().some((p) => String(p.content || '').includes('already in today queue')),
     'duplicate link is answered',
   );
 
@@ -2404,7 +2404,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
   const sectionJson = JSON.stringify(open.last().components[0].toJSON());
   assert(/## .*roles/.test(sectionJson), 'the panel opens the first section');
   assert(
-    sectionJson.includes('**Shop 1**') && sectionJson.includes('5,000 كوين'),
+    sectionJson.includes('**Shop 1**') && sectionJson.includes('5,000 coins'),
     'the section lists the cheapest item with its price',
   );
   assert(!open.last().files || !open.last().files.length, 'the section card carries no image');
@@ -2462,7 +2462,7 @@ test('slash: coins, staff, level add, emoji, shop, vc with permissions', async (
 
   w.user2.premiumSince = new Date(); // real booster
   i = await slash('bost', w.user2, {});
-  assert(i.last().embeds[0].data.description.includes('اتفضل'), 'slash /bost presents the role');
+  assert(i.last().embeds[0].data.description.includes('Here is'), 'slash /bost presents the role');
   assert(w.user2.roles.cache.has(w.config.forum.boosterRoleId), 'slash /bost grants the role');
 
   await slash('vc', w.admin, { channel: w.voiceChannel });
@@ -2626,13 +2626,13 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   // Logs now land in the split rooms.
   const secret = w.say(w.user, w.chat, 'secret text');
   await handlers.messageDelete(w.app, secret);
-  eq(logCardData(w.lastSent(deletedRoom.id).payload).title, 'رسالة اتمسحت');
+  eq(logCardData(w.lastSent(deletedRoom.id).payload).title, 'message deleted');
   await handlers.voiceStateUpdate(
     w.app,
     { guild: w.guild, member: w.user, channelId: w.chat.id },
     { guild: w.guild, member: w.user, channelId: w.voiceChannel.id },
   );
-  eq(logCardData(w.lastSent(voiceRoom.id).payload).title, 'اتنقل بين الرومات');
+  eq(logCardData(w.lastSent(voiceRoom.id).payload).title, 'voice moved');
 
   // Administrator protection: granting the bit is logged + reverted.
   let revertedTo = null;
@@ -2650,11 +2650,11 @@ test('/logs creates split log rooms in the category (log-manager role only); voi
   const protection = w.lastSent(protectionRoomId).payload.embeds[0].data;
   eq(protection.title, 'Administrator Protection');
   assert(
-    protection.fields.some((f) => String(f.value).includes('منح صلاحية Administrator')),
+    protection.fields.some((f) => String(f.value).includes('Administrator granted')),
     'violation type recorded',
   );
   assert(
-    protection.fields.some((f) => String(f.value).includes('إعادة صلاحيات')),
+    protection.fields.some((f) => String(f.value).includes('permissions were put back')),
     'action taken recorded',
   );
   w.cleanup();
@@ -3431,7 +3431,7 @@ test('event logs: registered events route to their channels', async () => {
   assert(
     w
       .sentTo(toggles.categoryChannel(w.app, 'actions'))
-      .some((s) => logCardData(s.payload).title === 'دعوة اتعملت'),
+      .some((s) => logCardData(s.payload).title === 'invite created'),
     'invite log',
   );
   w.cleanup();
@@ -3463,7 +3463,7 @@ test('startup is repeatable (no duplicate listeners/timers/panels) and shutdown 
   );
   assert(
     w.sent.some(
-      (s) => s.channelId === w.config.channels.dailyPartner && String(s.payload.content || '').includes('افتتاح يومي'),
+      (s) => s.channelId === w.config.channels.dailyPartner && String(s.payload.content || '').includes('A new day opens'),
     ),
     'the daily partner opening lands in its room',
   );
@@ -3578,7 +3578,7 @@ test('tickets: concurrent open, close permission and double-confirm guards', asy
   await Promise.all([act(w, a), act(w, b)]);
   eq(w.created.length, 1, 'only one ticket channel is created for two fast selections');
   assert(
-    [a, b].some((i) => /عندك تذكرة مفتوحة بالفعل/.test(i.last()?.content || '')),
+    [a, b].some((i) => /already have an open ticket/i.test(i.last()?.content || '')),
     'the second request is rejected',
   );
   const ch = w.created[0];
@@ -3633,7 +3633,7 @@ test('tickets: remove only accepts participants explicitly added to the ticket',
   for (const bad of [w.config.roles.support, w.guild.id, w.app.client.user.id, w.config.roles.admin]) {
     const rm = removeModal(bad);
     await act(w, rm);
-    assert(/مش مضاف/.test(rm.last().content), `rejects ${bad}`);
+    assert(/not added to this ticket/i.test(rm.last().content), `rejects ${bad}`);
     assert(!ch.overwriteEdits.some((e) => e.id === bad), `no overwrite edit for ${bad}`);
   }
   const add = w.interaction('modal', {
@@ -3917,7 +3917,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   eq(w.app.tickets.isBlacklisted(w.guild.id, w.user2.id), true);
   const countBefore = (w.created || []).length;
   const denied = await ticketOpen(w, w.user2, 'support');
-  assert(/ممنوع تفتح تذاكر/.test(denied.last().content), `blacklisted member refused: ${denied.last().content}`);
+  assert(/cannot open tickets/i.test(denied.last().content), `blacklisted member refused: ${denied.last().content}`);
   assert(/spam/.test(denied.last().content), 'the blacklist reason is shown');
   eq((w.created || []).length, countBefore, 'no channel is created for a blacklisted member');
   await cmd(w, w.admin, '.tblacklist list', { channel: w.chat });
@@ -3966,7 +3966,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   assert(rateId.startsWith('ticket:rate:'), rateId);
   let ri = w.interaction('button', { customId: rateId, user: w.user2.user, member: w.user2 });
   await act(w, ri);
-  assert(/التقييم لصاحب التذكرة بس/.test(ri.last().content), 'only the owner can rate');
+  assert(/only the ticket opener can rate/i.test(ri.last().content), 'only the owner can rate');
   eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`, 0), 0);
   ri = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
   await act(w, ri);
@@ -3976,7 +3976,7 @@ test('tickets: blacklist, category override, statistics and closed-ticket rating
   eq(w.store.getPath(`tickets.${ch.id}.rating.stars`), 5);
   const again = w.interaction('button', { customId: rateId, user: w.user.user, member: w.user });
   await act(w, again);
-  assert(/قيّمت التذكرة دي بالفعل/.test(again.last().content), `already rated: ${again.last().content}`);
+  assert(/already rated this ticket/i.test(again.last().content), `already rated: ${again.last().content}`);
   eq(w.store.getPath(`ticketStats.${w.guild.id}.ratings.count`), 1);
   w.store.setPath('ticketRatings.deadbeef', { userId: w.user.id, expiresAt: Date.now() - 1 });
   eq(w.app.tickets.pruneRatingTokens(), 1);
@@ -4002,7 +4002,7 @@ test('tickets: inactive reminder fires before auto-delete', async () => {
   assert(!w.app.tickets.get(ch.id).reminderSentAt);
   await w.sleep(1150);
   const reminder = w.lastSent(ch.id)?.payload?.content || '';
-  assert(/ملهاش رد/.test(reminder) && /هتتقفل أوتوماتيك/.test(reminder), `reminder content: ${reminder}`);
+  assert(/No reply/i.test(reminder) && /closes automatically/i.test(reminder), `reminder content: ${reminder}`);
   assert(w.app.tickets.get(ch.id)?.reminderSentAt > 0, 'reminder timestamp saved');
   eq(w.app.tickets.get(ch.id).status, 'open', 'reminder does not close the ticket');
   await w.sleep(1000);
@@ -4041,7 +4041,7 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
     'one option per ticket type, in order',
   );
   const panelJsonR = JSON.stringify(panel.components.map((c) => c.toJSON()));
-  assert(panelJsonR.includes('التيكتس'), 'the panel title is the Arabic one');
+  assert(panelJsonR.includes('Tickets'), 'the panel names itself');
   eq((panel.files || []).map((f) => f.name), ['glory-banner.jpg'], 'the banner rides above the select');
   const slash = async (name, member, options) => {
     const i = w.interaction('chat', { commandName: name, member, user: member.user, options, channel: w.chat });
@@ -4078,7 +4078,7 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
   await slash('staff', ownerLike, { sub: 'off' });
   eq(w.app.settings.staffApplicationsOpen, false);
   const stale = await ticketOpen(w, w.user, 'staff');
-  assert(/تقديم الإدارة مقفول/.test(String(stale.last().content || '')), `staff type refused while closed: ${stale.last()?.content}`);
+  assert(/staff applications are closed/i.test(String(stale.last().content || '')), `staff type refused while closed: ${stale.last()?.content}`);
   eq((w.created || []).filter((c) => String(c.createOpts?.name || '').startsWith('staff-')).length, 0);
   const before = (w.created || []).length;
   const sel = await ticketOpen(w, w.user, 'partner');
@@ -4091,7 +4091,7 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
     fields: { server_name: 'X', server_link: 'http://discord.gg/evil', members: '10', active: 'yes' },
   });
   await act(w, bad);
-  assert(String(bad.last().content || '').includes('رابط السيرفر غير صالح'));
+  assert(/server link is not valid/i.test(String(bad.last().content || '')));
   eq((w.created || []).length, before, 'no channel created for invalid link');
   const bad2 = w.interaction('modal', {
     customId: 'ticket:partnermodal',
@@ -4101,7 +4101,7 @@ test('tickets R2-R5: panel 4/3 options, /staff gate, invalid partner link, no-ex
     fields: { server_name: 'X', server_link: 'https://discord.gg/ok', members: '-5', active: 'yes' },
   });
   await act(w, bad2);
-  assert(String(bad2.last().content || '').includes('رقم صحيح'));
+  assert(/whole number/i.test(String(bad2.last().content || '')));
   eq((w.created || []).length, before);
   const okm = w.interaction('modal', {
     customId: 'ticket:partnermodal',

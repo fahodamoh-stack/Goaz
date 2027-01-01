@@ -7,12 +7,12 @@ const { ANIMALS, ANIMAL_INFO, RARITIES, rarityInfo } = require('../../utils/anim
 module.exports = {
   name: 'zoo',
   aliases: ['z'],
-  description: 'يعرض حديقة الحيوانات بتاعتك',
+  description: 'Shows your zoo',
   category: 'animals',
   async execute(message) {
     const rows = db.getAnimals(message.author.id);
     if (!rows.length) {
-      return message.reply({ embeds: [errorEmbed('معندكش حيوانات لسه. استخدم `777hunt` عشان تصيد!')] });
+      return message.reply({ embeds: [errorEmbed('You have no animals yet. Use `777hunt` to catch some!')] });
     }
     const byId = new Map(rows.map((r) => [r.animal_id, r.count]));
     const total = rows.reduce((s, r) => s + r.count, 0);
@@ -23,8 +23,8 @@ module.exports = {
     }, 0);
 
     const embed = mainEmbed()
-      .setAuthor({ name: `حديقة ${message.author.username}`, iconURL: message.author.displayAvatarURL() })
-      .setDescription(`${e('checklist')} إجمالي الحيوانات: **${total}** | النقاط: **${points}**`);
+      .setAuthor({ name: `${message.author.username}'s zoo`, iconURL: message.author.displayAvatarURL() })
+      .setDescription(`${e('checklist')} Total animals: **${total}** | Points: **${points}**`);
 
     for (const r of RARITIES) {
       const list = ANIMALS[r.key];

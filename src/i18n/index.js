@@ -15,7 +15,7 @@ const CATALOGUES = Object.freeze({ en, ar });
 
 const LANGUAGES = Object.freeze([
   Object.freeze({ id: 'en', label: 'English', dir: 'ltr' }),
-  Object.freeze({ id: 'ar', label: 'العربية', dir: 'rtl' }),
+  Object.freeze({ id: 'ar', label: 'Arabic', dir: 'rtl' }),
 ]);
 
 /** @returns {string[]} */

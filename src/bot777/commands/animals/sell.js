@@ -7,14 +7,14 @@ const { ANIMAL_INFO, rarityInfo } = require('../../utils/animals');
 module.exports = {
   name: 'sell',
   aliases: [],
-  description: 'بيع الحيوانات (777sell <animal> <count|all> | 777sell all)',
+  description: 'Sell animals (777sell <animal> <count|all> | 777sell all)',
   category: 'animals',
   async execute(message, args) {
     if (!args.length)
-      return message.reply({ embeds: [errorEmbed('استخدم: `777sell <animal> <count|all>` أو `777sell all`')] });
+      return message.reply({ embeds: [errorEmbed('Use: `777sell <animal> <count|all>` or `777sell all`')] });
 
     const rows = db.getAnimals(message.author.id);
-    if (!rows.length) return message.reply({ embeds: [errorEmbed('معندكش حيوانات للبيع.')] });
+    if (!rows.length) return message.reply({ embeds: [errorEmbed('You have no animals to sell.')] });
 
     if (args[0].toLowerCase() === 'all') {
       let total = 0;
@@ -27,22 +27,22 @@ module.exports = {
         count += r.count;
         batch.push({ animalId: r.animal_id, count: r.count });
       }
-      if (count === 0) return message.reply({ embeds: [errorEmbed('معندكش حيوانات للبيع.')] });
+      if (count === 0) return message.reply({ embeds: [errorEmbed('You have no animals to sell.')] });
       // All-or-nothing: either every stack is taken and paid for, or nothing moves.
       const res = db.sellAnimals(message.author.id, batch, total);
-      if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش حيوانات للبيع.')] });
+      if (!res.ok) return message.reply({ embeds: [errorEmbed('You have no animals to sell.')] });
       return message.reply({
         embeds: [
-          successEmbed('تم البيع', `${e('coins_pile')} بعت **${count}** حيوان بـ **${total.toLocaleString()}** كوين.`),
+          successEmbed('Sold', `${e('coins_pile')} Sold **${count}** animals for **${total.toLocaleString()}** coins.`),
         ],
       });
     }
 
     const name = args[0].toLowerCase();
     const info = ANIMAL_INFO[name];
-    if (!info) return message.reply({ embeds: [errorEmbed('اكتب اسم الحيوان صح (مثال: `777sell cat 2`).')] });
+    if (!info) return message.reply({ embeds: [errorEmbed('Write the animal name correctly (example: `777sell cat 2`).')] });
     const owned = rows.find((r) => r.animal_id === name);
-    if (!owned || owned.count <= 0) return message.reply({ embeds: [errorEmbed('معندكش الحيوان ده.')] });
+    if (!owned || owned.count <= 0) return message.reply({ embeds: [errorEmbed('You do not have that animal.')] });
 
     let count = 1;
     if (args[1]) {
@@ -52,12 +52,12 @@ module.exports = {
     count = Math.min(count, owned.count);
     const price = (rarityInfo(info.rarity).sell || 10) * count;
     const res = db.sellAnimals(message.author.id, [{ animalId: name, count }], price);
-    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('You do not have that many.')] });
     return message.reply({
       embeds: [
         successEmbed(
-          'تم البيع',
-          `${e('coins_pile')} بعت ${e(name)} **${name}** x${count} بـ **${price.toLocaleString()}** كوين.`,
+          'Sold',
+          `${e('coins_pile')} Sold ${e(name)} **${name}** x${count} for **${price.toLocaleString()}** coins.`,
         ),
       ],
     });

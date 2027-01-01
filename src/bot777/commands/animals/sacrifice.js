@@ -9,19 +9,19 @@ const ESSENCE_BY_RARITY = { common: 1, uncommon: 2, rare: 5, epic: 12, mythical:
 module.exports = {
   name: 'sacrifice',
   aliases: ['sac'],
-  description: 'ضحّي بحيوانات عشان تاخد Essence',
+  description: 'Sacrifice animals for Essence',
   category: 'animals',
   async execute(message, args) {
     if (!args.length)
       return message.reply({
         embeds: [
           errorEmbed(
-            'استخدم: `777sacrifice <animal> <count|all>` أو `777sacrifice common` (يضحّي بكل حيوانات الندرة دي)',
+            'Use: `777sacrifice <animal> <count|all>` or `777sacrifice common` (sacrifices every animal of that rarity)',
           ),
         ],
       });
     const rows = db.getAnimals(message.author.id);
-    if (!rows.length) return message.reply({ embeds: [errorEmbed('معندكش حيوانات.')] });
+    if (!rows.length) return message.reply({ embeds: [errorEmbed('You have no animals.')] });
 
     const first = args[0].toLowerCase();
     // sacrifice by rarity
@@ -37,35 +37,35 @@ module.exports = {
         count += r.count;
         batch.push({ animalId: r.animal_id, count: r.count });
       }
-      if (count === 0) return message.reply({ embeds: [errorEmbed('معندكش حيوانات من الندرة دي.')] });
+      if (count === 0) return message.reply({ embeds: [errorEmbed('You have no animals of that rarity.')] });
       // Animals + Essence move together or not at all.
       const res = db.sacrificeAnimals(message.author.id, batch, gained);
-      if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش حيوانات من الندرة دي.')] });
+      if (!res.ok) return message.reply({ embeds: [errorEmbed('You have no animals of that rarity.')] });
       return message.reply({
         embeds: [
           successEmbed(
-            'تمت التضحية',
-            `${e('essence')} ضحّيت بـ **${count}** حيوان (${rarity.name}) وخدت **${gained}** Essence.`,
+            'Sacrificed',
+            `${e('essence')} Sacrificed **${count}** animals (${rarity.name}) and got **${gained}** Essence.`,
           ),
         ],
       });
     }
 
     const info = ANIMAL_INFO[first];
-    if (!info) return message.reply({ embeds: [errorEmbed('اسم الحيوان/الندرة مش صح.')] });
+    if (!info) return message.reply({ embeds: [errorEmbed('That animal or rarity name is not right.')] });
     const owned = rows.find((r) => r.animal_id === first);
-    if (!owned || owned.count <= 0) return message.reply({ embeds: [errorEmbed('معندكش الحيوان ده.')] });
+    if (!owned || owned.count <= 0) return message.reply({ embeds: [errorEmbed('You do not have that animal.')] });
     let count = 1;
     if (args[1]) count = args[1].toLowerCase() === 'all' ? owned.count : Math.max(1, parseInt(args[1], 10) || 1);
     count = Math.min(count, owned.count);
     const gained = (ESSENCE_BY_RARITY[info.rarity] || 1) * count;
     const res = db.sacrificeAnimals(message.author.id, [{ animalId: first, count }], gained);
-    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش العدد ده.')] });
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('You do not have that many.')] });
     return message.reply({
       embeds: [
         successEmbed(
-          'تمت التضحية',
-          `${e('essence')} ضحّيت بـ ${e(first)} **${first}** x${count} وخدت **${gained}** Essence.`,
+          'Sacrificed',
+          `${e('essence')} Sacrificed ${e(first)} **${first}** x${count} and got **${gained}** Essence.`,
         ),
       ],
     });

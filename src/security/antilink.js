@@ -313,10 +313,10 @@ function decide(app, message, config = cfg(app)) {
 }
 
 const KIND_LABEL = Object.freeze({
-  invite: 'دعوة سيرفر',
-  scam: 'رابط نصب/تصيّد',
-  adult: 'رابط غير لائق',
-  custom: 'رابط محظور',
+  invite: 'Server invite',
+  scam: 'Scam/phishing link',
+  adult: 'Adult link',
+  custom: 'Blocked link',
 });
 
 // ----- message handling -----
@@ -339,14 +339,14 @@ async function handleMessage(app, message) {
     warn('security', `could not delete a blocked link message ${message.id}`, err);
   }
 
-  let action = 'تمسح الرسالة';
+  let action = 'Message deleted';
   if (config.action === 'timeout' && message.member) {
     try {
       await message.member.timeout(config.timeoutMinutes * 60 * 1000, `Anti-link: ${hits[0].kind}`);
-      action = `تايم أوت ${config.timeoutMinutes} دقيقة`;
+      action = `Timeout ${config.timeoutMinutes} minutes`;
     } catch (err) {
       warn('security', `could not timeout ${message.author.id} for a blocked link`, err);
-      action = 'تعذر التايم أوت (صلاحيات أو ترتيب رتب)';
+      action = 'Timeout failed (permissions or role order)';
     }
   } else if (config.action === 'warn' && message.member) {
     const { total } = mod.addWarning(
@@ -356,18 +356,18 @@ async function handleMessage(app, message) {
       app.client.user?.id || 'system',
       `Anti-link: ${hits[0].kind} (${hits[0].host})`,
     );
-    action = `تحذير رقم ${total}`;
+    action = `Warning ${total}`;
   }
 
   await securityEvent(app, {
     title: 'anti-link blocked',
     lines: [
-      { name: 'العضو', value: `<@${message.author.id}> (${message.author.id})` },
-      { name: 'الروم', value: `<#${message.channelId}>` },
-      { name: 'النوع', value: hits.map((h) => KIND_LABEL[h.kind] || h.kind).join(' • ') },
-      { name: 'القاعدة', value: decision.layer === 'invite' ? 'دعوة سيرفر (ممنوعة على الكل)' : 'قواعد الروابط' },
-      { name: 'الرابط', value: hits.map((h) => h.host).join(' • ') },
-      { name: 'الإجراء', value: action },
+      { name: 'Member', value: `<@${message.author.id}> (${message.author.id})` },
+      { name: 'Room', value: `<#${message.channelId}>` },
+      { name: 'Kind', value: hits.map((h) => KIND_LABEL[h.kind] || h.kind).join(' • ') },
+      { name: 'Rule', value: decision.layer === 'invite' ? 'Server invite (blocked for everyone)' : 'Link rules' },
+      { name: 'Link', value: hits.map((h) => h.host).join(' • ') },
+      { name: 'Action', value: action },
     ],
     color: COLORS.error,
   });
@@ -376,8 +376,8 @@ async function handleMessage(app, message) {
     await message.channel.send({
       embeds: [
         require('./cards').securityCard({
-          title: 'رابط ممنوع',
-          lines: [`<@${message.author.id}> الرابط ده ممنوع هنا — ${KIND_LABEL[hits[0].kind] || hits[0].kind}.`],
+          title: 'Blocked link',
+          lines: [`<@${message.author.id}> that link is not allowed here: ${KIND_LABEL[hits[0].kind] || hits[0].kind}.`],
           color: COLORS.error,
         }),
       ],

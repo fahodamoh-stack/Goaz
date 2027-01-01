@@ -139,7 +139,7 @@ async function onMemberRemove(app, member) {
     const name = member.displayName || member.user?.username || member.id;
     const username = member.user?.username || member.id;
     await channel.send({
-      content: `🚪 **${name}** (${username}) خرج من السيرفر`,
+      content: `🚪 **${name}** (${username}) left the server`,
       allowedMentions: { parse: [] },
     });
   } catch (err) {

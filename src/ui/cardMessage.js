@@ -163,7 +163,18 @@ function banner(name) {
 
 // Assemble a card: the member's picture, accent colour, title block, then the
 // parts in order. `avatar` is the avatar URL (see avatarUrl).
-function card({ accent = 0x2b2d31, avatar = null, title, subtitle, intro, parts = [], actionRow = null }) {
+function card({
+  accent = 0x2b2d31,
+  avatar = null,
+  title,
+  subtitle,
+  intro,
+  parts = [],
+  actionRow = null,
+  // A dense stat list reads as one block: the picture, then the rows with no
+  // rule between them. Dividers are for groups, not for every line.
+  separators = true,
+}) {
   const container = new ContainerBuilder().setAccentColor(accent);
   const picture = avatarBlock(avatar);
   if (picture) container.addMediaGalleryComponents(picture);
@@ -171,7 +182,7 @@ function card({ accent = 0x2b2d31, avatar = null, title, subtitle, intro, parts 
   if (intro) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(intro));
   for (const part of parts) {
     if (!part) continue;
-    container.addSeparatorComponents(divider());
+    if (separators) container.addSeparatorComponents(divider());
     if (part instanceof SectionBuilder) container.addSectionComponents(part);
     else container.addTextDisplayComponents(part);
   }

@@ -359,7 +359,7 @@ function canSelfAssignRole(app, guild, role) {
 function canModerate(moderator, target, bot, app) {
   if (!target) return { ok: true };
   if (isSuperuserId(app, target.id || target.user?.id) && !isSuperuserId(app, moderator?.id)) {
-    return { ok: false, reason: 'دا اسد السجون يبنفاجره <@1093503191951347783>' };
+    return { ok: false, reason: 'This member is the bot owner and cannot be moderated.' };
   }
   if (target.guild && target.guild.ownerId === target.id)
     return { ok: false, reason: 'You cannot act on the server owner.' };

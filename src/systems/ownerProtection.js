@@ -191,8 +191,8 @@ async function inviteIfKicked(app, member) {
     const user = member.user || (await app.client.users.fetch(member.id).catch(() => null));
     if (user) {
       const msg = inviteUrl
-        ? `تم طردك من **${guild.name}** لكن البوت رجّعلك دعوة: ${inviteUrl}`
-        : `تم طردك من **${guild.name}** (والبوت حاول يرجعلك دعوة بس معرفش يعمل دعوة).`;
+        ? `You were kicked from **${guild.name}**, but the bot got you an invite back: ${inviteUrl}`
+        : `You were kicked from **${guild.name}** (the bot tried to get you an invite back but could not create one).`;
       await user.send(msg).catch(() => {});
       console.log(`[ownerProtection] sent re-invite to protected owner ${member.id}`);
     }

@@ -24,22 +24,22 @@ const COLORS = Object.freeze({
 
 const LABELS = Object.freeze({
   ar: {
-    member: 'العضو',
-    user: 'العضو',
-    channel: 'الروم',
-    by: 'بواسطة',
-    reason: 'السبب',
-    noReason: 'بدون سبب',
-    time: 'الوقت',
-    before: 'قبل',
-    after: 'بعد',
-    from: 'من',
-    to: 'إلى',
-    count: 'العدد',
-    target: 'الهدف',
-    role: 'الرتبة',
-    duration: 'المدة',
-    details: 'التفاصيل',
+    member: 'Member',
+    user: 'Member',
+    channel: 'Channel',
+    by: 'By',
+    reason: 'Reason',
+    noReason: 'No reason given',
+    time: 'Time',
+    before: 'Before',
+    after: 'After',
+    from: 'From',
+    to: 'To',
+    count: 'Count',
+    target: 'Target',
+    role: 'Role',
+    duration: 'Duration',
+    details: 'Details',
   },
   en: {
     member: 'member',
@@ -62,7 +62,9 @@ const LABELS = Object.freeze({
 });
 
 function languageOf(app) {
-  const lang = String(app?.config?.logging?.language || 'ar').toLowerCase();
+  // The bot's own prose is English; config.logging.language can still force
+  // 'ar' for a server that wants the Arabic card.
+  const lang = String(app?.config?.logging?.language || 'en').toLowerCase();
   return lang === 'en' ? 'en' : 'ar';
 }
 
@@ -187,7 +189,7 @@ async function buildCard(app, ev, ctx = {}) {
     intro: mentions.length ? [...new Set(mentions)].join(' · ') : null,
     parts: [
       // What happened is the first row, not a heading floating over the card.
-      statRow('الإجراء', emoji ? `${emoji.trim()} ${title}` : title, { guild, field: 'status' }),
+      statRow('Action', emoji ? `${emoji.trim()} ${title}` : title, { guild, field: 'status' }),
       ...rows.map(([label, value, field]) => factRow(label, value, { guild, field })),
       ...notes.filter(Boolean).map((note) => detailRow(note)),
     ],

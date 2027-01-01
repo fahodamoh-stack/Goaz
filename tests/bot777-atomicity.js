@@ -526,29 +526,29 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   // --- buy ---
   coins.set(guild, bob, 5000);
   let out = await runCmd(`${ECONOMY_CMD}buy`, ['lootbox'], bob);
-  assert(out.text.includes('تم الشراء'), `buy success text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('purchased'), `buy success text: ${out.text}`);
   eq(coins.balance(guild, bob), 4000);
   eq(itemCount(bob, 'lootbox'), 1);
   const poorBuyer = 'cmd-poor';
   coins.set(guild, poorBuyer, 10);
   out = await runCmd(`${ECONOMY_CMD}buy`, ['crate'], poorBuyer);
-  assert(out.text.includes('رصيدك مش كفاية'), `buy insufficient text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('not enough coins'), `buy insufficient text: ${out.text}`);
   eq(coins.balance(guild, poorBuyer), 10);
   eq(itemCount(poorBuyer, 'crate'), 0);
 
   // --- weapon buy / equip / dismantle ---
   out = await runCmd(`${ANIMALS_CMD}weapon`, ['buy', 'weapon_sword'], bob);
-  assert(out.text.includes('تم الشراء'), `weapon buy text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('purchased'), `weapon buy text: ${out.text}`);
   eq(coins.balance(guild, bob), 2000);
   assert(weaponRow(bob, 'weapon_sword'), 'weapon row created');
   out = await runCmd(`${ANIMALS_CMD}weapon`, ['buy', 'weapon_sword'], bob);
-  assert(out.text.includes('عندك السلاح ده بالفعل'), `duplicate weapon text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('already have that weapon'), `duplicate weapon text: ${out.text}`);
   eq(coins.balance(guild, bob), 2000, 'duplicate weapon is not charged');
   out = await runCmd(`${ANIMALS_CMD}equip`, ['weapon_sword'], bob);
-  assert(out.text.includes('تم التجهيز'), `equip text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('equipped'), `equip text: ${out.text}`);
   eq(Number(weaponRow(bob, 'weapon_sword').equipped), 1);
   out = await runCmd(`${ANIMALS_CMD}dismantle`, ['weapon_sword'], bob);
-  assert(out.text.includes('تم الفك'), `dismantle text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('broken down'), `dismantle text: ${out.text}`);
   eq(weaponRow(bob, 'weapon_sword'), undefined);
   assert(itemCount(bob, 'essence') >= 20, 'dismantle granted Essence');
 
@@ -556,14 +556,14 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   const beforeHunt = coins.balance(guild, bob);
   const totalAnimalsBefore = db.getAnimals(bob).reduce((s, r) => s + Number(r.count), 0);
   out = await runCmd(`${ANIMALS_CMD}hunt`, [], bob);
-  assert(out.text.includes('خرجت تصيد'), `hunt text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('went hunting'), `hunt text: ${out.text}`);
   eq(coins.balance(guild, bob), beforeHunt - HUNT_COST, 'hunt fee charged once');
   const totalAnimalsAfter = db.getAnimals(bob).reduce((s, r) => s + Number(r.count), 0);
   assert(totalAnimalsAfter >= totalAnimalsBefore + 1, 'hunt granted at least one animal');
   const brokeHunter = 'cmd-broke-hunter';
   coins.set(guild, brokeHunter, 0);
   out = await runCmd(`${ANIMALS_CMD}hunt`, [], brokeHunter);
-  assert(out.text.includes('معندكش كوينز كفاية'), `hunt insufficient text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('not enough coins'), `hunt insufficient text: ${out.text}`);
   eq(coins.balance(guild, brokeHunter), 0);
   eq(db.getAnimals(brokeHunter).length, 0, 'no animals granted when the hunt fee cannot be paid');
 
@@ -572,11 +572,11 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   db.giveAnimal(seller, 'cat', 2);
   db.giveAnimal(seller, 'dog', 1);
   out = await runCmd(`${ANIMALS_CMD}sell`, ['cat', '1'], seller);
-  assert(out.text.includes('تم البيع'), `sell one text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('sold'), `sell one text: ${out.text}`);
   eq(coins.balance(guild, seller), 25, 'common animal sells for 25');
   eq(animalCount(seller, 'cat'), 1);
   out = await runCmd(`${ANIMALS_CMD}sell`, ['all'], seller);
-  assert(out.text.includes('تم البيع'), `sell all text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('sold'), `sell all text: ${out.text}`);
   eq(coins.balance(guild, seller), 75, 'remaining cat + dog sold');
   eq(db.getAnimals(seller).length, 0);
 
@@ -584,11 +584,11 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   const sacUser = 'cmd-sac';
   db.giveAnimal(sacUser, 'mouse', 2);
   out = await runCmd(`${ANIMALS_CMD}sacrifice`, ['mouse', '2'], sacUser);
-  assert(out.text.includes('تمت التضحية'), `sacrifice text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('sacrificed'), `sacrifice text: ${out.text}`);
   eq(animalCount(sacUser, 'mouse'), 0);
   eq(itemCount(sacUser, 'essence'), 2);
   out = await runCmd(`${ANIMALS_CMD}sacrifice`, ['mouse', '1'], sacUser);
-  assert(out.text.includes('معندكش') || out.text.includes('مش'), `sacrifice missing text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('you have no') || out.text.includes('not'), `sacrifice missing text: ${out.text}`);
   eq(itemCount(sacUser, 'essence'), 2, 'failed sacrifice grants nothing');
 
   // --- crate ---
@@ -596,7 +596,7 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   coins.set(guild, opener, 0);
   db.addItem(opener, 'crate', 1);
   out = await runCmd(`${ANIMALS_CMD}crate`, ['open'], opener);
-  assert(out.text.includes('فتحت crate'), `crate text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('opened a crate'), `crate text: ${out.text}`);
   eq(itemCount(opener, 'crate'), 0);
   assert(coins.balance(guild, opener) >= 300, 'crate coins granted');
   assert(itemCount(opener, 'essence') >= 2, 'crate essence granted');
@@ -604,7 +604,7 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   assert(openerAnimals >= 2, 'crate animals granted');
   const openerBal = coins.balance(guild, opener);
   out = await runCmd(`${ANIMALS_CMD}crate`, ['open'], opener);
-  assert(out.text.includes('معندكش Crate'), `crate missing text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('you have no crate'), `crate missing text: ${out.text}`);
   eq(coins.balance(guild, opener), openerBal, 'second crate open changes nothing');
 
   // --- lootbox ---
@@ -612,17 +612,17 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   coins.set(guild, opener2, 0);
   db.addItem(opener2, 'lootbox', 1);
   out = await runCmd(`${ANIMALS_CMD}lootbox`, ['open'], opener2);
-  assert(out.text.includes('فتحت lootbox'), `lootbox text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('opened a lootbox'), `lootbox text: ${out.text}`);
   eq(itemCount(opener2, 'lootbox'), 0);
   assert(coins.balance(guild, opener2) >= 100, 'lootbox coins granted');
   assert(db.getAnimals(opener2).reduce((s, r) => s + Number(r.count), 0) >= 1, 'lootbox animals granted');
   out = await runCmd(`${ANIMALS_CMD}lootbox`, ['open'], opener2);
-  assert(out.text.includes('معندكش Lootbox'), `lootbox missing text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('you have no lootbox'), `lootbox missing text: ${out.text}`);
 
   // --- rename ---
   db.giveAnimal(bob, 'cat', 1);
   out = await runCmd(`${ANIMALS_CMD}rename`, ['cat', 'Misho'], bob);
-  assert(out.text.includes('تم تسمية'), `rename text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('named'), `rename text: ${out.text}`);
   const pet = db.db.prepare('SELECT nick FROM pet_names WHERE user_id=? AND animal_id=?').get(bob, 'cat');
   eq(pet && pet.nick, 'Misho');
 
@@ -630,14 +630,14 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
   const dailyUser = 'cmd-daily';
   coins.set(guild, dailyUser, 0);
   out = await runCmd(`${ECONOMY_CMD}daily`, [], dailyUser);
-  assert(out.text.includes('المكافأة اليومية'), `daily text: ${out.text}`);
+  assert(out.text.includes('claimed'), `daily text: ${out.text}`);
   const dailyBalance = coins.balance(guild, dailyUser);
   assert(
     dailyBalance >= DAILY_MIN && dailyBalance <= DAILY_MAX + 10 * DAILY_STREAK_BONUS,
     `daily amount in range: ${dailyBalance}`,
   );
   out = await runCmd(`${ECONOMY_CMD}daily`, [], dailyUser);
-  assert(out.text.includes('بالفعل'), `second daily claim refused: ${out.text}`);
+  assert(out.text.toLowerCase().includes('already claimed'), `second daily claim refused: ${out.text}`);
   eq(coins.balance(guild, dailyUser), dailyBalance, 'second daily claim credits nothing');
 
   // --- wheel (deterministic prize: first entry = 500 coins) ---
@@ -647,26 +647,26 @@ test('777 commands: buy/weapon/equip/dismantle/hunt/sell/sacrifice/crate/lootbox
     const wheeler = 'cmd-wheeler';
     coins.set(guild, wheeler, 0);
     out = await runCmd(`${ECONOMY_CMD}wheel`, [], wheeler);
-    assert(out.text.includes('عجلة الحظ') && out.text.includes('لفة مجانية'), `free wheel text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('wheel of fortune') && out.text.toLowerCase().includes('daily free spin'), `free wheel text: ${out.text}`);
     eq(coins.balance(guild, wheeler), 500, 'free wheel prize credited');
     const lastAfterFree = db.wheelLast(wheeler);
     assert(lastAfterFree > 0, 'free wheel cooldown stored');
 
     out = await runCmd(`${ECONOMY_CMD}wheel`, [], wheeler);
-    assert(out.text.includes('لفّيت العجلة'), `wheel cooldown text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('spun the wheel'), `wheel cooldown text: ${out.text}`);
     eq(coins.balance(guild, wheeler), 500);
     eq(db.wheelLast(wheeler), lastAfterFree, 'blocked spin does not move the cooldown');
 
     // Paid spin with insufficient balance: refused, nothing charged, no prize.
     out = await runCmd(`${ECONOMY_CMD}wheel`, ['spin'], wheeler);
-    assert(out.text.includes('معندكش كوينز كفاية'), `wheel insufficient text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('not enough coins'), `wheel insufficient text: ${out.text}`);
     eq(coins.balance(guild, wheeler), 500);
     eq(db.wheelLast(wheeler), lastAfterFree);
 
     // Paid spin with enough balance: -WHEEL_COST + prize (500) in one transaction.
     coins.set(guild, wheeler, 1500);
     out = await runCmd(`${ECONOMY_CMD}wheel`, ['spin'], wheeler);
-    assert(out.text.includes('لفة مدفوعة'), `paid wheel text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('paid spin'), `paid wheel text: ${out.text}`);
     eq(coins.balance(guild, wheeler), 1500 - WHEEL_COST + 500);
     eq(db.wheelLast(wheeler), lastAfterFree, 'paid spin leaves the daily cooldown untouched');
   } finally {
@@ -742,7 +742,7 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
   const poorHunter = 'cmd-poor-hunter';
   coins.set(guild, poorHunter, 10);
   out = await runCmd(`${ANIMALS_CMD}autohunt`, ['2'], poorHunter);
-  assert(out.text.includes('محتاج'), `autohunt insufficient text: ${out.text}`);
+  assert(out.text.toLowerCase().includes('you need'), `autohunt insufficient text: ${out.text}`);
   eq(coins.balance(guild, poorHunter), 10);
   eq(db.getAnimals(poorHunter).length, 0, 'no animals granted when the autohunt fee cannot be paid');
 
@@ -760,7 +760,7 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
       .run(fighter, 'cat');
     const xpBefore = Number(db.getUser(fighter).xp || 0);
     out = await runCmd(`${ANIMALS_CMD}battle`, [], fighter);
-    assert(out.text.includes('كسبت'), `battle win text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('you won'), `battle win text: ${out.text}`);
     assert(coins.balance(guild, fighter) >= 75, `battle coin reward credited: ${coins.balance(guild, fighter)}`);
     eq(Number(db.getUser(fighter).xp || 0), xpBefore + 10, 'battle XP credited');
 
@@ -773,7 +773,7 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
       )
       .run(loser, 'cat');
     out = await runCmd(`${ANIMALS_CMD}boss`, [], loser);
-    assert(out.text.includes('غلبك'), `boss loss text: ${out.text}`);
+    assert(out.text.includes('beat you'), `boss loss text: ${out.text}`);
     eq(coins.balance(guild, loser), 0, 'lost boss fight pays nothing');
     eq(itemCount(loser, 'crate'), 0, 'lost boss fight drops no crate');
 
@@ -786,7 +786,7 @@ test('777 commands: autohunt fee, battle XP/coins and boss crate rewards are ato
       )
       .run(champion, 'golden_dragon', 'golden_dragon', 'golden_dragon');
     out = await runCmd(`${ANIMALS_CMD}boss`, [], champion);
-    assert(out.text.includes('كسبت'), `boss win text: ${out.text}`);
+    assert(out.text.toLowerCase().includes('you won'), `boss win text: ${out.text}`);
     eq(coins.balance(guild, champion), 1000, 'boss win coins credited');
     eq(itemCount(champion, 'crate'), 1, 'boss win crate dropped');
   } finally {

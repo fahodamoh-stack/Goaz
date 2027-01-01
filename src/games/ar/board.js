@@ -47,8 +47,8 @@ module.exports = function createBoardGames(api) {
       return {
         ...api.card({
           title: 'لعبة الذاكرة',
-          intro: `اقلع البطاقات وطابق الأزواج. الأزواج: **${s.matched.length / 2}/8** • المحاولات: **${s.moves}**`,
-          body: ['اضغط بطاقتين في كل مرة.'],
+          intro: `Flip the cards and match the pairs. Pairs: **${s.matched.length / 2}/8** • Moves: **${s.moves}**`,
+          body: ['Flip two cards at a time.'],
         }),
         components: rows,
       };
@@ -59,15 +59,15 @@ module.exports = function createBoardGames(api) {
       const s = session.state;
       if (s.open.length >= 2) return true; // the pair is still being revealed
       if (!Number.isInteger(index) || index < 0 || index > 15) {
-        await ctx.ephemeral('بطاقة غلط.');
+        await ctx.ephemeral('Not a match.');
         return true;
       }
       if (s.matched.includes(index) || s.open.includes(index)) {
-        await ctx.ephemeral('البطاقة دي مكشوفة بالفعل.');
+        await ctx.ephemeral('That card is already face up.');
         return true;
       }
       if (ctx.userId !== session.ownerId) {
-        await ctx.ephemeral('اللعبة دي لصاحبها.');
+        await ctx.ephemeral('That game belongs to someone else.');
         return true;
       }
       s.open.push(index);
@@ -81,8 +81,8 @@ module.exports = function createBoardGames(api) {
           if (s.matched.length === 16) {
             const result = api.award(session, session.ownerId);
             await api.finish(session, {
-              title: 'لعبة الذاكرة — فوز',
-              intro: `خلصتها في **${s.moves}** محاولة.`,
+              title: 'Memory — win',
+              intro: `Cleared in **${s.moves}** moves.`,
               body: [api.rewardLine(result)],
               color: api.colors.success,
             });
@@ -109,8 +109,8 @@ module.exports = function createBoardGames(api) {
     },
     async onTimeout(session) {
       await api.finish(session, {
-        title: 'لعبة الذاكرة — الوقت خلص',
-        intro: `وصلت لـ **${session.state.matched.length / 2}/8** أزواج.`,
+        title: 'Memory — out of time',
+        intro: `You reached **${session.state.matched.length / 2}/8** pairs.`,
         body: ['جرب تاني.'],
         color: api.colors.warning,
       });

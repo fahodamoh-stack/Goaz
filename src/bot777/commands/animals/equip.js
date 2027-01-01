@@ -13,20 +13,20 @@ const WEAPONS = {
 module.exports = {
   name: 'equip',
   aliases: [],
-  description: 'جهّز سلاح (777equip weapon_sword)',
+  description: 'Equip a weapon (777equip weapon_sword)',
   category: 'animals',
   WEAPONS,
   async execute(message, args) {
     const id = (args[0] || '').toLowerCase();
     if (!id)
       return message.reply({
-        embeds: [errorEmbed('استخدم: `777equip <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')],
+        embeds: [errorEmbed('Use: `777equip <weapon_sword|weapon_bow|weapon_staff|weapon_shield>`')],
       });
     const w = WEAPONS[id];
-    if (!w) return message.reply({ embeds: [errorEmbed('سلاح مش معروف.')] });
+    if (!w) return message.reply({ embeds: [errorEmbed('Unknown weapon.')] });
     // Unequip-all + equip-one in one transaction (no state with zero equipped weapons).
     const res = db.equipWeapon(message.author.id, id);
-    if (!res.ok) return message.reply({ embeds: [errorEmbed('معندكش السلاح ده. اشتريه/اصنعه الأول.')] });
-    return message.reply({ embeds: [successEmbed('تم التجهيز', `${w.emoji} جهّزت **${w.name}**.`)] });
+    if (!res.ok) return message.reply({ embeds: [errorEmbed('You do not have that weapon. Buy or craft it first.')] });
+    return message.reply({ embeds: [successEmbed('Equipped', `${w.emoji} Equipped **${w.name}**.`)] });
   },
 };

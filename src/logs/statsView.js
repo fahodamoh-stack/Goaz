@@ -19,17 +19,17 @@ const { quoteLines } = require('../utils/embedStyle');
 // config.emojis, the same ids the rules card uses. Nothing invented here: a
 // filter whose id cannot be resolved is drawn as plain text.
 const FILTERS = [
-  { key: 'all', label: 'All', labelAr: 'الكل', event: null, emoji: 'userGroup', from: 'config' },
-  { key: 'warn', label: 'Warns', labelAr: 'تحذير', event: 'warn', emoji: 'caution', from: 'config' },
-  { key: 'ban', label: 'Bans', labelAr: 'باند', event: 'ban', emoji: 'ban' },
-  { key: 'kick', label: 'Kicks', labelAr: 'طرد', event: 'kick', emoji: 'kick' },
-  { key: 'timeout', label: 'Timeouts', labelAr: 'تايم أوت', event: 'timeout', emoji: 'tvTime', from: 'config' },
-  { key: 'unban', label: 'Unbans', labelAr: 'فك باند', event: 'unban', emoji: 'unban' },
-  { key: 'timeoutRemoved', label: 'Timeouts removed', labelAr: 'فك تايم أوت', event: 'timeoutRemoved', emoji: 'check' },
+  { key: 'all', label: 'All', labelAr: 'All', event: null, emoji: 'userGroup', from: 'config' },
+  { key: 'warn', label: 'Warns', labelAr: 'Warns', event: 'warn', emoji: 'caution', from: 'config' },
+  { key: 'ban', label: 'Bans', labelAr: 'Bans', event: 'ban', emoji: 'ban' },
+  { key: 'kick', label: 'Kicks', labelAr: 'Kicks', event: 'kick', emoji: 'kick' },
+  { key: 'timeout', label: 'Timeouts', labelAr: 'Timeouts', event: 'timeout', emoji: 'tvTime', from: 'config' },
+  { key: 'unban', label: 'Unbans', labelAr: 'Unbans', event: 'unban', emoji: 'unban' },
+  { key: 'timeoutRemoved', label: 'Timeouts removed', labelAr: 'Timeouts removed', event: 'timeoutRemoved', emoji: 'check' },
   {
     key: 'warnRemoved',
     label: 'Warns removed',
-    labelAr: 'شيل تحذير',
+    labelAr: 'Warns removed',
     event: 'warnRemoved',
     emoji: 'check',
     from: 'config',
@@ -37,23 +37,23 @@ const FILTERS = [
   {
     key: 'needsReason',
     label: 'Needs a reason',
-    labelAr: 'محتاج سبب',
+    labelAr: 'Needs a reason',
     event: null,
     needsReason: true,
     emoji: 'error',
   },
 ];
 
-// Short Arabic words for the action pairs, so the body stops repeating the raw
-// event names.
+// Short words for the action pairs, so the body stops repeating the raw event
+// names.
 const ACTION_WORDS = {
-  ban: 'باند',
-  unban: 'فك باند',
-  kick: 'طرد',
-  timeout: 'تايم أوت',
-  timeoutRemoved: 'فك تايم أوت',
-  warn: 'تحذير',
-  warnRemoved: 'شيل تحذير',
+  ban: 'Ban',
+  unban: 'Unban',
+  kick: 'Kick',
+  timeout: 'Timeout',
+  timeoutRemoved: 'Timeout removed',
+  warn: 'Warn',
+  warnRemoved: 'Warn removed',
 };
 
 /** The id for a filter's emoji, from the bot's own maps, or null. */
@@ -133,48 +133,47 @@ function reasonlessLine(row) {
 }
 
 function share(value) {
-  // Arabic percent sign keeps the number on the right side of an RTL line.
-  return `${Math.round((Number(value) || 0) * 100)}٪`;
+  return `${Math.round((Number(value) || 0) * 100)}%`;
 }
 
 function bodyLines(app, { def, stats, days }) {
   // Two short lines: the window and the totals, then the reason side. Keeps the
   // line short enough not to wrap on a phone.
   const lines = [
-    `**آخر ${days} يوم** · ${stats.total} أكشن`,
-    `${stats.noReason.count} بدون سبب · ${share(stats.noReason.share)}`,
+    `**Last ${days} days** · ${stats.total} actions`,
+    `${stats.noReason.count} with no reason · ${share(stats.noReason.share)}`,
   ];
 
   if (def.needsReason) {
     if (!stats.withoutReason.length) {
-      lines.push('', 'مفيش أكشنات بدون سبب في الفترة دي.');
+      lines.push('', 'No actions without a reason in this window.');
       return lines;
     }
     lines.push('');
     for (const row of stats.withoutReason.slice(0, 6)) lines.push(reasonlessLine(row));
     const rest = stats.withoutReason.length - 6;
-    if (rest > 0) lines.push(`وفاضل ${rest}`);
+    if (rest > 0) lines.push(`and ${rest} more`);
     return lines;
   }
 
   if (!stats.total) {
-    lines.push('', `مفيش ${def.labelAr} في الفترة دي.`);
+    lines.push('', `No ${def.labelAr.toLowerCase()} in this window.`);
     return lines;
   }
 
   lines.push('');
   for (const mod of stats.moderators.slice(0, 12)) {
     const parts = [`<@${mod.id}>`, `**${mod.count}**`, actionPairs(mod.actions)];
-    if (mod.noReason) parts.push(`${mod.noReason} بدون سبب`);
+    if (mod.noReason) parts.push(`${mod.noReason} with no reason`);
     lines.push(parts.filter(Boolean).join(' · '));
   }
 
   if (stats.withoutReason.length) {
     const shown = stats.withoutReason.slice(0, 3);
-    lines.push('', `**آخر ${shown.length} بدون سبب**`);
+    lines.push('', `**Last ${shown.length} with no reason**`);
     for (const row of shown) lines.push(reasonlessLine(row));
     const rest = stats.withoutReason.length - shown.length;
-    if (rest > 0) lines.push(`وفاضل ${rest}`);
+    if (rest > 0) lines.push(`and ${rest} more`);
   }
   return lines;
 }
@@ -213,7 +212,7 @@ function buildStatsCard(app, { days = 30, filter = 'all', now = Date.now() } = {
   const def = filterFor(filter);
   const { stats } = statsFor(app, { days: window, filter: def.key, now });
   const reasonCount = needsReasonCount(app, { days: window, now });
-  const title = `إحصائيات الإدارة · ${def.labelAr}`;
+  const title = `moderation stats · ${def.labelAr}`;
   const embed = new EmbedBuilder().setColor(0x2b2d31).setTitle(title);
   const quoted = quoteLines(bodyLines(app, { def, stats, days: window }));
   if (quoted) embed.addFields({ name: '\u200b', value: quoted });

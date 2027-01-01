@@ -5,12 +5,12 @@ const { mainEmbed } = require('../../utils/embed');
 module.exports = {
   name: 'quest',
   aliases: [],
-  description: 'المهام',
+  description: 'Quests',
   category: 'economy',
   async execute(message) {
     const embed = mainEmbed()
-      .setTitle(`${e('quest')} المهام`)
-      .setDescription('نظام المهام الكامل هيتضاف قريب.\nحالياً شوف `777checklist` للمهام اليومية.');
+      .setTitle(`${e('quest')} Quests`)
+      .setDescription('The full quest system is coming soon.\nFor now see `777checklist` for the daily quests.');
     return message.reply({ embeds: [embed] });
   },
 };

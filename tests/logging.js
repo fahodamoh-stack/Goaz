@@ -207,10 +207,10 @@ test('card: lowercase title, one quoted body, no footer, member + channel + what
   const w = fresh();
   await handlers.messageDelete(w.app, w.say(w.user, w.chat, 'secret text'));
   const data = card(w, room(w, 'messages'));
-  eq(data.title, 'رسالة اتمسحت', 'Arabic-first title');
+  eq(data.title, 'message deleted', 'the title is the house lowercase style');
   eq(data.fields.length, 1, 'exactly one quoted body');
   assert(!data.fields[0].value.startsWith('> '), 'the card is rows, not one quoted sentence');
-  assert(data.fields[0].value.includes('العضو'), 'the member is its own row');
+  assert(data.fields.some((f) => f.value.includes('**member**')), `the member is its own row: ${JSON.stringify(data.fields)}`);
   assert(!data.footer, 'no footer');
   assert(!data.timestamp, 'no timestamp block');
   assert(data.fields[0].value.includes(w.user.id), 'the member is named');
@@ -266,8 +266,8 @@ test('messages: delete with attachments logs the delete and the attachment, in t
   });
   await handlers.messageDelete(w.app, msg);
   const titles = w.sentTo(messagesRoom).map((s) => cardData(s.payload).title);
-  assert(titles.includes('رسالة اتمسحت'), 'message deleted card');
-  assert(titles.includes('مرفق اتمسح'), 'attachment deleted card');
+  assert(titles.includes('message deleted'), 'message deleted card');
+  assert(titles.includes('attachment deleted'), 'attachment deleted card');
   w.cleanup();
 });
 
@@ -309,7 +309,7 @@ test('voice: join, move, leave, mute and stream are separate cards in the voice 
     { guild: w.guild, member: w.user, channelId: voice.id, serverMute: true, streaming: true },
   );
   const titles = w.sentTo(voiceRoom).map((s) => cardData(s.payload).title);
-  for (const title of ['دخل روم صوتي', 'اتنقل بين الرومات', 'خرج من الروم الصوتي', 'اتكتم', 'بدأ بث']) {
+  for (const title of ['voice joined', 'voice moved', 'voice left', 'server muted', 'stream started']) {
     assert(titles.includes(title), `${title} logged`);
   }
   w.cleanup();
@@ -331,7 +331,7 @@ test('channels and roles: create, update, permission overwrite change, role perm
     { ...role, permissions: { bitfield: 2048n } },
   );
   const titles = w.sentTo(roleRoom).map((s) => cardData(s.payload).title);
-  assert(titles.includes('صلاحيات رتبة اتغيرت'), 'role permissions change logged');
+  assert(titles.includes('role permissions changed'), 'role permissions change logged');
   w.cleanup();
 });
 
@@ -355,7 +355,7 @@ test('threads: create, closed, locked and member join are logged', async () => {
     { guild: w.guild, thread, members: new Map([[w.user.id, {}]]) },
   );
   const titles = w.sentTo(messagesRoom).map((s) => cardData(s.payload).title);
-  for (const title of ['ثريد اتفتح', 'ثريد اتقفل', 'ثريد اتقفل نهائي', 'عضو دخل ثريد']) {
+  for (const title of ['thread created', 'thread closed', 'thread locked', 'thread member joined']) {
     assert(titles.includes(title), `${title} logged`);
   }
   w.cleanup();
@@ -369,7 +369,7 @@ test('actions and mod: emoji diff, automod blocked, ban and unban', async () => 
   const after = new Map([['1', { id: '1', name: 'party', guild: w.guild }]]);
   await handlers.guildEmojisUpdate(w.app, before, after);
   assert(
-    w.sentTo(actionsRoom).some((s) => cardData(s.payload).title === 'ايموجي اتعمل'),
+    w.sentTo(actionsRoom).some((s) => cardData(s.payload).title === 'emoji created'),
     'emoji created logged',
   );
   await handlers.autoModerationActionExecution(w.app, {
@@ -381,9 +381,9 @@ test('actions and mod: emoji diff, automod blocked, ban and unban', async () => 
   });
   // AutoMod blocked messages belong to the Messages category, not Actions.
   const messageTitles = w.sentTo(room(w, 'messages')).map((s) => cardData(s.payload).title);
-  assert(messageTitles.includes('أوتو مود منع رسالة'), 'automod blocked logged in the messages room');
+  assert(messageTitles.includes('automod blocked a message'), 'automod blocked logged in the messages room');
   await handlers.guildBanAdd(w.app, { guild: w.guild, user: w.user.user, reason: 'spam' });
-  const ban = w.sentTo(modRoom).find((s) => cardData(s.payload).title === 'عضو اتبند');
+  const ban = w.sentTo(modRoom).find((s) => cardData(s.payload).title === 'member banned');
   assert(ban, 'ban logged');
   assert(cardData(ban.payload).fields[0].value.includes('spam'), 'the reason is on the card');
   w.cleanup();
@@ -419,7 +419,7 @@ test('commands: .logcat, .logevent and .logstatus drive the same toggles', async
   await send('.logevent memberJoin reset');
   eq(toggles.eventEnabled(w.app, 'memberJoin'), true, 'the event went back to its default');
   const status = await send('.logstatus');
-  assert(status.embeds?.[0]?.data?.description.includes('نشط'), 'the status card reports the live count');
+  assert(status.embeds?.[0]?.data?.description.includes('Active'), 'the status card reports the live count');
   w.cleanup();
 });
 

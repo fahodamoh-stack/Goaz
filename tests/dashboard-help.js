@@ -134,9 +134,9 @@ test('ser: identity card with the server picture fallback and the nickname butto
   w.guild.iconURL = () => null;
   const card = serPayload(w.app, w.guild, owner);
   const cardJson = JSON.stringify(card.components.map((c) => c.toJSON()));
-  assert(/## \u200E?هوية السيرفر/.test(cardJson), 'the Arabic title block');
+  assert(/## \u200E?Server identity/.test(cardJson), 'the title block');
   assert(!cardJson.includes('cdn.discordapp.com'), 'no picture and no broken fallback');
-  for (const label of ['👥 الأعضاء', '🚀 البوستات', '📅 اتعمل في', '👑 المالك']) {
+  for (const label of ['Members', 'Boosts', 'Created', 'Owner']) {
     assert(cardJson.includes(label), `${label} row is present`);
   }
   eq(card.components.length, 1, 'superusers get the buttons');
@@ -156,7 +156,7 @@ test('ser: identity card with the server picture fallback and the nickname butto
   await handleSerInteraction(w.app, icon);
   assert(icon.responses[0].content === AVATAR_NOTE, 'the avatar limit is explained plainly');
   assert(
-    /صورة واحدة في كل السيرفرات/.test(icon.responses[0].content),
+    /one picture across every server/.test(icon.responses[0].content),
     `the note explains the one-avatar limit: ${icon.responses[0].content}`,
   );
 

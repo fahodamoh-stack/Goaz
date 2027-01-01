@@ -3,7 +3,7 @@
 const { buildPanelPayload, handleToggle, sweepDuplicatePanels } = require('../reactionRoles/panelView');
 const { warn } = require('../utils/errors');
 
-const TITLE = '🎮 Games — الالعاب';
+const TITLE = '🎮 Games';
 const FINGERPRINT_PATH = 'gamesPanel.seededFrom';
 
 function configEntries(app) {

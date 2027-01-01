@@ -12,31 +12,32 @@
 const { applicationEmoji } = require('../utils/emoji');
 
 const FIELDS = {
-  balance: { unicode: '💰', names: ['balance', 'coins', 'coin', 'wallet', 'money'], configKey: 'coins' },
-  streak: { unicode: '🔥', names: ['streak', 'daily', 'fire'], configKey: 'fireFlames' },
-  shifts: { unicode: '🧰', names: ['shift', 'shifts', 'work', 'job'], configKey: 'tvTime' },
-  items: { unicode: '🎒', names: ['items', 'inventory', 'bag'], configKey: 'shopRoles' },
-  member: { unicode: '👤', names: ['member', 'user', 'person'], configKey: 'member' },
-  reward: { unicode: '🎁', names: ['reward', 'gift', 'prize'], configKey: 'coins' },
+  balance: { unicode: '💰', names: ['balance', 'coins', 'coin', 'wallet', 'money'], configKey: 'coins', appName: 'goaz_coins' },
+  streak: { unicode: '🔥', names: ['streak', 'daily', 'fire'], configKey: 'fireFlames', appName: 'goaz_streak' },
+  shifts: { unicode: '🧰', names: ['shift', 'shifts', 'work', 'job'], configKey: 'tvTime', appName: 'goaz_clock' },
+  items: { unicode: '🎒', names: ['items', 'inventory', 'bag'], configKey: 'shopRoles', appName: 'goaz_bag' },
+  member: { unicode: '👤', names: ['member', 'user', 'person'], configKey: 'member', appName: 'goaz_member' },
+  reward: { unicode: '🎁', names: ['reward', 'gift', 'prize'], configKey: 'coins', appName: 'goaz_gift' },
   bonus: { unicode: '✨', names: ['bonus', 'sparkle', 'multiplier'], configKey: 'sparkleHearts' },
-  recipient: { unicode: '📨', names: ['transfer', 'recipient', 'send'], configKey: 'tvTransfer' },
+  recipient: { unicode: '📨', names: ['transfer', 'recipient', 'send'], configKey: 'tvTransfer', appName: 'goaz_transfer' },
   job: { unicode: '🧑‍💼', names: ['job', 'work'], configKey: 'tvClaim' },
-  wait: { unicode: '⏳', names: ['time', 'wait', 'cooldown'], configKey: 'tvTime' },
+  wait: { unicode: '⏳', names: ['time', 'wait', 'cooldown'], configKey: 'tvTime', appName: 'goaz_clock' },
   channel: { unicode: '💬', names: ['channel', 'chat'], configKey: 'tvChat' },
-  reason: { unicode: '📝', names: ['reason', 'comment', 'note'], configKey: 'comment' },
-  voice: { unicode: '🔊', names: ['voice', 'sound'], configKey: 'voice' },
-  ticket: { unicode: '🎫', names: ['ticket', 'tickets', 'support'], configKey: 'ticketSupport' },
-  price: { unicode: '🪙', names: ['price', 'coin', 'coins', 'cost'], configKey: 'coins' },
-  members: { unicode: '👥', names: ['members', 'member', 'users'], configKey: 'member' },
+  reason: { unicode: '📝', names: ['reason', 'comment', 'note'], configKey: 'comment', appName: 'goaz_reason' },
+  voice: { unicode: '🔊', names: ['voice', 'sound'], configKey: 'voice', appName: 'goaz_voice' },
+  ticket: { unicode: '🎫', names: ['ticket', 'tickets', 'support'], configKey: 'ticketSupport', appName: 'goaz_ticket' },
+  price: { unicode: '🪙', names: ['price', 'coin', 'coins', 'cost'], configKey: 'coins', appName: 'goaz_coins' },
+  members: { unicode: '👥', names: ['members', 'member', 'users'], configKey: 'member', appName: 'goaz_messages' },
   boosts: { unicode: '🚀', names: ['boost', 'boosts', 'nitro'] },
   created: { unicode: '📅', names: ['created', 'date', 'calendar'] },
   owner: { unicode: '👑', names: ['owner', 'crown', 'king'] },
-  rank: { unicode: '🏆', names: ['rank', 'top', 'trophy'], configKey: 'marker' },
-  level: { unicode: '⭐', names: ['level', 'lvl', 'star'], configKey: 'marker' },
-  team: { unicode: '🛡️', names: ['team', 'staff', 'support', 'shield'], configKey: 'moderator' },
-  status: { unicode: '📌', names: ['status', 'pin'], configKey: 'statusIcon' },
+  rank: { unicode: '🏆', names: ['rank', 'top', 'trophy'], configKey: 'marker', appName: 'goaz_rank' },
+  tier: { unicode: '🎖️', names: ['tier', 'rank', 'trophy'], configKey: 'marker', appName: 'goaz_tier' },
+  level: { unicode: '⭐', names: ['level', 'lvl', 'star'], configKey: 'marker', appName: 'goaz_xp' },
+  team: { unicode: '🛡️', names: ['team', 'staff', 'support', 'shield'], configKey: 'moderator', appName: 'goaz_shield' },
+  status: { unicode: '📌', names: ['status', 'pin'], configKey: 'statusIcon', appName: 'goaz_log' },
   priority: { unicode: '⚡', names: ['priority', 'boost', 'fast'] },
-  time: { unicode: '🕒', names: ['time', 'clock'], configKey: 'tvTime' },
+  time: { unicode: '🕒', names: ['time', 'clock'], configKey: 'tvTime', appName: 'goaz_clock' },
   // The ticket card's rows: each one carries the bot's own emoji, found by the
   // application emoji's name (a name the set does not hold means no emoji).
   ticketNumber: { unicode: '🎫', names: ['ticket'], appName: 'logTicket' },
@@ -63,22 +64,28 @@ function guildEmoji(guild, names) {
 function applicationEmojiFor(field) {
   if (!source) return null;
   const spec = FIELDS[field] || {};
-  // A configured emoji key first, then the emoji's own name in the set.
+  // The set's own icon for this field first, then a configured emoji key. The
+  // Nocturne set names one icon per field (goaz_tier, goaz_xp, goaz_rank), so a
+  // configured key shared by three fields can never collapse them into one.
   const ref = spec.configKey ? source.emojis?.[spec.configKey] : null;
   const emoji = ref ? applicationEmoji(source.client, ref) : null;
-  const named = emoji || (spec.appName ? applicationEmoji(source.client, spec.appName) : null);
+  const named = (spec.appName ? applicationEmoji(source.client, spec.appName) : null) || emoji;
   if (!named) return null;
   return `<${named.animated ? 'a' : ''}:${named.name}:${named.id}>`;
 }
 
-// The emoji for a field: application emoji, then guild emoji, then Unicode.
+// The emoji for a field: the bot's own application emoji, then a guild emoji of
+// the same name, and nothing at all when the field has neither. A generic
+// Unicode glyph (a person, a star, a trophy) is not the bot's icon set and makes
+// a card look like it was assembled from parts, so a label with no emoji of its
+// own carries none.
 function emojiFor(guild, field) {
   const spec = FIELDS[field];
   if (!spec) return '';
   const custom = applicationEmojiFor(field);
   if (custom) return custom;
   const found = guildEmoji(guild, spec.names);
-  return found ? found.toString() : spec.unicode;
+  return found ? found.toString() : '';
 }
 
 // "emoji label" for an embed field name.

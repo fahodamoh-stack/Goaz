@@ -169,7 +169,7 @@ async function sendWelcome(app, member, { force = false, gifOverrides, inviterId
       (await resolveEmojiText(app.client, '1583899199588794388', member.guild)) || '<:e:1583899199588794388>';
     // The chat-room follow-up speaks Arabic like the rest of the bot; the welcome
     // card itself keeps his own wording.
-    const chatText = hasSeen ? `نورت ${mention} ${welcomeEmoji}` : `أهلاً ${mention} ${welcomeEmoji}`;
+    const chatText = hasSeen ? `Welcome back ${mention} ${welcomeEmoji}` : `Welcome ${mention} ${welcomeEmoji}`;
     app.store.setPath(seenKey, Date.now());
     try {
       if (typeof app.store.flush === 'function') app.store.flush();

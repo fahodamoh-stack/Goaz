@@ -767,7 +767,7 @@ function definitions() {
             .setName('language')
             .setDescription('Language')
             .setRequired(true)
-            .addChoices({ name: 'English', value: 'en' }, { name: 'العربية', value: 'ar' }),
+            .addChoices({ name: 'English', value: 'en' }, { name: 'Arabic', value: 'ar' }),
         ),
     )
     .addSubcommand((s) =>
@@ -1046,7 +1046,7 @@ After: ${result.after}`,
       const res = autoReply.add(app, { trigger, reply: i.options.getString('reply', true), by: i.user?.id });
       if (!res.ok) {
         return i.reply({
-          embeds: [warningEmbed(res.reason, 'الردود التلقائية')],
+          embeds: [warningEmbed(res.reason, 'Auto replies')],
           flags: EPH,
           allowedMentions: { parse: [] },
         });
@@ -1056,7 +1056,7 @@ After: ${result.after}`,
     const res = autoReply.remove(app, trigger);
     if (!res.ok) {
       return i.reply({
-        embeds: [warningEmbed(res.reason, 'الردود التلقائية')],
+        embeds: [warningEmbed(res.reason, 'Auto replies')],
         flags: EPH,
         allowedMentions: { parse: [] },
       });
@@ -1086,7 +1086,7 @@ After: ${result.after}`,
               guild: i.guild,
               name: i.user.username,
               user: i.member || i.user,
-              title: 'اليومي',
+              title: 'Daily',
               field: 'balance',
               wait: formatWait(res.retryAfterMs),
             }),
@@ -1117,7 +1117,7 @@ After: ${result.after}`,
               guild: i.guild,
               name: i.user.username,
               user: i.member || i.user,
-              title: 'الشيفت',
+              title: 'Shift',
               field: 'shifts',
               wait: formatWait(res.retryAfterMs),
             }),
@@ -1180,13 +1180,13 @@ After: ${result.after}`,
       for (const roleId of app.coins.inventory(guildId, target.id)) {
         const role = i.guild.roles.cache.get(roleId);
         if (!role) continue;
-        entries.push({ name: role.name, note: 'معاك' });
+        entries.push({ name: role.name, note: 'yours' });
       }
       // Consumables live in the shop's inventory, not in the role list.
       const member = target.id === i.user.id ? i.member || (await i.guild.members.fetch(i.user.id).catch(() => null)) : null;
       const owned = member ? app.shop?.inventory?.(guildId, member.id) || [] : [];
       for (const entry of owned) {
-        const name = entry.item ? app.shop.nameOf(entry.item, i.guild) : `صنف اتشال (${entry.itemId})`;
+        const name = entry.item ? app.shop.nameOf(entry.item, i.guild) : `removed item (${entry.itemId})`;
         entries.push({ name, qty: entry.qty });
       }
       return i.reply(economy.ephemeral(await economy.inventoryCard({ guild: i.guild, name: target.username, entries, user: target })));
@@ -1196,27 +1196,27 @@ After: ${result.after}`,
       const eco = app.coins.profile(guildId, i.user.id);
       const xpInfo = app.levels?.rewardsSummary ? app.levels.rewardsSummary(guildId, i.user.id) : null;
       const rows = [
-        ['الديلي', eco.dailyReadyInMs > 0 ? `باقي ${formatWait(eco.dailyReadyInMs)}` : 'جاهز'],
-        ['سلسلة الديلي', `${Number(eco.dailyStreak || 0).toLocaleString('en-US')} يوم`],
-        ['الشيفت', eco.workReadyInMs > 0 ? `باقي ${formatWait(eco.workReadyInMs)}` : 'جاهز'],
-        ['الشيفتات', Number(eco.workCount || 0).toLocaleString('en-US')],
+        ['Daily', eco.dailyReadyInMs > 0 ? `${formatWait(eco.dailyReadyInMs)} left` : 'Ready'],
+        ['Daily streak', `${Number(eco.dailyStreak || 0).toLocaleString('en-US')} days`],
+        ['Shift', eco.workReadyInMs > 0 ? `${formatWait(eco.workReadyInMs)} left` : 'Ready'],
+        ['Shifts', Number(eco.workCount || 0).toLocaleString('en-US')],
       ];
       const notes = [];
       if (xpInfo) {
         rows.push(
           [
-            'الإكس بي',
+            'XP',
             xpInfo.isMax
-              ? `المستوى ${xpInfo.level} (MAX)`
-              : `المستوى ${xpInfo.level} · ${xpInfo.pct}% · ${xpInfo.xp.toLocaleString()} XP`,
+              ? `Level ${xpInfo.level} (MAX)`
+              : `Level ${xpInfo.level} · ${xpInfo.pct}% · ${xpInfo.xp.toLocaleString()} XP`,
           ],
-          ['مضاعف الإكس بي', `${xpInfo.multiplier}x`],
-          ['الرسائل', xpInfo.messages.toLocaleString()],
-          ['دقايق الفويس', xpInfo.voiceMinutes.toLocaleString()],
-          ['مكافآت مستلمة', String(xpInfo.rewardsClaimed)],
+          ['XP multiplier', `${xpInfo.multiplier}x`],
+          ['Messages', xpInfo.messages.toLocaleString()],
+          ['Voice minutes', xpInfo.voiceMinutes.toLocaleString()],
+          ['Rewards claimed', String(xpInfo.rewardsClaimed)],
         );
         if (!xpInfo.isMax && xpInfo.nextRewardCoins > 0) {
-          notes.push(`المستوى ${xpInfo.nextLevel} بيدي ${xpInfo.nextRewardCoins.toLocaleString()} كوين.`);
+          notes.push(`Level ${xpInfo.nextLevel} pays ${xpInfo.nextRewardCoins.toLocaleString()} coins.`);
         }
       }
       return i.reply(economy.ephemeral(await economy.rewardsCard({ guild: i.guild, name: i.user.username, rows, notes, user: i.member || i.user })));
@@ -1465,7 +1465,7 @@ After: ${result.after}`,
       );
       const embed = new EmbedBuilder()
         .setColor(0x2b2d31)
-        .setTitle('Role images — صور الرتب')
+        .setTitle('Role images')
         .setDescription([...lines, ...special].join('\n').slice(0, 4000) || 'Nothing configured.')
         .setFooter({ text: 'Glory' });
       return i.reply({ embeds: [embed], flags: EPH, allowedMentions: { parse: [] } });
@@ -1740,8 +1740,8 @@ After: ${result.after}`,
       .setTitle('Booster')
       .setDescription(
         [
-          claimed.already ? `انت معاك رول البوستر أصلاً <@&${claimed.roleId}>` : `اتفضل <@&${claimed.roleId}>`,
-          'بقيت تلفل أسرع! الـ XP بتاعك بقى ×2',
+          claimed.already ? `You already hold the booster role <@&${claimed.roleId}>` : `Here is <@&${claimed.roleId}>`,
+          'You level up faster now! Your XP is doubled',
         ].join('\n'),
       )
       .setFooter({ text: 'Glory' });
@@ -1835,9 +1835,9 @@ After: ${result.after}`,
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
     if (sub !== 'badwords') return reply(i, 'Unknown system.');
-    if (app.settings.badwordsEnabled === false) return reply(i, 'فلتر الباد وورد مطفى أصلاً.');
+    if (app.settings.badwordsEnabled === false) return reply(i, 'The bad words filter is already off.');
     app.store.setPath('settings.badwordsEnabled', false);
-    return reply(i, 'تم إيقاف فلتر الباد وورد — الرسايل مش هتتمسح تاني لحد ما ترجع تشغّله بـ `/on badwords`.');
+    return reply(i, 'Bad words filter off: messages will not be deleted until you turn it back on with `/on badwords`.');
   },
 
   // /on badwords — puts the filter back on.
@@ -1845,10 +1845,10 @@ After: ${result.after}`,
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
     if (sub !== 'badwords') return reply(i, 'Unknown system.');
-    if (app.settings.badwordsEnabled !== false) return reply(i, 'فلتر الباد وورد شغّال أصلاً.');
+    if (app.settings.badwordsEnabled !== false) return reply(i, 'The bad words filter is already on.');
     app.store.setPath('settings.badwordsEnabled', true);
     const count = listBadWords(app).length;
-    return reply(i, `تم تشغيل فلتر الباد وورد تاني — ${count} كلمة مفعّلة.`);
+    return reply(i, `Bad words filter on again: ${count} words active.`);
   },
 
   // /warn on|off ? enable/disable warn system (and badword auto-warns).
@@ -1857,7 +1857,7 @@ After: ${result.after}`,
     // instead of a guild id baked into the command.
     const room = String(app.settings.channel('gifRoom') || '1583509729496404240');
     if (String(i.channelId) !== room) {
-      return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
+      return i.reply({ content: 'This command only works in its own room.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
     const embed = new EmbedBuilder().setColor(0x2b2d31).setImage(url).setTitle('GIF').setFooter({ text: 'Glory' });
@@ -1867,7 +1867,7 @@ After: ${result.after}`,
   async pic(app, i) {
     const room = String(app.settings.channel('pictureRoom') || '1583509751495532784');
     if (String(i.channelId) !== room) {
-      return i.reply({ content: 'الأمر ده متاح في الروم المخصص له بس.', flags: MessageFlags.Ephemeral });
+      return i.reply({ content: 'This command only works in its own room.', flags: MessageFlags.Ephemeral });
     }
     const url = i.options.getString('url', true);
     const embed = new EmbedBuilder().setColor(0x2b2d31).setImage(url).setTitle('Picture').setFooter({ text: 'Glory' });
@@ -1877,24 +1877,17 @@ After: ${result.after}`,
   async warn(app, i) {
     if (!isAdmin(i.member, app)) return reply(i, DENIED);
     const sub = i.options.getSubcommand(true);
-    // Follows /customize language, so the reply matches the rest of the bot.
-    const ar = app.customize.language(i.guildId || i.guild?.id) === 'ar';
     if (sub === 'on') {
       if (app.settings.warnsEnabled !== false)
-        return reply(i, ar ? 'نظام التحذيرات شغال بالفعل.' : 'Warnings are already on.');
+        return reply(i, 'Warnings are already on.');
       app.store.setPath('settings.warnsEnabled', true);
-      return reply(
-        i,
-        ar
-          ? 'تم تشغيل نظام التحذيرات. التحذيرات الجديدة هتتسجل من دلوقتي.'
-          : 'Warnings are on. New warnings are recorded from now on.',
-      );
+      return reply(i, 'Warnings are on. New warnings are recorded from now on.');
     }
     if (sub === 'off') {
       if (app.settings.warnsEnabled === false)
-        return reply(i, ar ? 'نظام التحذيرات مقفول بالفعل.' : 'Warnings are already off.');
+        return reply(i, 'Warnings are already off.');
       app.store.setPath('settings.warnsEnabled', false);
-      return reply(i, ar ? 'تم إيقاف نظام التحذيرات.' : 'Warnings are off.');
+      return reply(i, 'Warnings are off.');
     }
     return reply(i, 'Use /warn on or /warn off.');
   },

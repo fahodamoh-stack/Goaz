@@ -337,7 +337,7 @@ const warnCmd = {
   async run(ctx) {
     const { app, message, args } = ctx;
     if (app.settings.warnsEnabled === false)
-      return quick(message, 'نظام التحذيرات مقفول حالياً. استخدم `/warn on` لتفعيله.');
+      return quick(message, 'The warning system is off. Use `/warn on` to turn it on.');
     const t = await needTarget(ctx, { requireMember: true });
     if (!t || !(await guardHierarchy(ctx, t))) return;
     const reason = reasonOf(args, t.consumed);
@@ -349,7 +349,7 @@ const warnCmd = {
         guild: message.guild,
         user: t.user,
         kind: 'warn',
-        reason: `${reason}\n⚠️ تحذير: التحذير الجاي هتاخد تايم أوت.`,
+        reason: `${reason}\n⚠️ Warning: the next one is a one-minute timeout.`,
         total,
       });
     } else if (total === 2) {
@@ -357,7 +357,7 @@ const warnCmd = {
         guild: message.guild,
         user: t.user,
         kind: 'warn',
-        reason: `${reason}\n⚠️ ده التحذير التاني: هتاخد تايم أوت دقيقة.`,
+        reason: `${reason}\n⚠️ This is the second warning: a one-minute timeout.`,
         total,
       });
     } else {
@@ -365,7 +365,7 @@ const warnCmd = {
         guild: message.guild,
         user: t.user,
         kind: 'warn',
-        reason: `${reason}\n⚠️ ده تحذير رقم ${total}: تم تسجيل التحذير من غير تصفير بيانات أو سحب رولات تلقائياً.`,
+        reason: `${reason}\n⚠️ Warning ${total}: recorded without wiping data or removing roles automatically.`,
         total,
       });
     }
@@ -380,22 +380,22 @@ const warnCmd = {
 
     let extraText = '';
     if (total === 1) {
-      extraText = ' — ⚠️ تحذير: التحذير الجاي هتاخد تايم أوت.';
+      extraText = ' — ⚠️ Warning: the next one is a timeout.';
     } else if (total === 2) {
       extraText = esc.timedOut
-        ? ' — تم إعطاء تايم أوت دقيقة (التحذير التاني).'
-        : ' — التحذير التاني (مقدرش أدي تايم أوت).';
+        ? ' — a one-minute timeout was applied (second warning).'
+        : ' — second warning (could not apply the timeout).';
     } else if (total >= 3) {
       const w = esc.wipe || {};
       if (w.skipped) {
-        extraText = ' — تم تسجيل التحذير (من غير تصفير بيانات أو سحب رولات تلقائياً).';
+        extraText = ' — warning recorded (no data wipe, no automatic role removal).';
       } else {
-        extraText = ` — تم تنفيذ عقوبة التحذير: تم تصفير البيانات/الرولات الإدارية (${w.rolesRemoved || 0} رول).`;
+        extraText = ` — warning penalty applied: data and staff roles reset (${w.rolesRemoved || 0} roles).`;
       }
     }
 
     await finish(ctx, {
-      text: `Warned <@${t.id}> — السبب: ${reason} (إجمالي التحذيرات: ${total})${extraText}`,
+      text: `Warned <@${t.id}> — reason: ${reason} (total warnings: ${total})${extraText}`,
       target: t,
       command: 'warn',
       reason,
@@ -497,7 +497,7 @@ async function handleWarnPanelInteraction(app, interaction) {
   }
   if (action === 'addmodal') {
     if (app.settings.warnsEnabled === false)
-      return interaction.reply({ content: 'نظام التحذيرات مقفول حالياً. استخدم `/warn on` لتفعيله.', flags: 64 });
+      return interaction.reply({ content: 'The warning system is off. Use `/warn on` to turn it on.', flags: 64 });
     const reason = (interaction.fields.getTextInputValue('reason') || '').trim() || 'No reason provided';
     const { total } = mod.addWarning(app, guild.id, targetId, interaction.user.id, reason);
     const member = guild.members.cache.get(targetId) || (await guild.members.fetch(targetId).catch(() => null));
@@ -506,7 +506,7 @@ async function handleWarnPanelInteraction(app, interaction) {
         guild,
         user: target,
         kind: 'warn',
-        reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`,
+        reason: `${reason}\n${cautionPrefix}Warning: the next one is a one-minute timeout.`,
         total,
       });
     } else if (total === 2) {
@@ -514,7 +514,7 @@ async function handleWarnPanelInteraction(app, interaction) {
         guild,
         user: target,
         kind: 'warn',
-        reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`,
+        reason: `${reason}\n${cautionPrefix}This is the second warning: a one-minute timeout.`,
         total,
       });
     } else {

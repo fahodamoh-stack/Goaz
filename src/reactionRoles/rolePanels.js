@@ -15,7 +15,7 @@ const { resolveEmoji, isRawId } = require('../utils/emoji');
 // Discord allows 20 reactions on one message.
 const MAX_ENTRIES = 20;
 const MODES = new Set(['multi', 'single']);
-const DEFAULT_TITLE = 'Roles — الرتب';
+const DEFAULT_TITLE = 'Roles';
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

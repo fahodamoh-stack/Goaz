@@ -9,7 +9,7 @@ const { parseTargetAmount, resolveTarget } = require('../../utils/coinAdmin');
 module.exports = {
   name: 'removecoins',
   aliases: ['removecoin', 'takecoins'],
-  description: 'خصم كوينز من عضو (لإدارة الكوينز فقط)',
+  description: 'Remove coins from a member (coin admins only)',
   category: 'economy',
   async execute(message, args, client) {
     if (!isCoinAdmin(message.member, message.author.id)) {
@@ -30,9 +30,9 @@ module.exports = {
     });
 
     const embed = successEmbed(
-      'تم الخصم',
-      `${e('coins_pile')} ${lang.coinsRemoved(res.taken, user.id, res.balance)}\n\n${e('info')} بواسطة: <@${message.author.id}>`,
-    ).addFields({ name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
+      'Removed',
+      `${e('coins_pile')} ${lang.coinsRemoved(res.taken, user.id, res.balance)}\n\n${e('info')} by: <@${message.author.id}>`,
+    ).addFields({ name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true });
     return message.reply({ embeds: [embed] });
   },
 };

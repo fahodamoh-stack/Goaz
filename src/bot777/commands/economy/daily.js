@@ -10,7 +10,7 @@ const DAY = 24 * 60 * 60 * 1000;
 module.exports = {
   name: 'daily',
   aliases: [],
-  description: 'المكافأة اليومية',
+  description: 'The daily reward',
   category: 'economy',
   cooldown: 5000,
   async execute(message) {
@@ -34,7 +34,7 @@ module.exports = {
     }
 
     const embed = successEmbed(
-      'المكافأة اليومية',
+      'The daily reward',
       `${e('daily')} ${lang.dailyClaimed(res.amount, res.streak, res.balance)}`,
     );
     return message.reply({ embeds: [embed] });

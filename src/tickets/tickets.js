@@ -273,7 +273,7 @@ class Tickets {
     if (!options.length) return [];
     const menu = new StringSelectMenuBuilder()
       .setCustomId('ticket:select')
-      .setPlaceholder('اختار نوع التذكرة')
+      .setPlaceholder('Choose a ticket type')
       .addOptions(
         options.slice(0, 25).map((opt) => {
           const option = { label: String(opt.label).slice(0, 100), value: String(opt.value) };
@@ -306,11 +306,11 @@ class Tickets {
     const art = banner();
     if (art) container.addMediaGalleryComponents(art.gallery);
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`## ${label(guild, 'ticket', 'التيكتس')}`),
+      new TextDisplayBuilder().setContent(`## ${label(guild, 'ticket', 'Tickets')}`),
     );
     for (const opt of opts.slice(0, 10)) {
       container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
-      container.addSectionComponents(statRow(String(opt.label), 'متاح', { guild, field: 'ticket' }));
+      container.addSectionComponents(statRow(String(opt.label), 'Available', { guild, field: 'ticket' }));
     }
     for (const row of this.panelRows(opts)) container.addActionRowComponents(row);
     const payload = {
@@ -467,17 +467,17 @@ class Tickets {
     const mk = (id, label, style, disabled = false) =>
       new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
     const row = new ActionRowBuilder();
-    row.addComponents(mk('ticket:close', 'إغلاق', ButtonStyle.Danger));
+    row.addComponents(mk('ticket:close', 'Close', ButtonStyle.Danger));
     row.addComponents(
-      mk('ticket:claim', record.claimedBy ? 'مستلمة' : 'استلام', ButtonStyle.Success, Boolean(record.claimedBy)),
+      mk('ticket:claim', record.claimedBy ? 'Claimed' : 'Claim', ButtonStyle.Success, Boolean(record.claimedBy)),
     );
     if (hasExtendedControls(record.type)) {
-      row.addComponents(mk('ticket:add', 'إضافة عضو', ButtonStyle.Secondary));
-      row.addComponents(mk('ticket:remove', 'إزالة عضو', ButtonStyle.Secondary));
-      row.addComponents(mk('ticket:escalate', 'تصعيد', ButtonStyle.Primary, Boolean(record.escalated)));
+      row.addComponents(mk('ticket:add', 'Add member', ButtonStyle.Secondary));
+      row.addComponents(mk('ticket:remove', 'Remove member', ButtonStyle.Secondary));
+      row.addComponents(mk('ticket:escalate', 'Escalate', ButtonStyle.Primary, Boolean(record.escalated)));
       const row2 = new ActionRowBuilder().addComponents(
-        mk('ticket:rename', 'إعادة تسمية', ButtonStyle.Secondary),
-        mk('ticket:transcript', 'نسخة المحادثة', ButtonStyle.Secondary),
+        mk('ticket:rename', 'Rename', ButtonStyle.Secondary),
+        mk('ticket:transcript', 'Transcript', ButtonStyle.Secondary),
       );
       return [row, row2];
     }
@@ -502,11 +502,11 @@ class Tickets {
     const buttons = [];
     // A claimed ticket loses its claim button: the staff row already names who
     // has it, so the row is three buttons.
-    if (!record.claimedBy) buttons.push(mk('ticket:claim', 'استلام', ButtonStyle.Success, 'tvClaim'));
+    if (!record.claimedBy) buttons.push(mk('ticket:claim', 'Claim', ButtonStyle.Success, 'tvClaim'));
     buttons.push(
-      mk('ticket:close', 'إغلاق', ButtonStyle.Danger, 'tvClose'),
-      mk('ticket:add', 'إضافة عضو', ButtonStyle.Secondary, 'userGroup'),
-      mk('ticket:transcript', 'نسخة المحادثة', ButtonStyle.Secondary, 'comment'),
+      mk('ticket:close', 'Close', ButtonStyle.Danger, 'tvClose'),
+      mk('ticket:add', 'Add member', ButtonStyle.Secondary, 'userGroup'),
+      mk('ticket:transcript', 'Transcript', ButtonStyle.Secondary, 'comment'),
     );
     return new ActionRowBuilder().addComponents(...buttons);
   }
@@ -520,12 +520,12 @@ class Tickets {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const typeAr = this.typeLabel(record.type);
     const opened = formatStamp(record.createdAt);
-    const claimLabel = label(guild, 'claim', 'الشخص الإداري');
+    const claimLabel = label(guild, 'claim', 'Claimed by');
 
     // The number is the title, so it is not repeated as a row.
     const parts = [
-      detailRow(`**${label(guild, 'opener', 'مقدم الطلب')}** — <@${record.userId}>`),
-      statRow(label(guild, 'ticketType', 'النوع'), typeAr),
+      detailRow(`**${label(guild, 'opener', 'Requester')}** — <@${record.userId}>`),
+      statRow(label(guild, 'ticketType', 'Type'), typeAr),
     ];
     if (record.claimedBy) {
       parts.push(detailRow(`**${claimLabel}** — <@${record.claimedBy}>`));
@@ -534,14 +534,14 @@ class Tickets {
       // lands inside a labelled row instead of at the end of a sentence.
       parts.push(detailRow(`**${claimLabel}** — ${mentionLine}`));
     } else {
-      parts.push(statRow(claimLabel, 'لسه محدش استلم'));
+      parts.push(statRow(claimLabel, 'Unclaimed'));
     }
-    parts.push(statRow(label(guild, 'openedAt', 'اتفتحت'), opened));
+    parts.push(statRow(label(guild, 'openedAt', 'Opened'), opened));
 
     // A claimed ticket also states what the claim did to access, as its own
     // row, instead of one sentence that runs the two facts together.
     if (record.claimedBy) {
-      parts.push(detailRow(`**${label(guild, 'access', 'الوصول')}** — فريق الدعم مش شايف الروم دلوقتي؛ اللي معاه رتبة التخطي و Add User بس.`));
+      parts.push(detailRow(`**${label(guild, 'access', 'Access')}** — The support team cannot see this room yet; only a role with the bypass permission and Add User can.`));
     }
 
     // His order: the picture and the title, the rows, then the buttons at the
@@ -553,7 +553,7 @@ class Tickets {
     const container = card({
       accent: 0x2b2d31,
       avatar: face ? face.url : null,
-      title: label(guild, 'ticket', `التذكرة #${num}`),
+      title: label(guild, 'ticket', `Ticket #${num}`),
       parts,
     });
     // One picture only: the member block at the top. The ticket banner is not
@@ -658,7 +658,7 @@ class Tickets {
     const remaining = Math.max(0, expiryAt - now);
     try {
       await channel.send({
-        content: `التذكرة دي ملهاش رد من ${formatOpenFor(Math.max(0, now - last))}، و هتتقفل أوتوماتيك بعد ${formatOpenFor(remaining)} لو محدش رد.`,
+        content: `No reply on this ticket for ${formatOpenFor(Math.max(0, now - last))}. It closes automatically in ${formatOpenFor(remaining)} if nobody answers.`,
         allowedMentions: { parse: [] },
       });
     } catch (err) {
@@ -820,7 +820,7 @@ class Tickets {
     }
     try {
       await channel.send({
-        content: `التذكرة فاتحة من ${arabicDuration(hours * 3600 * 1000)} و هتتحذف دلوقتي.`,
+        content: `This ticket has been open for ${arabicDuration(hours * 3600 * 1000)} and is being deleted now.`,
         allowedMentions: { parse: [] },
       });
     } catch (err) {
@@ -843,27 +843,27 @@ class Tickets {
 
   // `details` only carries the partner modal answers (members / server link / active).
   async open(interaction, type, details = null) {
-    if (!hasType(type)) return interaction.reply({ content: 'نوع التذكرة مش معروف.', flags: 64 });
+    if (!hasType(type)) return interaction.reply({ content: 'Unknown ticket type.', flags: 64 });
     // Staff applications are a toggle (/staff on|off). The panel hides the
     // option while off, but a stale client may still submit it — refuse here
     // so no channel is ever created for a closed application window.
     if (type === 'staff' && !this.app.settings.staffApplicationsOpen) {
-      return interaction.reply({ content: 'تقديم الإدارة مقفول دلوقتي.', flags: 64 });
+      return interaction.reply({ content: 'Staff applications are closed.', flags: 64 });
     }
     const guild = interaction.guild;
     const user = interaction.user;
     const blocked = guild?.id ? this.blacklistEntry(guild.id, user.id) : null;
     if (blocked) {
       const reason = blocked.reason ? ` Reason: ${blocked.reason}` : '';
-      return interaction.reply({ content: `ممنوع تفتح تذاكر.${reason}`, flags: 64 });
+      return interaction.reply({ content: `You cannot open tickets.${reason}`, flags: 64 });
     }
     const lockKey = `${guild.id}:${user.id}`;
     if (this.pendingOpens.has(lockKey)) {
-      return interaction.reply({ content: 'عندك تذكرة مفتوحة بالفعل.', flags: 64 });
+      return interaction.reply({ content: 'You already have an open ticket.', flags: 64 });
     }
     const existing = this.findOpenFor(guild, user.id);
     if (existing) {
-      return interaction.reply({ content: `عندك تذكرة مفتوحة بالفعل: <#${existing.channelId}>`, flags: 64 });
+      return interaction.reply({ content: `You already have an open ticket: <#${existing.channelId}>`, flags: 64 });
     }
     // Claim the per-user lock BEFORE the first await; without this two fast
     // menu selections both pass the check and create two channels.
@@ -908,7 +908,7 @@ class Tickets {
       });
     } catch (err) {
       warn('tickets', 'ticket channel could not be created', err);
-      return interaction.editReply({ content: 'مش قادر أعمل روم التذكرة. قول للإدارة.' });
+      return interaction.editReply({ content: 'Could not create the ticket room. Tell an admin.' });
     }
     const number = (Number(this.app.store.getPath('meta.ticketCounter', 0)) || 0) + 1;
     this.app.store.setPath('meta.ticketCounter', number);
@@ -944,7 +944,7 @@ class Tickets {
 
       // R6 (partner only): after the welcome, post (1) a message containing
       // ONLY the server link with no pings/mentions, then (2) an embed with
-      // exactly two fields: اسم السيرفر and عدد الأعضاء.
+      // exactly two fields: the server name and the member count.
       if (type === 'partner' && details) {
         const link = String(details.serverLink || '').trim();
         if (link) {
@@ -953,8 +953,8 @@ class Tickets {
         const infoEmbed = new EmbedBuilder()
           .setColor(0x2b2d31)
           .addFields(
-            { name: 'اسم السيرفر', value: String(details.serverName || '—').slice(0, 1024) },
-            { name: 'عدد الأعضاء', value: String(details.members || '—').slice(0, 1024) },
+            { name: 'Server name', value: String(details.serverName || '—').slice(0, 1024) },
+            { name: 'Member count', value: String(details.members || '—').slice(0, 1024) },
           );
         await channel.send({ embeds: [infoEmbed], allowedMentions: { parse: [] } });
       }
@@ -964,7 +964,7 @@ class Tickets {
     await this.log('Opened', record, user.id);
     await sendTicketDm(this.app, record, 'opened');
     if (type === 'partner') await this.notifyOwner(guild, record);
-    return interaction.editReply({ content: `اتفتحت التذكرة: <#${channel.id}>` });
+    return interaction.editReply({ content: `Ticket opened: <#${channel.id}>` });
   }
 
   // Partner tickets ping the server owner the moment they open (DM first;
@@ -975,11 +975,11 @@ class Tickets {
     const num = record.number ? String(record.number).padStart(4, '0') : record.channelId;
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setTitle('تذكرة شراكة جديدة')
-      .setDescription(`اتفتحت تذكرة شراكة جديدة في السيرفر: <#${record.channelId}>\nالمتقدِّم: <@${record.userId}>`)
+      .setTitle('New partner ticket')
+      .setDescription(`A new partner ticket was opened in the server: <#${record.channelId}>\nRequested by: <@${record.userId}>`)
       .addFields(
-        { name: 'عدد التذكرة', value: `#${num}` },
-        { name: 'الوقت', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
+        { name: 'Ticket number', value: `#${num}` },
+        { name: 'Time', value: `<t:${Math.floor(Date.now() / 1000)}:F>` },
       )
       .setFooter({ text: 'Glory • Partner tickets' });
     const dmed = await sendDm(this.app, ownerId, embed);
@@ -1132,18 +1132,18 @@ ${htmlRows}
     const [, , token, starText] = String(interaction.customId || '').split(':');
     const stars = Number(starText);
     if (!token || !Number.isInteger(stars) || stars < 1 || stars > 5) {
-      return interaction.reply({ content: 'التقييم مش صالح.', flags: 64 });
+      return interaction.reply({ content: 'That rating is not valid.', flags: 64 });
     }
     const pending = this.app.store.getPath(`ticketRatings.${token}`);
     if (!pending || !Number(pending.expiresAt) || Number(pending.expiresAt) <= Date.now()) {
       if (pending) this.deleteRatingToken(token);
-      return interaction.reply({ content: 'لينك التقييم انتهى.', flags: 64 });
+      return interaction.reply({ content: 'That rating link has expired.', flags: 64 });
     }
     if (interaction.user?.id !== pending.userId) {
-      return interaction.reply({ content: 'التقييم لصاحب التذكرة بس.', flags: 64 });
+      return interaction.reply({ content: 'Only the ticket opener can rate it.', flags: 64 });
     }
     if (pending.ratedAt) {
-      return interaction.reply({ content: 'قيّمت التذكرة دي بالفعل.', flags: 64 });
+      return interaction.reply({ content: 'You already rated this ticket.', flags: 64 });
     }
     const now = Date.now();
     const record = this.get(pending.ticketId);
@@ -1156,7 +1156,7 @@ ${htmlRows}
     this.app.store.setPath(`ticketRatings.${token}.ratedAt`, now);
     this.app.store.setPath(`ticketRatings.${token}.stars`, stars);
     await interaction.update({
-      content: `شكراً على تقييم التذكرة · ${stars}/5`,
+      content: `Thanks for rating this ticket · ${stars}/5`,
       embeds: [],
       components: [],
       allowedMentions: { parse: [] },
@@ -1241,7 +1241,7 @@ ${htmlRows}
   async close(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') {
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     }
     if (!this.canCloseTicket(record, interaction)) {
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
@@ -1261,23 +1261,23 @@ ${htmlRows}
   }
 
   async closeCancel(interaction) {
-    return interaction.update({ content: 'اتلغى القفل.', embeds: [], components: [] });
+    return interaction.update({ content: 'The lock was lifted.', embeds: [], components: [] });
   }
 
   async closeConfirm(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open') {
-      return interaction.update({ content: 'التذكرة دي مش مفتوحة.', embeds: [], components: [] });
+      return interaction.update({ content: 'This ticket is not open.', embeds: [], components: [] });
     }
     if (!this.canCloseTicket(record, interaction)) {
       return interaction.update({ content: "You don't have permission!", embeds: [], components: [] });
     }
     if (this.closing.has(record.channelId)) {
-      return interaction.update({ content: 'التذكرة بتتقفل بالفعل.', embeds: [], components: [] });
+      return interaction.update({ content: 'This ticket is already closing.', embeds: [], components: [] });
     }
     const cfg = this.app.config.tickets;
     await interaction.update({
-      content: `قفلها <@${interaction.user.id}>.${cfg.deleteOnClose ? ` الروم هيتحذف بعد ${arabicDuration(cfg.deleteDelaySeconds * 1000)}.` : ''}`,
+      content: `Closed by <@${interaction.user.id}>.${cfg.deleteOnClose ? ` The room is deleted in ${arabicDuration(cfg.deleteDelaySeconds * 1000)}.` : ''}`,
       embeds: [],
       components: [],
       allowedMentions: { users: [interaction.user.id] },
@@ -1442,12 +1442,12 @@ ${htmlRows}
   async claim(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member)) {
-      return interaction.reply({ content: 'الاستلام لفريق الدعم بس.', flags: 64 });
+      return interaction.reply({ content: 'Only the support team can claim.', flags: 64 });
     }
     if (record.claimedBy)
-      return interaction.reply({ content: `مستلمها <@${record.claimedBy}> بالفعل.`, flags: 64 });
+      return interaction.reply({ content: `Already claimed by <@${record.claimedBy}>.`, flags: 64 });
     const now = Date.now();
     record.claimedBy = interaction.user.id;
     record.claimedAt = now;
@@ -1489,7 +1489,7 @@ ${htmlRows}
   async showAddModal(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     return interaction.showModal(
@@ -1500,7 +1500,7 @@ ${htmlRows}
   async showRemoveModal(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     return interaction.showModal(
@@ -1516,19 +1516,19 @@ ${htmlRows}
   async submitRemove(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const raw = interaction.fields.getTextInputValue('userId');
     const id = (raw.match(/\d{15,20}/) || [])[0];
-    if (!id) return interaction.reply({ content: 'مش لاقي العضو.', flags: 64 });
-    if (id === record.userId) return interaction.reply({ content: 'مش ممكن تشيل صاحب التذكرة.', flags: 64 });
+    if (!id) return interaction.reply({ content: 'Member not found.', flags: 64 });
+    if (id === record.userId) return interaction.reply({ content: 'You cannot remove the ticket opener.', flags: 64 });
     // Only participants explicitly added to this ticket may be removed. Without
     // this check any snowflake (a staff role, the guild id, the bot itself,
     // @everyone) could be edited through the overwrite API.
     const added = record.added || [];
     if (!added.includes(id))
-      return interaction.reply({ content: 'العضو ده مش مضاف للتذكرة.', flags: 64 });
+      return interaction.reply({ content: 'That member is not added to this ticket.', flags: 64 });
     try {
       await interaction.channel.permissionOverwrites.edit(id, {
         ViewChannel: null,
@@ -1538,12 +1538,12 @@ ${htmlRows}
       });
     } catch (err) {
       warn('tickets', `could not remove ${id} from ticket`, err);
-      return interaction.reply({ content: 'مش قادر أشيل العضو ده، ناقصني صلاحية.', flags: 64 });
+      return interaction.reply({ content: 'Could not remove that member, a permission is missing.', flags: 64 });
     }
     record.added = added.filter((x) => x !== id);
     record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
-    await interaction.reply({ content: `شلت <@${id}> من التذكرة.`, allowedMentions: { users: [id] } });
+    await interaction.reply({ content: `Removed <@${id}> from the ticket.`, allowedMentions: { users: [id] } });
     await this.log('Member Removed', record, interaction.user.id, [{ name: 'Removed', value: `<@${id}>` }]);
     return record;
   }
@@ -1551,7 +1551,7 @@ ${htmlRows}
   async showRenameModal(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.canManageTicket(record, interaction))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const modal = new ModalBuilder()
@@ -1575,7 +1575,7 @@ ${htmlRows}
   async submitRename(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.canManageTicket(record, interaction))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const raw = interaction.fields.getTextInputValue('name') || '';
@@ -1587,31 +1587,31 @@ ${htmlRows}
       .replace(/-+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 100);
-    if (!name) return interaction.reply({ content: 'اسم الروم مش صالح.', flags: 64 });
+    if (!name) return interaction.reply({ content: 'That room name is not valid.', flags: 64 });
     try {
       if (typeof interaction.channel.setName === 'function') await interaction.channel.setName(name);
       else interaction.channel.name = name;
     } catch (err) {
       warn('tickets', 'ticket rename failed', err);
-      return interaction.reply({ content: 'مش قادر أغير اسم الروم.', flags: 64 });
+      return interaction.reply({ content: 'Could not rename the room.', flags: 64 });
     }
     record.channelName = name;
     record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
-    await interaction.reply({ content: `اتغير اسم الروم لـ **${name}**.` });
+    await interaction.reply({ content: `Room renamed to **${name}**.` });
     await this.log('Renamed', record, interaction.user.id, [{ name: 'New Name', value: name }]);
     return record;
   }
 
   async transcript(interaction) {
     const record = this.get(interaction.channelId);
-    if (!record) return interaction.reply({ content: 'دي مش تذكرة.', flags: 64 });
+    if (!record) return interaction.reply({ content: 'This is not a ticket.', flags: 64 });
     if (!this.canManageTicket(record, interaction))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     try {
       const transcript = await this.generateTranscript(interaction.channel);
       return interaction.reply({
-        content: 'نسخة المحادثة:',
+        content: 'Transcript:',
         files: [
           new AttachmentBuilder(Buffer.from(transcript.text, 'utf8'), { name: `transcript-${record.channelId}.txt` }),
           new AttachmentBuilder(Buffer.from(transcript.html, 'utf8'), { name: `transcript-${record.channelId}.html` }),
@@ -1620,20 +1620,20 @@ ${htmlRows}
       });
     } catch (err) {
       warn('tickets', 'transcript generation failed', err);
-      return interaction.reply({ content: 'مش قادر أطلع نسخة المحادثة.', flags: 64 });
+      return interaction.reply({ content: 'Could not build the transcript.', flags: 64 });
     }
   }
 
   async submitAdd(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
     const raw = interaction.fields.getTextInputValue('userId');
     const id = (raw.match(/\d{15,20}/) || [])[0];
     const member = id ? await interaction.guild.members.fetch(id).catch(() => null) : null;
-    if (!member || member.user?.bot) return interaction.reply({ content: 'مش لاقي العضو.', flags: 64 });
+    if (!member || member.user?.bot) return interaction.reply({ content: 'Member not found.', flags: 64 });
     try {
       await interaction.channel.permissionOverwrites.edit(member.id, {
         ViewChannel: true,
@@ -1642,7 +1642,7 @@ ${htmlRows}
       });
     } catch (err) {
       warn('tickets', `could not add ${member.id} to ticket`, err);
-      return interaction.reply({ content: 'مش قادر أضيف العضو ده، ناقصني صلاحية.', flags: 64 });
+      return interaction.reply({ content: 'Could not add that member, a permission is missing.', flags: 64 });
     }
     const added = Array.isArray(record.added) ? record.added : [];
     if (!added.includes(member.id)) added.push(member.id);
@@ -1650,7 +1650,7 @@ ${htmlRows}
     record.updatedAt = Date.now();
     this.records.set(record.channelId, record);
     await interaction.reply({
-      content: `ضفت <@${member.id}> للتذكرة.`,
+      content: `Added <@${member.id}> to the ticket.`,
       allowedMentions: { users: [member.id] },
     });
     await this.log('Member Added', record, interaction.user.id, [{ name: 'Added', value: `<@${member.id}>` }]);
@@ -1660,16 +1660,16 @@ ${htmlRows}
   async escalate(interaction) {
     const record = this.get(interaction.channelId);
     if (!record || record.status !== 'open')
-      return interaction.reply({ content: 'التذكرة دي مش مفتوحة.', flags: 64 });
+      return interaction.reply({ content: 'This ticket is not open.', flags: 64 });
     if (record.type !== 'support')
-      return interaction.reply({ content: 'التصعيد متاح لتذاكر الدعم بس.', flags: 64 });
+      return interaction.reply({ content: 'Escalation is only for support tickets.', flags: 64 });
     if (!this.isStaffFor(record, interaction.member))
       return interaction.reply({ content: "You don't have permission!", flags: 64 });
-    if (record.escalated) return interaction.reply({ content: 'التذكرة مصعّدة بالفعل.', flags: 64 });
+    if (record.escalated) return interaction.reply({ content: 'This ticket is already escalated.', flags: 64 });
     const roleId = this.app.settings.role('escalation');
     if (!this.roleExists(interaction.guild, roleId)) {
       return interaction.reply({
-        content: 'رول التصعيد مش متظبط في السيرفر.',
+        content: 'No escalation role is configured.',
         flags: 64,
       });
     }
@@ -1681,7 +1681,7 @@ ${htmlRows}
       });
     } catch (err) {
       warn('tickets', 'could not add the escalation role', err);
-      return interaction.reply({ content: 'مش قادر أضيف رول التصعيد، ناقصني صلاحية.', flags: 64 });
+      return interaction.reply({ content: 'Could not add the escalation role, a permission is missing.', flags: 64 });
     }
     const now = Date.now();
     record.escalated = true;
@@ -1693,7 +1693,7 @@ ${htmlRows}
     await interaction.update(await this.ticketMessage(record));
     try {
       await interaction.channel.send({
-        content: `<@&${roleId}> التذكرة دي اتصعّدت بواسطة <@${interaction.user.id}>.`,
+        content: `<@&${roleId}> this ticket was escalated by <@${interaction.user.id}>.`,
         allowedMentions: { roles: [roleId] },
       });
     } catch (err) {
@@ -1739,16 +1739,16 @@ ${htmlRows}
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('server_name')
-          .setLabel('اسم السيرفر')
+          .setLabel('Server name')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('مثال: Glory')
+          .setPlaceholder('For example: Glory')
           .setRequired(true)
           .setMaxLength(100),
       ),
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('server_link')
-          .setLabel('رابط السيرفر')
+          .setLabel('Server link')
           .setStyle(TextInputStyle.Short)
           .setPlaceholder('https://discord.gg/...')
           .setRequired(true)
@@ -1757,18 +1757,18 @@ ${htmlRows}
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('members')
-          .setLabel('عدد الأعضاء')
+          .setLabel('Member count')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('مثال: 500')
+          .setPlaceholder('For example: 500')
           .setRequired(true)
           .setMaxLength(20),
       ),
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('active')
-          .setLabel('السيرفر نشط؟')
+          .setLabel('Is the server active?')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder('مثال: نعم / متوسط / قليل')
+          .setPlaceholder('For example: yes / medium / low')
           .setRequired(true)
           .setMaxLength(100),
       ),
@@ -1786,20 +1786,20 @@ ${htmlRows}
     // channel. Discord's required flag accepts a field of spaces, so the name is
     // checked after trimming.
     if (!serverName) {
-      return interaction.reply({ content: 'اسم السيرفر مطلوب.', flags: 64 });
+      return interaction.reply({ content: 'A server name is required.', flags: 64 });
     }
     const invite = parsePartnerInvite(serverLink);
     if (!invite.ok) {
       const content =
         invite.reason === PARTNER_LINK_REASONS.wrong_form
-          ? 'روابط discord.com/invite غير مقبولة هنا. استخدم رابط بصيغة https://discord.gg/<الكود>.'
-          : 'رابط السيرفر غير صالح. لازم يكون رابط دعوة Discord مثل: https://discord.gg/example';
+          ? 'discord.com/invite links are not accepted here. Use a link like https://discord.gg/<code>.'
+          : 'That server link is not valid. It has to be a Discord invite such as https://discord.gg/example';
       return interaction.reply({ content, flags: 64 });
     }
     const membersNum = Number(membersRaw);
     const membersOk = Number.isInteger(membersNum) && membersNum > 0 && /^\d+$/.test(membersRaw);
     if (!membersOk) {
-      return interaction.reply({ content: 'عدد الأعضاء لازم يكون رقم صحيح أكبر من 0.', flags: 64 });
+      return interaction.reply({ content: 'The member count has to be a whole number above 0.', flags: 64 });
     }
 
     // The stored link is the normalized invite (query string dropped).

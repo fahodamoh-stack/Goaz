@@ -277,7 +277,7 @@ async function escalateBadWordWarn(app, { guild, member, total, channel }) {
         guild,
         moderator: app.client.user,
         target: { id: member.id },
-        command: 'تايم',
+        command: 'timeout',
         reason: `Automatic bad word warning #${total} (1 minute)`,
         channel,
       });
@@ -672,16 +672,16 @@ async function handleBadWordMessage(app, message) {
         guild: message.guild,
         user: message.author,
         kind: 'warn',
-        reason: `${reason}\n${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم أوت.`,
+        reason: `${reason}\n${cautionPrefix}Warning: the next warn is a timeout.`,
         total,
       });
-      warnNote = ` — ${cautionPrefix}تحذير: الوارن الجاي هتاخد تايم.`;
+      warnNote = ` — ${cautionPrefix}Warning: the next warn is a timeout.`;
     } else if (total === 2) {
       await sendModerationDm(app, {
         guild: message.guild,
         user: message.author,
         kind: 'warn',
-        reason: `${reason}\n${cautionPrefix}هذا التحذير الثاني: سيتم إعطاؤك تايم أوت دقيقة.`,
+        reason: `${reason}\n${cautionPrefix}Second warning: you are getting a one minute timeout.`,
         total,
       });
       const esc = await escalateBadWordWarn(app, {
@@ -690,17 +690,17 @@ async function handleBadWordMessage(app, message) {
         total,
         channel: message.channel,
       });
-      warnNote = esc.timedOut ? ' — (Warn #2) تم إعطاء تايم أوت دقيقة.' : ' — (Warn #2).';
+      warnNote = esc.timedOut ? ' — (Warn #2) A one minute timeout was applied.' : ' — (Warn #2).';
     } else {
       await sendModerationDm(app, { guild: message.guild, user: message.author, kind: 'warn', reason, total });
       await escalateBadWordWarn(app, { guild: message.guild, member: message.member, total, channel: message.channel });
-      warnNote = ` — (Warn #${total}) تم تسجيل التحذير، بدون تصفير بيانات أو سحب رولات تلقائياً.`;
+      warnNote = ` — (Warn #${total}) Recorded, with no automatic data reset and no roles taken.`;
     }
     await mod.logModeration(app, {
       guild: message.guild,
       moderator: app.client.user,
       target: { id: message.author.id },
-      command: 'وارن (badword)',
+      command: 'warn (badword)',
       reason,
       channel: message.channel,
       extra: `Total warnings: ${total}`,
@@ -710,7 +710,7 @@ async function handleBadWordMessage(app, message) {
   // The warning stays in chat (never auto-deleted) and is sent as an embed.
   const warning = new EmbedBuilder()
     .setColor(0xed4245)
-    .setDescription(`${cautionPrefix}<@${message.author.id}> لا تستخدم ألفاظ غير لائقة${warnNote}`.slice(0, 4096));
+    .setDescription(`${cautionPrefix}<@${message.author.id}> Do not use inappropriate language${warnNote}`.slice(0, 4096));
   try {
     await message.channel.send({ embeds: [warning], allowedMentions: { users: [message.author.id] } });
   } catch (err) {

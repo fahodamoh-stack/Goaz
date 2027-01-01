@@ -27,16 +27,16 @@ function createSecurity(app) {
     try {
       const { findBadWord } = require('../systems/badwords');
       const word = findBadWord(app, message.content);
-      if (word) return { kind: 'كلمة ممنوعة', reason: String(word).slice(0, 100) };
+      if (word) return { kind: 'Banned word', reason: String(word).slice(0, 100) };
     } catch (err) {
       warn('security', 'beast mode bad-word check failed', err);
     }
     const links = antilink.scan(message.content, antilink.cfg(app));
     if (links.length)
-      return { kind: `رابط ${antilink.KIND_LABEL[links[0].kind] || links[0].kind}`, reason: links[0].host };
+      return { kind: `Link ${antilink.KIND_LABEL[links[0].kind] || links[0].kind}`, reason: links[0].host };
     const mentions = (String(message.content || '').match(MENTION_RE) || []).length;
     const limit = automod.cfg(app).mentions.limit;
-    if (mentions >= limit) return { kind: 'سبام منشن', reason: `${mentions} منشن` };
+    if (mentions >= limit) return { kind: 'Mention spam', reason: `${mentions} mentions` };
     return null;
   }
 
