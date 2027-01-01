@@ -19,6 +19,7 @@ const {
   OverwriteType,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
+  SeparatorBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
@@ -297,15 +298,20 @@ class Tickets {
   }
 
   async panelPayload() {
-    // A strip, not a card: one title line, then the type buttons. No paragraph,
-    // no "الأنواع" line, no second block of text.
+    // The same card language as everything else: a title with the bot's emoji,
+    // then one row per ticket type the member can open, then the picker.
     const opts = await this.panelOptions();
     const guild = this.app.client?.guilds?.cache?.get(this.app.guildId) || null;
-    const container = new ContainerBuilder()
-      .setAccentColor(0x2b2d31)
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(label(guild, 'ticket', 'التيكتس')));
+    const container = new ContainerBuilder().setAccentColor(0x2b2d31);
     const art = banner();
     if (art) container.addMediaGalleryComponents(art.gallery);
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`## ${label(guild, 'ticket', 'التيكتس')}`),
+    );
+    for (const opt of opts.slice(0, 10)) {
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(1));
+      container.addSectionComponents(statRow(String(opt.label), 'متاح', { guild, field: 'ticket' }));
+    }
     for (const row of this.panelRows(opts)) container.addActionRowComponents(row);
     const payload = {
       flags: MessageFlags.IsComponentsV2,
@@ -526,7 +532,7 @@ class Tickets {
     } else if (mentionLine) {
       // Nobody has it yet: the support team is tagged on this row, so the ping
       // lands inside a labelled row instead of at the end of a sentence.
-      parts.push(detailRow(`**${claimLabel}** — ${mentionLine} (لسه محدش استلم)`));
+      parts.push(detailRow(`**${claimLabel}** — ${mentionLine}`));
     } else {
       parts.push(statRow(claimLabel, 'لسه محدش استلم'));
     }
@@ -550,8 +556,8 @@ class Tickets {
       title: label(guild, 'ticket', `التذكرة #${num}`),
       parts,
     });
-    const art = banner();
-    if (art) container.addMediaGalleryComponents(art.gallery);
+    // One picture only: the member block at the top. The ticket banner is not
+    // repeated under the rows.
     container.addActionRowComponents(buttonRow([...this.cardButtons(record).components]));
     const payload = {
       flags: MessageFlags.IsComponentsV2,
@@ -559,7 +565,6 @@ class Tickets {
       allowedMentions: { parse: [] },
     };
     payload.files = [...((face && face.files) || [])];
-    if (art) payload.files.push(art.file);
     return payload;
   }
 

@@ -29,7 +29,7 @@ check('it is a Components V2 container with no files', () => {
 });
 
 check('the title is Arabic and the subtitle carries the mention only', () => {
-  assert.strictEqual(texts[0], '## نورت');
+  assert.strictEqual(texts[0].replace(/\u200E/g, ''), '## نورت');
   assert.strictEqual(texts[1], '-# <@u1>');
 });
 
@@ -42,8 +42,11 @@ check('the duration reads in Arabic, once', () => {
 });
 
 check('the missed messages are one line each', () => {
-  assert.ok(texts.includes('**Omar** — <#c1> فينك'));
-  assert.ok(texts.includes('**Salma** — <#c2> محتاجينك'));
+  // A row carries a left-to-right mark so it starts at the left edge like the
+  // pill rows; the words are what this check is about.
+  const plain = texts.map((t) => t.replace(/\u200E/g, ''));
+  assert.ok(plain.includes('**Omar** — <#c1> فينك'));
+  assert.ok(plain.includes('**Salma** — <#c2> محتاجينك'));
 });
 
 check('the jump button points at the last mention and is Arabic', () => {

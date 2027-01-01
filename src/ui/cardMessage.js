@@ -49,7 +49,10 @@ function avatarBlock(url) {
 // the fetched application emoji set (fieldEmoji owns that lookup).
 function labelled(guild, field, text) {
   const emoji = field ? emojiFor(guild, field) : '';
-  return emoji ? `${emoji} **${text}**` : `**${text}**`;
+  // The label starts at the left edge with its emoji, in every script: an
+  // Arabic label would otherwise lay out from the right and put the emoji on
+  // the far side of the row.
+  return emoji ? `\u200E${emoji} **${text}**` : `\u200E**${text}**`;
 }
 
 // Every pill is a disabled button, and two components in one message can never
@@ -77,7 +80,9 @@ function pill(value, { emoji, id, seed } = {}) {
 
 // The banner block of a card: big title, small line under it.
 function titleBlock(title, subtitle) {
-  const parts = [new TextDisplayBuilder().setContent(`## ${title}`)];
+  // Left-to-right base so the title always starts with its emoji at the left
+  // edge, whatever script the words are in.
+  const parts = [new TextDisplayBuilder().setContent(`## \u200E${title}`)];
   if (subtitle) parts.push(new TextDisplayBuilder().setContent(`-# ${subtitle}`));
   return parts;
 }
@@ -100,12 +105,17 @@ function mentionRow(label, value, options = {}) {
   const { guild, field } = options;
   const emoji = field ? emojiFor(guild, field) : '';
   const head = `${emoji ? `${emoji} ` : ''}**${label}**`;
-  return new TextDisplayBuilder().setContent(`${head} ${value}`.trim());
+  // The label leads from the left, the way the pill rows read, so a mention
+  // never lands on the far side of an Arabic line.
+  return new TextDisplayBuilder().setContent(`\u200E${head} ${value}`.trim());
 }
 
 // A row that carries its own emoji and a one-line description under the name.
 function detailRow(headline, description) {
-  const body = description ? `${headline}\n-# ${description}` : headline;
+  // Left-to-right base direction: the headline sits at the left edge like every
+  // other row label, and the value follows it. Without this an Arabic line lays
+  // out from the right and the same rows read mirrored against the pill rows.
+  const body = description ? `\u200E${headline}\n-# ${description}` : `\u200E${headline}`;
   return new TextDisplayBuilder().setContent(body);
 }
 

@@ -857,12 +857,14 @@ test('tickets: Support flow create/claim/add/escalate/close/delete with ticketLo
   assert(open.responses.at(-1).content.includes(ch.id));
   eq(ch.createOpts.parent, w.config.channels.ticketCategory);
   assert(ch.createOpts.permissionOverwrites.some((o) => o.id === w.config.roles.support));
-  // Inside the channel the card is the banner and one strip line: who opened it,
-  // the type, when. No components at all: the actions are commands now.
+  // Inside the channel the card is one picture (the opener's banner with their
+  // avatar) and a row per fact: who opened it, the type, who has it, when.
   const first = w.lastSent(ch.id).payload;
   eq(first.flags, 1 << 15, 'the ticket card is a V2 card');
   const cardJson = JSON.stringify(first.components.map((c) => c.toJSON()));
-  eq((first.files || []).map((f) => f.name), ['glory-banner.jpg'], 'the banner rides on the card');
+  const cardFiles = (first.files || []).map((f) => f.name);
+  assert(cardFiles.length <= 1, `the card carries one picture at most: ${cardFiles.join(',') || 'none'}`);
+  assert(!cardFiles.includes('glory-banner.jpg'), 'the ticket banner is not repeated under the rows');
   const actionRows = [];
   const walkCard = (node) => {
     const j = node.toJSON ? node.toJSON() : node;

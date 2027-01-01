@@ -138,8 +138,13 @@ function segments(text) {
   return out.length ? out : [{ text: String(text) }];
 }
 
+// No emoji font is installed here, so a native emoji would draw as a missing
+// glyph. It is dropped instead: a custom emoji is drawn from its real art, and
+// a native one simply does not appear in the render.
+const NATIVE_EMOJI = /\p{Extended_Pictographic}\uFE0F?/gu;
+
 function stripBold(text) {
-  return String(text).replace(/\*\*/g, '');
+  return String(text).replace(/\*\*/g, '').replace(NATIVE_EMOJI, '');
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -169,18 +174,73 @@ function drawRun(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 400
   return width;
 }
 
-// A line that may carry custom emoji: the emoji art where the emoji sits, or a
-// neutral box when its art is not available.
-function drawLine(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 400, align = 'left' } = {}) {
-  const parts = segments(stripBold(readable(text)));
-  const emojiSize = Math.round(size * 1.15);
-  ctx.font = `${weight} ${size}px "${family(String(text))}"`;
-  const widths = parts.map((part) => (part.emoji ? emojiSize + 4 : ctx.measureText(part.text || '').width));
-  const total = widths.reduce((a, b) => a + b, 0);
-  let cursor = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
-  parts.forEach((part, index) => {
+// A line that may mix Arabic and Latin. The base direction is the first strong
+// character's; runs are laid out in logical order from that side, and each run
+// is drawn with its own direction, so a mention or a date inside an Arabic line
+// keeps its own order instead of being flipped.
+const LATIN = /[A-Za-z0-9@#/:%._-]/;
+
+function runsOf(text) {
+  const runs = [];
+  for (const part of segments(text)) {
     if (part.emoji) {
-      const image = emojiImage(part.emoji);
+      runs.push({ emoji: part.emoji });
+      continue;
+    }
+    let current = null;
+    let pending = '';
+    for (const ch of String(part.text)) {
+      if (ch === '\u200E' || ch === '\u200F') {
+        // A direction mark decides the base direction and draws nothing.
+        runs.push({ kind: ch === '\u200E' ? 'ltr' : 'rtl', text: '', mark: true });
+        current = null;
+        pending = '';
+        continue;
+      }
+      const kind = ARABIC.test(ch) ? 'rtl' : LATIN.test(ch) ? 'ltr' : 'neutral';
+      if (kind === 'neutral') {
+        // Held until the next strong character decides which side it belongs
+        // to, so a separator never lands on the wrong side of an Arabic run.
+        pending += ch;
+        continue;
+      }
+      if (current && current.kind === kind) {
+        current.text += pending + ch;
+      } else {
+        current = { kind, text: pending + ch };
+        runs.push(current);
+      }
+      pending = '';
+    }
+    if (pending) {
+      if (current) current.text += pending;
+      else runs.push({ kind: 'neutral', text: pending });
+    }
+  }
+  return runs;
+}
+
+function drawLine(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 400, align = 'left' } = {}) {
+  const clean = stripBold(readable(text));
+  const runs = runsOf(clean);
+  const emojiSize = Math.round(size * 1.15);
+  // Each run is measured in the face it will be drawn in, so the cursor never
+  // drifts and a run can never land on top of the one before it.
+  const widths = runs.map((run) => {
+    if (run.emoji) return emojiSize + 4;
+    if (!run.text) return 0;
+    ctx.font = `${weight} ${size}px "${family(run.text)}"`;
+    return ctx.measureText(run.text).width;
+  });
+  const total = widths.reduce((a, b) => a + b, 0);
+  // Runs are laid out in logical order, left to right: a label starts at the
+  // left edge with its emoji, then the value follows it. An RTL run keeps its
+  // own glyph order inside its own box, which is what the client shows too.
+  let cursor = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
+  runs.forEach((run, index) => {
+    const width = widths[index];
+    if (run.emoji) {
+      const image = emojiImage(run.emoji);
       const top = y - emojiSize + 3;
       if (image) ctx.drawImage(image, cursor + 2, top, emojiSize, emojiSize);
       else {
@@ -188,10 +248,10 @@ function drawLine(ctx, text, x, y, { size = 14, color = COLORS.text, weight = 40
         ctx.fillStyle = COLORS.placeholder;
         ctx.fill();
       }
-    } else if (part.text) {
-      drawRun(ctx, part.text, cursor, y, { size, color, weight });
+    } else if (run.text) {
+      drawRun(ctx, run.text, cursor, y, { size, color, weight });
     }
-    cursor += widths[index];
+    cursor += width;
   });
   return total;
 }
@@ -613,7 +673,9 @@ async function main() {
   const rankCard = await buildRankMessage(world.app, world.user);
   for (const role of world.guild.roles.cache.values()) ROLE_NAMES.set(String(role.id), role.name);
 
-  // The ticket card and the ticket panel, built by the bot's own code.
+  // The ticket card and the ticket panel, built by the bot's own code. Staff
+  // applications are on, so the panel shows all four types he can open.
+  world.app.store.setPath('settings.staffApplicationsOpen', true);
   let ticketCard = null;
   let ticketPanel = null;
   try {

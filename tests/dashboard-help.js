@@ -134,7 +134,7 @@ test('ser: identity card with the server picture fallback and the nickname butto
   w.guild.iconURL = () => null;
   const card = serPayload(w.app, w.guild, owner);
   const cardJson = JSON.stringify(card.components.map((c) => c.toJSON()));
-  assert(cardJson.includes('## هوية السيرفر'), 'the Arabic title block');
+  assert(/## \u200E?هوية السيرفر/.test(cardJson), 'the Arabic title block');
   assert(!cardJson.includes('cdn.discordapp.com'), 'no picture and no broken fallback');
   for (const label of ['👥 الأعضاء', '🚀 البوستات', '📅 اتعمل في', '👑 المالك']) {
     assert(cardJson.includes(label), `${label} row is present`);
