@@ -141,7 +141,8 @@ async function execute(app, interaction) {
       id.startsWith('tva:') ||
       id.startsWith('tvs:') ||
       id.startsWith('tvt:') ||
-      id.startsWith('tvu:')
+      id.startsWith('tvu:') ||
+      id.startsWith('tvp:')
     )
       return await app.tempVoice.handleInteraction(interaction);
     return null;

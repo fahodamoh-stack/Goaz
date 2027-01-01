@@ -12,6 +12,7 @@ const {
   ModalBuilder,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
@@ -57,6 +58,120 @@ const COLLECTION = 'tempVoice';
 // uploaded with the panel. No hotlink, no resizing, no generated picture.
 const LOBBY_BANNER_NAME = 'glory-banner.jpg';
 const LOBBY_BANNER_PATH = require('path').join(__dirname, '..', '..', 'assets', LOBBY_BANNER_NAME);
+
+// The temp voice panel, in the shape of his reference screenshot and in the
+// bot's own language (English; only the commands stay as they are):
+//   ## <voice> Temp Voice System
+//   **<sparkle> Join your own voice channel**
+//   -# Join <#trigger> and press Create Room ...
+//   [banner]
+//   [Access & privacy] [Channel settings] [People & access] [Moderation & ownership]
+//   [Create Room]
+const PANEL_TITLE = 'Temp Voice System';
+const PANEL_INVITE = 'Join your own voice channel';
+const PANEL_HINT = 'Join {channel} and press **Create Room** — I move you straight in';
+const PANEL_HINT_FALLBACK = 'Press **Create Room** and I move you straight in';
+
+// The four groups, in his order, each control a select option instead of a
+// button. `label` and `description` read the room record so a toggle always
+// says what pressing it will do.
+const PANEL_GROUPS = [
+  {
+    key: 'access',
+    placeholder: 'Access & privacy',
+    options: [
+      {
+        action: 'privacy',
+        emojiKey: 'tvPrivacy',
+        label: (rec) => (rec?.locked ? 'Unlock Room' : 'Lock Room'),
+        description: (rec) => (rec?.locked ? 'Everyone can join again' : 'Nobody new can join'),
+      },
+      {
+        action: 'hide',
+        emojiKey: 'tvClose',
+        label: (rec) => (rec?.hidden ? 'Show Room' : 'Hide Room'),
+        description: (rec) => (rec?.hidden ? 'Visible to the server again' : 'Hidden from the channel list'),
+      },
+      {
+        action: 'invite',
+        emojiKey: 'tvInvite',
+        label: () => 'Room Link',
+        description: () => 'A link you can send to anyone',
+      },
+    ],
+  },
+  {
+    key: 'channel',
+    placeholder: 'Channel settings',
+    options: [
+      {
+        action: 'name',
+        emojiKey: 'tvName',
+        label: () => 'Rename',
+        description: () => 'The room name',
+      },
+      {
+        action: 'limit',
+        emojiKey: 'tvLimit',
+        label: () => 'Member Limit',
+        description: (rec) => (Number(rec?.limit) ? `Up to ${rec.limit} members` : 'No limit set'),
+      },
+      {
+        action: 'bitrate',
+        emojiKey: 'tvRegion',
+        label: () => 'Bitrate',
+        description: (rec) => (Number(rec?.bitrate) ? `Now ${rec.bitrate} kbps` : 'Voice quality'),
+      },
+    ],
+  },
+  {
+    key: 'people',
+    placeholder: 'People & access',
+    options: [
+      {
+        action: 'trusted',
+        emojiKey: 'tvTrusted',
+        label: () => 'Trust Member',
+        description: () => 'They can join and talk freely',
+      },
+      {
+        action: 'block',
+        emojiKey: 'tvBlock',
+        label: () => 'Block Member',
+        description: () => 'They cannot join the room',
+      },
+      {
+        action: 'kick',
+        emojiKey: 'tvKick',
+        label: () => 'Kick Member',
+        description: () => 'Removes them from the room',
+      },
+    ],
+  },
+  {
+    key: 'ownership',
+    placeholder: 'Moderation & ownership',
+    options: [
+      {
+        action: 'transferown',
+        emojiKey: 'tvTransfer',
+        label: () => 'Transfer Ownership',
+        description: () => 'Hand the room to someone else',
+      },
+      {
+        action: 'claim',
+        emojiKey: 'tvClaim',
+        label: () => 'Claim Room',
+        description: () => 'When the owner has left',
+      },
+    ],
+  },
+];
+
+// The panel's own select prefix: `tvp:<group>`.
+const PANEL_SELECT_PREFIX = 'tvp:';
+// Pressed by someone with no room of their own and no room around them.
+const PANEL_NO_ROOM = 'You do not have a temp voice room yet — join the trigger channel and press **Create Room**.';
 
 // The room card, in his order: four groups, each control one button under its
 // heading. A label is a function of the room record, so a toggle always names
@@ -326,6 +441,7 @@ class TempVoice {
               ? await channel.messages.fetch(String(rec.panelMessageId)).catch(() => null)
               : null;
           if (!stillThere) await this.ensureRoomPanel(channel).catch(() => {});
+          if (!rec.controlPanelMessageId) await this.refreshControlPanel(channel, rec).catch(() => {});
           if (!rec.voicePanelMessageId) await this.refreshVoicePanel(channel, rec);
           if (!rec.musicPanelMessageId) await this.postMusicPanel(channel, null);
         }
@@ -390,7 +506,7 @@ class TempVoice {
   // room-type menu and CREATE VOICE; the control buttons never appear there,
   // they only work inside a real room.
   async buildPanel(channelId = null, { lobby = false } = {}) {
-    if (lobby) return await this.buildLobbyPanel();
+    if (lobby) return await this.buildControlPanel(null);
     const rec = this.getRecord(channelId) || {};
     const guild = this.app.client.guilds.cache.get(String(rec.guildId || '')) || null;
     const channel = guild ? this.channelOf(guild, channelId) : null;
@@ -467,29 +583,56 @@ class TempVoice {
     return new ActionRowBuilder().addComponents(select);
   }
 
-  // The lobby card: the Glory banner, the title, and the one button that opens
-  // a room. One press, the default room type, no menu in the way. The type menu
-  // lives in the room.
-  async buildLobbyPanel() {
-    const voiceEmoji = await this.emojiToken('voice');
-    const groupEmoji = await this.emojiToken('userGroup');
-    const title = voiceEmoji ? `${voiceEmoji} Voice Rooms` : 'Voice Rooms';
-    const container = card({ accent: 0x2b2d31, title });
+  // The temp voice panel, in the shape of his reference: the system name with
+  // its emoji, the bold line that invites the member in, the small grey line
+  // that explains the trigger channel, the banner filling the card, then one
+  // full-width select menu per group and the one button that opens a room. The
+  // same panel is posted in the panel channel and inside every room; the menus
+  // act on the room the press comes from (or on the room the presser owns), so
+  // one builder serves both.
+  async buildControlPanel(channelId = null) {
+    const rec = channelId ? this.getRecord(channelId) || {} : {};
+    const guild = this.app.client.guilds.cache.get(String(rec.guildId || '')) || null;
+    const keys = ['voice', 'sparkleHearts', ...PANEL_GROUPS.flatMap((g) => g.options.map((o) => o.emojiKey))];
+    const emojis = await this.emojiTokens(keys, guild);
+    const token = (key) => (emojis[key] ? `${emojis[key]} ` : '');
+    const title = `${token('voice')}${PANEL_TITLE}`.trim();
+    const invite = `${token('sparkleHearts')}${PANEL_INVITE}`.trim();
+    const creator = this.creatorId();
+    const hint = creator ? PANEL_HINT.replace('{channel}', `<#${creator}>`) : PANEL_HINT_FALLBACK;
+
+    const container = card({ accent: 0x2b2d31 });
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${title}\n**${invite}**\n-# ${hint}`));
     const files = [];
     if (fs.existsSync(LOBBY_BANNER_PATH)) {
       files.push(new AttachmentBuilder(LOBBY_BANNER_PATH, { name: LOBBY_BANNER_NAME }));
       container.addMediaGalleryComponents(banner(LOBBY_BANNER_NAME));
     }
-    // One row, the same rhythm as the room card: who can open a room.
-    container.addSeparatorComponents(divider());
-    container.addSectionComponents(statRow('Access', 'Everyone', { emoji: groupEmoji }));
-    const createBtn = new ButtonBuilder()
-      .setCustomId('tvcreate')
-      .setLabel('CREATE VOICE')
-      .setStyle(ButtonStyle.Primary);
-    if (voiceEmoji) createBtn.setEmoji(voiceEmoji);
+    for (const group of PANEL_GROUPS) container.addActionRowComponents(this.panelGroupRow(group, rec, emojis));
+    const createBtn = new ButtonBuilder().setCustomId('tvcreate').setLabel('Create Room').setStyle(ButtonStyle.Primary);
+    if (emojis.voice) createBtn.setEmoji(emojis.voice);
     container.addActionRowComponents(new ActionRowBuilder().addComponents(createBtn));
-    return { flags: MessageFlags.IsComponentsV2, components: [container], files };
+    return { flags: MessageFlags.IsComponentsV2, components: [container], files, allowedMentions: { parse: [] } };
+  }
+
+  // One group of the panel: a full-width select menu, the group's own name in
+  // the placeholder, one option per control.
+  panelGroupRow(group, rec = {}, emojis = {}) {
+    const select = new StringSelectMenuBuilder()
+      .setCustomId(`${PANEL_SELECT_PREFIX}${group.key}`)
+      .setPlaceholder(group.placeholder)
+      .setMinValues(1)
+      .setMaxValues(1);
+    for (const def of group.options) {
+      const option = new StringSelectMenuOptionBuilder()
+        .setLabel(def.label(rec).slice(0, 100))
+        .setValue(def.action)
+        .setDescription(def.description(rec).slice(0, 100));
+      const emoji = emojis[def.emojiKey];
+      if (emoji) option.setEmoji(emoji);
+      select.addOptions(option);
+    }
+    return new ActionRowBuilder().addComponents(select);
   }
 
   // The application emoji behind a config key, resolved by name the way the
@@ -811,21 +954,32 @@ class TempVoice {
       blocked: [],
       expiresAt: null,
       panelMessageId: null,
+      controlPanelMessageId: null,
       voicePanelMessageId: null,
       actionsMessageId: null,
     };
     this.saveRecord(rec);
+    let movedIn = false;
     try {
-      // Only a member who is already sitting in voice is moved in. Someone who
-      // pressed the button from outside voice keeps their seat; the next press
-      // is what carries them over.
+      // The press is the move: a member who is sitting in a voice channel is
+      // carried into the room the press just made. Discord cannot move someone
+      // who is not connected to voice at all, so that press leaves the room
+      // waiting and the reply says so. `movedIn` is what the caller answers
+      // from, so the panel never claims a move Discord refused.
       if (!member.voice?.channelId) {
-        /* room waits for the press that moves them */
-      } else if (typeof member.voice.setChannel === 'function') await member.voice.setChannel(channel);
-      else if (member.voice) member.voice.channelId = channel.id;
+        /* not in voice: there is nothing to move, and the reply says it */
+      } else if (typeof member.voice.setChannel === 'function') {
+        await member.voice.setChannel(channel);
+        movedIn = true;
+      } else if (member.voice) {
+        member.voice.channelId = channel.id;
+        movedIn = true;
+      }
     } catch (err) {
       warn('tempVoice', `could not move ${member.id} into ${channel.id}`, err);
     }
+    // Read by the caller, never stored: a spread copy (saveRecord) drops it.
+    Object.defineProperty(rec, 'movedIn', { value: movedIn, enumerable: false, configurable: true });
     if (chatMode !== 'open') await this.applyChatMode(channel, rec).catch(() => {});
     if (defaults.waiting) await this.enableWaitingRoom(rec, channel).catch(() => {});
     if (Number(defaults.timeMinutes) > 0) {
@@ -840,6 +994,9 @@ class TempVoice {
     } catch (err) {
       warn('tempVoice', `could not post the panel in ${channel.id}`, err);
     }
+    // The same temp voice panel the trigger channel carries, posted inside the
+    // room so the owner controls it from there too.
+    await this.refreshControlPanel(channel, rec).catch((err) => warn('tempVoice', 'temp voice panel post failed', err));
     await this.refreshVoicePanel(channel, rec).catch((err) => warn('tempVoice', 'voice panel post failed', err));
     // Post the music panel in the temp voice room (requested).
     await this.postMusicPanel(channel, member).catch((err) => warn('tempVoice', 'music panel post failed', err));
@@ -896,6 +1053,7 @@ class TempVoice {
       blocked: [],
       expiresAt: null,
       panelMessageId: null,
+      controlPanelMessageId: null,
       voicePanelMessageId: null,
     };
   }
@@ -918,6 +1076,7 @@ class TempVoice {
       rec.panelMessageId = panel?.id || null;
       this.saveRecord(rec);
     }
+    await this.refreshControlPanel(channel, rec).catch(() => {});
     await this.refreshVoicePanel(channel, rec).catch(() => {});
     await this.enforceRoomPanels(channel).catch(() => {});
     return panel;
@@ -931,6 +1090,7 @@ class TempVoice {
       const keep = new Set();
       const rec = this.getRecord(channel.id);
       if (rec?.panelMessageId) keep.add(String(rec.panelMessageId));
+      if (rec?.controlPanelMessageId) keep.add(String(rec.controlPanelMessageId));
       if (rec?.musicPanelMessageId) keep.add(String(rec.musicPanelMessageId));
       if (rec?.voicePanelMessageId) keep.add(String(rec.voicePanelMessageId));
       if (rec?.actionsMessageId) keep.add(String(rec.actionsMessageId));
@@ -1012,7 +1172,6 @@ class TempVoice {
     if (!guild || !userId) return ephem(interaction, 'This panel is no longer available.');
     const member = interaction.member || this.memberOf(guild.id, userId);
     const type = typeByKey(this.app, typeKey) || defaultType(this.app);
-    const creator = this.creatorId();
     const inVoice = Boolean(member?.voice?.channelId);
     // A room they already own is reused, and the press is what puts them in it.
     const owned = await this.findOwnedRoom(guild, userId);
@@ -1023,9 +1182,7 @@ class TempVoice {
       } else if (!inVoice) {
         return ephem(
           interaction,
-          creator
-            ? `Your room <#${owned.channelId}> already exists — join <#${creator}> and press **CREATE VOICE** again to be moved in.`
-            : `Your room <#${owned.channelId}> already exists — join a voice channel and press **CREATE VOICE** again to be moved in.`,
+          `Your room <#${owned.channelId}> already exists — join a voice channel and press **Create Room** to be moved straight into it.`,
         );
       } else {
         if (member.voice.channelId === room.id) {
@@ -1077,21 +1234,41 @@ class TempVoice {
       }
       return ephem(interaction, `${diag.describe(err, 'create', { guild, roleIds: this.staffRoleIds() })}\n${raw}`);
     }
-    // Not in a voice channel yet: the room is built and waiting, and the one
-    // thing left is the press that moves them. Joining a channel does nothing
-    // on its own, so the reply asks for that second press.
+    // Not in a voice channel: Discord cannot move a member who is not connected
+    // to voice, so the room is built and waiting and the reply is the link.
     if (!wasInVoice) {
       return ephem(
         interaction,
-        creator
-          ? `Your room <#${rec.channelId}> is ready — join <#${creator}> and I will move you in.`
-          : `Your room <#${rec.channelId}> is ready — join any voice channel and press the button again.`,
+        `Your room is ready: <#${rec.channelId}>. You are not in a voice channel, so I could not move you in — join it from the channel list.`,
+      );
+    }
+    // In voice but Discord refused the move: say that, never claim they are in.
+    if (!rec.movedIn) {
+      return ephem(
+        interaction,
+        `Your room <#${rec.channelId}> (${type ? type.label : 'Public'}) is ready, but I could not move you into it — join it from the channel list.`,
       );
     }
     return ephem(
       interaction,
       `Your room <#${rec.channelId}> (${type ? type.label : 'Public'}) is ready and you are in it — open its chat for the controls.`,
     );
+  }
+
+  // Which room a panel menu acts on, in order: the room whose chat the press
+  // came from, the room the presser owns, then the room the presser is sitting
+  // in (that last one is what lets CLAIM work from the panel channel).
+  async panelRoomId(guild, userId, interaction) {
+    const here = String(interaction.channelId || interaction.channel?.id || '');
+    const hereRec = here ? this.getRecord(here) : null;
+    if (hereRec && hereRec.guildId === guild.id) return hereRec.channelId;
+    const owned = await this.findOwnedRoom(guild, userId).catch(() => null);
+    if (owned) return owned.channelId;
+    const member = interaction.member || this.memberOf(guild.id, userId);
+    const seated = this.memberChannelId(member);
+    const seatedRec = seated ? this.getRecord(seated) : null;
+    if (seatedRec && seatedRec.guildId === guild.id) return seatedRec.channelId;
+    return null;
   }
 
   // A member's live room, if they still own one.
@@ -1213,7 +1390,8 @@ class TempVoice {
       for (const msg of msgs.values()) {
         if (msg.deleted) continue;
         if (me && msg.author?.id && String(msg.author.id) !== me) continue;
-        if (!JSON.stringify(msg.components || []).includes('tvcreate')) continue;
+        const raw = JSON.stringify(msg.components || []);
+        if (!raw.includes('tvcreate') && !raw.includes(PANEL_SELECT_PREFIX)) continue;
         if (typeof msg.delete !== 'function') continue;
         if (
           await msg
@@ -1550,6 +1728,21 @@ class TempVoice {
     }
   }
 
+  // Posts (or refreshes) the temp voice panel inside a room, so the owner can
+  // drive the room from its own chat as well as from the panel channel. One
+  // message, edited in place for the rest of the room's life.
+  async refreshControlPanel(channel, rec = null) {
+    const record = rec || this.getRecord(channel && channel.id);
+    if (!record || !channel || typeof channel.send !== 'function') return null;
+    return this.postOrEdit(
+      channel,
+      record,
+      'controlPanelMessageId',
+      await this.buildControlPanel(record.channelId),
+      'temp voice panel',
+    );
+  }
+
   // Posts (or refreshes) the room's second card: voice + chat controls.
   async refreshVoicePanel(channel, rec = null) {
     const record = rec || this.getRecord(channel && channel.id);
@@ -1610,7 +1803,12 @@ class TempVoice {
   async clearChat(channel, rec) {
     if (!channel || typeof channel.messages?.fetch !== 'function') return 0;
     const keep = new Set(
-      [rec && rec.panelMessageId, rec && rec.voicePanelMessageId, rec && rec.musicPanelMessageId]
+      [
+        rec && rec.panelMessageId,
+        rec && rec.controlPanelMessageId,
+        rec && rec.voicePanelMessageId,
+        rec && rec.musicPanelMessageId,
+      ]
         .filter(Boolean)
         .map(String),
     );
@@ -1812,6 +2010,7 @@ class TempVoice {
   // is inside, the settings card carries the labels that flip (Lock / Unlock).
   async refreshPanels(channel, rec = null) {
     await this.refreshRoomPanel(channel, rec);
+    await this.refreshControlPanel(channel, rec).catch(() => null);
     await this.refreshVoicePanel(channel, rec).catch(() => null);
   }
 
@@ -1933,6 +2132,9 @@ class TempVoice {
     // Handing the room over: pick the new owner, then confirm it.
     const isOwnerPick = id.startsWith('tvu:');
     const isTransferStep = id.startsWith('tvt:');
+    // The temp voice panel's own menus: the picked option is the action, and
+    // the room is resolved from where the press came from.
+    const isPanelSelect = id.startsWith(PANEL_SELECT_PREFIX);
     if (
       !id.startsWith('tv:') &&
       !isModal &&
@@ -1941,43 +2143,51 @@ class TempVoice {
       !isMemberAction &&
       !isActionSelect &&
       !isOwnerPick &&
-      !isTransferStep
+      !isTransferStep &&
+      !isPanelSelect
     )
       return false;
     const parts = id.split(':');
-    const action = isMemberMenu
-      ? 'membermenu'
-      : isMemberAction
-        ? parts[1]
-        : isActionSelect
-          ? String(interaction.values?.[0] || '')
-          : isOwnerPick
-            ? 'transferpick'
-            : isTransferStep
-              ? parts[1]
-              : isSelect
-                ? parts[0].slice('tv'.length)
-                : parts[1];
-    const targetId = isMemberAction ? parts[3] || null : null;
-    const channelId =
-      (isMemberMenu
-        ? parts[1]
+    const action = isPanelSelect
+      ? String(interaction.values?.[0] || '')
+      : isMemberMenu
+        ? 'membermenu'
         : isMemberAction
-          ? parts[2]
-          : isSelect || isActionSelect || isOwnerPick
-            ? parts[1]
-            : parts[2]) ||
-      interaction.channelId ||
-      interaction.channel?.id;
+          ? parts[1]
+          : isActionSelect
+            ? String(interaction.values?.[0] || '')
+            : isOwnerPick
+              ? 'transferpick'
+              : isTransferStep
+                ? parts[1]
+                : isSelect
+                  ? parts[0].slice('tv'.length)
+                  : parts[1];
+    const targetId = isMemberAction ? parts[3] || null : null;
     const guild = interaction.guild;
     const userId = interaction.user?.id;
-    if (!guild || !channelId || !userId) return ephem(interaction, 'This panel is no longer available.');
+    if (!guild || !userId) return ephem(interaction, 'This panel is no longer available.');
+    // The panel's menus carry no room id: the room is the one the press came
+    // from, or the one the presser owns. Someone with neither has nothing to
+    // press, and is told where a room comes from.
+    const channelId = isPanelSelect
+      ? await this.panelRoomId(guild, userId, interaction)
+      : (isMemberMenu
+          ? parts[1]
+          : isMemberAction
+            ? parts[2]
+            : isSelect || isActionSelect || isOwnerPick
+              ? parts[1]
+              : parts[2]) ||
+        interaction.channelId ||
+        interaction.channel?.id;
+    if (!channelId) return ephem(interaction, isPanelSelect ? PANEL_NO_ROOM : 'This panel is no longer available.');
 
     let rec = this.getRecord(channelId);
     if (!rec || rec.guildId !== guild.id) {
       // Lobby panels no longer carry control buttons, so this only happens
       // for a stale/old message: point the clicker at CREATE VOICE.
-      if (!isSelect && !isActionSelect && !isOwnerPick && !isTransferStep && !parts[2]) {
+      if (!isSelect && !isActionSelect && !isOwnerPick && !isTransferStep && !isPanelSelect && !parts[2]) {
         return ephem(
           interaction,
           'That control belongs to a room, not the lobby. Press **CREATE VOICE** first — your room and its panel will be made for you.',
@@ -2225,6 +2435,15 @@ class TempVoice {
           );
         }
         case 'bitrate': {
+          // Picked from the temp voice panel: show the quality list. The list
+          // itself is the tvbitrate menu, which sets the value.
+          if (isPanelSelect) {
+            return interaction.reply({
+              components: [this.bitrateRow(channelId, rec)],
+              flags: MessageFlags.Ephemeral,
+              allowedMentions: { parse: [] },
+            });
+          }
           const kbps = Number(interaction.values?.[0]);
           if (!Number.isFinite(kbps) || kbps <= 0) return ephem(interaction, 'That bitrate is not known.');
           const max = maxBitrate(guild);
@@ -2662,6 +2881,7 @@ class TempVoice {
 module.exports = {
   TempVoice,
   ACTIONS,
+  PANEL_GROUPS,
   VOICE_ACTIONS,
   ROOM_CONTROLS,
   SETTINGS_GROUPS,

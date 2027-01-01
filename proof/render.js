@@ -129,7 +129,19 @@ function button(b) {
 }
 
 function select(s) {
-  return `<div class="select"><div class="select-head"><span>${esc(s.placeholder || 'Make a selection')}</span><svg width="16" height="16" viewBox="0 0 24 24"><path fill="#b5bac1" d="M7 10l5 5 5-5z"/></svg></div></div>`;
+  const head = `<div class="select-head"><span>${esc(s.placeholder || 'Make a selection')}</span><svg width="16" height="16" viewBox="0 0 24 24"><path fill="#b5bac1" d="M7 10l5 5 5-5z"/></svg></div>`;
+  // An opened menu, drawn the way Discord draws one: every option listed, with
+  // its emoji and the muted description under the label.
+  const open = s.open
+    ? `<div class="select-options">${(s.options || [])
+        .map((o) => {
+          const em = o.emoji && o.emoji.id ? `<img class="emoji" src="${emojiUrl(o.emoji.id)}">` : '';
+          const desc = o.description ? `<div class="select-option-desc">${esc(o.description)}</div>` : '';
+          return `<div class="select-option">${em}<div class="select-option-text"><div>${esc(o.label)}</div>${desc}</div></div>`;
+        })
+        .join('')}</div>`
+    : '';
+  return `<div class="select">${head}${open}</div>`;
 }
 
 function component(c) {
@@ -258,6 +270,11 @@ a { color:#00a8fc; text-decoration:none; }
 .link-arrow { opacity:.8; margin-left:2px; }
 .select { width:100%; max-width:520px; background:#2b2d31; border:1px solid #1e1f22; border-radius:8px; padding:8px 12px; }
 .select-head { display:flex; justify-content:space-between; align-items:center; color:#dbdee1; font-size:14px; }
+.select-options { margin-top:6px; background:#2b2d31; border-radius:8px; padding:4px 0; }
+.select-option { display:flex; align-items:flex-start; gap:8px; padding:6px 10px; color:#dbdee1; font-size:14px; }
+.select-option .emoji { width:18px; height:18px; }
+.select-option-text { min-width:0; }
+.select-option-desc { color:#949ba4; font-size:12px; line-height:1.3; }
 .select-body { margin-top:6px; }
 .opt { padding:6px 0; }
 .opt-main { display:flex; align-items:center; gap:8px; font-size:14px; color:#f2f3f5; }

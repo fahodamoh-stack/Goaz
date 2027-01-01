@@ -16,11 +16,9 @@ const { createWorld } = require('../tests/helpers/mocks');
   owner.voice.setChannel = async (ch) => {
     owner.voice.channelId = ch.id;
   };
-  await w.app.tempVoice.handleVoiceState(
-    { guild: w.guild, member: owner, channelId: null },
-    { guild: w.guild, member: owner, channelId: w.ch('tempVoiceCreator').id },
-  );
-  const room = (w.created || []).filter((c) => c.createOpts?.type === 2).pop();
+  // A room is opened by the press, exactly as the bot opens one.
+  const made = await w.app.tempVoice.createForMember(w.guild, owner);
+  const room = (w.created || []).filter((c) => c.id === made.channelId).pop();
   const tv = w.app.tempVoice;
   const rec = tv.getRecord(room.id);
   rec.limit = 5;
@@ -31,7 +29,25 @@ const { createWorld } = require('../tests/helpers/mocks');
     title,
     payload: { content: '', embeds: [], components: payload.components.map((c) => c.toJSON()) },
   });
+  // The temp voice panel exactly as the bot sends it: the panel channel copy
+  // (no room) and the copy posted inside the room, then one group drawn open.
+  const panelLobby = await tv.buildControlPanel(null);
+  const panelRoom = await tv.buildControlPanel(room.id);
+  const openPanel = JSON.parse(JSON.stringify(panelRoom.components[0].toJSON()));
+  for (const row of openPanel.components || []) {
+    for (const child of row.components || []) {
+      if (child.type === 3 && String(child.custom_id || '').startsWith('tvp:access')) child.open = true;
+    }
+  }
   const entries = [
+    entry('tv-panel', 'temp voice panel (panel channel)', panelLobby),
+    entry('tv-panel-room', 'temp voice panel (inside the room)', panelRoom),
+    {
+      id: 'tv-panel-open',
+      title: 'temp voice panel, access menu open',
+      payload: { content: '', embeds: [], components: [openPanel] },
+    },
+    entry('tv-actions', 'temp voice room actions card', await tv.buildActionsPanel(room.id)),
     entry('tv-room', 'temp voice room card', await tv.buildPanel(room.id)),
     entry('tv-room-locked', 'temp voice room card (locked + hidden)', await (async () => {
       const r = tv.getRecord(room.id);
@@ -40,10 +56,14 @@ const { createWorld } = require('../tests/helpers/mocks');
       tv.saveRecord(r);
       return tv.buildPanel(room.id);
     })()),
-    entry('tv-settings', 'temp voice settings card', tv.buildVoicePanel(room.id)),
-    entry('tv-lobby', 'temp voice lobby', await tv.buildPanel(null, { lobby: true })),
+    entry('tv-settings', 'temp voice settings card', await tv.buildVoicePanel(room.id)),
   ];
   fs.mkdirSync('/tmp/proof', { recursive: true });
+  fs.mkdirSync('/tmp/proof/files', { recursive: true });
+  for (const name of ['glory-banner.jpg', 'fahd.png']) {
+    const src = path.join(__dirname, '..', 'assets', name);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join('/tmp/proof/files', name));
+  }
   fs.writeFileSync('/tmp/proof/payloads.json', JSON.stringify({ entries }, null, 2));
   console.log('entries:', entries.length);
   w.cleanup();

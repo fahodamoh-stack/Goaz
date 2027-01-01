@@ -136,13 +136,17 @@ the record is read from the channel in the customId, then staff, then
 lock (must be inside the room, the owner must have left). Nothing was relaxed —
 the selects that used to have their own copy of the check now share the gate.
 
-### The posted card
+### The posted cards
 
-The card is a real message in the room chat (`rec.panelMessageId`). Every state
-change that the card shows — lock, hide, limit, bitrate, transfer, claim, close —
-re-renders that same message instead of posting a new one. On boot, `restoreTimers`
-re-resolves the message and re-posts it when it is gone, so a restart never leaves
-dead buttons behind.
+Four messages live in a room's chat, each with one job: the room card
+(`rec.panelMessageId`, who is inside), the temp voice panel
+(`rec.controlPanelMessageId`, the menus), the settings card
+(`rec.voicePanelMessageId`) and the actions card (`rec.actionsMessageId`). Every
+state change re-renders the same messages instead of posting new ones — including
+the panel, so its labels always name what the next press will do (Lock Room while
+the room is open, Unlock Room while it is locked). On boot, `restoreTimers`
+re-resolves each message and re-posts the ones that are gone, so a restart never
+leaves dead buttons behind.
 
 ### Why a refusal reads the way it does
 
@@ -168,20 +172,61 @@ instead: if the create really fails, the line names the role that is in the way.
 - INVITE answers with the link and still pulls members out of the waiting room;
 - the card is a real message in the room, follows every state change on that same
   message, and is re-posted after a restart;
-- a failure names the real cause instead of "check my permissions".
+- a failure names the real cause instead of "check my permissions";
+- the temp voice panel is his reference shape in English — the system name and its
+  emoji, the bold invite line, the grey trigger line naming the channel as a
+  mention, the banner file, four full-width menus labelled with what they hold,
+  the eleven controls inside them and no option label left in Arabic;
+- the panel is a real message inside the room too, and a press from anyone but
+  the room owner is refused with the same line the buttons use.
 
-### The lobby is one press
+### The temp voice panel
 
-`CREATE VOICE` opens a room of the default type immediately: the type menu is not
-in the lobby and never blocks the button. The lobby card is a title and that
-button, nothing else. The room's own card carries the type menu instead, owner
-only — a shared Discord message cannot hide a control from the other members, so
-the press is what refuses them. Picking a type applies that preset to the room it
-is in (limit, lock, chat mode, join-muted, and its waiting room when the preset
-wants one). Typed rooms still open from a type's own creation room, as before.
+`buildControlPanel` builds the panel once and it is posted twice: in the panel
+channel and inside every room's own chat. It follows the shape of the owner's
+reference screenshot — the system name with its emoji, the bold line that invites
+the member in, the small grey line that explains the trigger channel (named as a
+real mention, `<#id>`), the banner filling the card, then one full-width select
+menu per group and the one button that opens a room:
 
-When the presser is not in a voice channel the refusal names the trigger channel
-as a real mention (`<#id>`), never as bare digits.
+| Menu                  | Controls                      |
+| --------------------- | ----------------------------- |
+| Access & privacy      | lock, hide, room link         |
+| Channel settings      | rename, member limit, bitrate |
+| People & access       | trust, block, kick            |
+| Moderation & ownership| transfer, claim               |
+
+The wording is English, like the rest of the bot; only the commands keep their
+own language. Every option carries its application emoji, resolved by name, and a
+one-line description. The type menu is not on the panel: it lives in the room,
+owner only, and picking a type applies that preset to the room it is in (limit,
+lock, chat mode, join-muted, and its waiting room when the preset wants one).
+Typed rooms still open from a type's own creation room, as before.
+
+Each menu carries its own prefix, `tvp:<group>`, and no room id: `panelRoomId`
+resolves the room from where the press came from — the room whose chat the panel
+sits in, then the room the presser owns, then the room the presser is sitting in
+(which is what makes CLAIM work from the panel channel). A member with none of
+those is told where a room comes from and nothing is created.
+
+The owner-only gate is unchanged and sits in front of every option: a press from
+anyone but the room owner is refused with the same line the buttons use, and the
+room record does not change. Rename, limit, trust, block and kick open their
+existing modals; bitrate opens the existing quality list; transfer opens the
+existing picker and its confirm step; claim keeps its owner-left checks.
+
+### Create Room moves the presser in
+
+`CREATE VOICE` (labelled Create Room on the panel) opens a room of the default
+type and carries the presser into it: `createForMember` creates the channel,
+saves the record, then moves the member's voice state into the new channel with
+`setChannel` — the same press, no second click, no link to follow. Discord can
+only move a member who is connected to voice, so a press from outside voice
+builds the room and answers with the room link, saying plainly that the move did
+not happen. A refused move (missing Move Members, say) is reported the same way
+and never described as success: `createForMember` marks the record with the real
+outcome and the handler answers from it. The room's own card, its settings card
+and its actions card are unchanged.
 
 ### The room name
 

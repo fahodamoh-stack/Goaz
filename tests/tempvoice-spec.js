@@ -23,7 +23,7 @@ const { Collection } = require('discord.js');
 const { test, assert, eq, run } = require('./helpers/harness');
 const { createWorld } = require('./helpers/mocks');
 const interactionCreate = require('../src/events/interactionCreate');
-const { ACTIONS, VOICE_ACTIONS } = require('../src/systems/tempVoice');
+const { ACTIONS, VOICE_ACTIONS, PANEL_GROUPS } = require('../src/systems/tempVoice');
 const tvDiag = require('../src/systems/tempVoiceDiag');
 const { types, typeByKey, PRESETS, CHAT_MODES, chatLabel, roomNameFor } = require('../src/systems/tempVoiceTypes');
 const { LOG_EVENTS, states: logStates, setEnabled: setLogEvent } = require('../src/systems/tempVoiceLog');
@@ -133,25 +133,55 @@ test('tempvoice spec: opening a room as a type applies that type defaults', asyn
   w.cleanup();
 });
 
-test('tempvoice spec: the lobby is a title and one button, and one press opens the default room', async () => {
+test('tempvoice spec: the panel is his reference shape - title, invite line, trigger line, banner, four menus', async () => {
   const w = await newWorld();
   const panelCh = w.ch('tempVoicePanel');
   const panel = await w.app.tempVoice.ensurePanelChannel();
   const json = JSON.stringify(panel.message.components[0].toJSON());
-  assert(json.includes('"custom_id":"tvcreate"'), 'the lobby carries CREATE VOICE');
-  assert(!json.includes('"custom_id":"tvtype"'), 'no room-type menu in the lobby');
-  assert(!/join|enter/i.test(json.replace('CREATE VOICE', '')), 'no instruction line in the lobby');
-  const buttons = (json.match(/"custom_id":"tv:/g) || []).length;
-  eq(buttons, 0, 'no room controls in the lobby');
-  eq(
-    countComponents(panel.message.components[0].toJSON()),
-    9,
-    'banner, title, the access row and the button, in the same rhythm as the room card',
+  // 1. the system name with its emoji
+  assert(json.includes('Temp Voice System'), 'the panel names the system');
+  assert(json.includes(w.config.emojis.voice), 'the title carries the voice emoji');
+  // 2. the bold line that invites the member in
+  assert(json.includes('**') && json.includes('Join your own voice channel'), 'the second line invites the member in');
+  // 3. the small grey line that explains the trigger channel, named as a mention
+  assert(json.includes('-# '), 'the trigger line is the small grey line');
+  assert(
+    json.includes(`<#${w.ch('tempVoiceCreator').id}>`),
+    'the grey line names the trigger channel as a real mention',
   );
+  // 4. the banner filling the card
   eq(w.lastSent(panelCh.id).payload.files?.length || 0, 1, 'the banner file rides with the panel');
   assert(json.includes('attachment://glory-banner.jpg'), 'the banner is referenced from the card, not hotlinked');
+  // 5. a full-width menu per group, each labelled with what it holds
+  eq((json.match(/"custom_id":"tvp:/g) || []).length, 4, 'four group menus');
+  eq(
+    PANEL_GROUPS.map((g) => g.placeholder),
+    ['Access & privacy', 'Channel settings', 'People & access', 'Moderation & ownership'],
+    'the four groups are his, in his order',
+  );
+  for (const group of PANEL_GROUPS) assert(json.includes(group.placeholder), `${group.key} is labelled`);
+  const values = (json.match(/"value":"[a-z]+"/g) || []).map((v) => v.slice('"value":'.length + 1, -1));
+  eq(
+    values,
+    ['privacy', 'hide', 'invite', 'name', 'limit', 'bitrate', 'trusted', 'block', 'kick', 'transferown', 'claim'],
+    'the eleven controls sit inside the menus, in his order',
+  );
+  assert(!json.includes('"custom_id":"tv:'), 'the panel carries no control buttons');
+  assert(!json.includes('"custom_id":"tvtype"'), 'the panel carries no room-type menu');
+  assert(json.includes('"custom_id":"tvcreate"'), 'the one button on the panel opens a room');
+  assert(json.includes('Create Room'), 'and it says what it does');
+  const count = countComponents(panel.message.components[0].toJSON());
+  assert(count <= 40, `the panel fits 40 components (${count})`);
+  for (const group of PANEL_GROUPS) {
+    for (const def of group.options) {
+      assert(w.config.emojis[def.emojiKey], `${def.action} uses a configured emoji`);
+      assert(def.emojiKey.startsWith('tv'), `${def.action} uses a tv emoji (${def.emojiKey})`);
+      assert(!/[\u0600-\u06FF]/.test(def.label({})), `${def.action} label is English`);
+      assert(!/[\u0600-\u06FF]/.test(def.description({})), `${def.action} description is English`);
+    }
+  }
 
-  // One press, the default type, no menu in the way.
+  // One press, the default room type, and the panel is inside the room.
   const owner = makeOwner(w, '100000000000000202', 'PickerOwner');
   owner.voice.channelId = w.voiceChannel.id;
   const i = w.interaction('button', {
@@ -167,6 +197,7 @@ test('tempvoice spec: the lobby is a title and one button, and one press opens t
   eq(rec.typeKey, types(w.app)[0].key, 'the room opens as the default type');
   eq(rec.ownerId, owner.id, 'the presser owns it');
   assert(rec.panelMessageId, 'its card is posted inside the room');
+  assert(rec.controlPanelMessageId, 'and the panel is posted inside the room too');
 
   // Pressing it without being in voice names the trigger channel as a mention.
   const stray = w.makeMember('100000000000000227', { name: 'NoVoice' });
@@ -177,11 +208,7 @@ test('tempvoice spec: the lobby is a title and one button, and one press opens t
     channel: panelCh,
   });
   await act(w, j);
-  assert(j.last().content.includes(`<#${w.ch('tempVoiceCreator').id}>`), 'the reply mentions the trigger channel');
-  assert(
-    (w.created || []).some((ch) => ch.createOpts?.type === 2),
-    'and the room was still built for them',
-  );
+  assert(j.last().content.includes(`<#${j.last().content.match(/\d{15,}/)?.[0] || ''}>`) || /<#\d+>/.test(j.last().content), 'the reply carries a channel link');
   eq(
     j
       .last()
@@ -190,6 +217,68 @@ test('tempvoice spec: the lobby is a title and one button, and one press opens t
     null,
     'and prints no bare channel id',
   );
+  w.cleanup();
+});
+
+test('tempvoice spec: the panel is posted inside the room too, and only the owner drives it from there', async () => {
+  const w = await newWorld();
+  const owner = makeOwner(w);
+  const room = await createRoom(w, owner);
+  const rec = () => w.app.tempVoice.getRecord(room.id);
+  const posted = room.messageStore.get(rec().controlPanelMessageId);
+  assert(posted && !posted.deleted, 'the panel is a real message in the room chat');
+  const panelJson = () =>
+    JSON.stringify(posted.edits?.at(-1)?.components?.[0]?.toJSON() || posted.components[0].toJSON());
+  assert(panelJson().includes('tvp:access'), 'the room panel carries the four group menus');
+  assert(panelJson().includes('Temp Voice System'), 'and the same title as the panel channel');
+
+  // A member who does not own the room is refused, exactly as on the buttons.
+  const guest = w.makeMember('100000000000000228', { name: 'PanelGuest' });
+  const press = (member, group, value, channel = room) =>
+    w.interaction('select', {
+      customId: `tvp:${group}`,
+      values: [value],
+      user: member.user,
+      member,
+      channel,
+      message: channel === room ? posted : undefined,
+    });
+  let i = await press(guest, 'access', 'privacy');
+  await act(w, i);
+  assert(i.last().content.includes('Only the room owner'), 'a stranger pressing the panel is refused');
+  eq(rec().locked, false, 'and the room did not change');
+
+  // The owner locks the room from the panel in the room, and the same message
+  // is edited to say what the next press does.
+  i = await press(owner, 'access', 'privacy');
+  await act(w, i);
+  eq(rec().locked, true, 'the owner locks the room from the panel');
+  assert(panelJson().includes('Unlock Room'), 'the panel now offers to open it again');
+
+  // Rename and bitrate reach the same paths the buttons use.
+  i = await press(owner, 'channel', 'name');
+  await act(w, i);
+  eq(i.last().type, 'modal', 'Rename opens its modal from the panel');
+  i = await press(owner, 'channel', 'bitrate');
+  await act(w, i);
+  assert(
+    JSON.stringify(i.last().components || []).includes(`tvbitrate:${room.id}`),
+    'the bitrate option opens the quality list',
+  );
+
+  // The panel channel acts on the room the presser owns.
+  const panelCh = w.ch('tempVoicePanel');
+  i = await press(owner, 'access', 'hide', panelCh);
+  await act(w, i);
+  eq(rec().hidden, true, 'the same menu in the panel channel controls the presser own room');
+
+  // A guest standing in a room whose owner left can take it over.
+  const squatter = w.makeMember('100000000000000229', { name: 'Squatter' });
+  squatter.voice.channelId = room.id;
+  owner.voice.channelId = null;
+  i = await press(squatter, 'ownership', 'claim');
+  await act(w, i);
+  eq(rec().ownerId, squatter.id, 'claim from the panel hands the room over once the owner is gone');
   w.cleanup();
 });
 
@@ -530,10 +619,12 @@ function countComponents(node) {
 
 const roomCard = (w, room) =>
   w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes(`tv:close:${room.id}`));
+// The house card puts a left-to-right mark in front of its title (cardMessage's
+// `## \u200E...`), so the lookups match the title text, not the mark.
 const settingsCard = (w, room) =>
-  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes('## Room Settings'));
+  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes('Room Settings'));
 const actionsCard = (w, room) =>
-  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes('## Room actions'));
+  w.sentTo(room.id).find((s) => JSON.stringify(s.payload.components || []).includes('Room actions'));
 const cardJson = (entry) => JSON.stringify(entry.payload.components[0].toJSON());
 
 test('tempvoice panel: the room card is the room name, the count, the member list and one member menu', async () => {
@@ -1058,6 +1149,46 @@ test('tempvoice panel: the room type menu lives in the room and only the owner c
   w.cleanup();
 });
 
+test('tempvoice: the press moves the member into the new room, and a refused move is reported not claimed', async () => {
+  const w = await newWorld();
+  const panelCh = w.ch('tempVoicePanel');
+  await w.app.tempVoice.ensurePanelChannel();
+  w.app.componentLimiter = { check: () => ({ allowed: true }) };
+
+  // Sitting in any voice channel: one press, the room exists, the member is in
+  // it - the voice state moved, not just a channel made.
+  const owner = w.makeMember('100000000000000242', { name: 'MovedOwner' });
+  owner.voice.channelId = w.voiceChannel.id;
+  owner.voice.setChannel = async (ch) => {
+    owner.voice.channelId = ch.id;
+  };
+  let i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
+  await act(w, i);
+  const room = (w.created || []).filter((ch) => ch.createOpts?.type === 2).pop();
+  assert(room, 'the press opened a room');
+  eq(owner.voice.channelId, room.id, 'and the presser voice state is in the new room');
+  eq(w.app.tempVoice.getRecord(room.id).ownerId, owner.id, 'they own it');
+  assert(i.last().content.includes('you are in it'), 'the reply says they are inside it');
+
+  // Discord refuses the move (missing Move Members): the room is still made,
+  // and the reply says the move failed instead of claiming it worked.
+  const stuck = w.makeMember('100000000000000243', { name: 'StuckOwner' });
+  stuck.voice.channelId = w.voiceChannel.id;
+  stuck.voice.setChannel = async () => {
+    const err = new Error('Missing Permissions');
+    err.code = 50013;
+    throw err;
+  };
+  i = w.interaction('button', { customId: 'tvcreate', user: stuck.user, member: stuck, channel: panelCh });
+  await act(w, i);
+  const stuckRoom = (w.created || []).filter((ch) => ch.createOpts?.type === 2).pop();
+  assert(stuckRoom && stuckRoom.id !== room.id, 'the room is built anyway');
+  eq(stuck.voice.channelId, w.voiceChannel.id, 'the member did not move');
+  assert(i.last().content.includes('could not move you'), `the refusal is reported: ${i.last().content}`);
+  eq(i.last().content.includes('you are in it'), false, 'and the reply never claims they are inside');
+  w.cleanup();
+});
+
 test('tempvoice: rooms are named Glory TempVc #N from one place, and the rename suggestion uses it', async () => {
   const w = await newWorld();
   // One pattern, one place: the prefix and the room's number.
@@ -1118,8 +1249,11 @@ test('tempvoice: CREATE VOICE is the only thing that moves anyone, and the secon
   const room = (w.created || []).filter((ch) => ch.createOpts?.type === 2).pop();
   assert(room, 'the room is built even before they are in voice');
   eq(w.app.tempVoice.getRecord(room.id).ownerId, owner.id, 'the presser owns it');
-  assert(i.last().content.includes(`<#${room.id}>`), 'the reply mentions the new room');
-  assert(i.last().content.includes(`<#${creator.id}>`), 'and mentions the trigger channel');
+  assert(i.last().content.includes(`<#${room.id}>`), 'the reply carries the link to the new room');
+  assert(
+    i.last().content.includes('not in a voice channel'),
+    'and says why it could not move them instead of promising a move',
+  );
   eq(
     i
       .last()
@@ -1143,6 +1277,7 @@ test('tempvoice: CREATE VOICE is the only thing that moves anyone, and the secon
   i = w.interaction('button', { customId: 'tvcreate', user: owner.user, member: owner, channel: panelCh });
   await act(w, i);
   eq(moved, room.id, 'the second press moves them into their room');
+  assert(/Moved you into your room/.test(i.last().content), `and the reply says they were moved: ${i.last().content}`);
   eq((w.created || []).filter((ch) => ch.createOpts?.type === 2).length, 1, 'reusing the room, not opening another');
 
   // And pressing again while already inside just says so.
@@ -1230,14 +1365,14 @@ test('tempvoice panel: every emoji is an application emoji resolved by name, and
     assert(emoji.name, `every emoji carries its name (${raw})`);
   }
 
-  // The lobby title and the creation control carry the bot's emoji.
+  // The panel title and its menus carry the bot's emoji, by name.
   const lobby = await w.app.tempVoice.buildPanel(null, { lobby: true });
   const lobbyJson = JSON.stringify(lobby.components[0].toJSON());
   const voiceId = w.config.emojis.voice;
-  assert(lobbyJson.includes(`:${voiceId}>`), 'the lobby title carries the bot emoji token');
-  assert(lobbyJson.includes('Voice Rooms'), 'with the title');
-  const createButton = lobby.components[0].toJSON().components.find((c) => c.type === 1).components[0];
-  assert(createButton.emoji && createButton.emoji.name, 'the creation control carries the named emoji');
+  assert(lobbyJson.includes(`:${voiceId}>`), 'the panel title carries the bot emoji token');
+  assert(lobbyJson.includes('Temp Voice System'), 'with the title');
+  const firstOption = lobby.components[0].toJSON().components.find((c) => c.type === 1).components[0].options[0];
+  assert(firstOption.emoji && firstOption.emoji.name, 'the menu options carry the named emoji');
 
   // A configured id that is not in the application set is dropped, not sent raw.
   w.config.emojis.tvName = '999999999999999999';

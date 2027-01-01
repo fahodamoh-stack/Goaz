@@ -3036,14 +3036,22 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   assert(panel.payload.flags & 32768, 'lobby panel is a Components V2 card');
   eq((panel.payload.files || []).map((f) => f.name), ['glory-banner.jpg'], 'lobby panel carries the banner');
   const json = JSON.stringify(panel.payload.components[0].toJSON());
-  assert(json.includes('"custom_id":"tvcreate"') && json.includes('CREATE VOICE'), 'CREATE VOICE button present');
+  assert(json.includes('"custom_id":"tvcreate"') && json.includes('Create Room'), 'the Create Room button is present');
   assert(
     !json.includes('"custom_id":"tv:name"') && !json.includes('"custom_id":"tv:privacy"'),
-    'the lobby shows no control buttons that would dead-end there',
+    'the panel shows no control buttons that would dead-end there',
   );
-  assert(/## .+/.test(json), `the lobby carries a title block: ${json.slice(0, 200)}`);
-  assert(json.includes('CREATE VOICE'), 'the lobby names its one action');
-  assert(json.includes(w.config.emojis.voice), 'create button uses the voice emoji');
+  assert(json.includes('Temp Voice System'), 'the panel carries its title');
+  assert(json.includes('Join your own voice channel'), 'the panel invites the member into their own room');
+  assert(
+    json.includes(`<#${w.ch('tempVoiceCreator').id}>`),
+    'the grey line names the trigger channel as a real mention',
+  );
+  eq((json.match(/"custom_id":"tvp:/g) || []).length, 4, 'the panel carries its four group menus');
+  for (const label of ['Access & privacy', 'Channel settings', 'People & access', 'Moderation & ownership']) {
+    assert(json.includes(label), `the panel carries the ${label} menu`);
+  }
+  assert(json.includes(w.config.emojis.voice), 'the title and the create button use the voice emoji');
   const again = await w.app.tempVoice.ensurePanelChannel();
   eq(again.created, false, 'second ensure refreshes the same message');
   eq(w.sentTo(panelCh.id).length, 1, 'no duplicate panel messages');
@@ -3057,7 +3065,10 @@ test('temp voice lobby panel: posted once in the panel channel, CREATE VOICE spi
   let i = await click(stranger);
   // No voice needed any more: the first press builds the room and asks for the
   // trigger channel plus a second press.
-  assert(/Your room <#\d+> is ready/.test(i.last().content), `create without voice: ${i.last().content}`);
+  assert(
+    /Your room is ready: <#\d+>/.test(i.last().content) && i.last().content.includes('could not move you in'),
+    `create without voice: ${i.last().content}`,
+  );
 
   const owner = w.makeMember('100000000000000083', { name: 'Creator2' });
   owner.voice.channelId = w.voiceChannel.id;
