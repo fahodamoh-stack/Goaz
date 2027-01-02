@@ -53,8 +53,18 @@ function capture() {
     assert.ok(!/[\u0600-\u06FF]/.test(withoutName), 'Arabic labels came back in the ban DM');
   });
 
+  check('the warn DM is the record card, with no Arabic label', async () => {
+    const c = capture();
+    await sendModerationDm(c.app, { guild, member: { id: 'u1' }, kind: 'warn', reason: 'سبب', total: 1 });
+    const card = JSON.stringify(c.box.payload.components.map((x) => (x.toJSON ? x.toJSON() : x)));
+    const withoutReason = card.split('GLORY').join('').split('سبب').join('');
+    assert.ok(!/[\u0600-\u06FF]/.test(withoutReason), `Arabic label in the warn card: ${withoutReason}`);
+    assert.ok(card.includes('1 of 3'), 'the count is on the ladder');
+    assert.ok(card.includes('Warning'), 'the card is titled');
+  });
+
   check('no Arabic label survives in any kind', () => {
-    const kinds = ['warn', 'kick', 'timeout', 'ban', 'softban', 'unwarn', 'warnall', 'untimeout', 'unban'];
+    const kinds = ['kick', 'timeout', 'ban', 'softban', 'unwarn', 'warnall', 'untimeout', 'unban'];
     return Promise.all(
       kinds.map(async (kind) => {
         const c = capture();

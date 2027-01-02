@@ -403,7 +403,7 @@ test('moderation commands: ban/unban/kick/timeout/untimeout/warn flow/softban + 
   await cmd(w, w.mod, `.وارن <@${thrice.id}> f`);
   eq(timeouts(), 1, 'warnings 4-6 never add a timeout of their own');
   await cmd(w, w.mod, `.ورنات <@${u.id}>`);
-  assert(w.lastSent(w.chat.id).payload.embeds[0].data.description.includes('second'));
+  assert(JSON.stringify(w.lastSent(w.chat.id).payload.components.map((c) => (c.toJSON ? c.toJSON() : c))).includes('second'));
   await cmd(w, w.mod, `.انوارن <@${u.id}> 1`);
   eq(
     w.store.getPath(`warnings.${w.guild.id}.${u.id}`).map((x) => x.reason),
@@ -1384,17 +1384,18 @@ test('bost command: only real boosters, grants the role with the x2 explanation,
   w.cleanup();
 });
 
-test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the requester only', async () => {
+test('warnings panel: the record card with Add/Reverse/Remove buttons for the requester only', async () => {
   const w = await newWorld();
   await cmd(w, w.admin, `وارن <@${w.user2.id}> first reason`);
   await cmd(w, w.admin, `وارن <@${w.user2.id}> second reason`);
   await cmd(w, w.admin, `ورنات <@${w.user2.id}>`);
   const panel = w.lastSent(w.chat.id);
-  const embed = panel.payload.embeds[0].data;
-  eq(embed.title, `Warnings for ${w.user2.user.username} (2)`);
-  assert(embed.description.includes('first reason') && embed.description.includes('second reason'));
-  eq(embed.footer.text, `User ID: ${w.user2.id}`);
-  const labels = panel.payload.components[0].toJSON().components.map((c) => c.label);
+  const cardJson = JSON.stringify(panel.payload.components.map((c) => (c.toJSON ? c.toJSON() : c)));
+  assert(cardJson.includes('Warnings'), 'the card is titled Warnings');
+  assert(cardJson.includes('first reason') && cardJson.includes('second reason'), 'both cases are on the card');
+  assert(cardJson.includes('2 of 3'), 'the count sits on the ladder');
+  assert(!cardJson.includes(`User ID:`), 'no raw id line on the card');
+  const labels = panel.payload.components.at(-1).toJSON().components.map((c) => c.label);
   eq(labels, ['Add Warning', 'Reverse Warning', 'Remove Warning']);
 
   // A stranger pressing the panel gets an ephemeral refusal and nothing changes.
@@ -1420,7 +1421,7 @@ test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the re
     w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason),
     ['first reason'],
   );
-  assert(rev.last().embeds[0].data.title.includes('(1)'), 'panel refreshed to one warning');
+  assert(JSON.stringify(rev.last().components.map((c) => (c.toJSON ? c.toJSON() : c))).includes('1 of 3'), 'panel refreshed to one warning');
 
   // Remove clears everything.
   const rm = w.interaction('button', {
@@ -1431,8 +1432,8 @@ test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the re
   });
   await act(w, rm);
   eq(w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`), []);
-  assert(rm.last().embeds[0].data.title.includes('(0)'));
-  assert(rm.last().embeds[0].data.description.includes('No warnings found.'));
+  assert(JSON.stringify(rm.last().components.map((c) => (c.toJSON ? c.toJSON() : c))).includes('0 of 3'));
+  assert(JSON.stringify(rm.last().components.map((c) => (c.toJSON ? c.toJSON() : c))).includes('No warnings on record.'));
 
   // Add opens a modal; submitting adds the warning and refreshes the panel.
   const addBtn = w.interaction('button', {
@@ -1455,7 +1456,7 @@ test('warnings panel: ref-style embed with Add/Reverse/Remove buttons for the re
     w.store.getPath(`warnings.${w.guild.id}.${w.user2.id}`).map((x) => x.reason),
     ['third reason'],
   );
-  assert(modal.last().embeds[0].data.title.includes('(1)'), 'panel refreshed after modal add');
+  assert(JSON.stringify(modal.last().components.map((c) => (c.toJSON ? c.toJSON() : c))).includes('third reason'), 'panel refreshed after modal add');
   w.cleanup();
 });
 
@@ -1534,36 +1535,39 @@ test('command results go out as the big mission-completed embed', async () => {
 
 test('dm embeds: warn/timeout/kick with reasons and counts, ticket open/close notifications', async () => {
   const w = await newWorld();
-  const lastEmbed = (member) => w.sentTo(`dm:${member.id}`).at(-1).payload.embeds[0].data;
+  const lastEmbed = (member) => w.sentTo(`dm:${member.id}`).at(-1).payload.embeds?.[0]?.data;
+  const lastDmJson = (member) => {
+    const payload = w.sentTo(`dm:${member.id}`).at(-1).payload;
+    return JSON.stringify((payload.components || []).map((c) => (c.toJSON ? c.toJSON() : c)));
+  };
 
-  // The moderation card: a title that names the action with the bot's emoji,
-  // then the action with the member mention inside the line, then one labelled
-  // line per fact. Nothing is chained with a dash or a dot.
+  // The warning DM is the record card: the reason in the moderator's own words,
+  // the count on the ladder and the next step, with no sentence glued together.
   await cmd(w, w.admin, `وارن <@${w.user2.id}> spamming`);
-  let e = lastEmbed(w.user2);
-  assert(/warning/i.test(e.title), `warn title names the action: ${e.title}`);
-  assert(/was warned in \*\*Glory\*\*/.test(e.description), `warn body: ${e.description}`);
-  assert(e.description.includes('**Reason:** spamming'), `warn reason on its own line: ${e.description}`);
-  assert(e.description.includes('**Warnings:** 1'), `warn count: ${e.description}`);
-  assert(!/·|—/.test(e.description), 'no dash or dot separators in the card');
+  const warnDm = lastDmJson(w.user2);
+  assert(warnDm.includes('Warning'), 'the warn card is titled');
+  assert(warnDm.includes('spamming'), `warn reason on the card: ${warnDm.slice(0, 200)}`);
+  assert(warnDm.includes('1 of 3'), `warn count on the card: ${warnDm.slice(0, 200)}`);
+  assert(warnDm.includes('Timeout at warning 2'), 'the next step is named');
 
   await cmd(w, w.admin, `وارن <@${w.user2.id}> again`);
-  const dm = w
-    .sentTo(`dm:${w.user2.id}`)
-    .map((s) => s.payload.embeds?.[0]?.data)
-    .filter(Boolean);
+  const dmCards = w.sentTo(`dm:${w.user2.id}`).map((s) => JSON.stringify((s.payload.components || []).map((c) => (c.toJSON ? c.toJSON() : c))));
   // The second warning also hands out the automatic one-minute timeout, so the
   // warning DM is no longer the last one in the DM.
   assert(
-    dm.some((d) => /warning/i.test(d.title) && d.description.includes('**Warnings:** 2')),
-    `second warning DM shows the count: ${JSON.stringify(dm.map((d) => d.description))}`,
+    dmCards.some((text) => text.includes('2 of 3')),
+    `second warning DM shows the count: ${dmCards.join(' | ').slice(0, 300)}`,
   );
-  const autoTimeout = dm.find((d) => /timeout/i.test(d.title) && /2/.test(d.description));
+  const dmEmbeds = w
+    .sentTo(`dm:${w.user2.id}`)
+    .map((sent) => sent.payload.embeds?.[0]?.data)
+    .filter(Boolean);
+  const autoTimeout = dmEmbeds.find((d) => /timeout/i.test(d.title) && /2/.test(d.description));
   assert(autoTimeout, 'the automatic timeout DM lands after warning #2');
   assert(/\*\*Duration:\*\* /.test(autoTimeout.description), `auto timeout duration: ${autoTimeout.description}`);
 
   await cmd(w, w.admin, `تايم <@${w.user2.id}> 10m flooding`);
-  e = lastEmbed(w.user2);
+  let e = lastEmbed(w.user2);
   assert(/timeout/i.test(e.title), `timeout title: ${e.title}`);
   assert(e.description.includes('**Reason:** flooding'), `timeout reason: ${e.description}`);
   // The automatic 1-minute timeout from warning #2 already counted once.

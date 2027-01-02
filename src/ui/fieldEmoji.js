@@ -36,6 +36,11 @@ const FIELDS = {
   level: { unicode: '⭐', names: ['level', 'lvl', 'star'], configKey: 'marker', appName: 'goaz_xp' },
   team: { unicode: '🛡️', names: ['team', 'staff', 'support', 'shield'], configKey: 'moderator', appName: 'goaz_shield' },
   status: { unicode: '📌', names: ['status', 'pin'], configKey: 'statusIcon', appName: 'goaz_log' },
+  // The moderation record rows: the bot's own warn, shield, log and arrow art.
+  warn: { unicode: '⚠️', names: ['warn', 'warning'], configKey: 'caution', appName: 'goaz_warn' },
+  moderator: { unicode: '🛡️', names: ['moderator', 'staff'], configKey: 'moderator', appName: 'goaz_shield' },
+  case: { unicode: '🗂️', names: ['case', 'log'], configKey: 'statusIcon', appName: 'goaz_log' },
+  next: { unicode: '➡️', names: ['next', 'arrow'], configKey: 'tvArrow', appName: 'goaz_arrow' },
   priority: { unicode: '⚡', names: ['priority', 'boost', 'fast'] },
   time: { unicode: '🕒', names: ['time', 'clock'], configKey: 'tvTime', appName: 'goaz_clock' },
   // The ticket card's rows: each one carries the bot's own emoji, found by the

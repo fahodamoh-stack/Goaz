@@ -26,14 +26,19 @@ function styledEmbed(guild, title) {
   return embed;
 }
 
-async function sendDm(app, userId, embed, { components = null } = {}) {
+async function sendDm(app, userId, embed, { components = null, files = null, flags = null } = {}) {
   try {
     const user = app.client.users.cache.get(userId) || (await app.client.users.fetch(userId).catch(() => null));
     if (!user || typeof user.createDM !== 'function') return false;
     const dm = await user.createDM().catch(() => null);
     if (!dm || typeof dm.send !== 'function') return false;
-    const payload = { embeds: [embed], allowedMentions: { parse: [] } };
+    // A card carries its own container and picture; an embed carries the facts.
+    const payload = embed
+      ? { embeds: [embed], allowedMentions: { parse: [] } }
+      : { allowedMentions: { parse: [] } };
+    if (flags) payload.flags = flags;
     if (Array.isArray(components) && components.length) payload.components = components;
+    if (Array.isArray(files) && files.length) payload.files = files;
     await dm.send(payload);
     return true;
   } catch (err) {
@@ -100,6 +105,21 @@ function moderationEmbed(app, { guild, userId, kind, reason, total, durationMs }
 async function sendModerationDm(app, { guild, member, user, kind, reason, total, durationMs }) {
   const userId = (member && member.id) || (user && user.id) || null;
   if (!userId || !guild) return false;
+  // A warning is a record, so the member gets the same plate the staff card
+  // uses: who they are, the reason in the moderator's own words, how many
+  // warnings they hold and what happens at the next one.
+  if (kind === 'warn') {
+    const { warnDmCard } = require('../ui/moderationCards');
+    const subject = user || member || { id: userId };
+    const card = await warnDmCard({
+      guild,
+      user: subject,
+      name: subject.displayName || subject.globalName || subject.username || String(userId),
+      reason,
+      total: total !== undefined ? total : warningsOf(app, guild.id, userId).length,
+    });
+    return sendDm(app, userId, null, { components: card.components, files: card.files, flags: card.flags });
+  }
   const embed = moderationEmbed(app, { guild, userId, kind, reason, total, durationMs });
   if (!embed) return false;
   return sendDm(app, userId, embed);

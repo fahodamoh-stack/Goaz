@@ -52,11 +52,15 @@ async function fail(message, err, what) {
 
 // Success path: the result goes out as the big "mission completed" embed (kept
 // 5 min, or 5 s when quickReply), then the moderation log and success reaction.
-async function finish(ctx, { text, target, command, reason, log = true, extra, quickReply = false }) {
+async function finish(ctx, { text, payload = null, target, command, reason, log = true, extra, quickReply = false }) {
   const { app, message } = ctx;
-  if (text) {
-    const payload = { embeds: [resultEmbed(message, text, command)] };
+  if (payload) {
+    // A caller that built its own card (the warn record) sends that instead of
+    // the generic result embed; the log and the success reaction are the same.
     quickReply ? await quick(message, payload) : await adminReply(message, payload);
+  } else if (text) {
+    const embed = { embeds: [resultEmbed(message, text, command)] };
+    quickReply ? await quick(message, embed) : await adminReply(message, embed);
   }
   if (log) {
     await logModeration(app, {

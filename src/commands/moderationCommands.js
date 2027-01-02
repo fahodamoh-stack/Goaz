@@ -18,6 +18,7 @@ const { needTarget, guardHierarchy, fail, finish } = require('./helpers');
 const mod = require('../moderation/moderation');
 const { sendModerationDm, recordTimeout, guildIconUrl } = require('../moderation/dmEmbeds');
 const { resolveEmojiText } = require('../utils/emoji');
+const { warnCard, warningsCard } = require('../ui/moderationCards');
 const { warn } = require('../utils/errors');
 
 const cat = 'Moderation';
@@ -343,32 +344,16 @@ const warnCmd = {
     const reason = reasonOf(args, t.consumed);
     const { total } = mod.addWarning(app, message.guild.id, t.id, message.author.id, reason);
 
-    // DM text depends on warn number (owner rules).
-    if (total === 1) {
-      await sendModerationDm(app, {
-        guild: message.guild,
-        user: t.user,
-        kind: 'warn',
-        reason: `${reason}\n⚠️ Warning: the next one is a one-minute timeout.`,
-        total,
-      });
-    } else if (total === 2) {
-      await sendModerationDm(app, {
-        guild: message.guild,
-        user: t.user,
-        kind: 'warn',
-        reason: `${reason}\n⚠️ This is the second warning: a one-minute timeout.`,
-        total,
-      });
-    } else {
-      await sendModerationDm(app, {
-        guild: message.guild,
-        user: t.user,
-        kind: 'warn',
-        reason: `${reason}\n⚠️ Warning ${total}: recorded without wiping data or removing roles automatically.`,
-        total,
-      });
-    }
+    // The DM is the record card: the reason in the moderator's own words, the
+    // count, and the next step on the ladder. No sentence is glued together
+    // here, so nothing has to be reworded per warning number.
+    await sendModerationDm(app, {
+      guild: message.guild,
+      user: t.user,
+      kind: 'warn',
+      reason,
+      total,
+    });
 
     const esc = await escalateWarn(app, {
       guild: message.guild,
@@ -394,8 +379,17 @@ const warnCmd = {
       }
     }
 
+    const record = await warnCard({
+      guild: message.guild,
+      user: t.user,
+      name: t.member?.displayName || t.user?.username || String(t.id),
+      moderator: message.author,
+      reason,
+      total,
+      timeoutApplied: Boolean(esc.timedOut),
+    });
     await finish(ctx, {
-      text: `Warned <@${t.id}> — reason: ${reason} (total warnings: ${total})${extraText}`,
+      payload: record,
       target: t,
       command: 'warn',
       reason,
@@ -429,26 +423,35 @@ function warningsEmbed(app, guild, target) {
 }
 
 function warningsPayload(app, guild, target, requesterId) {
-  return {
-    embeds: [warningsEmbed(app, guild, target)],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`warnpanel:add:${target.id}:${requesterId}`)
-          .setLabel('Add Warning')
-          .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-          .setCustomId(`warnpanel:reverse:${target.id}:${requesterId}`)
-          .setLabel('Reverse Warning')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`warnpanel:remove:${target.id}:${requesterId}`)
-          .setLabel('Remove Warning')
-          .setStyle(ButtonStyle.Danger),
-      ),
-    ],
-    allowedMentions: { parse: [] },
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`warnpanel:add:${target.id}:${requesterId}`)
+      .setLabel('Add Warning')
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`warnpanel:reverse:${target.id}:${requesterId}`)
+      .setLabel('Reverse Warning')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`warnpanel:remove:${target.id}:${requesterId}`)
+      .setLabel('Remove Warning')
+      .setStyle(ButtonStyle.Danger),
+  );
+  const list = mod.warningsOf(app, guild.id, target.id);
+  const moderatorOf = (entry) => {
+    try {
+      return app.client?.users?.cache?.get?.(entry.moderatorId) || { id: entry.moderatorId, username: entry.moderatorId };
+    } catch (_) {
+      return { id: entry.moderatorId, username: entry.moderatorId };
+    }
   };
+  return warningsCard({
+    guild,
+    user: target,
+    name: target.username || target.displayName || String(target.id),
+    warnings: list,
+    moderatorOf,
+  }).then((built) => ({ ...built, components: [...built.components, row] }));
 }
 
 function canModerateWarnings(app, interaction) {
@@ -529,7 +532,7 @@ async function handleWarnPanelInteraction(app, interaction) {
       reason,
       channel: interaction.channel,
     });
-    return interaction.update(warningsPayload(app, guild, target, requesterId));
+    return interaction.update(await warningsPayload(app, guild, target, requesterId));
   }
   if (action === 'reverse') {
     const removed = mod.removeWarning(app, guild.id, targetId, 0);
@@ -549,7 +552,7 @@ async function handleWarnPanelInteraction(app, interaction) {
       reason: removed.reason,
       channel: interaction.channel,
     });
-    return interaction.update(warningsPayload(app, guild, target, requesterId));
+    return interaction.update(await warningsPayload(app, guild, target, requesterId));
   }
   if (action === 'remove') {
     const count = mod.warningsOf(app, guild.id, targetId).length;
@@ -564,7 +567,7 @@ async function handleWarnPanelInteraction(app, interaction) {
       reason: `${count} warnings cleared`,
       channel: interaction.channel,
     });
-    return interaction.update(warningsPayload(app, guild, target, requesterId));
+    return interaction.update(await warningsPayload(app, guild, target, requesterId));
   }
   return false;
 }
@@ -580,7 +583,7 @@ const warnings = {
     const { app, message } = ctx;
     const t = await needTarget(ctx);
     if (!t) return;
-    const sent = await message.channel.send(warningsPayload(app, message.guild, t.user, message.author.id));
+    const sent = await message.channel.send(await warningsPayload(app, message.guild, t.user, message.author.id));
     if (sent) scheduleDelete(sent, timings.admin);
     await success(app, message);
   },
@@ -685,3 +688,7 @@ const softban = {
 
 module.exports = [ban, unban, kick, timeout, untimeout, warnCmd, warnings, unwarn, warnall, softban];
 module.exports.handleWarnPanelInteraction = handleWarnPanelInteraction;
+// Exported for the preview script and the panel tests: the same builder the
+// command and the buttons use.
+module.exports.warningsEmbed = warningsEmbed;
+module.exports.warningsPayload = warningsPayload;
