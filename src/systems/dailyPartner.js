@@ -11,8 +11,23 @@ const LINK_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg)\/([A-Za-z0-9-]+)/i
 const OPENING_TEXT =
   '🎉 A new day opens! The first server link today is the partner of the day 🤝 Send your server link and wait your turn in the queue.';
 
+// The queue rolls over at midnight in the server's own timezone, not UTC: the
+// owner is in Cairo, and a UTC rollover would reset the queue at 2 or 3 in the
+// morning his time.
+const ROLLOVER_TIMEZONE = 'Africa/Cairo';
+const DAY_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ROLLOVER_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 function dayKey(date = new Date()) {
-  return date.toISOString().slice(0, 10);
+  const at = date instanceof Date ? date : new Date(date);
+  const text = DAY_FORMAT.format(at);
+  // en-CA already prints YYYY-MM-DD; guard the shape in case a build falls back.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  return at.toISOString().slice(0, 10);
 }
 
 function roomIdOf(app) {
@@ -122,4 +137,4 @@ async function handleMessage(app, message) {
   }
 }
 
-module.exports = { handleMessage, ensureOpen, dayKey, OPENING_TEXT, LINK_RE };
+module.exports = { handleMessage, ensureOpen, dayKey, ROLLOVER_TIMEZONE, OPENING_TEXT, LINK_RE };

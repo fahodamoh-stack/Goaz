@@ -5,7 +5,9 @@ const { resolveEmojiText } = require('../utils/emoji');
 const { hexToRgb } = require('../utils/draw');
 const { warn } = require('../utils/errors');
 const { canSelfAssignRole } = require('../utils/permissions');
-const { dayKey } = require('./xpRules');
+const { dayKey, utcDayKey } = require('./xpRules');
+
+const DAY_MS = 24 * 3600 * 1000;
 
 const CATCH_UP_WINDOW_MS = 24 * 3600 * 1000;
 const POST_REWARD_COINS = 5000;
@@ -18,10 +20,20 @@ const POST_REWARD_DAILY_CAP = 10000;
 function postReward(app, guildId, userId, now = Date.now()) {
   const configured = app.config.forum?.postRewardDailyCap;
   const cap = Math.max(0, Math.floor(Number(configured === undefined ? POST_REWARD_DAILY_CAP : configured) || 0));
-  const path = `forumPostRewards.${guildId}.${userId}.${dayKey(now)}`;
+  const today = dayKey(now);
+  // The daily counter moved from the UTC day to the Cairo day. A reward paid
+  // under the old boundary less than a day ago still counts, held until 24h
+  // after it, so the change neither doubles the cap nor costs a day.
+  const lastPath = `forumPostRewardsAt.${guildId}.${userId}`;
+  const last = app.store.getPath(lastPath) || null;
+  if (last && last.day === utcDayKey(now) && last.day !== today && now - Number(last.at) < DAY_MS) return 0;
+  const path = `forumPostRewards.${guildId}.${userId}.${today}`;
   const used = Math.max(0, Math.floor(Number(app.store.getPath(path, 0)) || 0));
   const grant = Math.max(0, Math.min(POST_REWARD_COINS, cap - used));
-  if (grant > 0) app.store.setPath(path, used + grant);
+  if (grant > 0) {
+    app.store.setPath(path, used + grant);
+    app.store.setPath(lastPath, { day: today, at: now });
+  }
   return grant;
 }
 
@@ -184,4 +196,4 @@ async function catchUpForumThanks(app) {
   }
 }
 
-module.exports = { handleThreadCreate, catchUpForumThanks };
+module.exports = { handleThreadCreate, catchUpForumThanks, postReward };

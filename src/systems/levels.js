@@ -1,7 +1,7 @@
 'use strict';
 
 const { makeMath } = require('./levelMath');
-const { isXpWorthy, dayKey } = require('./xpRules');
+const { isXpWorthy, dayKey, utcDayKey } = require('./xpRules');
 const { ladderFrom, roleForLevel, rolesToDrop } = require('./levelLadder');
 const { voiceAward, hasCompany } = require('./voiceXp');
 const { warn } = require('../utils/errors');
@@ -10,6 +10,7 @@ const { canSelfAssignRole } = require('../utils/permissions');
 // Record schema marker. v1 counted messages only; v2 stores XP on the single
 // curve. Old records are migrated on read (see user()).
 const RECORD_VERSION = 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function newRecord() {
   return {
@@ -23,6 +24,10 @@ function newRecord() {
     rewardsGiven: [],
     xpDay: '',
     xpDayCount: 0,
+    // Set only during the changeover to the Cairo boundary: the instant the
+    // next daily allowance unlocks, so nobody gets two in one night and nobody
+    // loses a day waiting for the next midnight.
+    xpDayUnlockAt: 0,
     levelRoleIds: [],
     curve: RECORD_VERSION,
   };
@@ -280,11 +285,35 @@ class Levels {
     const rec = this.user(message.guild.id, message.author.id);
     if (now - rec.lastTextXpAt < ls.textCooldownSeconds * 1000) return null;
 
-    // Daily cap: reset the counter whenever the UTC day rolls over.
+    // Daily cap: reset the counter when the rollover day changes.
+    //
+    // The boundary used to sit at UTC midnight and now sits at midnight in the
+    // rollover timezone. In the window between the two (22:00-00:00 UTC, or
+    // 21:00-00:00 in summer) a record can still carry the old UTC key while the
+    // player has already spent an allowance: handing out another one straight
+    // away would give two in one night, and holding it until the next midnight
+    // would cost a whole day. So that record keeps its count and unlocks 24h
+    // after the spend it already made.
     const today = dayKey(now);
     if (rec.xpDay !== today) {
+      const lastAt = Number(rec.lastTextXpAt) || 0;
+      // A record still carrying the UTC key inside the window between the two
+      // boundaries was written under the old rule. If its allowance was spent
+      // less than a day ago, holding the count and unlocking 24h after that
+      // spend is the only outcome that neither doubles the allowance nor costs
+      // a day. Everything else resets normally, so nobody waits on a stale key.
+      const legacy = rec.xpDay === utcDayKey(now);
+      const spentRecently = lastAt > 0 && now - lastAt < DAY_MS;
       rec.xpDay = today;
+      if (legacy && spentRecently) {
+        rec.xpDayUnlockAt = lastAt + DAY_MS;
+      } else {
+        rec.xpDayCount = 0;
+        rec.xpDayUnlockAt = 0;
+      }
+    } else if (rec.xpDayUnlockAt && now >= rec.xpDayUnlockAt) {
       rec.xpDayCount = 0;
+      rec.xpDayUnlockAt = 0;
     }
     const cap = Number(rules.dailyMessageCap) || 0;
     if (cap > 0 && rec.xpDayCount >= cap) return null;

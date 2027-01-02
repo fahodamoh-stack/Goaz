@@ -41,9 +41,66 @@ function isXpWorthy(content, { prefix = '.', minChars = 3 } = {}) {
   return meaningfulText(raw).length >= minChars;
 }
 
-// UTC calendar day ('YYYY-MM-DD') used for the daily message cap.
-function dayKey(now) {
-  return new Date(now).toISOString().slice(0, 10);
+// The daily counters roll over at midnight in the server's own timezone, not
+// UTC: the owner is in Cairo, and a UTC rollover resets them at 2am (winter) or
+// 3am (summer) his time.
+const ROLLOVER_TIMEZONE = 'Africa/Cairo';
+const DAY_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ROLLOVER_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const WALL_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: ROLLOVER_TIMEZONE,
+  hour12: false,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+function at0(now) {
+  return now instanceof Date ? now : new Date(now === undefined ? Date.now() : now);
 }
 
-module.exports = { isXpWorthy, meaningfulText, dayKey };
+// Calendar day ('YYYY-MM-DD') in the rollover timezone.
+function dayKey(now) {
+  const at = at0(now);
+  const text = DAY_FORMAT.format(at);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  return at.toISOString().slice(0, 10);
+}
+
+// The key the counters used before the boundary moved. Kept so a record written
+// on the old boundary can be recognised during the changeover.
+function utcDayKey(now) {
+  return at0(now).toISOString().slice(0, 10);
+}
+
+// Milliseconds the zone is ahead of UTC at that instant.
+function zoneOffsetMs(at) {
+  const parts = {};
+  for (const part of WALL_FORMAT.formatToParts(at)) parts[part.type] = part.value;
+  const wall = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return wall - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+// The instant the rollover day containing `now` started.
+function dayStart(now) {
+  const at = at0(now);
+  const [y, m, d] = dayKey(at).split('-').map(Number);
+  const utcMidnight = Date.UTC(y, m - 1, d);
+  return utcMidnight - zoneOffsetMs(new Date(utcMidnight));
+}
+
+module.exports = { isXpWorthy, meaningfulText, dayKey, utcDayKey, dayStart, ROLLOVER_TIMEZONE };

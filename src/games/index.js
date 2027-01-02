@@ -9,6 +9,7 @@ const {
   SlashCommandBuilder,
 } = require('discord.js');
 const { warn } = require('../utils/errors');
+const { dayKey, utcDayKey } = require('../systems/xpRules');
 
 const EPH = MessageFlags.Ephemeral;
 const DAILY_CAP = 500;
@@ -19,9 +20,6 @@ function now() {
 }
 function sid() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
-function dayKey(ts = Date.now()) {
-  return new Date(ts).toISOString().slice(0, 10);
 }
 function pick(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -334,6 +332,15 @@ class GameEngine {
     const recPath = `games.rewards.${session.guildId}.${session.sessionId}.${userId}`;
     if (this.app.store.getPath(recPath)) return { granted: 0, reason: 'duplicate' };
     const day = dayKey();
+    // The daily counter moved from the UTC day to the Cairo day. A grant made
+    // under the old boundary less than a day ago still counts: the player is
+    // held until 24h after it, which lands inside the new day, so the change
+    // neither doubles the allowance nor costs a day.
+    const lastPath = `games.dailyAt.${session.guildId}.${userId}`;
+    const last = this.app.store.getPath(lastPath) || null;
+    if (last && last.day === utcDayKey() && last.day !== day && now() - Number(last.at) < 24 * 60 * 60 * 1000) {
+      return { granted: 0, reason: 'cap' };
+    }
     const dayPath = `games.daily.${session.guildId}.${userId}.${day}`;
     const used = Number(this.app.store.getPath(dayPath, 0)) || 0;
     const left = Math.max(0, DAILY_CAP - used);
@@ -348,6 +355,7 @@ class GameEngine {
     }
     this.app.store.setPath(recPath, { amount: grant, reason, at: now() });
     this.app.store.setPath(dayPath, used + grant);
+    this.app.store.setPath(lastPath, { day, at: now() });
     this.bumpStats(session.guildId, userId, { coinsEarned: grant, gamesPlayed: 0, wins: 0 });
     return { granted: grant, reason: 'ok' };
   }

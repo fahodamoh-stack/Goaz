@@ -336,6 +336,16 @@ test('autoDeleteAfterHours: 0 keeps tickets open (no expiry, no reminder)', asyn
   eq(await w.app.tickets.expireTicket(ch.id), false, 'a stale timer firing does nothing');
   eq(w.app.tickets.get(ch.id)?.status, 'open');
   restarted.clearTimers();
+
+  // Any non-positive value is off, including the string a dashboard field can
+  // write and a negative someone typed by hand. None of them may expire a ticket.
+  for (const value of ['0', -1, 0]) {
+    w.app.config.tickets.autoDeleteAfterHours = value;
+    eq(w.app.tickets.expireDelayMs(), null, `${JSON.stringify(value)} means off`);
+    eq(w.app.tickets.reminderDelayMs(), null, `${JSON.stringify(value)} arms no reminder`);
+    eq(await w.app.tickets.expireTicket(ch.id), false, `${JSON.stringify(value)} never expires a ticket`);
+  }
+  eq(w.app.tickets.get(ch.id)?.status, 'open', 'the ticket is still open after every attempt');
   w.cleanup();
 });
 
